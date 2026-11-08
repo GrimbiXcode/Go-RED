@@ -33,7 +33,7 @@ path. Components export only named symbols (no default exports).
 | `GroupNode.tsx` | Group frame (`gr-group` canvas type, id `group:<id>`, drawn behind the nodes; style fill and stroke from the group, else tokens). |
 | `canvasTypes.ts` | `CanvasNodeData` (`label`, `node`, `metadata`, `outputs`, `flowId`) and `CanvasNode`. |
 | `NodeShell.tsx` | Visual shell of a node: category color through `--node-color`, icon well, label, optional control, Node-RED style status line; geometry lives in the `.gr-node*` CSS rules. |
-| `NodeHandles.tsx` | Input and output handles from `outputs`, evenly spaced, labels for multi-output nodes (`port-label`). |
+| `NodeHandles.tsx` | Input and output handles from `outputs`, evenly spaced, labels for multi-output nodes (`port-label`). When the set of ports changes (`portLayoutKey`) it has xyflow measure the node again, since the node keeps its size and xyflow would keep the old handle positions. |
 | `NodeComponent.tsx` | Generic node: `NodeShell` plus `NodeHandles`. |
 | `InjectNode.tsx` | Inject node whose icon well is the trigger button (sends `message:send` through `wsClient`); off in a subflow, a toast when the flow is stopped or the server unreachable. |
 | `DebugNode.tsx` | Debug node rendering; no interactive control. |
@@ -110,9 +110,9 @@ in `test/editTray.test.tsx` and show it in `pages/StyleGuide.tsx`.
 - Node help and descriptions are Markdown rendered by `utils/markdown.ts`
   (DOMPurify); never put unsanitized input into `dangerouslySetInnerHTML`.
 - Canvas behavior that does not need the DOM lives in exported pure helpers
-  (`flowNodeToCanvasNode`, `mergeCanvasNodes`, `filterNodeTypes`,
-  `previewNodeRed`, `settingsRows`, ...) so it can be unit-tested; the rest
-  is covered by the e2e suite.
+  (`flowNodeToCanvasNode`, `mergeCanvasNodes`, `lostPorts`,
+  `portLayoutKey`, `filterNodeTypes`, `previewNodeRed`, `settingsRows`,
+  ...) so it can be unit-tested; the rest is covered by the e2e suite.
 - Component tests: `test/components.test.tsx`, `test/editTray.test.tsx`,
   `test/debugPanel.test.tsx`, `test/flowCanvas.test.tsx`, `test/auth.test.tsx`, `test/subflows.test.tsx`.
 
