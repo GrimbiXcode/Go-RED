@@ -38,7 +38,7 @@ src/
   dashboard/             the dashboard page (/d/<id>), an entry of its own (dashboard.html)
   hooks/                 useConnectionState, useEditorShortcuts
   i18n/                  en.ts, de.ts, index.ts (detectLanguage, setLanguage)
-  lib/                   auth, clipboard, flowDocument (pure edits, groups), layout, subflows, theme, wsClient
+  lib/                   auth, clipboard, flowDocument (pure edits, groups), keyboard, layout, subflows, theme, wsClient
   pages/StyleGuide.tsx   living style guide at /styleguide
   schema/                node config schema -> widgets, defaults, validation, ports
   store/                 Zustand stores, autosave, history, bindServerEvents, editorActions
