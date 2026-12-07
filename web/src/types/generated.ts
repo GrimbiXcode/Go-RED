@@ -4,7 +4,7 @@
 
 export type MessageType = 'flow:list' | 'flow:get' | 'flow:delete' | 'flow:status' | 'subscribe' | 'unsubscribe' | 'flow:snapshot' | 'node:status' | 'debug:message' | 'flow:metrics' | 'message:send' | 'error' | 'info' | 'ping' | 'pong' | 'state:sync' | '*';
 
-export type FlowStatus = 'draft' | 'running' | 'error' | 'deploying' | 'undeploying';
+export type FlowStatus = 'draft' | 'running' | 'error';
 
 export interface Position {
   x: number;
@@ -29,17 +29,8 @@ export interface Connection {
   targetPort?: string;
 }
 
-export interface RetryPolicy {
-  maxRetries: number;
-  backoff: number;
-  maxBackoff: number;
-  retryOn: string[];
-}
-
 export interface FlowConfig {
-  timeout: number;
   maxConcurrency: number;
-  retryPolicy: RetryPolicy;
   environment: Record<string, string>;
 }
 
@@ -55,7 +46,6 @@ export interface Flow {
   createdAt: string;
   updatedAt: string;
   deployedAt?: string;
-  version: string;
 }
 
 export interface FlowSummary {
@@ -83,15 +73,6 @@ export interface FlowUpdateRequest {
   nodes?: Record<string, Node>;
   connections?: Connection[];
   config?: FlowConfig;
-}
-
-export interface Message {
-  id: string;
-  flowId: string;
-  payload: Record<string, any>;
-  metadata: Record<string, string>;
-  path: string[];
-  timestamp: string;
 }
 
 export interface DeployResponse {

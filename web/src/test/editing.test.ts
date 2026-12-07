@@ -35,10 +35,9 @@ function makeFlow(): Flow {
       { id: 'bc', sourceNode: 'b', sourcePort: 'output', targetNode: 'c', targetPort: 'input' },
     ],
     status: 'draft',
-    config: { timeout: 30, maxConcurrency: 100, retryPolicy: { maxRetries: 3, backoff: 1, maxBackoff: 30, retryOn: [] }, environment: {} },
+    config: { maxConcurrency: 100, environment: {} },
     createdAt: '2026-01-01T00:00:00Z',
     updatedAt: '2026-01-01T00:00:00Z',
-    version: '1.0',
   };
 }
 

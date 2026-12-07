@@ -202,28 +202,3 @@ func TestDispatch_RedeployCyclesLeakNoGoroutines(t *testing.T) {
 	}, 3*time.Second, 50*time.Millisecond, "goroutines after 25 redeploys: %d, baseline %d", runtime.NumGoroutine(), baseline)
 	assert.Equal(t, 26, sink.receivedCount())
 }
-
-func TestMessageLog_IsARingBufferAndOffByDefault(t *testing.T) {
-	e := NewFlowEngine(EngineConfig{}, registry.NewNodeRegistry())
-
-	e.AddMessageToLog(NewMessage(map[string]interface{}{"n": 0}, "f"))
-	assert.Empty(t, e.GetMessageLog(), "disabled by default")
-
-	e.SetMaxMessageLog(3)
-	for i := 1; i <= 5; i++ {
-		e.AddMessageToLog(NewMessage(map[string]interface{}{"n": i}, "f"))
-	}
-	logged := e.GetMessageLog()
-	require.Len(t, logged, 3)
-	assert.Equal(t, 3, logged[0].Payload["n"])
-	assert.Equal(t, 5, logged[2].Payload["n"])
-	assert.Len(t, e.GetMessageLogForFlow("f"), 3)
-	assert.Empty(t, e.GetMessageLogForFlow("other"))
-
-	e.ClearMessageLog()
-	assert.Empty(t, e.GetMessageLog())
-
-	e.SetMaxMessageLog(0)
-	e.AddMessageToLog(NewMessage(map[string]interface{}{"n": 9}, "f"))
-	assert.Empty(t, e.GetMessageLog())
-}

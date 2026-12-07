@@ -86,10 +86,9 @@ describe('DebugPanel', () => {
         nodes: { fn: { id: 'fn', type: 'function', name: 'Transform', position: { x: 0, y: 0 }, config: {}, disabled: false } },
         connections: [],
         status: 'running',
-        config: { timeout: 30, maxConcurrency: 1, retryPolicy: { maxRetries: 0, backoff: 0, maxBackoff: 0, retryOn: [] }, environment: {} },
+        config: { maxConcurrency: 1, environment: {} },
         createdAt: '',
         updatedAt: '',
-        version: '1.0',
       },
     });
     render(<DebugPanel flowId="f" />);

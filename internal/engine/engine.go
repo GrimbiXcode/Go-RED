@@ -73,19 +73,8 @@ type EngineConfig struct {
 	// (MessageBufferSize) is the only buffer between producers and this cap.
 	MaxInflightPerFlow int
 
-	// MessageLogSize is how many routed messages the engine keeps for
-	// GET /api/messages. 0 disables the log, which also takes its lock off
-	// the hot path.
-	MessageLogSize int
-
 	// DefaultTimeout is the default timeout for node execution.
 	DefaultTimeout time.Duration
-
-	// MaxRetries is the default maximum number of retries for failed messages.
-	MaxRetries int
-
-	// RetryBackoff is the default backoff duration between retries.
-	RetryBackoff time.Duration
 }
 
 // DefaultEngineConfig returns a default EngineConfig.
@@ -93,10 +82,7 @@ func DefaultEngineConfig() EngineConfig {
 	return EngineConfig{
 		MessageBufferSize:  1000,
 		MaxInflightPerFlow: 1024,
-		MessageLogSize:     0,
 		DefaultTimeout:     30 * time.Second,
-		MaxRetries:         3,
-		RetryBackoff:       1 * time.Second,
 	}
 }
 
@@ -154,15 +140,6 @@ type FlowEngine struct {
 
 	// messageIDCounter is used to generate unique message IDs.
 	messageIDCounter atomic.Uint64
-
-	// messageLog is a ring buffer of recently routed messages (GET
-	// /api/messages). messageLogSize == 0 disables it entirely; it is atomic
-	// so the hot path can check it without the lock.
-	messageLog     []Message
-	messageLogPos  int
-	messageLogLen  int
-	messageLogMu   sync.RWMutex
-	messageLogSize atomic.Int64
 
 	// globalStore is the "global" context (flow.get/set's global-scoped
 	// counterpart), shared by every flow deployed on this engine.
@@ -232,9 +209,6 @@ func NewFlowEngine(config EngineConfig, nodeRegistry *registry.NodeRegistry) *Fl
 	if config.MaxInflightPerFlow <= 0 {
 		config.MaxInflightPerFlow = DefaultEngineConfig().MaxInflightPerFlow
 	}
-	if config.MessageLogSize < 0 {
-		config.MessageLogSize = 0
-	}
 	if config.MessageBufferSize <= 0 {
 		config.MessageBufferSize = DefaultEngineConfig().MessageBufferSize
 	}
@@ -251,13 +225,11 @@ func NewFlowEngine(config EngineConfig, nodeRegistry *registry.NodeRegistry) *Fl
 		ctx:         ctx,
 		cancel:      cancel,
 		config:      config,
-		messageLog:  make([]Message, config.MessageLogSize),
 		globalStore: registry.NewContextStore(),
 		events:      newEventHub(),
 		debugLogs:   make(map[string][]DebugEvent),
 		nodeStatus:  make(map[string]map[string]NodeStatus),
 	}
-	e.messageLogSize.Store(int64(config.MessageLogSize))
 	return e
 }
 
@@ -323,8 +295,6 @@ func (e *FlowEngine) Stop() error {
 // dispatcher waits here (and the flow queue fills up) instead of spawning
 // without limit. It returns false once the flow is stopping.
 func (e *FlowEngine) processMessage(activeFlow *ActiveFlow, msg Message) bool {
-	e.AddMessageToLog(msg)
-
 	targetNodes := e.findTargetNodes(activeFlow.Flow, msg)
 
 	for _, nodeID := range targetNodes {
@@ -1198,82 +1168,4 @@ func (e *FlowEngine) LoadAllFlows() error {
 
 	slog.Info("flows loaded", "known", len(e.flows), "deployed", deployed)
 	return nil
-}
-
-// AddMessageToLog records a routed message for GET /api/messages. The log
-// is a fixed-size ring; with size 0 (the default) it is disabled and this
-// returns without taking a lock.
-func (e *FlowEngine) AddMessageToLog(msg Message) {
-	if e.messageLogSize.Load() == 0 {
-		return
-	}
-	e.messageLogMu.Lock()
-	defer e.messageLogMu.Unlock()
-	size := len(e.messageLog)
-	if size == 0 {
-		return
-	}
-	e.messageLog[e.messageLogPos] = msg
-	e.messageLogPos = (e.messageLogPos + 1) % size
-	if e.messageLogLen < size {
-		e.messageLogLen++
-	}
-}
-
-// messagesInOrder returns the logged messages oldest first. The caller
-// holds messageLogMu.
-func (e *FlowEngine) messagesInOrder() []Message {
-	size := len(e.messageLog)
-	if size == 0 || e.messageLogLen == 0 {
-		return nil
-	}
-	out := make([]Message, 0, e.messageLogLen)
-	start := (e.messageLogPos - e.messageLogLen + size) % size
-	for i := 0; i < e.messageLogLen; i++ {
-		out = append(out, e.messageLog[(start+i)%size])
-	}
-	return out
-}
-
-// GetMessageLog returns the logged messages, oldest first, as a copy.
-func (e *FlowEngine) GetMessageLog() []Message {
-	e.messageLogMu.RLock()
-	defer e.messageLogMu.RUnlock()
-	return e.messagesInOrder()
-}
-
-// GetMessageLogForFlow returns the logged messages of one flow, oldest first.
-func (e *FlowEngine) GetMessageLogForFlow(flowID string) []Message {
-	e.messageLogMu.RLock()
-	defer e.messageLogMu.RUnlock()
-
-	var flowMessages []Message
-	for _, msg := range e.messagesInOrder() {
-		if msg.FlowID == flowID {
-			flowMessages = append(flowMessages, msg)
-		}
-	}
-	return flowMessages
-}
-
-// ClearMessageLog drops every logged message.
-func (e *FlowEngine) ClearMessageLog() {
-	e.messageLogMu.Lock()
-	defer e.messageLogMu.Unlock()
-	e.messageLogPos = 0
-	e.messageLogLen = 0
-}
-
-// SetMaxMessageLog resizes the message log; 0 disables it. Messages logged
-// so far are dropped.
-func (e *FlowEngine) SetMaxMessageLog(size int) {
-	if size < 0 {
-		size = 0
-	}
-	e.messageLogMu.Lock()
-	defer e.messageLogMu.Unlock()
-	e.messageLog = make([]Message, size)
-	e.messageLogPos = 0
-	e.messageLogLen = 0
-	e.messageLogSize.Store(int64(size))
 }

@@ -132,16 +132,16 @@ func TestFileStateManagerSchemaVersion(t *testing.T) {
 		assert.NotNil(t, loaded.Nodes)
 	})
 
-	t.Run("should keep large durations exact through the raw decode", func(t *testing.T) {
-		// Timeouts are time.Duration in nanoseconds; the raw object path
-		// must not squeeze them through a float.
+	t.Run("should keep large integers exact through the raw decode", func(t *testing.T) {
+		// The raw object path decodes with UseNumber and must not squeeze
+		// integers through a float.
 		manager, err := NewFileStateManager(t.TempDir())
 		require.NoError(t, err)
-		writeRawFlowFile(t, manager.basePath, "exact", `{"id":"exact","name":"Exact","config":{"timeout":9007199254740993}}`)
+		writeRawFlowFile(t, manager.basePath, "exact", `{"id":"exact","name":"Exact","config":{"maxConcurrency":9007199254740993}}`)
 
 		loaded, err := manager.LoadFlow("exact")
 		require.NoError(t, err)
-		assert.Equal(t, int64(9007199254740993), int64(loaded.Config.Timeout))
+		assert.Equal(t, int64(9007199254740993), int64(loaded.Config.MaxConcurrency))
 	})
 }
 

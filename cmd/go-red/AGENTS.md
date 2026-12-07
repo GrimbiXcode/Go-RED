@@ -40,7 +40,6 @@ POST   /api/flows/{id}/undeploy   → dto.DeployResponse
 GET    /api/flows/{id}/export     ?format=node-red for a Node-RED export
 GET    /api/nodes                 []registry.NodeMetadata
 GET    /api/nodes/{type}
-GET    /api/messages              ?flowId=&limit= (empty unless -message-log > 0)
 GET    /ws                        only when a WebSocketHandler was passed
 /                                 the editor (SPA fallback)
 ```
@@ -88,7 +87,7 @@ levels, malformed tokens (`^[A-Za-z0-9._~-]{16,}$`) and origins that are not
 `scheme://host[:port]`. `-version` prints `main.version` (set with
 `-ldflags "-X main.version=..."`) and exits.
 
-Keys: port, dataDir, webDir, maxInflight, maxMessages, messageLog, logLevel,
+Keys: port, dataDir, webDir, maxInflight, maxMessages, logLevel,
 authToken, allowedOrigins, rateLimit, backupKeep, backupInterval (table in
 the root README). A new setting touches `Config`, `defaultConfig`,
 `applyEnv`, the flag list, `validate`, `config_test.go` and that table.

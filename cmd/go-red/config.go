@@ -32,9 +32,6 @@ type Config struct {
 	MaxInflight int `yaml:"maxInflight"`
 	// MaxMessages is the message queue size per flow.
 	MaxMessages int `yaml:"maxMessages"`
-	// MessageLog is how many routed messages are kept for GET /api/messages
-	// (0 disables the log).
-	MessageLog int `yaml:"messageLog"`
 	// LogLevel is debug, info, warn or error.
 	LogLevel string `yaml:"logLevel"`
 	// AuthToken, when set, is required as a bearer token on /api/*, /ws and
@@ -61,7 +58,6 @@ func defaultConfig() Config {
 		DataDir:        "data",
 		MaxInflight:    1024,
 		MaxMessages:    1000,
-		MessageLog:     0,
 		LogLevel:       "info",
 		RateLimit:      60,
 		BackupKeep:     5,
@@ -95,13 +91,12 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	// keeps what file and environment said.
 	fs := flag.NewFlagSet("go-red", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	fs.String("config", file, "YAML config file (keys: port, dataDir, webDir, maxInflight, maxMessages, messageLog, logLevel, authToken, allowedOrigins, rateLimit, backupKeep, backupInterval)")
+	fs.String("config", file, "YAML config file (keys: port, dataDir, webDir, maxInflight, maxMessages, logLevel, authToken, allowedOrigins, rateLimit, backupKeep, backupInterval)")
 	fs.IntVar(&cfg.Port, "port", cfg.Port, "Port to listen on")
 	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "Directory for flow data")
 	fs.StringVar(&cfg.WebUIDir, "web-dir", cfg.WebUIDir, "Serve the editor from this directory instead of the embedded build (development)")
 	fs.IntVar(&cfg.MaxInflight, "max-inflight", cfg.MaxInflight, "Maximum concurrent node executions per flow (a flow's maxConcurrency overrides it)")
 	fs.IntVar(&cfg.MaxMessages, "max-messages", cfg.MaxMessages, "Message queue size per flow")
-	fs.IntVar(&cfg.MessageLog, "message-log", cfg.MessageLog, "Number of routed messages to keep for GET /api/messages (0 disables)")
 	fs.StringVar(&cfg.LogLevel, "log-level", cfg.LogLevel, "Log level: debug, info, warn, error")
 	fs.StringVar(&cfg.AuthToken, "auth-token", cfg.AuthToken, "Bearer token required on /api/*, /ws and /metrics (empty: no authentication)")
 	origins := fs.String("allowed-origins", strings.Join(cfg.AllowedOrigins, ","), "Comma-separated browser origins allowed to use the API cross-site, or * (the editor's own origin is always allowed)")
@@ -180,7 +175,6 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 		{"GORED_WEB_DIR", setString(&cfg.WebUIDir)},
 		{"GORED_MAX_INFLIGHT", setInt(&cfg.MaxInflight)},
 		{"GORED_MAX_MESSAGES", setInt(&cfg.MaxMessages)},
-		{"GORED_MESSAGE_LOG", setInt(&cfg.MessageLog)},
 		{"GORED_LOG_LEVEL", setString(&cfg.LogLevel)},
 		{"GORED_AUTH_TOKEN", setString(&cfg.AuthToken)},
 		{"GORED_ALLOWED_ORIGINS", func(v string) error { cfg.AllowedOrigins = splitList(v); return nil }},
@@ -229,8 +223,8 @@ func (c Config) validate() error {
 	if c.MaxMessages < 1 {
 		return fmt.Errorf("max-messages must be at least 1, got %d", c.MaxMessages)
 	}
-	if c.MessageLog < 0 || c.RateLimit < 0 || c.BackupKeep < 0 || c.BackupInterval < 0 {
-		return errors.New("message-log, rate-limit, backup-keep and backup-interval must not be negative")
+	if c.RateLimit < 0 || c.BackupKeep < 0 || c.BackupInterval < 0 {
+		return errors.New("rate-limit, backup-keep and backup-interval must not be negative")
 	}
 	switch strings.ToLower(c.LogLevel) {
 	case "debug", "info", "warn", "warning", "error":

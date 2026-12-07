@@ -109,10 +109,7 @@ func main() {
 	flowEngine := engine.NewFlowEngine(engine.EngineConfig{
 		MessageBufferSize:  config.MaxMessages,
 		MaxInflightPerFlow: config.MaxInflight,
-		MessageLogSize:     config.MessageLog,
 		DefaultTimeout:     30 * time.Second,
-		MaxRetries:         3,
-		RetryBackoff:       1 * time.Second,
 	}, nodeRegistry)
 	flowEngine.SetStateManager(stateManager)
 
@@ -237,7 +234,6 @@ func newRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.W
 	mux.HandleFunc("GET /api/flows/{id}/export", s.handleExportFlow)
 	mux.HandleFunc("GET /api/nodes", s.handleGetNodes)
 	mux.HandleFunc("GET /api/nodes/{type}", s.handleGetNode)
-	mux.HandleFunc("GET /api/messages", s.handleGetMessages)
 	if ws != nil {
 		mux.HandleFunc("GET /ws", ws.ServeWebSocket)
 	}
@@ -531,25 +527,6 @@ func (s *server) handleGetNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, metadata)
-}
-
-func (s *server) handleGetMessages(w http.ResponseWriter, r *http.Request) {
-	flowID := r.URL.Query().Get("flowId")
-
-	var messages []engine.Message
-	if flowID != "" {
-		messages = s.engine.GetMessageLogForFlow(flowID)
-	} else {
-		messages = s.engine.GetMessageLog()
-	}
-
-	if limitStr := r.URL.Query().Get("limit"); limitStr != "" {
-		if limit, err := strconv.Atoi(limitStr); err == nil && limit > 0 && len(messages) > limit {
-			messages = messages[len(messages)-limit:]
-		}
-	}
-
-	writeJSON(w, http.StatusOK, dto.MessagesToWire(messages))
 }
 
 func (s *server) handleExportFlow(w http.ResponseWriter, r *http.Request) {

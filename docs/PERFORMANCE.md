@@ -33,8 +33,7 @@ Per hop the engine does one queue send (a buffered channel per flow), one
 goroutine start bounded by the flow's execution slots, one message clone
 (payload map and metadata), one context with timeout, and the counters
 behind `/metrics` and `flow:metrics`. There is no engine-wide worker pool
-and no lock per message on the hot path; the message log behind
-`GET /api/messages` is off unless `-message-log` is set.
+and no lock per message on the hot path.
 
 The benchmarks are closed-loop: the producer keeps at most 256 messages
 outstanding, because the engine drops rather than blocks when a flow queue

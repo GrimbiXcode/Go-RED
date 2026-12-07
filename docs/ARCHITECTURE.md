@@ -87,8 +87,7 @@ flowchart LR
 ```
 
 There is no engine-wide worker pool and no lock per message on the hot
-path: the message log behind `GET /api/messages` is a fixed ring that is
-off unless `-message-log` is set. Undeploy (and redeploy, which is
+path. Undeploy (and redeploy, which is
 stop-then-start) cancels the flow context, waits for the dispatcher, the
 source nodes and the executions in flight, then closes node resources. All
 network and timing nodes honor cancellation (dial with context, deadlines

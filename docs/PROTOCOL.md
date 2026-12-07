@@ -41,10 +41,8 @@ the server log).
 | `GET /api/flows/{id}/export` | – | `Flow` as a download | `?format=node-red` returns the flow as a Node-RED `flows.json` array instead |
 | `GET /api/nodes` | – | `NodeMetadata[]` | palette and config schemas |
 | `GET /api/nodes/{type}` | – | `NodeMetadata` | |
-| `GET /api/messages?flowId=&limit=` | – | `Message[]` | the engine's message log, oldest first; for scripts and tests, the editor does not poll it. Empty unless the server runs with `-message-log N` (the log costs a lock per routed message) |
 
-`Flow.status` is one of `draft`, `running`, `error`, `deploying`,
-`undeploying`. `Flow.config.maxConcurrency` bounds how many node executions
+`Flow.status` is one of `draft`, `running`, `error`. `Flow.config.maxConcurrency` bounds how many node executions
 of the flow run at the same time; `0` (the default) means the server-wide
 `-max-inflight` value. `Flow.order` (also on `FlowSummary`) is the tab position;
 `GET /api/flows` is sorted by it (then by `createdAt`), a new flow gets
@@ -106,17 +104,17 @@ over the limit the answer is `429` with `Retry-After: 1`.
 
 Server configuration comes from, in rising precedence, the defaults, a YAML
 file (`-config go-red.yaml` or `GORED_CONFIG`; keys `port`, `dataDir`,
-`webDir`, `maxInflight`, `maxMessages`, `messageLog`, `logLevel`,
+`webDir`, `maxInflight`, `maxMessages`, `logLevel`,
 `authToken`, `allowedOrigins`, `rateLimit`, `backupKeep`, `backupInterval`;
 unknown keys are an error), `GORED_*` environment variables
 (`GORED_PORT`, `GORED_DATA_DIR`, `GORED_WEB_DIR`, `GORED_MAX_INFLIGHT`,
-`GORED_MAX_MESSAGES`, `GORED_MESSAGE_LOG`, `GORED_LOG_LEVEL`,
+`GORED_MAX_MESSAGES`, `GORED_LOG_LEVEL`,
 `GORED_AUTH_TOKEN`, `GORED_ALLOWED_ORIGINS`, `GORED_RATE_LIMIT`,
 `GORED_BACKUP_KEEP`, `GORED_BACKUP_INTERVAL`) and the flags of the same
 names (`go-red -help`).
 
 Flows are persisted one file per flow under `<dataDir>/flows/<id>.json`:
-the flow's JSON object plus a top-level `schemaVersion` (currently 2; files
+the flow's JSON object plus a top-level `schemaVersion` (currently 3; files
 without it count as version 1 and are migrated on load). Before a file is
 overwritten a copy goes to `<dataDir>/backups/<id>.<UTC stamp>.json`, at
 most one per `-backup-interval` (default 10 min) and `-backup-keep` (default

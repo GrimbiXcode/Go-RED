@@ -20,8 +20,8 @@ type StateManager interface {          // engine package
 |---|---|
 | `manager.go` | `Options`, `DefaultOptions`, `FileStateManager`, constructors, `SaveFlow`, `LoadFlow`, `LoadAllFlows`, `DeleteFlow`, quarantine, `writeFileAtomic`, `ErrCorruptFlowFile`, `ErrSchemaVersionTooNew` |
 | `backup.go` | `Backups(flowID)`, backup naming, rotation and pruning |
-| `migrate.go` | `schemaVersionKey`, `currentSchemaVersion`, `migrations`, `migrateV1`, `migrate` |
-| `manager_test.go`, `backup_test.go`, `migrate_test.go`, `migrate_v1_test.go` | tests |
+| `migrate.go` | `schemaVersionKey`, `currentSchemaVersion`, `migrations`, `migrateV1`, `migrateV2`, `migrate` |
+| `manager_test.go`, `backup_test.go`, `migrate_test.go`, `migrate_v1_test.go`, `migrate_v2_test.go` | tests |
 
 ## Layout on disk
 
@@ -85,12 +85,14 @@ All errors from this package are wrapped with `%w`, so callers use `errors.Is`.
 
 ## Schema versions and migrations
 
-- `currentSchemaVersion` is 2. Files without the key (or with 0) count as version 1.
+- `currentSchemaVersion` is 3. Files without the key (or with 0) count as version 1.
 - `migrations` maps version `v` to the function that upgrades a raw
   `map[string]any` in place from `v` to `v+1`; `migrate` runs the chain from the file's
   version to the current one and stamps the new version.
 - `migrateV1`: version 1 files carry the never-enforced placeholder
   `config.maxConcurrency: 100`; it becomes 0 ("engine default"). Any other value stays.
+- `migrateV2`: drops the never-read `version`, `config.timeout` and
+  `config.retryPolicy`.
 - To change the on-disk shape: bump `currentSchemaVersion`, add `migrations[old]`,
   add a test in the style of `migrate_v1_test.go`, and update the history comment in
   `migrate.go` and `docs/PROTOCOL.md` if the wire shape changes too.

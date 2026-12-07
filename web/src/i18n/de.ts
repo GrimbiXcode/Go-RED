@@ -312,8 +312,6 @@ const de: TranslationResource = {
     draft: 'Entwurf',
     running: 'läuft',
     error: 'Fehler',
-    deploying: 'wird deployed',
-    undeploying: 'wird gestoppt',
   },
   auth: {
     title: 'Anmelden',

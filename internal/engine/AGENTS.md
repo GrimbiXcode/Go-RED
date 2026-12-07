@@ -9,7 +9,7 @@ else from `internal/` (node packages appear only in `_test.go` files).
 | File | Contents |
 |---|---|
 | `engine.go` | `EngineConfig`, `StateManager`, `FlowEngine`, `ActiveFlow`, sentinel errors, `ValidateFlowID`, lifecycle, dispatch, routing, message log |
-| `flow.go` | `Flow`, `Node`, `NodeConnection`, `FlowConfig`, `RetryPolicy`, `FlowStatus`, `NewFlow`, `Validate`, `Clone` |
+| `flow.go` | `Flow`, `Node`, `NodeConnection`, `FlowConfig`, `FlowStatus`, `NewFlow`, `Validate`, `Clone` |
 | `message.go` | `Message`, `NewMessage`, `NewMessageWithContext`, `Clone`, `AddToPath` |
 | `events.go` | `Event` types, the event hub, debug log, node status, counters, `/metrics` helpers |
 | `engine_test.go`, `flow_test.go`, `events_test.go`, `dispatch_test.go`, `eagerly_ready_test.go`, `order_test.go` | unit tests |
@@ -59,7 +59,7 @@ details and is never echoed to clients. `ValidateFlowID` enforces
   held; everything else takes it.
 - `persistLocked` calls the state manager under `e.mu` so nothing mutates the flow while
   it is serialized. Persist failures are logged and returned as `ErrPersist`.
-- `messageLogMu`, `debugMu`, `statusMu` and `stopMu` are independent and never nested
+- `debugMu`, `statusMu` and `stopMu` are independent and never nested
   with `e.mu` inside a node execution.
 - Node counters are atomics; `ActiveFlow.lastMetrics` is touched only by `metricsLoop`.
 
@@ -107,8 +107,8 @@ Undeploy (`stopActiveLocked`): cancel the flow context, wait for the dispatcher 
 `registry.Closeable`, then remove from `active`. `Undeploy` on a known but not running
 flow is a no-op; on an unknown flow returns `ErrFlowNotFound`.
 
-`EngineConfig.MaxRetries`/`RetryBackoff` and `FlowConfig.RetryPolicy`/`Timeout` exist in
-the structs and on disk but nothing in the engine reads them; there is no retry logic.
+There is no retry logic; a failed execution is reported (debug entry, Catch nodes) and
+the message is gone.
 
 ## Runtime events (`events.go`)
 
@@ -126,10 +126,6 @@ because the stream may drop.
 Debug entries are kept per flow in a ring of `debugLogSize` = 200. Node statuses
 reported through `NodeRuntime.ReportStatus` are turned into `NodeStatus` by
 `fillForStatus` (keyword heuristics for the colour) and remembered until undeploy.
-
-The message log (`GET /api/messages`) is a fixed-size ring, off by default
-(`EngineConfig.MessageLogSize` = 0); with size 0 `AddMessageToLog` returns before taking
-any lock.
 
 ## Testing patterns in this package
 

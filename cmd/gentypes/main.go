@@ -161,8 +161,6 @@ func flowStatusValues() []string {
 		string(dto.FlowStatusDraft),
 		string(dto.FlowStatusRunning),
 		string(dto.FlowStatusError),
-		string(dto.FlowStatusDeploying),
-		string(dto.FlowStatusUndeploying),
 	}
 }
 
@@ -179,13 +177,12 @@ func main() {
 	g.registerEnum(reflect.TypeOf(dto.FlowStatus("")), "FlowStatus", flowStatusValues())
 
 	// Entry points; ensureStruct recursively pulls in every nested type
-	// (Position, NodeStatus, Node, Connection, RetryPolicy, FlowConfig, Port,
+	// (Position, NodeStatus, Node, Connection, FlowConfig, Port,
 	// Property, Schema, ...) so they don't need to be listed individually.
 	g.ensureStruct(reflect.TypeOf(dto.Flow{}))
 	g.ensureStruct(reflect.TypeOf(dto.FlowSummary{}))
 	g.ensureStruct(reflect.TypeOf(dto.FlowCreateRequest{}))
 	g.ensureStruct(reflect.TypeOf(dto.FlowUpdateRequest{}))
-	g.ensureStruct(reflect.TypeOf(dto.Message{}))
 	g.ensureStruct(reflect.TypeOf(dto.DeployResponse{}))
 	g.ensureStruct(reflect.TypeOf(dto.ErrorResponse{}))
 	g.ensureStruct(reflect.TypeOf(dto.FlowStatusEvent{}))

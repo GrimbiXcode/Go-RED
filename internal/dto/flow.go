@@ -15,11 +15,9 @@ package dto
 type FlowStatus string
 
 const (
-	FlowStatusDraft       FlowStatus = "draft"
-	FlowStatusRunning     FlowStatus = "running"
-	FlowStatusError       FlowStatus = "error"
-	FlowStatusDeploying   FlowStatus = "deploying"
-	FlowStatusUndeploying FlowStatus = "undeploying"
+	FlowStatusDraft   FlowStatus = "draft"
+	FlowStatusRunning FlowStatus = "running"
+	FlowStatusError   FlowStatus = "error"
 )
 
 // Position is a node's location on the flow editor canvas.
@@ -64,24 +62,14 @@ type Connection struct {
 	TargetPort string `json:"targetPort,omitempty"`
 }
 
-// RetryPolicy is the wire representation of a flow's retry behavior.
-// Backoff/MaxBackoff are whole seconds (not the nanosecond time.Duration
-// used internally by internal/engine).
-type RetryPolicy struct {
-	MaxRetries int      `json:"maxRetries"`
-	Backoff    int      `json:"backoff"`
-	MaxBackoff int      `json:"maxBackoff"`
-	RetryOn    []string `json:"retryOn"`
-}
-
 // FlowConfig is the wire representation of a flow's configuration.
-// Timeout is whole seconds (not the nanosecond time.Duration used
-// internally by internal/engine).
 type FlowConfig struct {
-	Timeout        int               `json:"timeout"`
-	MaxConcurrency int               `json:"maxConcurrency"`
-	RetryPolicy    RetryPolicy       `json:"retryPolicy"`
-	Environment    map[string]string `json:"environment"`
+	// MaxConcurrency bounds the flow's concurrent node executions; 0 means
+	// the server default.
+	MaxConcurrency int `json:"maxConcurrency"`
+	// Environment holds the flow's environment variables (env typed
+	// values and NodeRuntime.Env read them before the process environment).
+	Environment map[string]string `json:"environment"`
 }
 
 // Flow is the canonical wire representation of a flow, used by every
@@ -99,7 +87,6 @@ type Flow struct {
 	CreatedAt   string          `json:"createdAt"`
 	UpdatedAt   string          `json:"updatedAt"`
 	DeployedAt  string          `json:"deployedAt,omitempty"`
-	Version     string          `json:"version"`
 }
 
 // FlowSummary is the canonical wire representation of a flow listing entry,

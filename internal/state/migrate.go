@@ -21,7 +21,9 @@ const schemaVersionKey = "schemaVersion"
 //	1  the format up to Phase 5 (files without the key count as 1)
 //	2  config.maxConcurrency 0 means "engine default"; the former default
 //	   of 100 was never enforced and now becomes 0 (see migrateV1)
-var currentSchemaVersion = 2
+//	3  the never-read fields version, config.timeout and config.retryPolicy
+//	   are gone (see migrateV2)
+var currentSchemaVersion = 3
 
 // migrations maps a schema version v to the function that upgrades a raw
 // flow object (the decoded JSON, mutated in place) from v to v+1. Loading a
@@ -30,6 +32,7 @@ var currentSchemaVersion = 2
 // migrations[2].
 var migrations = map[int]func(map[string]any) error{
 	1: migrateV1,
+	2: migrateV2,
 }
 
 // migrateV1 upgrades a version 1 flow to version 2. Version 1 files carry
@@ -44,6 +47,19 @@ func migrateV1(raw map[string]any) error {
 	}
 	if value, ok := config["maxConcurrency"]; ok && numberEquals(value, 100) {
 		config["maxConcurrency"] = 0
+	}
+	return nil
+}
+
+// migrateV2 upgrades a version 2 flow to version 3 by dropping the fields
+// nothing ever read: the top-level "version" placeholder ("1.0") and the
+// per-flow "timeout" and "retryPolicy" in config. The engine has no retry
+// logic and bounds executions with its own per-node timeout.
+func migrateV2(raw map[string]any) error {
+	delete(raw, "version")
+	if config, ok := raw["config"].(map[string]any); ok {
+		delete(config, "timeout")
+		delete(config, "retryPolicy")
 	}
 	return nil
 }

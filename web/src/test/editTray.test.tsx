@@ -97,10 +97,9 @@ const flow: Flow = {
   },
   connections: [],
   status: 'draft',
-  config: { timeout: 30, maxConcurrency: 1, retryPolicy: { maxRetries: 0, backoff: 0, maxBackoff: 0, retryOn: [] }, environment: {} },
+  config: { maxConcurrency: 1, environment: {} },
   createdAt: '',
   updatedAt: '',
-  version: '1.0',
 };
 
 function renderTray(node: FlowNode) {

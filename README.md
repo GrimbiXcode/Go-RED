@@ -99,7 +99,6 @@ the environment, which wins over the file.
 | `-rate-limit` | `GORED_RATE_LIMIT` | `60` | import/deploy requests per client and minute (`0` disables) |
 | `-max-inflight` | `GORED_MAX_INFLIGHT` | `1024` | concurrent node executions per flow (a flow's `maxConcurrency` overrides it) |
 | `-max-messages` | `GORED_MAX_MESSAGES` | `1000` | message queue size per flow |
-| `-message-log` | `GORED_MESSAGE_LOG` | `0` | routed messages kept for `GET /api/messages` |
 | `-backup-keep` / `-backup-interval` | `GORED_BACKUP_KEEP` / `GORED_BACKUP_INTERVAL` | `5` / `10m` | backups per flow file and the minimum time between two |
 | `-web-dir` | `GORED_WEB_DIR` | embedded | serve the editor from a directory instead of the embedded build (development) |
 | `-log-level` | `GORED_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |

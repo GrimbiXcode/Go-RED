@@ -310,8 +310,6 @@ const en = {
     draft: 'draft',
     running: 'running',
     error: 'error',
-    deploying: 'deploying',
-    undeploying: 'stopping',
   },
   auth: {
     title: 'Sign in',

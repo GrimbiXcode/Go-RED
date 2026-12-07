@@ -163,10 +163,9 @@ describe('StatusBar', () => {
     nodes: { a: { id: 'a', type: 'inject', position: { x: 0, y: 0 }, config: {}, disabled: false } },
     connections: [],
     status: 'draft' as const,
-    config: { timeout: 30, maxConcurrency: 1, retryPolicy: { maxRetries: 0, backoff: 0, maxBackoff: 0, retryOn: [] }, environment: {} },
+    config: { maxConcurrency: 1, environment: {} },
     createdAt: '',
     updatedAt: '',
-    version: '1.0',
   };
 
   it('shows the autosave state and the node counts', () => {

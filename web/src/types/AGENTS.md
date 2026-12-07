@@ -5,10 +5,10 @@ UI-only and hand-written.
 
 | File | Content |
 |---|---|
-| `generated.ts` | Generated, never edited by hand. `MessageType`, `FlowStatus`, `Position`, `Node`, `Connection`, `RetryPolicy`, `FlowConfig`, `Flow`, `FlowSummary`, `FlowCreateRequest`, `FlowUpdateRequest`, `Message`, `DeployResponse`, `ErrorResponse`, `FlowStatusEvent`, `NodeStatus`, `NodeStatusEvent`, `DebugMessage`, `NodeMetrics`, `FlowMetricsEvent`, `FlowSnapshot`, `SubscribeRequest`, `Port`, `Option`, `TypedInputOptions`, `Condition`, `Property`, `Schema`, `OutputsFrom`, `NodeMetadata`, `WebSocketMessage`. |
+| `generated.ts` | Generated, never edited by hand. `MessageType`, `FlowStatus`, `Position`, `Node`, `Connection`, `FlowConfig`, `Flow`, `FlowSummary`, `FlowCreateRequest`, `FlowUpdateRequest`, `DeployResponse`, `ErrorResponse`, `FlowStatusEvent`, `NodeStatus`, `NodeStatusEvent`, `DebugMessage`, `NodeMetrics`, `FlowMetricsEvent`, `FlowSnapshot`, `SubscribeRequest`, `Port`, `Option`, `TypedInputOptions`, `Condition`, `Property`, `Schema`, `OutputsFrom`, `NodeMetadata`, `WebSocketMessage`. |
 | `flow.ts` | Re-exports `Flow`, `FlowStatus`, `FlowConfig`, `NodeStatus`, `Node as FlowNode`, `Connection as NodeConnection`. Hand-written: `NodeRegistry` (type to metadata map used by `FlowCanvas`), `FlowMetadata`, `FlowState`. |
 | `node.ts` | Re-exports `NodeMetadata`, `Port`, `Property as PropertySchema`, `Schema`, `Option`, `TypedInputOptions`, `Condition`, `OutputsFrom`. Hand-written: `NodeCategory`, `NodeProperty`, `NodeTypeDefinition`, `NodePaletteItem`. |
-| `message.ts` | Re-exports `Message`, `WebSocketMessage`, `MessageType as WebSocketMessageType`. Hand-written: `MessageBatch`, `NodeMessage`, `FlowMessage`. |
+| `message.ts` | Re-exports `WebSocketMessage`, `MessageType as WebSocketMessageType`. |
 | `api.ts` | Re-exports the flow, node and message types plus `FlowSummary`, `FlowCreateRequest`, `FlowUpdateRequest`, `DeployResponse`, `ErrorResponse`. Hand-written: `PaginatedResponse`, `Pagination`, `NodeDetailResponse`, `HealthCheckResponse`, `HealthCheck`, `StatsResponse`, `FlowExportRequest`, `FlowImportRequest`. |
 | `index.ts` | `export *` of `flow`, `node`, `message` and `api` (not of `generated.ts` directly). |
 
@@ -34,15 +34,13 @@ Consequences:
   interface that mirrors a Go struct is a regression; re-export from
   `generated.ts` instead, renaming where the old name is established, as
   `flow.ts` does for `FlowNode` and `NodeConnection`.
-- `Node.config` is `Record<string, any>` and `Message.metadata` is
-  `Record<string, string>`; the frontend cannot narrow them further than the
+- `Node.config` is `Record<string, any>`; the frontend cannot narrow them further than the
   Go side does. Node configuration is typed at runtime by the node type's
   `configSchema` (`src/schema/`).
 - Optional Go fields (`omitempty`) become optional TypeScript properties.
   Check `generated.ts` instead of assuming a field is always present
   (`Node.name`, `Connection.sourcePort` and `targetPort` are optional).
-- The `FlowStatus` union is `draft | running | error | deploying |
-  undeploying`; the engine's own status names are translated in
+- The `FlowStatus` union is `draft | running | error`; the engine's own status names are translated in
   `internal/dto` and never reach the editor.
 
 ## Changing an interface (required steps)

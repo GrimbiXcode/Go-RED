@@ -34,10 +34,9 @@ function makeFlow(overrides: Partial<Flow> = {}): Flow {
     nodes: {},
     connections: [],
     status: 'draft',
-    config: { timeout: 30, maxConcurrency: 100, retryPolicy: { maxRetries: 3, backoff: 1, maxBackoff: 30, retryOn: [] }, environment: {} },
+    config: { maxConcurrency: 100, environment: {} },
     createdAt: T0,
     updatedAt: T0,
-    version: '1.0',
     ...overrides,
   };
 }
