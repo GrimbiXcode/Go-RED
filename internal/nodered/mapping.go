@@ -63,8 +63,15 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 	case "function":
 		c["code"] = str(raw["func"])
 		c["useMsg"] = true
-		if outputs := num(raw["outputs"]); outputs > 1 {
-			w.add("function: multiple outputs are not supported; only the first output is wired")
+		c["outputs"] = 1.0
+		if outputs, ok := raw["outputs"]; ok {
+			c["outputs"] = num(outputs)
+		}
+		c["initialize"] = str(raw["initialize"])
+		c["finalize"] = str(raw["finalize"])
+		c["timeout"] = num(raw["timeout"])
+		if libs, _ := raw["libs"].([]interface{}); len(libs) > 0 {
+			w.add("function: external modules (libs) are not supported; code using them fails until they are removed")
 		}
 	case "switch":
 		c["property"] = ref(propertyType(str(raw["propertyType"]), w, "switch"), str(raw["property"]))
@@ -389,7 +396,14 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		}
 	case "function":
 		out["func"] = str(c["code"])
-		out["outputs"] = 1
+		out["outputs"] = 1.0
+		if n, ok := c["outputs"].(float64); ok {
+			out["outputs"] = n
+		}
+		out["initialize"] = str(c["initialize"])
+		out["finalize"] = str(c["finalize"])
+		out["timeout"] = num(c["timeout"])
+		out["libs"] = []interface{}{}
 	case "switch":
 		pt, path := refOf(c["property"])
 		out["property"], out["propertyType"] = path, pt

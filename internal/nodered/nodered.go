@@ -277,7 +277,7 @@ func convertWires(raw Raw, flow *engine.Flow, w *warnings) []engine.NodeConnecti
 // outputPort is the Go-RED port id for Node-RED output index i, or "" when
 // the Go-RED node has no such output.
 func outputPort(nodeType string, index int) string {
-	if nodeType == "switch" {
+	if nodeType == "switch" || nodeType == "function" {
 		return strconv.Itoa(index)
 	}
 	if index == 0 {
@@ -296,6 +296,11 @@ func wiresOf(node *engine.Node, flow *engine.Flow) [][]string {
 		} else {
 			outputs = 0
 		}
+	case "function":
+		outputs = 1
+		if n, ok := node.Config["outputs"].(float64); ok && n >= 0 {
+			outputs = int(n)
+		}
 	case "comment", "link out", "tcp out", "udp out":
 		if node.Type == "comment" || node.Type == "link out" {
 			outputs = 0
@@ -310,7 +315,7 @@ func wiresOf(node *engine.Node, flow *engine.Flow) [][]string {
 			continue
 		}
 		index := 0
-		if node.Type == "switch" {
+		if node.Type == "switch" || node.Type == "function" {
 			index, _ = strconv.Atoi(conn.SourcePort)
 		}
 		if index < 0 || index >= len(wires) {

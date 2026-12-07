@@ -2,6 +2,7 @@ package nodered
 
 import (
 	"encoding/json"
+	"sort"
 	"strings"
 	"testing"
 
@@ -83,7 +84,7 @@ func TestImport_MapsTabsNodesWiresAndConfig(t *testing.T) {
 	for _, c := range main.Connections {
 		pairs = append(pairs, c.SourceNode+":"+c.SourcePort+"->"+c.TargetNode+":"+c.TargetPort)
 	}
-	assert.ElementsMatch(t, []string{"n1:output->n2:input", "n2:output->n3:input", "n3:0->n4:input", "n3:1->n5:input", "n3:3->n5:input", "n5:output->n6:input"}, pairs)
+	assert.ElementsMatch(t, []string{"n1:output->n2:input", "n2:0->n3:input", "n3:0->n4:input", "n3:1->n5:input", "n3:3->n5:input", "n5:output->n6:input"}, pairs)
 
 	second := result.Flows[1]
 	assert.Equal(t, "Second", second.Name)
@@ -161,4 +162,49 @@ func TestExport_RoundTrip(t *testing.T) {
 	assert.Equal(t, main.Nodes["n5"].Config, again.Flows[0].Nodes["n5"].Config)
 	assert.Equal(t, main.Nodes["n3"].Config, again.Flows[0].Nodes["n3"].Config)
 	assert.Equal(t, main.Nodes["n1"].Config, again.Flows[0].Nodes["n1"].Config)
+}
+
+func TestFunctionNode_OutputsStartStopAndLibs(t *testing.T) {
+	data := `[
+ {"id":"tab1","type":"tab","label":"Main"},
+ {"id":"fn","type":"function","z":"tab1","name":"Split","func":"return [msg, null, msg];","outputs":3,"timeout":"2",
+  "initialize":"flow.set('n', 0);","finalize":"node.log('bye');","libs":[{"var":"fs","module":"fs"}],"x":100,"y":100,"wires":[["a"],[],["a","b"]]},
+ {"id":"a","type":"debug","z":"tab1","x":300,"y":100,"wires":[]},
+ {"id":"b","type":"debug","z":"tab1","x":300,"y":200,"wires":[]}
+]`
+	result, err := Import([]byte(data))
+	require.NoError(t, err)
+	flow := result.Flows[0]
+	config := flow.Nodes["fn"].Config
+	assert.Equal(t, 3.0, config["outputs"])
+	assert.Equal(t, 2.0, config["timeout"])
+	assert.Equal(t, "flow.set('n', 0);", config["initialize"])
+	assert.Equal(t, "node.log('bye');", config["finalize"])
+	assert.Equal(t, true, config["useMsg"])
+	assert.Contains(t, strings.Join(result.Warnings, "\n"), "libs")
+
+	var pairs []string
+	for _, c := range flow.Connections {
+		pairs = append(pairs, c.SourceNode+":"+c.SourcePort+"->"+c.TargetNode)
+	}
+	assert.ElementsMatch(t, []string{"fn:0->a", "fn:2->a", "fn:2->b"}, pairs)
+
+	exported := Export(flow)
+	var fn Raw
+	for _, raw := range exported {
+		if raw["id"] == "fn" {
+			fn = raw
+		}
+	}
+	assert.Equal(t, 3.0, fn["outputs"])
+	assert.Equal(t, [][]string{{"a"}, {}, {"a", "b"}}, sortedWires(fn["wires"].([][]string)))
+	assert.Equal(t, "flow.set('n', 0);", fn["initialize"])
+	assert.Equal(t, 2.0, fn["timeout"])
+}
+
+func sortedWires(wires [][]string) [][]string {
+	for _, w := range wires {
+		sort.Strings(w)
+	}
+	return wires
 }
