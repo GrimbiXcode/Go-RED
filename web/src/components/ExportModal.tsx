@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { notify } from '../store/notificationStore';
+import { errorMessage } from '../utils/errors';
 import { exportFlow, type ExportFormat } from '../utils/api';
 
 interface ExportModalProps {
@@ -22,7 +23,7 @@ export function ExportModal({ flowId, flowName, isOpen, onClose }: ExportModalPr
       notify('success', t('export.success', { name: flowName }));
       onClose();
     } catch (error) {
-      notify('error', t('export.failed', { message: error instanceof Error ? error.message : String(error) }));
+      notify('error', t('export.failed', { message: errorMessage(error) }));
     } finally {
       setIsExporting(false);
     }
@@ -92,4 +93,3 @@ export function ExportModal({ flowId, flowName, isOpen, onClose }: ExportModalPr
   );
 }
 
-export default ExportModal;

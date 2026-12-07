@@ -61,4 +61,3 @@ export function TokenPrompt({ onDone = () => window.location.reload() }: TokenPr
   );
 }
 
-export default TokenPrompt;

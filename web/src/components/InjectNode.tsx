@@ -7,6 +7,7 @@ import { NodeHandles } from './NodeHandles';
 import { wsClient } from '../lib/wsClient';
 import { useRuntimeStore, selectNodeStatus } from '../store/runtimeStore';
 import { notify } from '../store/notificationStore';
+import { errorMessage } from '../utils/errors';
 import type { CanvasNode } from './canvasTypes';
 
 /** Inject node: the icon well is the trigger button, like Node-RED's inject tab. */
@@ -30,7 +31,7 @@ export function InjectNode({ id, data, selected }: NodeProps<CanvasNode>) {
         await wsClient.send('message:send', { flowId, nodeId: id, payload });
         setLastInjectionTime(new Date().toLocaleTimeString());
       } catch (error) {
-        notify('error', error instanceof Error ? error.message : String(error));
+        notify('error', errorMessage(error));
       } finally {
         setTimeout(() => setIsInjecting(false), 400);
       }
@@ -57,4 +58,3 @@ export function InjectNode({ id, data, selected }: NodeProps<CanvasNode>) {
   );
 }
 
-export default InjectNode;

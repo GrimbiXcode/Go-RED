@@ -117,26 +117,10 @@ export const getNodes = async (): Promise<NodeMetadata[]> => {
   return response || [];
 };
 
-export const getNode = async (nodeType: string): Promise<NodeMetadata> => {
-  const response = await apiRequest<NodeMetadata>('GET', `/nodes/${nodeType}`);
-  if (!response) {
-    throw new Error('Node metadata not found in response');
-  }
-  return response;
-};
-
 export const getWebSocketUrl = (): string => {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const host = window.location.host;
   return `${protocol}//${host}/ws`;
-};
-
-export const sleep = (ms: number): Promise<void> => {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-};
-
-export const generateId = (): string => {
-  return Math.random().toString(36).substring(2, 9) + Date.now().toString(36);
 };
 
 export type ExportFormat = 'go-red' | 'node-red';

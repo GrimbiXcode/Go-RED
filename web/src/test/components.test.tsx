@@ -92,6 +92,17 @@ describe('FlowTabs', () => {
     fireEvent.click(deleteButtons[0]);
     expect(onDeleteFlow).toHaveBeenCalledWith('b');
   });
+
+  it('marks running flows whose draft changed since the deploy', () => {
+    const withChanges: FlowSummary[] = [
+      { id: 'a', name: 'Alpha', status: 'running', nodeCount: 1, createdAt: '', updatedAt: '2026-01-01T00:00:10Z', deployedAt: '2026-01-01T00:00:05Z' },
+      { id: 'b', name: 'Beta', status: 'running', nodeCount: 1, createdAt: '', updatedAt: '2026-01-01T00:00:05Z', deployedAt: '2026-01-01T00:00:05Z' },
+      { id: 'c', name: 'Gamma', status: 'draft', nodeCount: 1, createdAt: '', updatedAt: '2026-01-01T00:00:10Z', deployedAt: '2026-01-01T00:00:05Z' },
+    ];
+    render(<FlowTabs flows={withChanges} selectedFlowId="a" onSelectFlow={noop} onCreateFlow={noop} onDeleteFlow={noop} />);
+    expect(screen.getAllByTestId('tab-dirty')).toHaveLength(1);
+    expect(screen.getByTestId('flow-tab-a')).toContainElement(screen.getByTestId('tab-dirty'));
+  });
 });
 
 describe('NodePalette', () => {

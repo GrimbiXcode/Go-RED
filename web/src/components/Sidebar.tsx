@@ -7,6 +7,7 @@ import { NodeIcon } from './CategoryIcon';
 import type { NodeMetadata } from '../types/node';
 import { getCategoryColor } from '../utils/nodeCategories';
 import { useFlowStore } from '../store/flowStore';
+import { useNodeTypesStore } from '../store/nodeTypesStore';
 import { useEditorStore } from '../store/editorStore';
 import { useRuntimeStore, selectNodeStatus, selectNodeMetrics } from '../store/runtimeStore';
 import { hasVisibleStatus } from './NodeShell';
@@ -61,7 +62,7 @@ function formatDate(value?: string, never = '') {
 function NodeDetails({ flow, node }: { flow: Flow; node: FlowNode }) {
   const { t } = useTranslation();
   const openConfig = useEditorStore((state) => state.openConfig);
-  const nodeTypes = useFlowStore((state) => state.nodeTypes);
+  const nodeTypes = useNodeTypesStore((state) => state.nodeTypes);
   const status = useRuntimeStore(selectNodeStatus(flow.id, node.id));
   const metrics = useRuntimeStore(selectNodeMetrics(flow.id, node.id));
   const metadata = nodeTypes.find((nt) => nt.type === node.type);

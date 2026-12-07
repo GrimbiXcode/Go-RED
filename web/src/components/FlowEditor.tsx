@@ -13,19 +13,25 @@ import { SidebarTabs, InfoTabIcon, DebugTabIcon } from './SidebarTabs';
 import { StatusBar } from './StatusBar';
 import { ExportModal } from './ExportModal';
 import { ImportModal } from './ImportModal';
-import { useFlowStore, selectCanDeploy, selectCanRedo, selectCanUndeploy, selectCanUndo, hasUndeployedChanges, type NodePatch } from '../store/flowStore';
+import {
+  useFlowStore,
+  selectCanDeploy,
+  selectCanRedo,
+  selectCanUndeploy,
+  selectCanUndo,
+  selectModifiedOtherFlows,
+  hasUndeployedChanges,
+} from '../store/flowStore';
+import { useNodeTypesStore } from '../store/nodeTypesStore';
+import type { NodePatch } from '../lib/flowDocument';
 import { connectionsOnMissingPorts, outputPortIds } from '../schema/ports';
 import { useEditorStore, type SidebarTab } from '../store/editorStore';
 import { notify } from '../store/notificationStore';
-import { deployFlow } from '../utils/api';
+import { errorMessage } from '../utils/errors';
 import { NoFlowsState } from './EmptyStates';
 import { ShortcutHelp } from './ShortcutHelp';
 import { copySelection, duplicateSelection, pasteClipboard } from '../store/editorActions';
 import { useEditorShortcuts } from '../hooks/useEditorShortcuts';
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 export function FlowEditor() {
   const { t } = useTranslation();
@@ -35,6 +41,7 @@ export function FlowEditor() {
   const flows = useFlowStore((state) => state.flows);
   const flowsLoading = useFlowStore((state) => state.flowsLoading);
   const flowsError = useFlowStore((state) => state.flowsError);
+  const selectedFlowId = useFlowStore((state) => state.selectedFlowId);
   const flow = useFlowStore((state) => state.flow);
   const flowError = useFlowStore((state) => state.flowError);
   const saveState = useFlowStore((state) => state.saveState);
@@ -46,11 +53,12 @@ export function FlowEditor() {
   const hasChanges = useFlowStore(hasUndeployedChanges);
 
   const loadFlows = useFlowStore((state) => state.loadFlows);
-  const loadNodeTypes = useFlowStore((state) => state.loadNodeTypes);
+  const loadNodeTypes = useNodeTypesStore((state) => state.loadNodeTypes);
   const selectFlow = useFlowStore((state) => state.selectFlow);
   const createFlow = useFlowStore((state) => state.createFlow);
   const deleteFlow = useFlowStore((state) => state.deleteFlow);
   const deploy = useFlowStore((state) => state.deploy);
+  const deployAll = useFlowStore((state) => state.deployAll);
   const undeploy = useFlowStore((state) => state.undeploy);
   const undo = useFlowStore((state) => state.undo);
   const redo = useFlowStore((state) => state.redo);
@@ -59,7 +67,7 @@ export function FlowEditor() {
   const renameFlowById = useFlowStore((state) => state.renameFlowById);
   const duplicateFlow = useFlowStore((state) => state.duplicateFlow);
   const reorderFlows = useFlowStore((state) => state.reorderFlows);
-  const nodeTypes = useFlowStore((state) => state.nodeTypes);
+  const nodeTypes = useNodeTypesStore((state) => state.nodeTypes);
   const removeNodes = useFlowStore((state) => state.removeNodes);
 
   const sidebarTab = useEditorStore((state) => state.sidebarTab);
@@ -194,27 +202,16 @@ export function FlowEditor() {
     [flows, flowId, deleteFlow, navigate, t]
   );
 
-  const modifiedFlows = useMemo(
-    () => flows.filter((f) => f.id !== flowId && f.status === 'running' && !!f.deployedAt && f.updatedAt > f.deployedAt),
-    [flows, flowId]
-  );
+  const modifiedFlows = useMemo(() => selectModifiedOtherFlows({ flows, selectedFlowId }), [flows, selectedFlowId]);
 
   const handleDeployAll = useCallback(async () => {
-    let count = 0;
     try {
-      if (canDeploy) {
-        await deploy();
-        count++;
-      }
-      for (const target of modifiedFlows) {
-        await deployFlow(target.id);
-        count++;
-      }
+      const count = await deployAll();
       notify('success', t('toast.deployedAll', { count }));
     } catch (error) {
       notify('error', t('toast.deployFailed', { message: errorMessage(error) }));
     }
-  }, [canDeploy, deploy, modifiedFlows, t]);
+  }, [deployAll, t]);
 
   const handleUndeploy = useCallback(async () => {
     try {

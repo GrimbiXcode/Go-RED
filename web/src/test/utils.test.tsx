@@ -1,51 +1,53 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import {
-  getWebSocketUrl,
-  generateId,
-  sleep,
-} from '../utils/api';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { getWebSocketUrl } from '../utils/api';
+import { errorMessage } from '../utils/errors';
+import { generateId } from '../utils/id';
 
-describe('API utility functions', () => {
-  beforeEach(() => {
-    vi.fn();
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+describe('generateId', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
-  describe('generateId', () => {
-    it('should generate a unique ID', () => {
-      const id1 = generateId();
-      const id2 = generateId();
-      expect(id1).not.toBe(id2);
-      expect(typeof id1).toBe('string');
-      expect(id1.length).toBeGreaterThan(0);
-    });
+  it('returns distinct version 4 UUIDs', () => {
+    const ids = new Set(Array.from({ length: 50 }, () => generateId()));
+    expect(ids.size).toBe(50);
+    for (const id of ids) expect(id).toMatch(UUID_V4);
   });
 
-  describe('sleep', () => {
-    it('should resolve after specified time', async () => {
-      const start = Date.now();
-      await sleep(100);
-      const end = Date.now();
-      expect(end - start).toBeGreaterThanOrEqual(90); // Allow some margin
+  it('builds a UUID from getRandomValues where randomUUID is missing (plain http)', () => {
+    const real = globalThis.crypto;
+    vi.stubGlobal('crypto', { getRandomValues: (array: Uint8Array) => real.getRandomValues(array) });
+    expect(generateId()).toMatch(UUID_V4);
+    expect(generateId()).not.toBe(generateId());
+  });
+});
+
+describe('errorMessage', () => {
+  it('uses the message of an Error and stringifies anything else', () => {
+    expect(errorMessage(new Error('boom'))).toBe('boom');
+    expect(errorMessage('plain')).toBe('plain');
+    expect(errorMessage(42)).toBe('42');
+  });
+});
+
+describe('getWebSocketUrl', () => {
+  it('should return wss URL for https', () => {
+    Object.defineProperty(globalThis, 'window', {
+      value: { location: { protocol: 'https:', host: 'example.com' } },
+      writable: true,
     });
+    const url = getWebSocketUrl();
+    expect(url).toBe('wss://example.com/ws');
   });
 
-  describe('getWebSocketUrl', () => {
-    it('should return wss URL for https', () => {
-      Object.defineProperty(globalThis, 'window', {
-        value: { location: { protocol: 'https:', host: 'example.com' } },
-        writable: true,
-      });
-      const url = getWebSocketUrl();
-      expect(url).toBe('wss://example.com/ws');
+  it('should return ws URL for http', () => {
+    Object.defineProperty(globalThis, 'window', {
+      value: { location: { protocol: 'http:', host: 'localhost:3000' } },
+      writable: true,
     });
-
-    it('should return ws URL for http', () => {
-      Object.defineProperty(globalThis, 'window', {
-        value: { location: { protocol: 'http:', host: 'localhost:3000' } },
-        writable: true,
-      });
-      const url = getWebSocketUrl();
-      expect(url).toBe('ws://localhost:3000/ws');
-    });
+    const url = getWebSocketUrl();
+    expect(url).toBe('ws://localhost:3000/ws');
   });
 });

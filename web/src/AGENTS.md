@@ -16,36 +16,69 @@ the code wins and this file needs a fix.
 ## Stores (`store/`)
 
 State that outlives a component lives in Zustand stores; components
-subscribe with selectors and call store actions. `store/index.ts` re-exports
-everything.
+subscribe with selectors and call store actions. There is no barrel file:
+import each store from its module.
 
 ### `flowStore.ts` (`useFlowStore`)
 
-The document store and the only write path.
+The flow list, the open document and deploy; the only write path.
 
-- State: `flows: FlowSummary[]`, `nodeTypes: NodeMetadata[]`,
-  `selectedFlowId`, `flow: Flow | null` (the working copy), `history`
-  (`past`/`future`, `HISTORY_LIMIT` 100, in `history.ts`), `saveState`
-  (`idle | pending | saving | error`), `saveError`, and three counters:
-  `editVersion` (bumped per edit), `savedVersion`, `deployedVersion`.
-- Loading: `loadFlows`, `loadNodeTypes`, `selectFlow(id)`.
-- Flow lifecycle: `createFlow`, `deleteFlow`, `renameFlow`, `renameFlowById`,
-  `duplicateFlow`, `reorderFlows` (writes `Flow.order`), `deploy`,
-  `undeploy`, `flushSave({ keepalive })`.
+- State: `flows: FlowSummary[]`, `flowsLoading`, `flowsError`,
+  `selectedFlowId`, `flow: Flow | null` (the working copy), `flowLoading`,
+  `flowError`, `history` (`past`/`future`, `HISTORY_LIMIT` 100, in
+  `history.ts`), `saveState` (`idle | pending | saving | error`),
+  `saveError`, and three counters: `editVersion` (bumped per edit),
+  `savedVersion`, `deployedVersion`.
+- Loading: `loadFlows`, `selectFlow(id)`.
+- Flow lifecycle: `createFlow`, `deleteFlow`, `importFlow(file)` (imports
+  through `api.importFlow`, then reloads the list), `renameFlow`,
+  `renameFlowById`, `duplicateFlow` (name from `tabs.copyName`),
+  `reorderFlows` (writes `Flow.order`), `deploy`, `deployAll` (the open flow
+  when it can be deployed plus every other modified running flow; returns
+  the count), `undeploy`, `flushSave({ keepalive })`.
 - Document edits, each one undo step: `addNode`, `addNodes`, `removeNodes`,
   `moveNodes`, `nudgeNodes`, `updateNode(id, patch, { removeConnections })`,
   `insertNodeOnEdge`, `spliceNodeIntoEdge`, `addConnection`,
-  `removeConnections`, `undo`, `redo`.
-- Server events: `applyFlowStatus`, `applyFlowList`, `applyFlowDeleted`.
+  `removeConnections`, `undo`, `redo`. Each is a thin wrapper: an internal
+  `commit` runs the matching pure function from `lib/flowDocument.ts`,
+  records the previous document in `history` and schedules an autosave; a
+  `null` result (nothing changed) records nothing.
+- Server events: `applyFlowStatus(event: FlowStatusEvent)` (the generated
+  type), `applyFlowList`, `applyFlowDeleted`.
 - Selectors: `selectCanUndo`, `selectCanRedo`, `selectCanDeploy`,
-  `selectCanUndeploy`, `hasUndeployedChanges`.
+  `selectCanUndeploy`, `hasUndeployedChanges` (the open flow),
+  `isSummaryModified(summary)` (a listed flow is running and its draft is
+  newer than its deploy: the tab's dirty dot) and
+  `selectModifiedOtherFlows` (those flows except the open one: the
+  "deploy all" candidates; it returns a new array, so wrap it in `useMemo`).
 
 Autosave: every document edit schedules a debounced (`AUTOSAVE_DELAY_MS` =
 600) `PUT /api/flows/{id}` of the whole flow through `api.updateFlow`. The
 server stores that as the draft; the running instance changes only on
 `deploy`, which flushes a pending save first. "Modified" therefore means
 "draft differs from what runs", never "unsaved".
-`__resetFlowStoreForTests()` clears timers and state.
+`__resetFlowStoreForTests()` clears the autosave and the state.
+
+### `autosave.ts`
+
+`createAutosave(onFire, delayMs = AUTOSAVE_DELAY_MS)` returns the debouncer
+and in-flight bookkeeping the flow store uses: `schedule()` (restart the
+timer), `cancel()`, `isScheduled()`, `run(task)` (the save in flight),
+`idle()` (wait until no save is in flight, whatever its outcome) and
+`reset()` (tests). What a save does stays in `flowStore.flushSave`.
+
+### `history.ts`
+
+Undo/redo stacks of `FlowDocument` snapshots: `emptyHistory`,
+`pushHistory` (drops the oldest beyond `HISTORY_LIMIT`), `undoHistory`,
+`redoHistory`, `canUndo`, `canRedo`.
+
+### `nodeTypesStore.ts` (`useNodeTypesStore`)
+
+The read-only node type catalogue from `GET /api/nodes`: `nodeTypes`,
+`loading`, `error`, `loadNodeTypes()`. Read by the palette, canvas, edit
+tray, sidebar, import preview and auto-layout; nothing writes it except
+`loadNodeTypes`.
 
 ### `editorStore.ts` (`useEditorStore`)
 
@@ -81,7 +114,8 @@ Commands shared by shortcuts, context menus and the header, reading the
 stores directly: `copySelection`, `pasteClipboard(at?)`,
 `duplicateSelection`, `deleteSelection`, `toggleSelectionDisabled`,
 `alignSelection(mode)`, `distributeSelection(axis)`,
-`autoLayoutFlow(nodeTypes)`.
+`autoLayoutFlow(nodeTypes)`. Pasted and duplicated nodes get fresh ids
+from `utils/id.generateId`.
 
 ## `lib/`
 
@@ -100,6 +134,14 @@ stores directly: `copySelection`, `pasteClipboard(at?)`,
   (in memory plus `localStorage`), `materializeClip` (fresh ids, offset).
 - `layout.ts`: `NODE_WIDTH` 140, `NODE_HEIGHT` 36, `GRID` 20, `snap`,
   `alignNodes`, `distributeNodes`, `autoLayout` (dagre, left to right).
+- `flowDocument.ts`: `FlowDocument` (`nodes`, `connections`), `NodeMove`,
+  `NodePatch`, `UpdateNodeOptions` and the pure edit operations the flow
+  store wraps: `createNode`, `isSameConnection`, `addNode`, `addNodes`,
+  `removeNodes`, `moveNodes`, `nudgeNodes`, `updateNode`, `addConnection`,
+  `removeConnections`, `insertNodeOnEdge`, `spliceNodeIntoEdge`. Each takes
+  a document and returns the next one or `null` for "no change", never
+  mutates its input, and takes an optional id generator for new
+  connections. Tested in `test/flowDocument.test.ts` without a store.
 
 ## `schema/` (the node config contract)
 
@@ -130,7 +172,11 @@ Keys are grouped by surface: `app`, `language`, `header`, `context`,
 `quickAdd`, `shortcuts`, `theme`, `empty`, `tabs`, `palette`, `canvas`,
 `sidebar`, `debug`, `config`, `validation`, `widgets`, `export`, `import`,
 `status`, `toast`, `flowStatus`, `auth`, `common`. Add every key to both
-files.
+files; `de.ts` is typed as `TranslationResource` (the shape of `en.ts`), so
+a key missing in German fails `npm run typecheck`. Remove a key from both
+files when its last `t('...')` goes. Text built in stores (the
+`tabs.copyName` of a duplicated flow, toasts in `editorActions`) uses
+`i18n.t` from `src/i18n`.
 
 ## `styles/`
 
@@ -146,7 +192,13 @@ contrast and that `utils/nodeCategories.ts` and the CSS agree.
 ## `utils/`
 
 - `api.ts`: the REST client (see `../AGENTS.md`), `getWebSocketUrl`,
-  `ExportFormat`, `ImportResult`, `generateId`, `sleep`.
+  `ExportFormat`, `ImportResult`, `ImportedFlow`, `RequestOptions`.
+- `errors.ts`: `errorMessage(e: unknown)`, the one way to turn a caught
+  value into text for a toast or a store error field.
+- `id.ts`: `generateId()`, a version 4 UUID from `crypto.randomUUID`, built
+  from `crypto.getRandomValues` where `randomUUID` is missing (plain http
+  on a LAN address is not a secure context). Used for node and connection
+  ids.
 - `markdown.ts`: `renderMarkdown` (headings, lists, fenced code, bold,
   italics, inline code, links) sanitized with DOMPurify.
 - `nodeCategories.ts`: `CATEGORY_ORDER`, `CATEGORY_COLORS`,
@@ -162,6 +214,9 @@ element.
 
 - Read the store you touch before adding state; most "new state" belongs in
   an existing store or is a selector over one.
+- A new edit on the flow document is a pure function in
+  `lib/flowDocument.ts` (with a test in `test/flowDocument.test.ts`) plus a
+  one-line action in `flowStore` that passes it to `commit`.
 - A change that adds a server event or field goes in this order:
   `go generate ./internal/dto/...`, `bindServerEvents.ts`, the store, the
   component. `types/AGENTS.md` has the full checklist.

@@ -10,15 +10,18 @@ vi.mock('../utils/api', () => ({
   deployFlow: vi.fn(),
   undeployFlow: vi.fn(),
   getNodes: vi.fn(),
-  generateId: () => 'generated',
+  importFlow: vi.fn(),
 }));
 
 import * as api from '../utils/api';
+import { useNodeTypesStore } from '../store/nodeTypesStore';
 import {
   useFlowStore,
   __resetFlowStoreForTests,
   AUTOSAVE_DELAY_MS,
   hasUndeployedChanges,
+  isSummaryModified,
+  selectModifiedOtherFlows,
   selectCanDeploy,
   selectCanUndo,
   selectCanRedo,
@@ -284,5 +287,65 @@ describe('flowStore save and deploy', () => {
     store().applyFlowDeleted('f1');
     expect(store().flow).toBeNull();
     expect(store().flows).toHaveLength(0);
+  });
+});
+
+describe('flowStore flow list', () => {
+  const running = (id: string, updatedAt: string, deployedAt?: string) => ({
+    id,
+    name: id,
+    status: 'running' as const,
+    nodeCount: 0,
+    createdAt: T0,
+    updatedAt,
+    deployedAt,
+  });
+
+  it('a listed flow is modified only while running with a draft newer than its deploy', () => {
+    expect(isSummaryModified(running('a', '2026-01-01T00:00:10Z', '2026-01-01T00:00:05Z'))).toBe(true);
+    expect(isSummaryModified(running('a', '2026-01-01T00:00:05Z', '2026-01-01T00:00:05Z'))).toBe(false);
+    expect(isSummaryModified(running('a', '2026-01-01T00:00:10Z'))).toBe(false);
+    expect(isSummaryModified({ ...running('a', '2026-01-01T00:00:10Z', '2026-01-01T00:00:05Z'), status: 'draft' })).toBe(false);
+  });
+
+  it('deployAll deploys the open flow and the other modified running flows through the store', async () => {
+    await openFlow();
+    store().applyFlowList([
+      { id: 'f1', name: 'Flow', status: 'draft', nodeCount: 0, createdAt: T0, updatedAt: T0 },
+      running('f2', '2026-01-01T00:00:10Z', '2026-01-01T00:00:05Z'),
+      running('f3', '2026-01-01T00:00:05Z', '2026-01-01T00:00:05Z'),
+    ]);
+    expect(selectModifiedOtherFlows(store()).map((f) => f.id)).toEqual(['f2']);
+
+    const count = await store().deployAll();
+
+    expect(count).toBe(2);
+    expect(vi.mocked(api.deployFlow).mock.calls.map(([id]) => id)).toEqual(['f1', 'f2']);
+    expect(store().flows.find((f) => f.id === 'f2')?.deployedAt).toBe('2026-01-01T00:00:20Z');
+    expect(selectModifiedOtherFlows(store())).toEqual([]);
+  });
+
+  it('importFlow imports through the API and refreshes the flow list', async () => {
+    const result = { format: 'go-red' as const, flowId: 'imp', name: 'Imported', flows: [], warnings: [], message: '' };
+    vi.mocked(api.importFlow).mockResolvedValue(result);
+    vi.mocked(api.fetchFlows).mockResolvedValue([{ id: 'imp', name: 'Imported', status: 'draft', nodeCount: 0, createdAt: T0, updatedAt: T0 }]);
+    const file = new File(['{}'], 'flow.json');
+
+    await expect(store().importFlow(file)).resolves.toBe(result);
+    expect(api.importFlow).toHaveBeenCalledWith(file);
+    expect(store().flows.map((f) => f.id)).toEqual(['imp']);
+  });
+});
+
+describe('nodeTypesStore', () => {
+  it('loads the catalogue and keeps the error of a failed load', async () => {
+    useNodeTypesStore.setState({ nodeTypes: [], loading: false, error: null });
+    vi.mocked(api.getNodes).mockResolvedValueOnce([{ type: 'inject' } as never]);
+    await useNodeTypesStore.getState().loadNodeTypes();
+    expect(useNodeTypesStore.getState().nodeTypes.map((nt) => nt.type)).toEqual(['inject']);
+
+    vi.mocked(api.getNodes).mockRejectedValueOnce(new Error('offline'));
+    await useNodeTypesStore.getState().loadNodeTypes();
+    expect(useNodeTypesStore.getState()).toMatchObject({ loading: false, error: 'offline' });
   });
 });

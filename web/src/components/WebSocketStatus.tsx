@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { useWebSocket } from '../hooks/useWebSocket';
+import { useConnectionState } from '../hooks/useConnectionState';
 
 export interface WebSocketStatusProps {
   /** 'dot' is a compact light-on-dark variant for the (Gopher Blue)
@@ -24,8 +24,7 @@ const dotColorsOnLight = {
 
 export function WebSocketStatus({ variant = 'dot-light' }: WebSocketStatusProps) {
   const { t } = useTranslation();
-  const { state } = useWebSocket();
-  const { connected, connecting, error } = state;
+  const { connected, connecting, error } = useConnectionState();
 
   const key = connected ? 'connected' : connecting ? 'connecting' : error ? 'disconnected' : 'unknown';
   const dotKey = key === 'disconnected' ? 'error' : key;

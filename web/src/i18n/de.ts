@@ -2,7 +2,6 @@ import type { TranslationResource } from './en';
 
 const de: TranslationResource = {
   app: {
-    title: 'Go-RED',
     loadingFlows: 'Flows werden geladen…',
     loadError: 'Flows konnten nicht geladen werden: {{message}}',
     retry: 'Erneut versuchen',
@@ -100,8 +99,8 @@ const de: TranslationResource = {
     rename: 'Umbenennen',
     duplicate: 'Duplizieren',
     modified: 'Seit dem letzten Deploy geändert',
+    copyName: '{{name}} (Kopie)',
     renamePlaceholder: 'Flow-Name',
-    dragHint: 'Ziehen zum Sortieren',
   },
   palette: {
     search: 'Nodes suchen…',
@@ -169,21 +168,15 @@ const de: TranslationResource = {
     allNodes: 'Alle Nodes',
     paused_one: 'Pausiert, {{count}} neuer Eintrag',
     paused_other: 'Pausiert, {{count}} neue Einträge',
-    fullMessage: 'msg',
     payloadPath: 'msg.payload',
-    expandAll: 'Ausklappen',
-    collapseAll: 'Einklappen',
   },
   config: {
     noSchema: 'Für diesen Node-Typ gibt es kein Konfigurationsschema.',
     customJson: 'Eigene Konfiguration (JSON)',
-    customJsonPlaceholder: 'Konfiguration als JSON eingeben',
     delete: 'Löschen',
     cancel: 'Abbrechen',
     done: 'Fertig',
     close: 'Schließen',
-    jsonObject: 'JSON-Objekt eingeben',
-    jsonArray: 'JSON-Array eingeben',
     nodeName: 'Name',
     nodeNamePlaceholder: 'Optionaler Anzeigename',
     noProperties: 'Dieser Node hat keine Einstellungen.',
@@ -321,7 +314,6 @@ const de: TranslationResource = {
   },
   common: {
     close: 'Schließen',
-    yes: 'Ja',
     no: 'Nein',
   },
 };

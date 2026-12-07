@@ -1,5 +1,6 @@
 import i18n from '../i18n';
-import { useFlowStore, generateId } from './flowStore';
+import { useFlowStore } from './flowStore';
+import { generateId } from '../utils/id';
 import { useEditorStore } from './editorStore';
 import { notify } from './notificationStore';
 import { clipFromSelection, materializeClip, readClipboard, writeClipboard } from '../lib/clipboard';

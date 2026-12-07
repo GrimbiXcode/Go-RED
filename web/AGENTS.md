@@ -35,16 +35,16 @@ src/
   App.tsx, index.tsx     routes, bindServerEvents(), theme and i18n bootstrap
   components/            editor UI (components/AGENTS.md)
   components/config/     edit-tray widgets
-  hooks/                 useWebSocket, useEditorShortcuts
+  hooks/                 useConnectionState, useEditorShortcuts
   i18n/                  en.ts, de.ts, index.ts (detectLanguage, setLanguage)
-  lib/                   auth, clipboard, layout, theme, wsClient
+  lib/                   auth, clipboard, flowDocument (pure edits), layout, theme, wsClient
   pages/StyleGuide.tsx   living style guide at /styleguide
   schema/                node config schema -> widgets, defaults, validation, ports
-  store/                 Zustand stores, bindServerEvents, editorActions
+  store/                 Zustand stores, autosave, history, bindServerEvents, editorActions
   styles/                tailwind.css (tokens), reactflow-overrides.css
   test/                  Vitest tests and setup.ts
   types/                 generated.ts (from Go) plus hand-written UI types
-  utils/                 api.ts (REST client), markdown.ts, nodeCategories.ts
+  utils/                 api.ts (REST client), errors.ts, id.ts, markdown.ts, nodeCategories.ts
 e2e/editor.spec.ts       Playwright suite
 ```
 
@@ -79,7 +79,8 @@ ESLint rules to know: `no-console` (only `warn` and `error` allowed),
   `ToastHost` and `TokenPrompt`.
 - REST (`src/utils/api.ts`): `fetchFlows`, `fetchFlow`, `createFlow`,
   `updateFlow`, `deleteFlow`, `deployFlow`, `undeployFlow`, `getNodes`,
-  `getNode`, `exportFlow` (triggers a download), `importFlow(file)`. Every
+  `exportFlow` (triggers a download), `importFlow(file)`. Only the stores
+  call it, except `ExportModal`, which downloads with `exportFlow`. Every
   call sends `authHeaders()`; a 401 calls `authRequired()`; a non-2xx
   response throws an `Error` with the server's `error` text.
   `VITE_API_BASE_URL` overrides the `/api` base.
@@ -88,13 +89,17 @@ ESLint rules to know: `no-console` (only `warn` and `error` allowed),
   until the socket is open (5 s timeout) and offers the `gored` subprotocol
   plus `gored.token.<token>` when a token is stored. It carries server events
   and read-only queries only; every flow change goes through REST.
-- Stores (`src/store/`): `flowStore` (flow list, node types, the open flow as
-  an undoable working copy, debounced autosave via `PUT /api/flows/{id}`,
-  deploy), `editorStore` (UI state), `runtimeStore` (server-owned node
-  status, metrics, debug log), `notificationStore` (toasts).
-  `bindServerEvents.ts` routes WebSocket events into them and keeps the
-  runtime subscription on the open flow. `editorActions.ts` holds
-  copy/paste/duplicate/align/distribute/auto-layout.
+- Stores (`src/store/`): `flowStore` (flow list, the open flow as an
+  undoable working copy, import, deploy and deploy-all), `nodeTypesStore`
+  (the read-only node type catalogue), `editorStore` (UI state),
+  `runtimeStore` (server-owned node status, metrics, debug log),
+  `notificationStore` (toasts). The edits on the open flow are pure
+  functions in `src/lib/flowDocument.ts`; `store/autosave.ts` debounces
+  the `PUT /api/flows/{id}` and tracks the save in flight.
+  `bindServerEvents.ts` routes WebSocket events into the stores and keeps
+  the runtime subscription on the open flow. `editorActions.ts` holds
+  copy/paste/duplicate/align/distribute/auto-layout. There are no barrel
+  `index.ts` files; import each module by its path.
 - Auth (`src/lib/auth.ts`, `components/TokenPrompt.tsx`): the token is kept
   in `localStorage` (`go-red.token`); after a 401 the prompt asks for it and
   reloads the page on save.
@@ -105,7 +110,10 @@ ESLint rules to know: `no-console` (only `warn` and `error` allowed),
 ## Rules that apply everywhere under web/
 
 - One write path: edits go through `useFlowStore` actions, never through
-  direct `fetch` calls or component state that outlives the interaction.
+  direct `fetch` or `utils/api` calls from components or component state
+  that outlives the interaction.
+- Shared helpers exist once: `errorMessage` (`utils/errors.ts`) and
+  `generateId` (`utils/id.ts`, UUIDs). Do not add local copies.
 - User-visible strings come from `src/i18n` via `t('...')`, added to both
   `en.ts` and `de.ts`. No literals in components.
 - Colors are the semantic Tailwind utilities (`bg-panel`, `text-muted`,

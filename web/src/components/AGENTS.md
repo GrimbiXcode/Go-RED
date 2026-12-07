@@ -3,16 +3,16 @@
 Every component in this directory, what it owns and where its state comes
 from. Components render store state and call store actions or
 `store/editorActions`; they keep local state only for transient UI (open
-menus, drag, input drafts). `index.ts` re-exports the ones other modules
-import.
+menus, drag, input drafts). There is no barrel file; import components by
+path. Components export only named symbols (no default exports).
 
 ## Shell
 
 | Component | Role |
 |---|---|
 | `FlowEditor.tsx` | The page. Reads `:flowId`, selects the flow, composes `Header`, `FlowTabs`, `NodePalette`, `FlowCanvas` (inside `ReactFlowProvider`), `SidebarTabs` with `Sidebar` and `DebugPanel`, `NodeEditTray`, `StatusBar`, `ExportModal`, `ImportModal`, `ShortcutHelp`, `NoFlowsState`; mounts `useEditorShortcuts`; on tray save prunes wires to removed output ports (`schema/ports`). |
-| `Header.tsx` | Top bar: deploy, deploy all, stop, undo/redo, export/import and the main menu (language, theme, shortcuts). Props-driven (`HeaderProps`); `GoRedMark` is the logo. |
-| `FlowTabs.tsx` | Flow tabs: click selects, double-click renames inline, drag reorders (`reorderFlows`), right-click menu (rename, duplicate, delete); `isModified(flow)` drives the dirty dot. |
+| `Header.tsx` | Top bar: deploy, deploy all, stop, undo/redo, export/import and the main menu (language, theme, shortcuts). Props-driven (`HeaderProps`); `GoRedMark` is the logo. `FlowEditor` passes `modifiedFlows` (count of `selectModifiedOtherFlows`) and wires deploy all to `flowStore.deployAll`. |
+| `FlowTabs.tsx` | Flow tabs: click selects, double-click renames inline, drag reorders (`reorderFlows`), right-click menu (rename, duplicate, delete); the store's `isSummaryModified(flow)` drives the dirty dot. |
 | `StatusBar.tsx` | Bottom bar: `WebSocketStatus`, save state (`save-state` with `data-state`), node and connection counts. |
 | `SidebarTabs.tsx` | Right-hand icon strip plus panel; clicking the active tab collapses the panel. Exports `InfoTabIcon`, `DebugTabIcon`. |
 | `Sidebar.tsx` | The Info tab: flow details, or the selected node's details, status, counters, settings (`settingsRows`), description and help (`renderMarkdown`). |
@@ -20,7 +20,7 @@ import.
 | `EmptyStates.tsx` | `NoFlowsState` (create or import) and the empty-flow illustration. |
 | `ToastNotification.tsx` | `ToastHost` renders `notificationStore` toasts. |
 | `TokenPrompt.tsx` | Dialog shown while `useAuthStore.required`; stores the token and reloads. |
-| `WebSocketStatus.tsx` | Connection dot or label from `useWebSocket().state`. |
+| `WebSocketStatus.tsx` | Connection dot or label from `useConnectionState()`. |
 
 ## Canvas
 
@@ -43,9 +43,9 @@ import.
 | Component | Role |
 |---|---|
 | `NodePalette.tsx` | Left palette grouped by category, search (`/` focuses it), collapsed categories remembered in `localStorage`; `filterNodeTypes`; items are `palette-node-<type>` and draggable. |
-| `NodeEditTray.tsx` | Slide-in tray for `editorStore.configNodeId` with tabs `properties`, `description`, `appearance`; renders `PropertyFields` from `configSchema`, validates on every change (`validateConfig`), Done (`config-done`) only while valid; `onSave(patch: NodePatch)`. |
+| `NodeEditTray.tsx` | Slide-in tray for `editorStore.configNodeId` with tabs `properties`, `description`, `appearance`; renders `PropertyFields` from `configSchema`, validates on every change (`validateConfig`), Done (`config-done`) only while valid; `onSave(patch: NodePatch)` (`NodePatch` from `lib/flowDocument`). |
 | `ExportModal.tsx` | Download as Go-RED JSON or Node-RED `flows.json` (`api.exportFlow`). |
-| `ImportModal.tsx` | File picker with preview (`previewNodeRed` lists unsupported types), then `api.importFlow`. |
+| `ImportModal.tsx` | File picker with preview (`previewNodeRed` lists unsupported types against `nodeTypesStore`), then `flowStore.importFlow`, which also refreshes the flow list. |
 | `ShortcutHelp.tsx` | Keyboard reference opened with `?` (`shortcut-help`). |
 | `JsonTree.tsx` | Collapsible JSON view used by debug entries. |
 
@@ -73,6 +73,9 @@ in `test/editTray.test.tsx` and show it in `pages/StyleGuide.tsx`.
   `NodeEditTrayProps`, ...). Store-bound components take at most ids.
 - Text through `useTranslation()`; every new key goes into `i18n/en.ts` and
   `i18n/de.ts`.
+- Caught errors become text through `errorMessage` (`utils/errors.ts`);
+  components never call `utils/api` for a write (only `ExportModal`
+  downloads through `api.exportFlow`).
 - Colors only through the semantic utilities (`bg-panel`, `text-muted`,
   `border-line`, `bg-accent`, `bg-cat-*`) so both themes work without
   per-component code.
@@ -90,8 +93,9 @@ in `test/editTray.test.tsx` and show it in `pages/StyleGuide.tsx`.
 
 ## How a node gets on screen
 
-1. `FlowEditor` selects the flow; `useFlowStore` holds `flow.nodes` (a
-   record keyed by id) and `nodeTypes`.
+1. `FlowEditor` selects the flow and loads the catalogue; `useFlowStore`
+   holds `flow.nodes` (a record keyed by id), `useNodeTypesStore` the
+   `nodeTypes`.
 2. `FlowCanvas` builds a `NodeRegistry` (type to `NodeMetadata`) and maps
    each `FlowNode` through `flowNodeToCanvasNode`, which resolves the label,
    the metadata and the current output ports (`schema/ports.outputPortsFor`,

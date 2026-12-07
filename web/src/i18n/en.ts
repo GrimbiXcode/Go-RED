@@ -1,6 +1,5 @@
 const en = {
   app: {
-    title: 'Go-RED',
     loadingFlows: 'Loading flows…',
     loadError: 'Could not load flows: {{message}}',
     retry: 'Retry',
@@ -97,9 +96,9 @@ const en = {
     defaultName: 'New flow',
     rename: 'Rename',
     duplicate: 'Duplicate',
+    copyName: '{{name}} (copy)',
     modified: 'Changed since the last deploy',
     renamePlaceholder: 'Flow name',
-    dragHint: 'Drag to reorder',
   },
   palette: {
     search: 'Search nodes…',
@@ -167,21 +166,15 @@ const en = {
     allNodes: 'All nodes',
     paused_one: 'Paused, {{count}} new entry',
     paused_other: 'Paused, {{count}} new entries',
-    fullMessage: 'msg',
     payloadPath: 'msg.payload',
-    expandAll: 'Expand',
-    collapseAll: 'Collapse',
   },
   config: {
     noSchema: 'No configuration schema available for this node type.',
     customJson: 'Custom configuration (JSON)',
-    customJsonPlaceholder: 'Enter the configuration as JSON',
     delete: 'Delete',
     cancel: 'Cancel',
     done: 'Done',
     close: 'Close',
-    jsonObject: 'Enter a JSON object',
-    jsonArray: 'Enter a JSON array',
     nodeName: 'Name',
     nodeNamePlaceholder: 'Optional display name',
     noProperties: 'This node has no settings.',
@@ -319,7 +312,6 @@ const en = {
   },
   common: {
     close: 'Close',
-    yes: 'Yes',
     no: 'No',
   },
 };

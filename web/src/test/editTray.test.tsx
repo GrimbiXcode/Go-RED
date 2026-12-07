@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { NodeEditTray } from '../components/NodeEditTray';
 import { useFlowStore } from '../store/flowStore';
+import { useNodeTypesStore } from '../store/nodeTypesStore';
 import type { NodeMetadata, Property } from '../types/generated';
 import type { Flow, FlowNode } from '../types/flow';
 
@@ -111,7 +112,8 @@ function renderTray(node: FlowNode) {
 
 describe('NodeEditTray', () => {
   beforeEach(() => {
-    useFlowStore.setState({ flow, nodeTypes: [switchType, httpInType, functionType] });
+    useFlowStore.setState({ flow });
+    useNodeTypesStore.setState({ nodeTypes: [switchType, httpInType, functionType] });
   });
 
   it('renders schema fields in order, with the name on top and rules editable in a list', () => {

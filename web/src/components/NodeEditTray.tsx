@@ -3,7 +3,9 @@ import { useTranslation } from 'react-i18next';
 import type { FlowNode } from '../types/flow';
 import { getCategoryColor } from '../utils/nodeCategories';
 import { renderMarkdown } from '../utils/markdown';
-import { useFlowStore, type NodePatch } from '../store/flowStore';
+import { useFlowStore } from '../store/flowStore';
+import { useNodeTypesStore } from '../store/nodeTypesStore';
+import type { NodePatch } from '../lib/flowDocument';
 import { withDefaults } from '../schema/properties';
 import { validateConfig } from '../schema/validate';
 import { PropertyFields } from './config/PropertyFields';
@@ -30,7 +32,7 @@ const tabClass = (active: boolean) =>
  */
 export function NodeEditTray({ node, onClose, onSave, onDelete }: NodeEditTrayProps) {
   const { t } = useTranslation();
-  const nodeTypes = useFlowStore((state) => state.nodeTypes);
+  const nodeTypes = useNodeTypesStore((state) => state.nodeTypes);
   const flow = useFlowStore((state) => state.flow);
 
   const metadata = useMemo(() => nodeTypes.find((nt) => nt.type === node.type) || null, [nodeTypes, node.type]);
@@ -231,4 +233,3 @@ export function NodeEditTray({ node, onClose, onSave, onDelete }: NodeEditTrayPr
   );
 }
 
-export default NodeEditTray;

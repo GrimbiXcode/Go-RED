@@ -242,4 +242,3 @@ export function DebugPanel({ flowId }: DebugPanelProps) {
   );
 }
 
-export default DebugPanel;

@@ -4,7 +4,18 @@ import type { CanvasNode } from '../components/canvasTypes';
 import type { FlowNode, NodeRegistry } from '../types/flow';
 
 const registry: NodeRegistry = {
-  inject: { type: 'inject', name: 'Inject', category: 'input' },
+  inject: {
+    id: 'inject',
+    type: 'inject',
+    name: 'Inject',
+    description: '',
+    category: 'input',
+    inputs: [],
+    outputs: [],
+    configSchema: { properties: {}, required: [] },
+    icon: '',
+    tags: [],
+  },
 };
 
 function node(id: string, overrides: Partial<FlowNode> = {}): FlowNode {

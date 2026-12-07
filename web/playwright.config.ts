@@ -4,8 +4,9 @@ import path from 'node:path';
 
 /**
  * End-to-end tests run the real Go server (built from ../cmd/go-red) with a
- * fresh data directory, serving the production build from ./dist. Run
- * `npm run build` first, or `npm run e2e:full`.
+ * fresh data directory. The binary embeds the editor build from
+ * ../internal/webui/dist (where `npm run build` writes it) at compile time,
+ * so run `npm run build` first, or `npm run e2e:full`.
  */
 
 const port = Number(process.env.GO_RED_E2E_PORT || 8081);

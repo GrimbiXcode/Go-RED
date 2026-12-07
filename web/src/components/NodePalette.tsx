@@ -4,7 +4,7 @@ import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import type { NodeMetadata } from '../types/node';
 import { NodeIcon } from './CategoryIcon';
 import { getCategoryColor, sortCategories } from '../utils/nodeCategories';
-import { useFlowStore } from '../store/flowStore';
+import { useNodeTypesStore } from '../store/nodeTypesStore';
 
 const COLLAPSED_KEY = 'go-red.palette.collapsed';
 
@@ -140,8 +140,8 @@ export interface NodePaletteProps {
  */
 export function NodePalette(props: NodePaletteProps) {
   const { t } = useTranslation();
-  const storeNodeTypes = useFlowStore((state) => state.nodeTypes);
-  const storeLoading = useFlowStore((state) => state.nodeTypesLoading);
+  const storeNodeTypes = useNodeTypesStore((state) => state.nodeTypes);
+  const storeLoading = useNodeTypesStore((state) => state.loading);
   const nodeTypes = props.nodeTypes ?? storeNodeTypes;
   const loading = props.loading ?? storeLoading;
 

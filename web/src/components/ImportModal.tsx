@@ -1,8 +1,9 @@
 import { useState, useCallback, useRef, type ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { notify } from '../store/notificationStore';
-import { importFlow } from '../utils/api';
 import { useFlowStore } from '../store/flowStore';
+import { useNodeTypesStore } from '../store/nodeTypesStore';
+import { errorMessage } from '../utils/errors';
 
 interface ImportModalProps {
   isOpen: boolean;
@@ -69,7 +70,7 @@ export function ImportModal({ isOpen, onClose, onFlowImported }: ImportModalProp
         try {
           const data = JSON.parse(String(loadEvent.target?.result ?? ''));
           if (Array.isArray(data)) {
-            setPreview(previewNodeRed(data, new Set(useFlowStore.getState().nodeTypes.map((nt) => nt.type))));
+            setPreview(previewNodeRed(data, new Set(useNodeTypesStore.getState().nodeTypes.map((nt) => nt.type))));
             return;
           }
           if (!data || typeof data.name !== 'string' || !data.name) {
@@ -102,7 +103,7 @@ export function ImportModal({ isOpen, onClose, onFlowImported }: ImportModalProp
     try {
       setIsImporting(true);
       setError('');
-      const result = await importFlow(selectedFile);
+      const result = await useFlowStore.getState().importFlow(selectedFile);
       if (result.format === 'node-red') notify('success', t('import.successMany', { count: result.flows.length }));
       else notify('success', t('import.success', { name: result.name }));
       if (result.warnings.length > 0) {
@@ -111,7 +112,7 @@ export function ImportModal({ isOpen, onClose, onFlowImported }: ImportModalProp
       onFlowImported(result.flowId);
       onClose();
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = errorMessage(err);
       setError(message);
       notify('error', t('import.failed', { message }));
     } finally {
@@ -217,4 +218,3 @@ export function ImportModal({ isOpen, onClose, onFlowImported }: ImportModalProp
   );
 }
 
-export default ImportModal;

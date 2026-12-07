@@ -71,9 +71,3 @@ export function ToastHost() {
     </div>
   );
 }
-
-/** Convenience hook: `showToast(type, message, duration?)`. */
-export function useToast() {
-  const showToast = useNotificationStore((state) => state.notify);
-  return { showToast };
-}

@@ -182,7 +182,8 @@ context for application state.
 
 | Store | Holds | Notes |
 |---|---|---|
-| `flowStore` | flow list, node types, the open flow's **working copy**, undo/redo history, autosave state | the only place that edits a flow |
+| `flowStore` | flow list, the open flow's **working copy**, undo/redo history, save versions, deploy | the only place that edits a flow; each edit applies a pure function from `lib/flowDocument.ts`, autosave is `store/autosave.ts` |
+| `nodeTypesStore` | the node type catalogue (`GET /api/nodes`) | read-only |
 | `editorStore` | selection, open config tray, sidebar tab, dialogs | UI-only, never persisted |
 | `runtimeStore` | node status, per-node counters and the debug feed the server pushes for the subscribed flow | server-owned, read-only for the UI; filled by `flow:snapshot` and runtime events (`store/bindServerEvents.ts`) |
 | `notificationStore` | toasts | raised from stores and components alike |

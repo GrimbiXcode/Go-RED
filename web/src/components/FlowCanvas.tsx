@@ -42,6 +42,7 @@ import {
 import type { Flow, FlowNode, NodeConnection, NodeRegistry } from '../types/flow';
 import type { NodeMetadata } from '../types/node';
 import { useFlowStore } from '../store/flowStore';
+import { useNodeTypesStore } from '../store/nodeTypesStore';
 import { useEditorStore } from '../store/editorStore';
 import { useRuntimeStore } from '../store/runtimeStore';
 import { alignSelection, autoLayoutFlow, copySelection, deleteSelection, distributeSelection, duplicateSelection, pasteClipboard, toggleSelectionDisabled } from '../store/editorActions';
@@ -152,7 +153,7 @@ export function FlowCanvas({ flow }: FlowCanvasProps) {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [quickAdd, setQuickAdd] = useState<{ x: number; y: number } | null>(null);
 
-  const nodeTypes = useFlowStore((state) => state.nodeTypes);
+  const nodeTypes = useNodeTypesStore((state) => state.nodeTypes);
   const addNode = useFlowStore((state) => state.addNode);
   const moveNodes = useFlowStore((state) => state.moveNodes);
   const nudgeNodes = useFlowStore((state) => state.nudgeNodes);
