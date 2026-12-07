@@ -9,16 +9,16 @@
 // "delay each message additionally" variants are not implemented (see
 // docs/NODE_PALETTE_PLAN.md).
 //
-// "delay" mode blocks synchronously inside Execute for the configured
-// duration; since the engine runs every node invocation in its own
-// goroutine, this only delays that one message, not the rest of the flow.
-// "rate" mode instead uses registry.EmittingNode: ExecuteMulti only
-// enqueues (sending on no port), and Start runs a ticker that dequeues and
-// emits at the configured rate for as long as the flow is deployed.
+// Both modes are asynchronous: Receive returns at once and defers the
+// message's completion (registry.Defer) until it is sent. "delay" mode
+// arms a timer per message, so a delay is not bounded by the engine's
+// execution timeout and holds no execution slot; "rate" mode queues and
+// Start releases the queue on a ticker. Close drops whatever is pending.
 package delay
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -27,119 +27,128 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
-// Node holds a Delay node's configuration and, in "rate" mode, its pending
-// message queue.
+// errStopped completes messages that arrive or are pending while the node
+// stops.
+var errStopped = errors.New("delay: node stopped")
+
+// Node holds a Delay node's configuration and pending messages.
 type Node struct {
-	// Mode is "delay" or "rate".
 	Mode string
-	// DelayMs is the fixed hold duration in "delay" mode.
+	// DelayMs is how long each message is held in "delay" mode.
 	DelayMs int64
 	// RateLimit messages are released per RateIntervalMs in "rate" mode.
 	RateLimit      int
 	RateIntervalMs int64
-	// DropIntermediate, in "rate" mode, keeps only the most recently
-	// queued message instead of queuing every one.
+	// DropIntermediate keeps only the newest queued message in "rate" mode.
 	DropIntermediate bool
 
-	mu    sync.Mutex
-	queue []map[string]interface{}
+	mu     sync.Mutex
+	closed bool
+	timers map[*time.Timer]func(error) // delay mode: pending timer -> completion
+	queue  []pending                   // rate mode
 }
 
-// ExecuteMulti either blocks for DelayMs and sends on "output" ("delay"
-// mode), or enqueues input for later release by Start and sends on no port
-// ("rate" mode).
-func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[string]map[string]interface{}, error) {
-	if n.Mode == "rate" {
-		n.enqueue(input)
-		return map[string]map[string]interface{}{}, nil
-	}
-	return n.executeDelay(ctx, input)
+// pending is a queued message with its completion and the output to use.
+type pending struct {
+	msg  registry.Msg
+	out  registry.Output
+	done func(error)
 }
 
-func (n *Node) enqueue(input map[string]interface{}) {
+// Receive implements registry.InputNode.
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	done := registry.Defer(ctx)
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.DropIntermediate {
-		n.queue = []map[string]interface{}{base.CloneMap(input)}
-		return
+	if n.closed {
+		return errStopped
 	}
-	n.queue = append(n.queue, base.CloneMap(input))
-}
-
-func (n *Node) executeDelay(ctx interface{}, input map[string]interface{}) (map[string]map[string]interface{}, error) {
-	delay := time.Duration(n.DelayMs) * time.Millisecond
-	if c, ok := ctx.(context.Context); ok {
-		if err := c.Err(); err != nil {
-			return nil, fmt.Errorf("delay: %w", err)
+	if n.Mode == "rate" {
+		if n.DropIntermediate {
+			for _, p := range n.queue {
+				p.done(nil) // replaced by a newer message: handled, not failed
+			}
+			n.queue = n.queue[:0]
 		}
-		// A stoppable timer rather than time.After, so a cancelled
-		// message does not leave the timer pending for the full delay.
-		timer := time.NewTimer(delay)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-		case <-c.Done():
-			return nil, fmt.Errorf("delay: %w", c.Err())
-		}
-	} else {
-		time.Sleep(delay)
-	}
-	return map[string]map[string]interface{}{"output": base.CloneMap(input)}, nil
-}
-
-// Start releases queued messages at the configured rate for as long as ctx
-// is not cancelled; whatever is still queued when ctx ends is dropped (the
-// flow is being undeployed). In "delay" mode there is nothing to release;
-// Start simply waits for ctx to be cancelled.
-func (n *Node) Start(ctx context.Context, emit func(map[string]interface{})) error {
-	defer n.clearQueue()
-	if n.Mode != "rate" {
-		<-ctx.Done()
+		n.queue = append(n.queue, pending{msg: msg, out: out, done: done})
 		return nil
 	}
 
+	if n.timers == nil {
+		n.timers = make(map[*time.Timer]func(error))
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(time.Duration(n.DelayMs)*time.Millisecond, func() {
+		n.mu.Lock()
+		_, live := n.timers[timer]
+		delete(n.timers, timer)
+		n.mu.Unlock()
+		if live {
+			out.Send(0, msg)
+			done(nil)
+		}
+	})
+	n.timers[timer] = done
+	return nil
+}
+
+// Start releases queued messages in "rate" mode until ctx is cancelled; in
+// "delay" mode there is nothing to run and it returns at once.
+func (n *Node) Start(ctx context.Context, _ registry.Output) error {
+	if n.Mode != "rate" {
+		return nil
+	}
 	ticker := time.NewTicker(n.releaseInterval())
 	defer ticker.Stop()
-
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
 			if next, ok := n.dequeue(); ok {
-				emit(next)
+				next.out.Send(0, next.msg)
+				next.done(nil)
 			}
 		}
 	}
 }
 
-// Close drops any queued messages (registry.Closeable): the engine calls
-// it after Start has returned, so this only matters for a node that was
-// never started (a failed Deploy).
+// Close drops every pending message.
 func (n *Node) Close() error {
-	n.clearQueue()
+	n.mu.Lock()
+	n.closed = true
+	timers, queue := n.timers, n.queue
+	n.timers, n.queue = nil, nil
+	n.mu.Unlock()
+
+	for timer, done := range timers {
+		timer.Stop()
+		done(errStopped)
+	}
+	for _, p := range queue {
+		p.done(errStopped)
+	}
 	return nil
 }
 
-func (n *Node) clearQueue() {
+// Pending reports how many messages wait for their timer or in the queue.
+func (n *Node) Pending() int {
 	n.mu.Lock()
-	n.queue = nil
-	n.mu.Unlock()
+	defer n.mu.Unlock()
+	return len(n.timers) + len(n.queue)
 }
 
-func (n *Node) dequeue() (map[string]interface{}, bool) {
+func (n *Node) dequeue() (pending, bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if len(n.queue) == 0 {
-		return nil, false
+		return pending{}, false
 	}
 	next := n.queue[0]
 	n.queue = n.queue[1:]
 	return next, true
 }
 
-// releaseInterval spaces releases evenly across RateIntervalMs rather than
-// releasing RateLimit messages in a burst then waiting.
 func (n *Node) releaseInterval() time.Duration {
 	limit := n.RateLimit
 	if limit < 1 {
@@ -152,17 +161,7 @@ func (n *Node) releaseInterval() time.Duration {
 	return interval
 }
 
-// Execute exists only to satisfy registry.NodeExecutor (embedded in
-// registry.MultiOutputExecutor) - the engine always calls ExecuteMulti for
-// a node implementing it, never this.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	outputs, err := n.ExecuteMulti(ctx, input)
-	if err != nil {
-		return nil, err
-	}
-	return outputs["output"], nil
-}
-
+// Validate checks the configuration.
 func (n *Node) Validate() error {
 	switch n.Mode {
 	case "", "delay", "rate":
@@ -181,16 +180,7 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"mode":             n.Mode,
-		"delayMs":          n.DelayMs,
-		"rateLimit":        n.RateLimit,
-		"rateIntervalMs":   n.RateIntervalMs,
-		"dropIntermediate": n.DropIntermediate,
-	}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	c := base.Config(config)
 	n.Mode = c.String("mode", "delay")
@@ -206,7 +196,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("delay", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("delay", func() registry.Node {
 		return &Node{Mode: "delay", DelayMs: 5000, RateLimit: 1, RateIntervalMs: 1000}
 	}, registry.NodeMetadata{
 		ID:          "delay",

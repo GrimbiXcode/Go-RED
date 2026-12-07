@@ -80,4 +80,3 @@ func TestPopulateFromWire(t *testing.T) {
 	assert.Len(t, flow.Connections, 1)
 	assert.Equal(t, 7, flow.Config.MaxConcurrency)
 }
-

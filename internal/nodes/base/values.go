@@ -185,29 +185,6 @@ func ToBytes(v interface{}) ([]byte, error) {
 	}
 }
 
-// CloneMap returns a shallow copy of src: a new map with the same keys
-// and the same (not copied) values, so a node can add or replace top-level
-// message properties without mutating the message it was given. A nil src
-// yields an empty, non-nil map.
-func CloneMap(src map[string]interface{}) map[string]interface{} {
-	dst := make(map[string]interface{}, len(src))
-	for k, v := range src {
-		dst[k] = v
-	}
-	return dst
-}
-
 // FloatPtr returns a pointer to f, for the Min/Max fields of a
 // registry.Property in a node's config schema.
 func FloatPtr(f float64) *float64 { return &f }
-
-// StringsToConfig converts a []string to the []interface{} form a
-// GetConfig map holds (the shape JSON decoding produces). A nil or empty
-// input yields an empty, non-nil slice.
-func StringsToConfig(values []string) []interface{} {
-	out := make([]interface{}, len(values))
-	for i, s := range values {
-		out[i] = s
-	}
-	return out
-}

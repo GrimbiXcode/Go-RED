@@ -23,33 +23,33 @@ type Node struct {
 	Port int
 }
 
-// Execute sends input's payload as a single UDP datagram to Host:Port.
+// Receive implements registry.InputNode: it sends msg.payload as a single
+// UDP datagram to Host:Port and then sends msg on unchanged.
 // Host resolution (which may involve DNS) and the send are bounded by the
 // per-message context.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	c := base.Context(ctx)
-
-	data, err := base.ToBytes(input["payload"])
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	data, err := base.ToBytes(msg["payload"])
 	if err != nil {
-		return nil, fmt.Errorf("udp out: %w", err)
+		return fmt.Errorf("udp out: %w", err)
 	}
 
 	// net.Dialer.DialContext on "udp" resolves Host under ctx and returns a
 	// connected (fixed-peer) UDP socket, the same as net.DialUDP would.
 	dialer := &net.Dialer{}
-	conn, err := dialer.DialContext(c, "udp", net.JoinHostPort(n.Host, strconv.Itoa(n.Port)))
+	conn, err := dialer.DialContext(ctx, "udp", net.JoinHostPort(n.Host, strconv.Itoa(n.Port)))
 	if err != nil {
-		return nil, fmt.Errorf("udp out: %w", wrapCtxErr(c, err))
+		return fmt.Errorf("udp out: %w", wrapCtxErr(ctx, err))
 	}
 	defer conn.Close()
 
-	if d, ok := c.Deadline(); ok {
+	if d, ok := ctx.Deadline(); ok {
 		_ = conn.SetWriteDeadline(d)
 	}
 	if _, err := conn.Write(data); err != nil {
-		return nil, fmt.Errorf("udp out: %w", wrapCtxErr(c, err))
+		return fmt.Errorf("udp out: %w", wrapCtxErr(ctx, err))
 	}
-	return input, nil
+	out.Send(0, msg)
+	return nil
 }
 
 // wrapCtxErr attaches the context's own error (context.Canceled or
@@ -62,6 +62,7 @@ func wrapCtxErr(ctx context.Context, err error) error {
 	return err
 }
 
+// Validate checks the configuration; SetConfig calls it.
 func (n *Node) Validate() error {
 	if n.Host == "" {
 		return fmt.Errorf("udp out: host is required")
@@ -72,11 +73,8 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{"host": n.Host, "port": float64(n.Port)}
-}
-
-func (n *Node) SetConfig(config map[string]interface{}) error {
+// SetConfig implements registry.Node.
+func (n *Node) SetConfig(config map[string]any) error {
 	if v, ok := config["host"].(string); ok {
 		n.Host = v
 	}
@@ -88,7 +86,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("udp out", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("udp out", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
 		ID:          "udp out",

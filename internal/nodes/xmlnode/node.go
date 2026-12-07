@@ -28,40 +28,39 @@
 package xmlnode
 
 import (
+	"context"
 	"encoding/xml"
 	"fmt"
 	"sort"
 	"strings"
 
-	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
 // Node holds an XML node's configuration. Nothing to configure yet.
 type Node struct{}
 
-// Execute parses input["payload"] if it's a string, or serializes it to an
-// XML string if it's an object.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	output := base.CloneMap(input)
-
-	switch payload := input["payload"].(type) {
+// Receive parses msg.payload if it's a string, or serializes it to an XML
+// string if it's an object, and sends the message on.
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	switch payload := msg["payload"].(type) {
 	case string:
 		parsed, err := parse(payload)
 		if err != nil {
-			return nil, fmt.Errorf("xml: %w", err)
+			return fmt.Errorf("xml: %w", err)
 		}
-		output["payload"] = parsed
+		msg["payload"] = parsed
 	case map[string]interface{}:
 		serialized, err := serialize(payload)
 		if err != nil {
-			return nil, fmt.Errorf("xml: %w", err)
+			return fmt.Errorf("xml: %w", err)
 		}
-		output["payload"] = serialized
+		msg["payload"] = serialized
 	default:
-		return nil, fmt.Errorf("xml: payload must be a string (to parse) or an object (to serialize), got %T", payload)
+		return fmt.Errorf("xml: payload must be a string (to parse) or an object (to serialize), got %T", payload)
 	}
-	return output, nil
+	out.Send(0, msg)
+	return nil
 }
 
 // parse decodes an XML document into a single-key map: {rootTagName: content}.
@@ -217,15 +216,12 @@ func writeElement(buf *strings.Builder, tag string, val interface{}) error {
 	return nil
 }
 
-func (n *Node) Validate() error { return nil }
-
-func (n *Node) GetConfig() map[string]interface{} { return map[string]interface{}{} }
-
-func (n *Node) SetConfig(config map[string]interface{}) error { return nil }
+// SetConfig implements registry.Node; there is nothing to configure.
+func (n *Node) SetConfig(config map[string]any) error { return nil }
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("xml", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("xml", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
 		ID:          "xml",

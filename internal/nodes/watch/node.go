@@ -1,6 +1,6 @@
-// Package watch provides the Watch node implementation - a
-// registry.EmittingNode with no input port that emits a message whenever
-// one of its configured files or directories changes.
+// Package watch provides the Watch node implementation - a source node
+// (registry.Starter, no input port) that sends a message whenever one of
+// its configured files or directories changes.
 //
 // Built on fsnotify (inotify/kqueue/ReadDirectoryChangesW under the hood)
 // rather than Node-RED's node-watch, so event names differ: this node
@@ -43,9 +43,10 @@ type Node struct {
 }
 
 // Start watches Files (and, if Recursive, their subdirectories as they
-// exist at call time) until ctx is cancelled, emitting one message per
-// filesystem event.
-func (n *Node) Start(ctx context.Context, emit func(payload map[string]interface{})) error {
+// exist at call time) until ctx is cancelled, sending one message per
+// filesystem event on port 0. Watcher errors are reported through the
+// runtime (node.error) without stopping the node.
+func (n *Node) Start(ctx context.Context, out registry.Output) error {
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		return fmt.Errorf("watch: %w", err)
@@ -71,12 +72,12 @@ func (n *Node) Start(ctx context.Context, emit func(payload map[string]interface
 			if !ok {
 				return nil
 			}
-			emit(eventMessage(event, topic))
+			out.Send(0, eventMessage(event, topic))
 		case err, ok := <-watcher.Errors:
 			if !ok {
 				return nil
 			}
-			rt.ReportError(fmt.Errorf("watch: %w", err))
+			rt.Error(fmt.Errorf("watch: %w", err), nil)
 		}
 	}
 }
@@ -100,8 +101,8 @@ func addWatch(watcher *fsnotify.Watcher, path string, recursive bool) error {
 	})
 }
 
-func eventMessage(event fsnotify.Event, topic string) map[string]interface{} {
-	msg := map[string]interface{}{
+func eventMessage(event fsnotify.Event, topic string) registry.Msg {
+	msg := registry.Msg{
 		"payload":  event.Name,
 		"topic":    topic,
 		"file":     filepath.Base(event.Name),
@@ -128,13 +129,7 @@ func (n *Node) topic() string {
 	return strings.Join(n.Files, ",")
 }
 
-// Execute exists only to satisfy registry.NodeExecutor (embedded in
-// registry.EmittingNode) - Watch has no input port and never receives an
-// incoming message to react to.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	return nil, fmt.Errorf("watch: has no input port")
-}
-
+// Validate checks the configuration.
 func (n *Node) Validate() error {
 	if len(n.Files) == 0 {
 		return fmt.Errorf("watch: at least one file or directory is required")
@@ -142,13 +137,7 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"files":     strings.Join(n.Files, ","),
-		"recursive": n.Recursive,
-	}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Files = nil
 	if f, ok := config["files"].(string); ok {
@@ -167,7 +156,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("watch", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("watch", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
 		ID:          "watch",

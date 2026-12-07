@@ -2,180 +2,207 @@ package registry
 
 import (
 	"context"
+	"os"
 	"time"
 )
 
-// NodeRuntime gives a running node access to engine-level services that
-// don't fit the input->output NodeExecutor.Execute contract: flow/global
-// key-value context, error/status/complete event reporting and
-// subscription (for Catch/Status/Complete nodes, docs/NODE_PALETTE_PLAN.md
-// Phase 1), and submitting a message directly to another node in the same
-// flow (for Link nodes). A node obtains it via RuntimeFromContext(ctx)
-// inside Execute, ExecuteMulti, or Start - the engine embeds it into the
-// context.Context it passes to all three.
-type NodeRuntime struct {
-	FlowID        string
-	NodeID        string
-	NodeType      string
-	FlowContext   *ContextStore
-	GlobalContext *ContextStore
-
-	events  *EventBus
-	submit  func(nodeID string, payload map[string]interface{})
-	getNode func(nodeID string) (NodeExecutor, bool)
-	debug   func(DebugOutput)
+// Status is a node's status indicator in the editor, Node-RED's
+// node.status({fill, shape, text}). Fill is red, green, yellow, blue or
+// grey; Shape is dot or ring. The zero Status clears the indicator.
+type Status struct {
+	Fill  string
+	Shape string
+	Text  string
 }
 
-// DebugOutput is what a node hands to the editor's debug sidebar via
-// NodeRuntime.Debug. Payload must be JSON-serializable.
+// DebugOutput is one entry for the editor's debug sidebar.
 type DebugOutput struct {
-	Payload interface{}
-	// Topic is an optional label shown with the entry (e.g. msg.topic).
+	// Payload is what the sidebar shows: a message, a property or a text.
+	Payload any
+	// Topic is shown next to the entry.
 	Topic string
 	// Level is "debug" (default), "warn" or "error".
 	Level string
 }
 
-// NewNodeRuntime constructs a NodeRuntime. events, submit, and getNode may
-// be nil (a runtime built for a context where no engine is backing it, e.g.
-// a unit test); every method on NodeRuntime tolerates that.
-func NewNodeRuntime(flowID, nodeID, nodeType string, flowContext, globalContext *ContextStore, events *EventBus, submit func(nodeID string, payload map[string]interface{}), getNode func(nodeID string) (NodeExecutor, bool)) *NodeRuntime {
+// RuntimeOptions are the services the engine wires into a NodeRuntime. Every
+// field is optional; a missing service makes the matching method a no-op,
+// which is what node unit tests rely on.
+type RuntimeOptions struct {
+	FlowID, NodeID, NodeType, NodeName string
+
+	// NodeContext, FlowContext and GlobalContext are the node's own, its
+	// flow's and the global context scope.
+	NodeContext, FlowContext, GlobalContext ContextStore
+
+	// Env looks up an environment variable as the node sees it (flow
+	// environment first). Nil means the process environment.
+	Env func(name string) (string, bool)
+
+	// Events is the flow's event bus (status, error, complete).
+	Events *EventBus
+
+	// Send routes a message from one of the node's output ports.
+	Send func(port int, msg Msg)
+	// Deliver hands a message to another node's input (link nodes).
+	Deliver func(nodeID string, msg Msg) bool
+	// GetNode returns another deployed node instance (config nodes).
+	GetNode func(nodeID string) (Node, bool)
+	// Debug writes a debug sidebar entry.
+	Debug func(DebugOutput)
+	// Error reports a failed message; nil publishes a NodeErrorEvent on
+	// Events instead.
+	Error func(err error, msg Msg)
+}
+
+// NodeRuntime is a deployed node's handle on the engine, Node-RED's `node`
+// object: it sends messages, reports status, warnings and errors, and gives
+// access to context, environment and other nodes. The engine builds one per
+// node instance and deploy and passes it to Receive and Start as their
+// Output; the same pointer is reachable from their context through
+// RuntimeFromContext (nodes/base.Runtime). All methods are safe for
+// concurrent use and nil-safe, so a node unit-tested without an engine sees
+// no-ops.
+type NodeRuntime struct {
+	FlowID, NodeID, NodeType, NodeName string
+
+	// NodeContext, FlowContext and GlobalContext may be nil outside the
+	// engine.
+	NodeContext, FlowContext, GlobalContext ContextStore
+
+	opts RuntimeOptions
+}
+
+// NewNodeRuntime builds a runtime from opts.
+func NewNodeRuntime(opts RuntimeOptions) *NodeRuntime {
 	return &NodeRuntime{
-		FlowID:        flowID,
-		NodeID:        nodeID,
-		NodeType:      nodeType,
-		FlowContext:   flowContext,
-		GlobalContext: globalContext,
-		events:        events,
-		submit:        submit,
-		getNode:       getNode,
+		FlowID:        opts.FlowID,
+		NodeID:        opts.NodeID,
+		NodeType:      opts.NodeType,
+		NodeName:      opts.NodeName,
+		NodeContext:   opts.NodeContext,
+		FlowContext:   opts.FlowContext,
+		GlobalContext: opts.GlobalContext,
+		opts:          opts,
 	}
 }
 
-// SetDebugSink installs the function Debug forwards to. The engine calls
-// this when it builds the runtime; tests may install a collector.
-func (r *NodeRuntime) SetDebugSink(sink func(DebugOutput)) {
-	if r != nil {
-		r.debug = sink
-	}
-}
-
-// Debug sends an entry to the editor's debug sidebar. A no-op if there is
-// no backing engine.
-func (r *NodeRuntime) Debug(out DebugOutput) {
-	if r == nil || r.debug == nil {
+// Send sends msg on output port (zero-based). It implements Output.
+func (r *NodeRuntime) Send(port int, msg Msg) {
+	if r == nil || r.opts.Send == nil {
 		return
 	}
-	r.debug(out)
+	r.opts.Send(port, msg)
 }
 
-// ReportStatus publishes a NodeStatusEvent on behalf of this node. Safe to
-// call even if no Status node is listening.
-func (r *NodeRuntime) ReportStatus(status, detail string) {
-	if r == nil || r.events == nil {
-		return
+// Deliver hands msg to the input of another node of the same flow, as if a
+// wire connected them (Link Out to Link In). It reports whether the target
+// exists and is running.
+func (r *NodeRuntime) Deliver(nodeID string, msg Msg) bool {
+	if r == nil || r.opts.Deliver == nil {
+		return false
 	}
-	r.events.PublishStatus(NodeStatusEvent{
-		FlowID:    r.FlowID,
-		NodeID:    r.NodeID,
-		NodeType:  r.NodeType,
-		Status:    status,
-		Detail:    detail,
-		Timestamp: time.Now().UTC(),
-	})
+	return r.opts.Deliver(nodeID, msg)
 }
 
-// ReportError publishes a NodeErrorEvent on behalf of this node, for
-// non-fatal errors a node wants to surface to Catch nodes without failing
-// the message it is currently processing (Execute/ExecuteMulti errors are
-// already published automatically by the engine).
-func (r *NodeRuntime) ReportError(err error) {
-	if r == nil || r.events == nil || err == nil {
-		return
-	}
-	r.events.PublishError(NodeErrorEvent{
-		FlowID:    r.FlowID,
-		NodeID:    r.NodeID,
-		NodeType:  r.NodeType,
-		Err:       err,
-		Timestamp: time.Now().UTC(),
-	})
-}
-
-// OnError subscribes handler to every NodeErrorEvent published on this
-// node's flow, for the lifetime of the EventBus (typically the flow's
-// deployment). Used by Catch-style nodes, normally from within
-// EmittingNode.Start. A no-op if there is no backing EventBus.
-func (r *NodeRuntime) OnError(handler func(NodeErrorEvent)) {
-	if r == nil || r.events == nil {
-		return
-	}
-	r.events.OnError(handler)
-}
-
-// OnStatus subscribes handler to every NodeStatusEvent published on this
-// node's flow. Used by Status-style nodes. A no-op if there is no backing
-// EventBus.
-func (r *NodeRuntime) OnStatus(handler func(NodeStatusEvent)) {
-	if r == nil || r.events == nil {
-		return
-	}
-	r.events.OnStatus(handler)
-}
-
-// OnComplete subscribes handler to every NodeCompleteEvent published on
-// this node's flow. Used by Complete-style nodes. A no-op if there is no
-// backing EventBus.
-func (r *NodeRuntime) OnComplete(handler func(NodeCompleteEvent)) {
-	if r == nil || r.events == nil {
-		return
-	}
-	r.events.OnComplete(handler)
-}
-
-// SubmitToNode delivers payload directly to nodeID's output, as if nodeID
-// had just produced it, bypassing the normal input->output wire of nodeID
-// itself (used by Link nodes to jump to a Link In node elsewhere in the
-// same flow without a drawn wire). A no-op if there is no backing engine or
-// nodeID does not exist in this flow.
-func (r *NodeRuntime) SubmitToNode(nodeID string, payload map[string]interface{}) {
-	if r == nil || r.submit == nil {
-		return
-	}
-	r.submit(nodeID, payload)
-}
-
-// GetNode returns the live NodeExecutor instance for nodeID within this
-// node's flow - used to reach a shared config node (e.g. an mqtt-broker's
-// connection, a tls-config's certificate) referenced by ID from a node's own
-// configuration (see docs/NODE_PALETTE_PLAN.md, Phase 6's config-node
-// concept). Resolved lazily, at Execute/ExecuteMulti/Start call time rather
-// than at SetConfig time, since Deploy initializes a flow's nodes by
-// iterating a Go map (unordered) - a config node is not guaranteed to exist
-// yet when a node referencing it is constructed, but every node exists by
-// the time any Execute/Start call happens. A no-op returning (nil, false) if
-// there is no backing engine or nodeID does not exist in this flow.
-func (r *NodeRuntime) GetNode(nodeID string) (NodeExecutor, bool) {
-	if r == nil || r.getNode == nil {
+// GetNode returns the live instance of another node in the same flow, for
+// config nodes. Resolve it lazily in Receive or Start, never in SetConfig:
+// deploy configures nodes in no particular order.
+func (r *NodeRuntime) GetNode(nodeID string) (Node, bool) {
+	if r == nil || r.opts.GetNode == nil {
 		return nil, false
 	}
-	return r.getNode(nodeID)
+	return r.opts.GetNode(nodeID)
+}
+
+// Debug writes an entry to the editor's debug sidebar.
+func (r *NodeRuntime) Debug(out DebugOutput) {
+	if r == nil || r.opts.Debug == nil {
+		return
+	}
+	r.opts.Debug(out)
+}
+
+// Warn writes a warning to the debug sidebar (node.warn).
+func (r *NodeRuntime) Warn(text string) {
+	r.Debug(DebugOutput{Payload: text, Level: "warn"})
+}
+
+// Error reports err for msg without a returned error (node.error): the
+// engine counts it, writes it to the debug sidebar and Catch nodes receive
+// msg. msg may be nil for errors not tied to a message.
+func (r *NodeRuntime) Error(err error, msg Msg) {
+	if r == nil || err == nil {
+		return
+	}
+	if r.opts.Error != nil {
+		r.opts.Error(err, msg)
+		return
+	}
+	if r.opts.Events != nil {
+		r.opts.Events.PublishError(NodeErrorEvent{
+			FlowID: r.FlowID, NodeID: r.NodeID, NodeType: r.NodeType,
+			Err: err, Msg: msg, Timestamp: time.Now().UTC(),
+		})
+	}
+}
+
+// Status sets the node's status indicator (node.status). Status nodes in the
+// flow receive it as well.
+func (r *NodeRuntime) Status(s Status) {
+	if r == nil || r.opts.Events == nil {
+		return
+	}
+	r.opts.Events.PublishStatus(NodeStatusEvent{
+		FlowID: r.FlowID, NodeID: r.NodeID, NodeType: r.NodeType,
+		Status: s, Timestamp: time.Now().UTC(),
+	})
+}
+
+// Env returns the environment variable name as the node sees it: the flow's
+// environment first, then the process environment.
+func (r *NodeRuntime) Env(name string) (string, bool) {
+	if r != nil && r.opts.Env != nil {
+		return r.opts.Env(name)
+	}
+	return os.LookupEnv(name)
+}
+
+// OnError subscribes to failed messages of every node in the flow, for the
+// flow's lifetime. Call it once, from Start.
+func (r *NodeRuntime) OnError(handler func(NodeErrorEvent)) {
+	if r == nil || r.opts.Events == nil {
+		return
+	}
+	r.opts.Events.OnError(handler)
+}
+
+// OnStatus subscribes to status changes of every node in the flow.
+func (r *NodeRuntime) OnStatus(handler func(NodeStatusEvent)) {
+	if r == nil || r.opts.Events == nil {
+		return
+	}
+	r.opts.Events.OnStatus(handler)
+}
+
+// OnComplete subscribes to completed messages of every node in the flow.
+func (r *NodeRuntime) OnComplete(handler func(NodeCompleteEvent)) {
+	if r == nil || r.opts.Events == nil {
+		return
+	}
+	r.opts.Events.OnComplete(handler)
 }
 
 type runtimeContextKey struct{}
 
-// WithRuntime returns a copy of ctx carrying rt, retrievable via
-// RuntimeFromContext. Called by the engine when constructing the context it
-// passes into a node's Execute/ExecuteMulti/Start.
+// WithRuntime returns a copy of ctx carrying rt.
 func WithRuntime(ctx context.Context, rt *NodeRuntime) context.Context {
 	return context.WithValue(ctx, runtimeContextKey{}, rt)
 }
 
-// RuntimeFromContext extracts the NodeRuntime embedded by the engine into a
-// node's execution context, if any. Nodes running outside the engine (e.g.
-// direct unit tests calling Execute with a plain context.Background()) will
-// get ok == false and should treat runtime services as unavailable.
+// RuntimeFromContext returns the NodeRuntime the engine attached to the
+// context of Receive or Start.
 func RuntimeFromContext(ctx context.Context) (*NodeRuntime, bool) {
 	rt, ok := ctx.Value(runtimeContextKey{}).(*NodeRuntime)
-	return rt, ok
+	return rt, ok && rt != nil
 }

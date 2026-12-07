@@ -9,7 +9,21 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
+
+// execute runs one Receive call and returns the message sent on port 0.
+func execute(t testing.TB, ctx context.Context, node *InjectNode, msg registry.Msg) (registry.Msg, error) {
+	t.Helper()
+	return nodetest.Single(t, ctx, node, msg)
+}
+
+// chanOutput is a registry.Output that forwards every message to a channel.
+type chanOutput chan registry.Msg
+
+func (c chanOutput) Send(_ int, msg registry.Msg) { c <- msg }
 
 // Enable debug logging for tests
 func init() {
@@ -67,28 +81,6 @@ func TestInjectNode_Validate(t *testing.T) {
 	})
 }
 
-func TestInjectNode_GetConfig(t *testing.T) {
-	t.Run("should return current configuration", func(t *testing.T) {
-		log.Printf("[DEBUG] Testing InjectNode GetConfig...")
-
-		node := NewInjectNode()
-		node.config.Payload = map[string]interface{}{"test": "value"}
-		node.config.Interval = 1000
-		node.config.Topic = "test-topic"
-		node.config.InjectOnce = true
-
-		config := node.GetConfig()
-
-		assert.NotNil(t, config)
-		assert.Equal(t, map[string]interface{}{"test": "value"}, config["payload"])
-		assert.Equal(t, int64(1000), config["interval"])
-		assert.Equal(t, "test-topic", config["topic"])
-		assert.Equal(t, true, config["injectOnce"])
-
-		log.Printf("[DEBUG] InjectNode GetConfig test passed")
-	})
-}
-
 func TestInjectNode_SetConfig(t *testing.T) {
 	t.Run("should update configuration from map", func(t *testing.T) {
 		log.Printf("[DEBUG] Testing InjectNode SetConfig...")
@@ -131,9 +123,9 @@ func TestInjectNode_SetConfig(t *testing.T) {
 	})
 }
 
-func TestInjectNode_Execute_ManualInjection(t *testing.T) {
+func TestInjectNode_Receive_ManualInjection(t *testing.T) {
 	t.Run("should execute and return configured payload", func(t *testing.T) {
-		log.Printf("[DEBUG] Testing InjectNode Execute for manual injection...")
+		log.Printf("[DEBUG] Testing InjectNode Receive for manual injection...")
 
 		node := NewInjectNode()
 		node.config.Payload = map[string]interface{}{
@@ -145,9 +137,9 @@ func TestInjectNode_Execute_ManualInjection(t *testing.T) {
 
 		ctx := context.Background()
 
-		// Execute without input (manual injection)
-		output, err := node.Execute(ctx, nil)
-		assert.NoError(t, err, "Execute should succeed for manual injection")
+		// Receive without input (manual injection)
+		output, err := execute(t, ctx, node, nil)
+		assert.NoError(t, err, "Receive should succeed for manual injection")
 		assert.NotNil(t, output)
 
 		// Verify output contains configured payload
@@ -160,7 +152,7 @@ func TestInjectNode_Execute_ManualInjection(t *testing.T) {
 	})
 
 	t.Run("should use input as payload when provided", func(t *testing.T) {
-		log.Printf("[DEBUG] Testing InjectNode Execute with input...")
+		log.Printf("[DEBUG] Testing InjectNode Receive with input...")
 
 		node := NewInjectNode()
 		node.config.Payload = map[string]interface{}{"default": "value"}
@@ -168,7 +160,7 @@ func TestInjectNode_Execute_ManualInjection(t *testing.T) {
 		ctx := context.Background()
 		input := map[string]interface{}{"inputData": "from input", "timestamp": float64(1234567890)}
 
-		output, err := node.Execute(ctx, input)
+		output, err := execute(t, ctx, node, input)
 		assert.NoError(t, err)
 		assert.NotNil(t, output)
 
@@ -179,11 +171,11 @@ func TestInjectNode_Execute_ManualInjection(t *testing.T) {
 		// Should also have lastPayload stored
 		assert.NotNil(t, node.lastPayload)
 
-		log.Printf("[DEBUG] InjectNode Execute with input test passed")
+		log.Printf("[DEBUG] InjectNode Receive with input test passed")
 	})
 
 	t.Run("should use last payload when no input provided", func(t *testing.T) {
-		log.Printf("[DEBUG] Testing InjectNode Execute with last payload...")
+		log.Printf("[DEBUG] Testing InjectNode Receive with last payload...")
 
 		node := NewInjectNode()
 		node.config.Payload = map[string]interface{}{"default": "value"}
@@ -192,20 +184,20 @@ func TestInjectNode_Execute_ManualInjection(t *testing.T) {
 
 		// First execution with input
 		firstInput := map[string]interface{}{"first": "data"}
-		_, err := node.Execute(ctx, firstInput)
+		_, err := execute(t, ctx, node, firstInput)
 		assert.NoError(t, err)
 
 		// Second execution without input - should use last payload
-		output, err := node.Execute(ctx, nil)
+		output, err := execute(t, ctx, node, nil)
 		assert.NoError(t, err)
 		assert.NotNil(t, output)
 		assert.Equal(t, "data", output["first"])
 
-		log.Printf("[DEBUG] InjectNode Execute with last payload test passed")
+		log.Printf("[DEBUG] InjectNode Receive with last payload test passed")
 	})
 }
 
-func TestInjectNode_Execute_InjectOnce(t *testing.T) {
+func TestInjectNode_Receive_InjectOnce(t *testing.T) {
 	t.Run("should inject only once when InjectOnce is true", func(t *testing.T) {
 		log.Printf("[DEBUG] Testing InjectNode InjectOnce functionality...")
 
@@ -216,14 +208,14 @@ func TestInjectNode_Execute_InjectOnce(t *testing.T) {
 		ctx := context.Background()
 
 		// First execution should work
-		output1, err := node.Execute(ctx, nil)
+		output1, err := execute(t, ctx, node, nil)
 		assert.NoError(t, err)
 		assert.NotNil(t, output1)
 		assert.Equal(t, true, output1["once"])
 
 		// Second execution should also work (InjectOnce only affects startup behavior)
 		// Note: In current implementation, InjectOnce doesn't prevent subsequent manual injections
-		output2, err := node.Execute(ctx, nil)
+		output2, err := execute(t, ctx, node, nil)
 		assert.NoError(t, err)
 		assert.NotNil(t, output2)
 
@@ -232,17 +224,15 @@ func TestInjectNode_Execute_InjectOnce(t *testing.T) {
 }
 
 // startNode runs Start in the background and returns a channel that
-// receives every emitted payload, plus a function that waits for Start to
+// receives every sent message, plus a function that waits for Start to
 // return.
-func startNode(t *testing.T, node *InjectNode, ctx context.Context) (<-chan map[string]interface{}, func()) {
+func startNode(t *testing.T, node *InjectNode, ctx context.Context) (<-chan registry.Msg, func()) {
 	t.Helper()
-	emitted := make(chan map[string]interface{}, 64)
+	emitted := make(chanOutput, 64)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		assert.NoError(t, node.Start(ctx, func(payload map[string]interface{}) {
-			emitted <- payload
-		}))
+		assert.NoError(t, node.Start(ctx, emitted))
 	}()
 	return emitted, func() {
 		select {
@@ -377,7 +367,7 @@ func TestInjectNode_ConcurrentAccess(t *testing.T) {
 			go func(id int) {
 				defer wg.Done()
 				input := map[string]interface{}{"id": id, "data": "test"}
-				output, err := node.Execute(ctx, input)
+				output, err := execute(t, ctx, node, input)
 				assert.NoError(t, err)
 				assert.NotNil(t, output)
 			}(i)
@@ -399,7 +389,7 @@ func TestInjectNode_TopicHandling(t *testing.T) {
 
 		ctx := context.Background()
 
-		output, err := node.Execute(ctx, nil)
+		output, err := execute(t, ctx, node, nil)
 		assert.NoError(t, err)
 		assert.NotNil(t, output)
 
@@ -423,7 +413,7 @@ func TestInjectNode_TopicHandling(t *testing.T) {
 
 		ctx := context.Background()
 
-		output, err := node.Execute(ctx, nil)
+		output, err := execute(t, ctx, node, nil)
 		assert.NoError(t, err)
 		assert.NotNil(t, output)
 
@@ -443,7 +433,7 @@ func TestInjectNode_TopicHandling(t *testing.T) {
 
 		ctx := context.Background()
 
-		output, err := node.Execute(ctx, nil)
+		output, err := execute(t, ctx, node, nil)
 		assert.NoError(t, err)
 		assert.NotNil(t, output)
 
@@ -468,13 +458,13 @@ func TestInjectNode_PayloadMerging(t *testing.T) {
 
 		ctx := context.Background()
 
-		// Execute with input
+		// Receive with input
 		input := map[string]interface{}{
 			"input1": "inputValue1",
 			"input2": "inputValue2",
 		}
 
-		output, err := node.Execute(ctx, input)
+		output, err := execute(t, ctx, node, input)
 		assert.NoError(t, err)
 		assert.NotNil(t, output)
 

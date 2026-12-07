@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -21,9 +22,9 @@ func TestNode_Start_CancelCompletesPendingRequest(t *testing.T) {
 	emitted := make(chan struct{}, 1)
 	done := make(chan error, 1)
 	go func() {
-		done <- n.Start(ctx, func(payload map[string]interface{}) {
+		done <- n.Start(ctx, outputFunc(func(_ int, payload registry.Msg) {
 			emitted <- struct{}{} // deliberately never completes the response
-		})
+		}))
 	}()
 
 	require.Eventually(t, func() bool { return SharedAddr() != "" }, 2*time.Second, 5*time.Millisecond)
@@ -42,7 +43,7 @@ func TestNode_Start_CancelCompletesPendingRequest(t *testing.T) {
 	select {
 	case <-emitted:
 	case <-time.After(2 * time.Second):
-		t.Fatal("emit was never called")
+		t.Fatal("Send was never called")
 	}
 
 	cancel()

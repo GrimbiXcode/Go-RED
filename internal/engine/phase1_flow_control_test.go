@@ -2,22 +2,23 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
-	"github.com/GrimbiXcode/Go-RED/internal/nodes/catch"
-	"github.com/GrimbiXcode/Go-RED/internal/nodes/comment"
-	"github.com/GrimbiXcode/Go-RED/internal/nodes/complete"
-	"github.com/GrimbiXcode/Go-RED/internal/nodes/junction"
-	"github.com/GrimbiXcode/Go-RED/internal/nodes/linkin"
-	"github.com/GrimbiXcode/Go-RED/internal/nodes/linkout"
-	"github.com/GrimbiXcode/Go-RED/internal/nodes/status"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/catch"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/comment"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/complete"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/junction"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/linkin"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/linkout"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/status"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// This file demonstrates the Phase 1 milestone from docs/NODE_PALETTE_PLAN.md
+// This file demonstrates the Phase 1 milestone from docs/NODE_PALETTE_PLAN.md (historical)
 // ("Fehlerbehandlung (catch) und Status-Propagation end-to-end in einem
 // Test-Flow nachweisbar") against the real catch/status/complete/junction/
 // comment/link-in/link-out node implementations - not mocks - deployed
@@ -25,40 +26,39 @@ import (
 // internal/registry/AGENTS.md's testing guidance).
 
 // reportingNode reports a status via NodeRuntime and passes its input
-// through unchanged, standing in for a real node like a future "mqtt in"
-// reporting connection status.
-type reportingNode struct{ passthroughNode }
-
-func (reportingNode) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	if c, ok := ctx.(context.Context); ok {
-		if rt, ok := registry.RuntimeFromContext(c); ok {
-			rt.ReportStatus("connected", "broker.local:1883")
+// through, standing in for a node like "mqtt in" reporting its connection.
+func reportingNode() registry.Node {
+	return funcNode{receive: func(ctx context.Context, msg registry.Msg, out registry.Output) error {
+		if rt, ok := registry.RuntimeFromContext(ctx); ok {
+			rt.Status(registry.Status{Fill: "green", Shape: "dot", Text: "connected broker.local:1883"})
 		}
-	}
-	return input, nil
+		out.Send(0, msg)
+		return nil
+	}}
+}
+
+func failingNode() registry.Node {
+	return funcNode{receive: func(context.Context, registry.Msg, registry.Output) error {
+		return errors.New("mock node failure")
+	}}
 }
 
 func TestPhase1_FlowControlNodesEndToEnd(t *testing.T) {
 	reg := registry.NewNodeRegistry()
-	require.NoError(t, reg.RegisterFactory("trigger", func() registry.NodeExecutor { return passthroughNode{} }, registry.NodeMetadata{Type: "trigger"}))
-	require.NoError(t, reg.RegisterFactory("reporter", func() registry.NodeExecutor { return reportingNode{} }, registry.NodeMetadata{Type: "reporter"}))
-	require.NoError(t, reg.RegisterFactory("failer", func() registry.NodeExecutor { return failingNode{} }, registry.NodeMetadata{Type: "failer"}))
-	require.NoError(t, reg.RegisterFactory("junction", func() registry.NodeExecutor { return &junction.Node{} }, registry.NodeMetadata{Type: "junction"}))
-	require.NoError(t, reg.RegisterFactory("comment", func() registry.NodeExecutor { return &comment.Node{} }, registry.NodeMetadata{Type: "comment"}))
-	require.NoError(t, reg.RegisterFactory("catch", func() registry.NodeExecutor { return &catch.Node{} }, registry.NodeMetadata{Type: "catch"}))
-	require.NoError(t, reg.RegisterFactory("status", func() registry.NodeExecutor { return &status.Node{} }, registry.NodeMetadata{Type: "status"}))
-	require.NoError(t, reg.RegisterFactory("complete", func() registry.NodeExecutor { return &complete.Node{} }, registry.NodeMetadata{Type: "complete"}))
-	require.NoError(t, reg.RegisterFactory("link in", func() registry.NodeExecutor { return &linkin.Node{} }, registry.NodeMetadata{Type: "link in"}))
-	require.NoError(t, reg.RegisterFactory("link out", func() registry.NodeExecutor { return &linkout.Node{} }, registry.NodeMetadata{Type: "link out"}))
+	register(t, reg, "reporter", oneInOneOut, reportingNode)
+	register(t, reg, "failer", oneInOneOut, failingNode)
+	for _, typ := range []string{"junction", "comment", "catch", "status", "complete", "link in", "link out"} {
+		registerReal(t, reg, typ)
+	}
 
 	catchSink := &captureSinkNode{}
 	statusSink := &captureSinkNode{}
 	completeSink := &captureSinkNode{}
 	linkSink := &captureSinkNode{}
-	require.NoError(t, reg.RegisterFactory("catch-sink", func() registry.NodeExecutor { return catchSink }, registry.NodeMetadata{Type: "catch-sink"}))
-	require.NoError(t, reg.RegisterFactory("status-sink", func() registry.NodeExecutor { return statusSink }, registry.NodeMetadata{Type: "status-sink"}))
-	require.NoError(t, reg.RegisterFactory("complete-sink", func() registry.NodeExecutor { return completeSink }, registry.NodeMetadata{Type: "complete-sink"}))
-	require.NoError(t, reg.RegisterFactory("link-sink", func() registry.NodeExecutor { return linkSink }, registry.NodeMetadata{Type: "link-sink"}))
+	registerSink(t, reg, "catch-sink", catchSink)
+	registerSink(t, reg, "status-sink", statusSink)
+	registerSink(t, reg, "complete-sink", completeSink)
+	registerSink(t, reg, "link-sink", linkSink)
 
 	e := newTestEngine(reg)
 	defer e.Stop()
@@ -119,8 +119,11 @@ func TestPhase1_FlowControlNodesEndToEnd(t *testing.T) {
 	t.Run("status received the reporter's status change", func(t *testing.T) {
 		st, ok := statusSink.last()["status"].(map[string]interface{})
 		require.True(t, ok)
-		assert.Equal(t, "connected", st["value"])
-		assert.Equal(t, "broker.local:1883", st["text"])
+		assert.Equal(t, "green", st["fill"])
+		assert.Equal(t, "connected broker.local:1883", st["text"])
+		source, ok := st["source"].(map[string]interface{})
+		require.True(t, ok)
+		assert.Equal(t, "reporter", source["id"])
 	})
 
 	t.Run("complete received a successful node's output", func(t *testing.T) {

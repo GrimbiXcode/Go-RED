@@ -10,6 +10,7 @@
 package rbe
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"reflect"
@@ -36,30 +37,30 @@ type Node struct {
 	lastValue map[string]interface{}
 }
 
-// ExecuteMulti sends a copy of input on the "output" port only if it passes
-// the configured filter; otherwise it sends on no port.
-func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[string]map[string]interface{}, error) {
-	_, propResolver := base.Resolvers(ctx, input)
+// Receive implements registry.InputNode: it sends msg on port 0 only if it
+// passes the configured filter; otherwise it sends nothing.
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	_, propResolver := base.Resolvers(ctx, msg)
 	val, exists := n.Property.Get(propResolver)
 	if !exists {
-		return map[string]map[string]interface{}{}, nil
+		return nil
 	}
 
 	topic := ""
 	if n.SeparateTopics {
-		if t, ok := input["topic"].(string); ok {
+		if t, ok := msg["topic"].(string); ok {
 			topic = t
 		}
 	}
 
 	pass, err := n.evaluate(topic, val)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if !pass {
-		return map[string]map[string]interface{}{}, nil
+	if pass {
+		out.Send(0, msg)
 	}
-	return map[string]map[string]interface{}{"output": base.CloneMap(input)}, nil
+	return nil
 }
 
 // evaluate compares val against the last value seen for topic, updating
@@ -92,17 +93,7 @@ func (n *Node) evaluate(topic string, val interface{}) (bool, error) {
 	return pass, nil
 }
 
-// Execute exists only to satisfy registry.NodeExecutor (embedded in
-// registry.MultiOutputExecutor) - the engine always calls ExecuteMulti for
-// a node implementing it, never this.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	outputs, err := n.ExecuteMulti(ctx, input)
-	if err != nil {
-		return nil, err
-	}
-	return outputs["output"], nil
-}
-
+// Validate checks the configuration.
 func (n *Node) Validate() error {
 	switch n.Mode {
 	case "", "rbe", "deadband":
@@ -112,15 +103,7 @@ func (n *Node) Validate() error {
 	}
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"mode":           n.Mode,
-		"gap":            n.Gap,
-		"property":       base.PropertyRefToConfig(n.Property),
-		"separateTopics": n.SeparateTopics,
-	}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Mode = "rbe"
 	if m, ok := config["mode"].(string); ok && m != "" {
@@ -138,7 +121,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("rbe", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("rbe", func() registry.Node {
 		return &Node{
 			Mode:     "rbe",
 			Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"},

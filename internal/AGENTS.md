@@ -12,7 +12,7 @@ internal/
 ├── engine/      flow definitions, per-flow runtime, routing, runtime events
 ├── nodered/     Node-RED flows.json import/export (engine.Flow <-> Node-RED arrays)
 ├── nodes/       one package per built-in node type, plus nodes/base helpers
-├── registry/    NodeExecutor and optional node interfaces, NodeMetadata/schema, NodeRuntime
+├── registry/    the node API (Node, InputNode, Starter, Output), NodeMetadata/schema, NodeRuntime
 ├── state/       FileStateManager: flow files, backups, quarantine, schema migrations
 ├── typedvalue/  Node-RED style typed inputs ({type, value} / {type, path}) and resolvers
 └── webui/       the built editor embedded with go:embed (Dist()); dist/ is written by npm run build
@@ -61,12 +61,12 @@ drops and overloads are counted and logged sparingly (first occurrence, then eve
 
 **Concurrency.** Every deployed flow has its own queue, dispatcher goroutine and
 bounded execution slots; there is no engine-wide worker pool or per-message lock.
-Nodes receive a `context.Context` that is cancelled on undeploy, redeploy and per-node
-timeout, and must honour it (dial with context, `select` on `ctx.Done()`, close
+Nodes send through `registry.Output` from any goroutine and receive a `context.Context`
+that is cancelled on undeploy, redeploy and execution timeout, and must honour it (dial with context, `select` on `ctx.Done()`, close
 listeners when `Start`'s context ends). See `engine/AGENTS.md` and `nodes/AGENTS.md`.
 
 **Definition vs. runtime.** The engine keeps the editable `Flow` definition apart from
-the deploy-time snapshot an `ActiveFlow` executes. Editing never changes a running flow
+the runtime (`flowRuntime`) built from a deploy-time snapshot. Editing never changes a running flow
 until it is redeployed. `GetFlow`/`GetAllFlows` return clones; `Deploy`/`AddFlow` take
 ownership of the pointer passed in.
 
@@ -105,7 +105,7 @@ Do not add a wire field, enum value or WebSocket message type that does not go t
 these packages, and do not hand-write a TypeScript interface for a backend shape instead
 of re-exporting it from `generated.ts`.
 
-Engine types (`engine.Flow`, `engine.Message`, `engine.FlowStatus`, `time.Duration`
+Engine types (`engine.Flow`, `engine.FlowStatus`, `time.Duration`
 fields) are the internal representation, not the wire shape; `internal/dto` does the
 conversion in one place (`convert.go`, `events.go`).
 
@@ -117,4 +117,5 @@ conversion in one place (`convert.go`, `events.go`).
 - `docs/NODE_DEVELOPMENT.md` — writing a node, `nodes/base` helpers, context rules.
 - `docs/PERFORMANCE.md` — benchmark results from `internal/engine/bench_test.go` and
   how to read them. Measure before claiming throughput.
-- `docs/NODE_PALETTE_PLAN.md` — which Node-RED core nodes exist here and why some do not.
+- `docs/NODE_PALETTE_PLAN.md` (historical) — why some Node-RED core nodes are cut down.
+- `docs/CLEANUP_REPORT.md` — phase 0 findings and decisions behind the current structure.

@@ -121,8 +121,3 @@ func TestNode_TLSConfig_EnvMode(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, cfg.Certificates, 1)
 }
-
-func TestNode_Execute_NotSupported(t *testing.T) {
-	_, err := (&Node{}).Execute(nil, map[string]interface{}{})
-	assert.Error(t, err)
-}

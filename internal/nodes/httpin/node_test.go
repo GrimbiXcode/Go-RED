@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -87,10 +88,10 @@ func TestNode_ConfigRoundTrip(t *testing.T) {
 	assert.Equal(t, int64(5000), n.ResponseTimeoutMs)
 }
 
-func TestNode_Execute_NotSupported(t *testing.T) {
-	_, err := (&Node{}).Execute(nil, map[string]interface{}{})
-	assert.Error(t, err)
-}
+// outputFunc adapts a function to registry.Output.
+type outputFunc func(port int, msg registry.Msg)
+
+func (f outputFunc) Send(port int, msg registry.Msg) { f(port, msg) }
 
 func TestMain(m *testing.M) {
 	os.Setenv(portEnvVar, "0")
@@ -112,10 +113,10 @@ func TestNode_Start_EndToEnd(t *testing.T) {
 	var received map[string]interface{}
 	done := make(chan struct{})
 	go func() {
-		_ = n.Start(ctx, func(payload map[string]interface{}) {
+		_ = n.Start(ctx, outputFunc(func(_ int, payload registry.Msg) {
 			received = payload
 			close(done)
-		})
+		}))
 	}()
 
 	require.Eventually(t, func() bool { return SharedAddr() != "" }, 2*time.Second, 5*time.Millisecond)
@@ -139,7 +140,7 @@ func TestNode_Start_EndToEnd(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
-		t.Fatal("emit was never called")
+		t.Fatal("Send was never called")
 	}
 	require.NotNil(t, received)
 	payload, ok := received["payload"].(map[string]interface{})
@@ -168,9 +169,9 @@ func TestNode_Start_TimesOutWithoutResponse(t *testing.T) {
 	defer cancel()
 
 	go func() {
-		_ = n.Start(ctx, func(payload map[string]interface{}) {
+		_ = n.Start(ctx, outputFunc(func(_ int, payload registry.Msg) {
 			// deliberately never completes the response
-		})
+		}))
 	}()
 
 	require.Eventually(t, func() bool { return SharedAddr() != "" }, 2*time.Second, 5*time.Millisecond)

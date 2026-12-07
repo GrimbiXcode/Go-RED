@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -15,14 +17,14 @@ func TestNode_Validate(t *testing.T) {
 	assert.NoError(t, (&Node{Host: "localhost", Port: 1234}).Validate())
 }
 
-func TestNode_ConfigRoundTrip(t *testing.T) {
+func TestNode_SetConfig(t *testing.T) {
 	n := &Node{}
 	require.NoError(t, n.SetConfig(map[string]interface{}{"host": "example.com", "port": float64(1234)}))
 	assert.Equal(t, "example.com", n.Host)
 	assert.Equal(t, 1234, n.Port)
 }
 
-func TestNode_Execute_WritesPayload(t *testing.T) {
+func TestNode_Receive_WritesPayload(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer ln.Close()
@@ -41,7 +43,7 @@ func TestNode_Execute_WritesPayload(t *testing.T) {
 	}()
 
 	n := &Node{Host: "127.0.0.1", Port: port}
-	out, err := n.Execute(nil, map[string]interface{}{"payload": "hello"})
+	out, err := nodetest.Single(t, nil, n, registry.Msg{"payload": "hello"})
 	require.NoError(t, err)
 	assert.Equal(t, "hello", out["payload"])
 
@@ -53,13 +55,13 @@ func TestNode_Execute_WritesPayload(t *testing.T) {
 	}
 }
 
-func TestNode_Execute_ConnectionRefused_Errors(t *testing.T) {
+func TestNode_Receive_ConnectionRefused_Errors(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	port := ln.Addr().(*net.TCPAddr).Port
 	require.NoError(t, ln.Close())
 
 	n := &Node{Host: "127.0.0.1", Port: port}
-	_, err = n.Execute(nil, map[string]interface{}{"payload": "x"})
+	_, err = nodetest.Single(t, nil, n, registry.Msg{"payload": "x"})
 	assert.Error(t, err)
 }

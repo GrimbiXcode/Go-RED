@@ -1,7 +1,8 @@
 // Package tcpin provides the "tcp in" node implementation - either listens
 // for TCP connections (Server mode) or connects out to a remote host
-// (client mode), emitting one message per line or per raw read from every
-// connection.
+// (client mode), sending one message per line or per raw read from every
+// connection. It is a source node (registry.Starter only) without an
+// input port.
 //
 // Node-RED's tcp in supports a configurable split character/count/time and
 // a shared-connection "server" concept keyed by host:port that a matching
@@ -41,21 +42,21 @@ type Node struct {
 	conns    map[net.Conn]struct{}
 }
 
-// Start listens (Server mode) or connects out (client mode) and emits one
-// message per line/chunk received on every connection, until ctx is
-// cancelled.
-func (n *Node) Start(ctx context.Context, emit func(payload map[string]interface{})) error {
+// Start implements registry.Starter: it listens (Server mode) or connects
+// out (client mode) and sends one message per line/chunk received on every
+// connection, until ctx is cancelled.
+func (n *Node) Start(ctx context.Context, out registry.Output) error {
 	n.mu.Lock()
 	n.conns = make(map[net.Conn]struct{})
 	n.mu.Unlock()
 
 	if n.Server {
-		return n.runServer(ctx, emit)
+		return n.runServer(ctx, out)
 	}
-	return n.runClient(ctx, emit)
+	return n.runClient(ctx, out)
 }
 
-func (n *Node) runServer(ctx context.Context, emit func(map[string]interface{})) error {
+func (n *Node) runServer(ctx context.Context, out registry.Output) error {
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", n.Port))
 	if err != nil {
 		return fmt.Errorf("tcp in: %w", err)
@@ -65,7 +66,7 @@ func (n *Node) runServer(ctx context.Context, emit func(map[string]interface{}))
 	n.mu.Unlock()
 
 	if rt, ok := registry.RuntimeFromContext(ctx); ok {
-		rt.ReportStatus("listening", ln.Addr().String())
+		rt.Status(registry.Status{Fill: "green", Shape: "dot", Text: "listening " + ln.Addr().String()})
 	}
 
 	// Closing the listener (closeAll, below) makes Accept return, which
@@ -80,7 +81,7 @@ func (n *Node) runServer(ctx context.Context, emit func(map[string]interface{}))
 				conn.Close()
 				return
 			}
-			go n.readConn(conn, emit)
+			go n.readConn(conn, out)
 		}
 	}()
 
@@ -89,7 +90,7 @@ func (n *Node) runServer(ctx context.Context, emit func(map[string]interface{}))
 	return nil
 }
 
-func (n *Node) runClient(ctx context.Context, emit func(map[string]interface{})) error {
+func (n *Node) runClient(ctx context.Context, out registry.Output) error {
 	dialer := &net.Dialer{}
 	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(n.Host, strconv.Itoa(n.Port)))
 	if err != nil {
@@ -102,7 +103,7 @@ func (n *Node) runClient(ctx context.Context, emit func(map[string]interface{}))
 
 	done := make(chan struct{})
 	go func() {
-		n.readConn(conn, emit)
+		n.readConn(conn, out)
 		close(done)
 	}()
 
@@ -139,7 +140,7 @@ func (n *Node) closeAll() {
 	n.conns = nil
 }
 
-func (n *Node) readConn(conn net.Conn, emit func(map[string]interface{})) {
+func (n *Node) readConn(conn net.Conn, out registry.Output) {
 	defer func() {
 		n.mu.Lock()
 		delete(n.conns, conn)
@@ -151,7 +152,7 @@ func (n *Node) readConn(conn net.Conn, emit func(map[string]interface{})) {
 	if n.SplitLines {
 		scanner := bufio.NewScanner(conn)
 		for scanner.Scan() {
-			emit(n.buildMessage(scanner.Bytes(), remote))
+			out.Send(0, n.buildMessage(scanner.Bytes(), remote))
 		}
 		return
 	}
@@ -160,7 +161,7 @@ func (n *Node) readConn(conn net.Conn, emit func(map[string]interface{})) {
 	for {
 		nRead, err := conn.Read(buf)
 		if nRead > 0 {
-			emit(n.buildMessage(buf[:nRead], remote))
+			out.Send(0, n.buildMessage(buf[:nRead], remote))
 		}
 		if err != nil {
 			return
@@ -168,21 +169,15 @@ func (n *Node) readConn(conn net.Conn, emit func(map[string]interface{})) {
 	}
 }
 
-func (n *Node) buildMessage(data []byte, remote string) map[string]interface{} {
+func (n *Node) buildMessage(data []byte, remote string) registry.Msg {
 	var payload interface{} = append([]byte(nil), data...)
 	if n.Datatype == "utf8" {
 		payload = string(data)
 	}
-	return map[string]interface{}{"payload": payload, "ip": remote}
+	return registry.Msg{"payload": payload, "ip": remote}
 }
 
-// Execute exists only to satisfy registry.NodeExecutor (embedded in
-// registry.EmittingNode) - TCP in has no input port; the engine never
-// calls it for a node with no wired input.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	return nil, fmt.Errorf("tcp in: has no input port")
-}
-
+// Validate checks the configuration; SetConfig calls it.
 func (n *Node) Validate() error {
 	if n.Port <= 0 || n.Port > 65535 {
 		return fmt.Errorf("tcp in: port must be between 1 and 65535")
@@ -198,17 +193,8 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"host":       n.Host,
-		"port":       float64(n.Port),
-		"server":     n.Server,
-		"splitLines": n.SplitLines,
-		"datatype":   n.Datatype,
-	}
-}
-
-func (n *Node) SetConfig(config map[string]interface{}) error {
+// SetConfig implements registry.Node.
+func (n *Node) SetConfig(config map[string]any) error {
 	if v, ok := config["host"].(string); ok {
 		n.Host = v
 	}
@@ -230,7 +216,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("tcp in", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("tcp in", func() registry.Node {
 		return &Node{Server: true, Datatype: "buffer"}
 	}, registry.NodeMetadata{
 		ID:          "tcp in",

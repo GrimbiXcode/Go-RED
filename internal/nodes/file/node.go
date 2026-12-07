@@ -8,8 +8,7 @@
 // wants a message-driven filename must say so explicitly at deploy time,
 // the same opt-in Node-RED itself requires.
 //
-// Concurrent messages at the same node instance run in their own engine
-// goroutines (see internal/engine/engine.go's executeNode), so writes are
+// The engine may call Receive concurrently for one node instance, so writes are
 // serialized with a mutex to avoid interleaving two messages' bytes in the
 // same file. Unlike Node-RED, which keeps a single fs.WriteStream open
 // across messages for "append" mode with a static filename (an
@@ -18,6 +17,7 @@
 package file
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -51,19 +51,19 @@ type Node struct {
 	mu sync.Mutex
 }
 
-// ExecuteMulti resolves Filename, then appends to, overwrites, or deletes
-// that file per Action. Sends on "output" only after a successful
-// operation; a missing filename or (for append/overwrite) a missing
-// msg.payload sends on no port rather than failing the node.
-func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[string]map[string]interface{}, error) {
+// Receive resolves Filename, then appends to, overwrites, or deletes that
+// file per Action. It sends on port 0 only after a successful operation; a
+// missing filename or (for append/overwrite) a missing msg.payload sends
+// nothing rather than failing the node.
+func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Output) error {
 	valueResolver, _ := base.Resolvers(ctx, input)
 	raw, err := n.Filename.Resolve(valueResolver)
 	if err != nil {
-		return nil, fmt.Errorf("file: %w", err)
+		return fmt.Errorf("file: %w", err)
 	}
 	filename := toFilename(raw)
 	if filename == "" {
-		return map[string]map[string]interface{}{}, nil
+		return nil
 	}
 
 	n.mu.Lock()
@@ -71,21 +71,21 @@ func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[
 
 	if n.Action == "delete" {
 		if err := os.Remove(filename); err != nil && !os.IsNotExist(err) {
-			return nil, fmt.Errorf("file: delete %s: %w", filename, err)
+			return fmt.Errorf("file: delete %s: %w", filename, err)
 		}
-		out := base.CloneMap(input)
-		out["filename"] = filename
-		return map[string]map[string]interface{}{"output": out}, nil
+		input["filename"] = filename
+		out.Send(0, input)
+		return nil
 	}
 
 	payload, hasPayload := input["payload"]
 	if !hasPayload {
-		return map[string]map[string]interface{}{}, nil
+		return nil
 	}
 
 	data, err := n.payloadToBytes(payload)
 	if err != nil {
-		return nil, fmt.Errorf("file: %w", err)
+		return fmt.Errorf("file: %w", err)
 	}
 	if n.AppendNewline {
 		data = append(data, '\n')
@@ -93,7 +93,7 @@ func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[
 
 	if n.CreateDir {
 		if err := os.MkdirAll(filepath.Dir(filename), 0o755); err != nil {
-			return nil, fmt.Errorf("file: create directory for %s: %w", filename, err)
+			return fmt.Errorf("file: create directory for %s: %w", filename, err)
 		}
 	}
 
@@ -103,20 +103,20 @@ func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[
 	}
 	f, err := os.OpenFile(filename, flags, 0o644)
 	if err != nil {
-		return nil, fmt.Errorf("file: open %s: %w", filename, err)
+		return fmt.Errorf("file: open %s: %w", filename, err)
 	}
 	_, writeErr := f.Write(data)
 	closeErr := f.Close()
 	if writeErr != nil {
-		return nil, fmt.Errorf("file: write %s: %w", filename, writeErr)
+		return fmt.Errorf("file: write %s: %w", filename, writeErr)
 	}
 	if closeErr != nil {
-		return nil, fmt.Errorf("file: close %s: %w", filename, closeErr)
+		return fmt.Errorf("file: close %s: %w", filename, closeErr)
 	}
 
-	out := base.CloneMap(input)
-	out["filename"] = filename
-	return map[string]map[string]interface{}{"output": out}, nil
+	input["filename"] = filename
+	out.Send(0, input)
+	return nil
 }
 
 // payloadToBytes converts msg.payload into the bytes to write. Objects and
@@ -160,17 +160,7 @@ func toFilename(v interface{}) string {
 	}
 }
 
-// Execute exists only to satisfy registry.NodeExecutor (embedded in
-// registry.MultiOutputExecutor) - the engine always calls ExecuteMulti for
-// a node implementing it, never this.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	outputs, err := n.ExecuteMulti(ctx, input)
-	if err != nil {
-		return nil, err
-	}
-	return outputs["output"], nil
-}
-
+// Validate checks the configuration.
 func (n *Node) Validate() error {
 	switch n.Action {
 	case "append", "overwrite", "delete":
@@ -185,16 +175,7 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"filename":      base.ValueToConfig(n.Filename),
-		"action":        n.Action,
-		"appendNewline": n.AppendNewline,
-		"createDir":     n.CreateDir,
-		"encoding":      n.Encoding,
-	}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Filename = base.ParseValue(config["filename"])
 	n.Action = "append"
@@ -216,7 +197,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("file", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("file", func() registry.Node {
 		return &Node{Filename: typedvalue.Value{Type: typedvalue.TypeString, Value: ""}, Action: "append", Encoding: "utf8"}
 	}, registry.NodeMetadata{
 		ID:          "file",

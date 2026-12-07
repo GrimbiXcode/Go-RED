@@ -3,24 +3,21 @@
 // can't be a package name).
 //
 // Switch tests one property of the message against an ordered list of
-// rules and routes to the output port matching each rule that matches (rule
-// index N -> output port "N"), via registry.MultiOutputExecutor. Comparison
+// rules and sends the message on the output port of each rule that matches
+// (rule index N -> port index N, port ID "N"). Comparison
 // semantics are a simplified, Go-idiomatic subset of Node-RED's JS-based
 // rules: numbers compare numerically if both sides parse as one, otherwise
 // as strings; there is no jsonata support (see docs/NODE_PALETTE_PLAN.md).
 //
-// registry.NodeMetadata.Outputs below is a display-only placeholder (2
-// ports) - the actual number of live output ports is determined per node
-// instance by len(Rules), which NodeMetadata (registered once per node
-// *type*, not per instance) has no way to express yet. Routing itself does
-// not depend on NodeMetadata at all: it works purely from the output port
-// ID a ExecuteMulti result key and the matching connection's SourcePort.
+// The number of output ports follows len(Rules) through
+// NodeMetadata.OutputsFrom (registry.OutputPortIDs); the two Outputs below
+// only describe the ports for the palette.
 package switchnode
 
 import (
+	"context"
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
@@ -46,55 +43,38 @@ type Node struct {
 	CheckAll bool
 }
 
-// ExecuteMulti evaluates Rules against Property and routes to output port
-// "<rule index>" for each match.
-func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[string]map[string]interface{}, error) {
-	valueResolver, propResolver := base.Resolvers(ctx, input)
+// Receive evaluates Rules against Property and sends msg on output port
+// <rule index> for every match (only the first with CheckAll false).
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	valueResolver, propResolver := base.Resolvers(ctx, msg)
 	testVal, testExists := n.Property.Get(propResolver)
 
-	outputs := make(map[string]map[string]interface{})
+	var matched []int
 	for i, rule := range n.Rules {
-		matched, err := evaluateRule(rule, testVal, testExists, valueResolver)
+		ok, err := evaluateRule(rule, testVal, testExists, valueResolver)
 		if err != nil {
-			return nil, fmt.Errorf("switch: rule %d: %w", i, err)
+			return fmt.Errorf("switch: rule %d: %w", i, err)
 		}
-		if !matched {
+		if !ok {
 			continue
 		}
-		outputs[strconv.Itoa(i)] = base.CloneMap(input)
+		matched = append(matched, i)
 		if !n.CheckAll {
 			break
 		}
 	}
-	return outputs, nil
-}
-
-// Execute exists only to satisfy registry.NodeExecutor (embedded in
-// registry.MultiOutputExecutor) - the engine always calls ExecuteMulti for
-// a node implementing it, never this.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	_, err := n.ExecuteMulti(ctx, input)
-	return input, err
-}
-
-func (n *Node) Validate() error { return nil }
-
-func (n *Node) GetConfig() map[string]interface{} {
-	rules := make([]interface{}, len(n.Rules))
-	for i, r := range n.Rules {
-		rules[i] = map[string]interface{}{
-			"operator": r.Operator,
-			"value":    base.ValueToConfig(r.Value),
-			"value2":   base.ValueToConfig(r.Value2),
+	// Every port but the last gets its own copy; the last gets msg itself.
+	for k, port := range matched {
+		if k == len(matched)-1 {
+			out.Send(port, msg)
+		} else {
+			out.Send(port, registry.CloneMsg(msg))
 		}
 	}
-	return map[string]interface{}{
-		"property": base.PropertyRefToConfig(n.Property),
-		"checkAll": n.CheckAll,
-		"rules":    rules,
-	}
+	return nil
 }
 
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Property = base.ParsePropertyRef(config["property"], typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"})
 
@@ -118,7 +98,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 			})
 		}
 	}
-	return n.Validate()
+	return nil
 }
 
 func evaluateRule(rule Rule, testVal interface{}, testExists bool, resolver typedvalue.Resolver) (bool, error) {
@@ -228,7 +208,7 @@ func isEmpty(v interface{}) bool {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("switch", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("switch", func() registry.Node {
 		return &Node{
 			Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"},
 			CheckAll: true,

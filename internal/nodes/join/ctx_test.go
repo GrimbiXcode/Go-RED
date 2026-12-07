@@ -1,9 +1,9 @@
 package join
 
 import (
-	"context"
 	"testing"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -13,7 +13,7 @@ import (
 // completing a stale one.
 func TestNode_Close_ReleasesPendingGroups(t *testing.T) {
 	n := &Node{}
-	_, err := n.ExecuteMulti(context.Background(), partsMsg("g1", 0, 2, "array", "a", nil))
+	_, err := nodetest.Ports(nil, n, partsMsg("g1", 0, 2, "array", "a", nil))
 	require.NoError(t, err)
 	n.mu.Lock()
 	require.Len(t, n.groups, 1)
@@ -25,7 +25,7 @@ func TestNode_Close_ReleasesPendingGroups(t *testing.T) {
 	assert.Empty(t, n.groups, "Close should release the buffered group")
 	n.mu.Unlock()
 
-	outputs, err := n.ExecuteMulti(context.Background(), partsMsg("g1", 1, 2, "array", "b", nil))
+	outputs, err := nodetest.Ports(nil, n, partsMsg("g1", 1, 2, "array", "b", nil))
 	require.NoError(t, err)
 	assert.Empty(t, outputs, "the stale part must not complete the group after Close")
 }

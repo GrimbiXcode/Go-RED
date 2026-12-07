@@ -205,38 +205,10 @@ func TestToBytes(t *testing.T) {
 	}
 }
 
-func TestCloneMap(t *testing.T) {
-	inner := map[string]interface{}{"deep": 1.0}
-	src := map[string]interface{}{"a": 1.0, "b": inner}
-
-	dst := CloneMap(src)
-	assert.Equal(t, src, dst)
-
-	dst["a"] = 2.0
-	dst["c"] = "new"
-	assert.Equal(t, 1.0, src["a"], "top-level change must not reach the source")
-	assert.NotContains(t, src, "c")
-
-	// Shallow: nested values are shared, as every node's cloneMap did.
-	dst["b"].(map[string]interface{})["deep"] = 2.0
-	assert.Equal(t, 2.0, inner["deep"])
-
-	nilClone := CloneMap(nil)
-	require.NotNil(t, nilClone)
-	assert.Empty(t, nilClone)
-}
-
 func TestFloatPtr(t *testing.T) {
 	p := FloatPtr(1.5)
 	require.NotNil(t, p)
 	assert.Equal(t, 1.5, *p)
 	q := FloatPtr(1.5)
 	assert.NotSame(t, p, q, "each call returns its own pointer")
-}
-
-func TestStringsToConfig(t *testing.T) {
-	assert.Equal(t, []interface{}{"a", "b"}, StringsToConfig([]string{"a", "b"}))
-	empty := StringsToConfig(nil)
-	require.NotNil(t, empty)
-	assert.Empty(t, empty)
 }

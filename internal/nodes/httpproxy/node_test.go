@@ -61,8 +61,3 @@ func TestNode_ProxyFunc_NoURLConfigured(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, proxyURL)
 }
-
-func TestNode_Execute_NotSupported(t *testing.T) {
-	_, err := (&Node{}).Execute(nil, map[string]interface{}{})
-	assert.Error(t, err)
-}

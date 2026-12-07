@@ -1,8 +1,10 @@
 package htmlnode
 
 import (
-	"context"
 	"testing"
+
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,12 +17,16 @@ const sampleHTML = `
   <a href="https://example.com">link</a>
 </body></html>`
 
-func TestNode_ConfigRoundTrip(t *testing.T) {
+func TestNode_SetConfig(t *testing.T) {
 	n := &Node{}
 	require.NoError(t, n.SetConfig(map[string]interface{}{"selector": "div.card", "ret": "text", "attr": "href"}))
 	assert.Equal(t, "div.card", n.Selector)
 	assert.Equal(t, "text", n.Ret)
 	assert.Equal(t, "href", n.Attr)
+}
+
+func TestNode_SetConfig_RejectsUnknownRet(t *testing.T) {
+	assert.Error(t, (&Node{}).SetConfig(map[string]interface{}{"ret": "bogus"}))
 }
 
 func TestNode_SetConfig_Defaults(t *testing.T) {
@@ -34,73 +40,73 @@ func TestNode_Validate(t *testing.T) {
 	assert.NoError(t, (&Node{Ret: "text"}).Validate())
 }
 
-func TestNode_Execute_TagSelector(t *testing.T) {
+func TestNode_Receive_TagSelector(t *testing.T) {
 	n := &Node{Selector: "p", Ret: "text"}
-	output, err := n.Execute(context.Background(), map[string]interface{}{"payload": sampleHTML})
+	output, err := nodetest.Single(t, nil, n, registry.Msg{"payload": sampleHTML})
 	require.NoError(t, err)
 	assert.Equal(t, []interface{}{"Hello", "World"}, output["payload"])
 }
 
-func TestNode_Execute_ClassSelector(t *testing.T) {
+func TestNode_Receive_ClassSelector(t *testing.T) {
 	n := &Node{Selector: ".card", Ret: "attr", Attr: "id"}
-	output, err := n.Execute(context.Background(), map[string]interface{}{"payload": sampleHTML})
+	output, err := nodetest.Single(t, nil, n, registry.Msg{"payload": sampleHTML})
 	require.NoError(t, err)
 	assert.Equal(t, []interface{}{"first", "second"}, output["payload"])
 }
 
-func TestNode_Execute_IDSelector(t *testing.T) {
+func TestNode_Receive_IDSelector(t *testing.T) {
 	n := &Node{Selector: "#second", Ret: "text"}
-	output, err := n.Execute(context.Background(), map[string]interface{}{"payload": sampleHTML})
+	output, err := nodetest.Single(t, nil, n, registry.Msg{"payload": sampleHTML})
 	require.NoError(t, err)
 	assert.Equal(t, "World", output["payload"], "a single match is a bare value, not an array")
 }
 
-func TestNode_Execute_DescendantCombinator(t *testing.T) {
+func TestNode_Receive_DescendantCombinator(t *testing.T) {
 	n := &Node{Selector: "#second p", Ret: "text"}
-	output, err := n.Execute(context.Background(), map[string]interface{}{"payload": sampleHTML})
+	output, err := nodetest.Single(t, nil, n, registry.Msg{"payload": sampleHTML})
 	require.NoError(t, err)
 	assert.Equal(t, "World", output["payload"])
 }
 
-func TestNode_Execute_DescendantCombinatorExcludesOtherBranch(t *testing.T) {
+func TestNode_Receive_DescendantCombinatorExcludesOtherBranch(t *testing.T) {
 	n := &Node{Selector: "#first p", Ret: "text"}
-	output, err := n.Execute(context.Background(), map[string]interface{}{"payload": sampleHTML})
+	output, err := nodetest.Single(t, nil, n, registry.Msg{"payload": sampleHTML})
 	require.NoError(t, err)
 	assert.Equal(t, "Hello", output["payload"])
 }
 
-func TestNode_Execute_AttrExtraction(t *testing.T) {
+func TestNode_Receive_AttrExtraction(t *testing.T) {
 	n := &Node{Selector: "a", Ret: "attr", Attr: "href"}
-	output, err := n.Execute(context.Background(), map[string]interface{}{"payload": sampleHTML})
+	output, err := nodetest.Single(t, nil, n, registry.Msg{"payload": sampleHTML})
 	require.NoError(t, err)
 	assert.Equal(t, "https://example.com", output["payload"])
 }
 
-func TestNode_Execute_HTMLExtraction(t *testing.T) {
+func TestNode_Receive_HTMLExtraction(t *testing.T) {
 	n := &Node{Selector: "#first", Ret: "html"}
-	output, err := n.Execute(context.Background(), map[string]interface{}{"payload": sampleHTML})
+	output, err := nodetest.Single(t, nil, n, registry.Msg{"payload": sampleHTML})
 	require.NoError(t, err)
 	assert.Contains(t, output["payload"], "<p>Hello</p>")
 	assert.Contains(t, output["payload"], `id="first"`)
 }
 
-func TestNode_Execute_NoMatchReturnsEmptyArray(t *testing.T) {
+func TestNode_Receive_NoMatchReturnsEmptyArray(t *testing.T) {
 	n := &Node{Selector: ".does-not-exist", Ret: "text"}
-	output, err := n.Execute(context.Background(), map[string]interface{}{"payload": sampleHTML})
+	output, err := nodetest.Single(t, nil, n, registry.Msg{"payload": sampleHTML})
 	require.NoError(t, err)
 	assert.Equal(t, []interface{}{}, output["payload"])
 }
 
-func TestNode_Execute_CombinedTagClassID(t *testing.T) {
+func TestNode_Receive_CombinedTagClassID(t *testing.T) {
 	n := &Node{Selector: "div.card#first", Ret: "text"}
-	output, err := n.Execute(context.Background(), map[string]interface{}{"payload": sampleHTML})
+	output, err := nodetest.Single(t, nil, n, registry.Msg{"payload": sampleHTML})
 	require.NoError(t, err)
 	assert.Equal(t, "Hello", output["payload"])
 }
 
-func TestNode_Execute_NonStringPayloadErrors(t *testing.T) {
+func TestNode_Receive_NonStringPayloadErrors(t *testing.T) {
 	n := &Node{Selector: "p"}
-	_, err := n.Execute(context.Background(), map[string]interface{}{"payload": float64(1)})
+	_, err := nodetest.Single(t, nil, n, registry.Msg{"payload": float64(1)})
 	assert.Error(t, err)
 }
 

@@ -6,12 +6,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// fakeServer implements Provider (and registry.NodeExecutor, since
+// fakeServer implements Provider (and registry.Node, since
 // NodeRuntime.GetNode returns that interface) without a real connection.
 type fakeServer struct {
 	mu       sync.Mutex
@@ -33,75 +34,63 @@ func (f *fakeServer) fire(data []byte, isText bool) {
 	}
 }
 
-func (f *fakeServer) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	return nil, nil
-}
-func (f *fakeServer) Validate() error                               { return nil }
-func (f *fakeServer) GetConfig() map[string]interface{}             { return nil }
 func (f *fakeServer) SetConfig(config map[string]interface{}) error { return nil }
+
+func (f *fakeServer) registered() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.handlers) > 0
+}
+
+// runtimeWith returns a runtime whose GetNode finds fs under "s1" (fs may
+// be nil for none).
+func runtimeWith(fs *fakeServer) *registry.NodeRuntime {
+	return registry.NewNodeRuntime(registry.RuntimeOptions{
+		FlowID: "f1", NodeID: "wsin-1", NodeType: "websocket in",
+		GetNode: func(nodeID string) (registry.Node, bool) {
+			if fs != nil && nodeID == "s1" {
+				return fs, true
+			}
+			return nil, false
+		},
+	})
+}
 
 func TestNode_Validate(t *testing.T) {
 	assert.Error(t, (&Node{}).Validate())
 	assert.NoError(t, (&Node{Server: "s1"}).Validate())
 }
 
-func TestNode_ConfigRoundTrip(t *testing.T) {
+func TestNode_SetConfig(t *testing.T) {
 	n := &Node{}
 	require.NoError(t, n.SetConfig(map[string]interface{}{"server": "s1"}))
 	assert.Equal(t, "s1", n.Server)
+	assert.Error(t, (&Node{}).SetConfig(map[string]interface{}{}))
 }
 
-func TestNode_Execute_NotSupported(t *testing.T) {
-	_, err := (&Node{}).Execute(nil, map[string]interface{}{})
-	assert.Error(t, err)
-}
-
-func TestNode_Start_EmitsOnMessage(t *testing.T) {
+func TestNode_Start_SendsOnMessage(t *testing.T) {
 	fs := &fakeServer{}
-	rt := registry.NewNodeRuntime("f1", "wsin-1", "websocket in", nil, nil, nil, nil, func(nodeID string) (registry.NodeExecutor, bool) {
-		if nodeID == "s1" {
-			return fs, true
-		}
-		return nil, false
-	})
-	ctx, cancel := context.WithCancel(registry.WithRuntime(context.Background(), rt))
-	defer cancel()
+	rec := &nodetest.Recorder{}
+	nodetest.Start(t, &Node{Server: "s1"}, runtimeWith(fs), rec)
 
-	n := &Node{Server: "s1"}
-	received := make(chan map[string]interface{}, 1)
-	go func() {
-		_ = n.Start(ctx, func(payload map[string]interface{}) { received <- payload })
-	}()
-
-	require.Eventually(t, func() bool {
-		fs.mu.Lock()
-		defer fs.mu.Unlock()
-		return len(fs.handlers) > 0
-	}, time.Second, 5*time.Millisecond)
-
+	require.Eventually(t, fs.registered, time.Second, 5*time.Millisecond)
 	fs.fire([]byte("hello"), true)
 
-	select {
-	case msg := <-received:
-		assert.Equal(t, "hello", msg["payload"])
-		assert.Equal(t, true, msg["isText"])
-	case <-time.After(time.Second):
-		t.Fatal("emit was never called")
-	}
+	sent := rec.WaitFor(t, 1, time.Second)
+	assert.Equal(t, 0, sent[0].Port)
+	assert.Equal(t, "hello", sent[0].Msg["payload"])
+	assert.Equal(t, true, sent[0].Msg["isText"])
 }
 
 func TestNode_Start_NoRuntime_Errors(t *testing.T) {
 	n := &Node{Server: "s1"}
-	err := n.Start(context.Background(), func(map[string]interface{}) {})
+	err := n.Start(context.Background(), &nodetest.Recorder{})
 	assert.Error(t, err)
 }
 
 func TestNode_Start_UnknownServer_Errors(t *testing.T) {
-	rt := registry.NewNodeRuntime("f1", "wsin-1", "websocket in", nil, nil, nil, nil, func(nodeID string) (registry.NodeExecutor, bool) {
-		return nil, false
-	})
-	ctx := registry.WithRuntime(context.Background(), rt)
+	ctx := registry.WithRuntime(context.Background(), runtimeWith(nil))
 	n := &Node{Server: "missing"}
-	err := n.Start(ctx, func(map[string]interface{}) {})
+	err := n.Start(ctx, &nodetest.Recorder{})
 	assert.Error(t, err)
 }

@@ -32,18 +32,17 @@ type Node struct {
 	Datatype string
 }
 
-// Execute connects to Host:Port, writes input's payload, half-closes the
-// connection, and reads the reply until the peer closes its side, the
-// reply exceeds maxReplyBytes, TimeoutMs elapses, or the per-message
-// context ends (its deadline, if earlier than TimeoutMs, is the effective
-// one; its cancellation closes the connection so the blocking read
-// returns).
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	c := base.Context(ctx)
-
-	data, err := base.ToBytes(input["payload"])
+// Receive implements registry.InputNode: it connects to Host:Port, writes
+// msg.payload, half-closes the connection, and reads the reply until the
+// peer closes its side, the reply exceeds maxReplyBytes, TimeoutMs elapses,
+// or the per-message context ends (its deadline, if earlier than
+// TimeoutMs, is the effective one; its cancellation closes the connection
+// so the blocking read returns). The reply replaces msg.payload and msg is
+// sent on.
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	data, err := base.ToBytes(msg["payload"])
 	if err != nil {
-		return nil, fmt.Errorf("tcp request: %w", err)
+		return fmt.Errorf("tcp request: %w", err)
 	}
 
 	timeout := time.Duration(n.TimeoutMs) * time.Millisecond
@@ -51,23 +50,23 @@ func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[strin
 		timeout = defaultTimeout
 	}
 	deadline := time.Now().Add(timeout)
-	if d, ok := c.Deadline(); ok && d.Before(deadline) {
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
 
 	addr := net.JoinHostPort(n.Host, strconv.Itoa(n.Port))
 	dialer := &net.Dialer{Deadline: deadline}
-	conn, err := dialer.DialContext(c, "tcp", addr)
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("tcp request: %w", wrapCtxErr(c, err))
+		return fmt.Errorf("tcp request: %w", wrapCtxErr(ctx, err))
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(deadline)
-	stop := context.AfterFunc(c, func() { conn.Close() })
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 
 	if _, err := conn.Write(data); err != nil {
-		return nil, fmt.Errorf("tcp request: %w", wrapCtxErr(c, err))
+		return fmt.Errorf("tcp request: %w", wrapCtxErr(ctx, err))
 	}
 	if tcpConn, ok := conn.(*net.TCPConn); ok {
 		tcpConn.CloseWrite()
@@ -75,16 +74,16 @@ func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[strin
 
 	reply, err := io.ReadAll(io.LimitReader(conn, maxReplyBytes))
 	if err != nil {
-		return nil, fmt.Errorf("tcp request: reading reply: %w", wrapCtxErr(c, err))
+		return fmt.Errorf("tcp request: reading reply: %w", wrapCtxErr(ctx, err))
 	}
 
-	out := base.CloneMap(input)
 	if n.Datatype == "utf8" {
-		out["payload"] = string(reply)
+		msg["payload"] = string(reply)
 	} else {
-		out["payload"] = reply
+		msg["payload"] = reply
 	}
-	return out, nil
+	out.Send(0, msg)
+	return nil
 }
 
 // wrapCtxErr attaches the context's own error (context.Canceled or
@@ -97,6 +96,7 @@ func wrapCtxErr(ctx context.Context, err error) error {
 	return err
 }
 
+// Validate checks the configuration; SetConfig calls it.
 func (n *Node) Validate() error {
 	if n.Host == "" {
 		return fmt.Errorf("tcp request: host is required")
@@ -112,16 +112,8 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"host":      n.Host,
-		"port":      float64(n.Port),
-		"timeoutMs": n.TimeoutMs,
-		"datatype":  n.Datatype,
-	}
-}
-
-func (n *Node) SetConfig(config map[string]interface{}) error {
+// SetConfig implements registry.Node.
+func (n *Node) SetConfig(config map[string]any) error {
 	if v, ok := config["host"].(string); ok {
 		n.Host = v
 	}
@@ -140,7 +132,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("tcp request", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("tcp request", func() registry.Node {
 		return &Node{Datatype: "buffer"}
 	}, registry.NodeMetadata{
 		ID:          "tcp request",

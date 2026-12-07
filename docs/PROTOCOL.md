@@ -164,7 +164,7 @@ message, never silently dropped.
 | `flow:list` | – | `flow:list` |
 | `flow:get` | `{flowId}` | `flow:get` with a `Flow`, or `error` |
 | `state:sync` | – | `state:sync {flows: Flow[], nodeTypes: NodeMetadata[]}` |
-| `message:send` | `{flowId, nodeId, payload}` | injects `payload` at the node of a running flow; answers `message:send {status: "sent", flowId, nodeId}` or `error` |
+| `message:send` | `{flowId, nodeId, payload}` | hands `payload` (a message object) to the input of the node of a running flow, like a wire would; an inject node answers by sending its message. Answers `message:send {status: "sent", flowId, nodeId}` or `error` |
 | `ping` | – | `pong {message: "pong"}` |
 
 The editor subscribes to the flow it has open, unsubscribes from the previous
@@ -207,12 +207,10 @@ clears it or the flow is deleted. Undeploy therefore sends no per-node
 
 `NodeStatus {fill?, shape?, text?, timestamp?}` follows Node-RED: `fill` is
 `red`, `green`, `yellow`, `blue` or `grey`; `shape` is `dot` or `ring`; an
-empty status hides the indicator. Nodes report through
-`NodeRuntime.ReportStatus(status, detail)`; the engine derives `fill` from
-the status word (`error`, `fail`, `disconnect`, `closed` → red;
-`connecting`, `waiting`, `pending`, `retry` → yellow; `connected`,
-`listening`, `ready`, `ok`, `running` → green; anything else → blue) and
-sets `text` to `status` plus `detail`. `http in` nodes share one listener
+empty status hides the indicator. Nodes set all three themselves through
+`NodeRuntime.Status(registry.Status{Fill, Shape, Text})`; the engine passes
+them through unchanged. A Status node in the same flow emits
+`msg.status = {fill, shape, text, source: {id, type}}` as Node-RED does. `http in` nodes share one listener
 (`GORED_HTTP_NODE_PORT`, default 1880). Reporting nodes today: `mqtt in`
 (`connecting`, then `connected <topic>`), `http in` (`listening <METHOD>
 <path> on <addr>`), `tcp in` (`listening <addr>`).

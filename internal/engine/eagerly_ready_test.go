@@ -15,7 +15,7 @@ import (
 // call fired - before catch/status/complete's own Start goroutine had
 // actually subscribed to the flow's EventBus. The fix
 // (registry.EagerlyReadyNode/WithReady/SignalReady, wired into
-// startEmittingNodes) is deterministic, not timing-dependent, so these
+// flowRuntime.start) is deterministic, not timing-dependent, so these
 // tests prove it with an explicit gate instead of hoping to reproduce the
 // original race by chance.
 
@@ -23,13 +23,14 @@ import (
 // before calling registry.SignalReady, letting a test control exactly when
 // "setup" completes relative to when it asserts on Deploy's return.
 type gatedReadyNode struct {
-	passthroughNode
 	gate chan struct{}
 }
 
+func (n *gatedReadyNode) SetConfig(map[string]any) error { return nil }
+
 func (n *gatedReadyNode) EagerlyReady() {}
 
-func (n *gatedReadyNode) Start(ctx context.Context, emit func(map[string]interface{})) error {
+func (n *gatedReadyNode) Start(ctx context.Context, _ registry.Output) error {
 	<-n.gate
 	registry.SignalReady(ctx)
 	<-ctx.Done()
@@ -39,7 +40,7 @@ func (n *gatedReadyNode) Start(ctx context.Context, emit func(map[string]interfa
 func TestDeploy_WaitsForEagerlyReadyNode(t *testing.T) {
 	reg := registry.NewNodeRegistry()
 	node := &gatedReadyNode{gate: make(chan struct{})}
-	require.NoError(t, reg.RegisterFactory("gated", func() registry.NodeExecutor { return node }, registry.NodeMetadata{Type: "gated"}))
+	require.NoError(t, reg.RegisterFactory("gated", func() registry.Node { return node }, registry.NodeMetadata{Type: "gated"}))
 
 	e := newTestEngine(reg)
 	defer e.Stop()
@@ -73,20 +74,20 @@ func TestDeploy_WaitsForEagerlyReadyNode(t *testing.T) {
 // neverReadyNode implements registry.EagerlyReadyNode but never calls
 // SignalReady - a buggy node, or one that should not have implemented the
 // marker. Deploy must not hang forever on it.
-type neverReadyNode struct {
-	passthroughNode
-}
+type neverReadyNode struct{}
+
+func (n *neverReadyNode) SetConfig(map[string]any) error { return nil }
 
 func (n *neverReadyNode) EagerlyReady() {}
 
-func (n *neverReadyNode) Start(ctx context.Context, emit func(map[string]interface{})) error {
+func (n *neverReadyNode) Start(ctx context.Context, _ registry.Output) error {
 	<-ctx.Done()
 	return nil
 }
 
 func TestDeploy_ProceedsAfterTimeoutWhenNeverSignaled(t *testing.T) {
 	reg := registry.NewNodeRegistry()
-	require.NoError(t, reg.RegisterFactory("never-ready", func() registry.NodeExecutor { return &neverReadyNode{} }, registry.NodeMetadata{Type: "never-ready"}))
+	require.NoError(t, reg.RegisterFactory("never-ready", func() registry.Node { return &neverReadyNode{} }, registry.NodeMetadata{Type: "never-ready"}))
 
 	e := newTestEngine(reg)
 	defer e.Stop()

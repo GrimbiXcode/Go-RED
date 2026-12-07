@@ -5,6 +5,8 @@ import (
 	"net"
 	"testing"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -15,7 +17,7 @@ func TestNode_Validate(t *testing.T) {
 	assert.Error(t, (&Node{Host: "localhost", Port: 1234, Datatype: "bogus"}).Validate())
 }
 
-func TestNode_ConfigRoundTrip(t *testing.T) {
+func TestNode_SetConfig(t *testing.T) {
 	n := &Node{}
 	require.NoError(t, n.SetConfig(map[string]interface{}{
 		"host": "example.com", "port": float64(1234), "timeoutMs": float64(5000), "datatype": "utf8",
@@ -44,33 +46,33 @@ func echoOnceServer(t *testing.T) (host string, port int) {
 	return addr.IP.String(), addr.Port
 }
 
-func TestNode_Execute_SendsAndReceivesReply(t *testing.T) {
+func TestNode_Receive_SendsAndReceivesReply(t *testing.T) {
 	host, port := echoOnceServer(t)
 
 	n := &Node{Host: host, Port: port, Datatype: "utf8", TimeoutMs: 2000}
-	out, err := n.Execute(nil, map[string]interface{}{"payload": "hello"})
+	out, err := nodetest.Single(t, nil, n, registry.Msg{"payload": "hello"})
 	require.NoError(t, err)
 	assert.Equal(t, "echo:hello", out["payload"])
 }
 
-func TestNode_Execute_BufferDatatype(t *testing.T) {
+func TestNode_Receive_BufferDatatype(t *testing.T) {
 	host, port := echoOnceServer(t)
 
 	n := &Node{Host: host, Port: port, TimeoutMs: 2000}
-	out, err := n.Execute(nil, map[string]interface{}{"payload": "hi"})
+	out, err := nodetest.Single(t, nil, n, registry.Msg{"payload": "hi"})
 	require.NoError(t, err)
 	payload, ok := out["payload"].([]byte)
 	require.True(t, ok)
 	assert.Equal(t, "echo:hi", string(payload))
 }
 
-func TestNode_Execute_ConnectionRefused_Errors(t *testing.T) {
+func TestNode_Receive_ConnectionRefused_Errors(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	port := ln.Addr().(*net.TCPAddr).Port
 	require.NoError(t, ln.Close())
 
 	n := &Node{Host: "127.0.0.1", Port: port}
-	_, err = n.Execute(nil, map[string]interface{}{"payload": "x"})
+	_, err = nodetest.Single(t, nil, n, registry.Msg{"payload": "x"})
 	assert.Error(t, err)
 }

@@ -56,6 +56,9 @@ type Resolver struct {
 	Message       map[string]interface{}
 	FlowContext   ContextGetter
 	GlobalContext ContextGetter
+	// Env looks up an environment variable for "env" values (the node's
+	// view: flow environment first). Nil reads the process environment.
+	Env func(name string) (string, bool)
 }
 
 // Resolve evaluates v against r, returning the resulting Go value.
@@ -86,7 +89,12 @@ func (v Value) Resolve(r Resolver) (interface{}, error) {
 		return out, nil
 
 	case TypeEnv:
-		return os.Getenv(v.Value), nil
+		lookup := r.Env
+		if lookup == nil {
+			lookup = os.LookupEnv
+		}
+		val, _ := lookup(v.Value)
+		return val, nil
 
 	case TypeMsg:
 		val, _ := lookupPath(r.Message, v.Value)

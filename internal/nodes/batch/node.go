@@ -3,8 +3,8 @@
 // Batch groups incoming messages into one combined message whose payload
 // is an array of the buffered payloads, in one of two modes:
 //   - "count" (the default): flush once Count messages have arrived.
-//   - "interval": flush whatever is buffered every IntervalMs, via
-//     registry.EmittingNode (the same ticker-and-flush shape
+//   - "interval": flush whatever is buffered every IntervalMs from Start
+//     (registry.Starter, the same ticker-and-flush shape
 //     internal/nodes/delay's rate mode uses).
 //
 // Node-RED's overlap option (repeating some messages across consecutive
@@ -31,41 +31,41 @@ type Node struct {
 	IntervalMs int64
 
 	mu     sync.Mutex
-	buffer []map[string]interface{}
+	buffer []registry.Msg
 }
 
-// ExecuteMulti buffers input. In "count" mode it sends a combined message
-// on "output" once Count messages have accumulated (and on no port
-// otherwise); in "interval" mode it always sends on no port - Start flushes
-// the buffer on its own schedule instead.
-func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[string]map[string]interface{}, error) {
+// Receive buffers input. In "count" mode it sends a combined message on
+// port 0 once Count messages have accumulated (and nothing otherwise); in
+// "interval" mode it never sends - Start flushes the buffer on its own
+// schedule instead.
+func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Output) error {
 	if n.Mode == "interval" {
 		n.mu.Lock()
-		n.buffer = append(n.buffer, base.CloneMap(input))
+		n.buffer = append(n.buffer, input)
 		n.mu.Unlock()
-		return map[string]map[string]interface{}{}, nil
+		return nil
 	}
 
 	n.mu.Lock()
-	n.buffer = append(n.buffer, base.CloneMap(input))
-	var flushed []map[string]interface{}
+	n.buffer = append(n.buffer, input)
+	var flushed []registry.Msg
 	if len(n.buffer) >= n.Count {
 		flushed = n.buffer
 		n.buffer = nil
 	}
 	n.mu.Unlock()
 
-	if flushed == nil {
-		return map[string]map[string]interface{}{}, nil
+	if flushed != nil {
+		out.Send(0, assemble(flushed))
 	}
-	return map[string]map[string]interface{}{"output": assemble(flushed)}, nil
+	return nil
 }
 
 // Start flushes whatever is buffered every IntervalMs, in "interval" mode
 // only. In "count" mode there's nothing to do on a schedule; Start simply
 // waits for ctx to be cancelled. Either way, whatever is still buffered
 // when ctx ends is dropped (the flow is being undeployed).
-func (n *Node) Start(ctx context.Context, emit func(map[string]interface{})) error {
+func (n *Node) Start(ctx context.Context, out registry.Output) error {
 	defer n.clearBuffer()
 	if n.Mode != "interval" {
 		<-ctx.Done()
@@ -85,7 +85,7 @@ func (n *Node) Start(ctx context.Context, emit func(map[string]interface{})) err
 			n.buffer = nil
 			n.mu.Unlock()
 			if len(flushed) > 0 {
-				emit(assemble(flushed))
+				out.Send(0, assemble(flushed))
 			}
 		}
 	}
@@ -105,7 +105,8 @@ func (n *Node) clearBuffer() {
 	n.mu.Unlock()
 }
 
-func assemble(msgs []map[string]interface{}) map[string]interface{} {
+// assemble combines the buffered messages (owned by the node) into one.
+func assemble(msgs []registry.Msg) registry.Msg {
 	payloads := make([]interface{}, len(msgs))
 	for i, m := range msgs {
 		payloads[i] = m["payload"]
@@ -113,22 +114,12 @@ func assemble(msgs []map[string]interface{}) map[string]interface{} {
 	// The combined message otherwise takes its non-payload fields (topic,
 	// etc.) from the first buffered message, same as Join does for its
 	// reassembled message.
-	out := base.CloneMap(msgs[0])
+	out := msgs[0]
 	out["payload"] = payloads
 	return out
 }
 
-// Execute exists only to satisfy registry.NodeExecutor (embedded in
-// registry.MultiOutputExecutor) - the engine always calls ExecuteMulti for
-// a node implementing it, never this.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	outputs, err := n.ExecuteMulti(ctx, input)
-	if err != nil {
-		return nil, err
-	}
-	return outputs["output"], nil
-}
-
+// Validate checks the configuration.
 func (n *Node) Validate() error {
 	switch n.Mode {
 	case "", "count", "interval":
@@ -144,14 +135,7 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"mode":       n.Mode,
-		"count":      n.Count,
-		"intervalMs": n.IntervalMs,
-	}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Mode = "count"
 	if m, ok := config["mode"].(string); ok && m != "" {
@@ -170,7 +154,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("batch", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("batch", func() registry.Node {
 		return &Node{Mode: "count", Count: 10, IntervalMs: 1000}
 	}, registry.NodeMetadata{
 		ID:          "batch",

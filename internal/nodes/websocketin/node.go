@@ -24,9 +24,10 @@ type Node struct {
 }
 
 // Start resolves Server via registry.NodeRuntime.GetNode and registers a
-// handler that emits one message per received WebSocket message, until ctx
-// is cancelled.
-func (n *Node) Start(ctx context.Context, emit func(payload map[string]interface{})) error {
+// handler that sends one message per received WebSocket message, until ctx
+// is cancelled. WebSocket in has no input port, so it implements only
+// registry.Starter.
+func (n *Node) Start(ctx context.Context, out registry.Output) error {
 	rt, ok := registry.RuntimeFromContext(ctx)
 	if !ok {
 		return fmt.Errorf("websocket in: no runtime available")
@@ -42,12 +43,12 @@ func (n *Node) Start(ctx context.Context, emit func(payload map[string]interface
 
 	// The handler stays registered on the (shared, per-flow) config node
 	// for that node's lifetime, so it guards on ctx itself: nothing is
-	// emitted for a flow that has been undeployed.
+	// sent for a flow that has been undeployed.
 	provider.OnMessage(func(data []byte, isText bool) {
 		if ctx.Err() != nil {
 			return
 		}
-		emit(map[string]interface{}{
+		out.Send(0, registry.Msg{
 			"payload": string(data),
 			"isText":  isText,
 		})
@@ -57,13 +58,7 @@ func (n *Node) Start(ctx context.Context, emit func(payload map[string]interface
 	return nil
 }
 
-// Execute exists only to satisfy registry.NodeExecutor (embedded in
-// registry.EmittingNode) - WebSocket in has no input port; the engine
-// never calls it for a node with no wired input.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	return nil, fmt.Errorf("websocket in: has no input port")
-}
-
+// Validate checks the configuration; SetConfig calls it.
 func (n *Node) Validate() error {
 	if n.Server == "" {
 		return fmt.Errorf("websocket in: server is required")
@@ -71,10 +66,7 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{"server": n.Server}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	if v, ok := config["server"].(string); ok {
 		n.Server = v
@@ -84,7 +76,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("websocket in", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("websocket in", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
 		ID:          "websocket in",

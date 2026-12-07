@@ -26,7 +26,7 @@ func newBlockingNode() *blockingNode {
 	return &blockingNode{release: make(chan struct{}), started: make(chan struct{}, 1024)}
 }
 
-func (n *blockingNode) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
+func (n *blockingNode) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
 	now := n.running.Add(1)
 	for {
 		peak := n.peak.Load()
@@ -37,17 +37,15 @@ func (n *blockingNode) Execute(ctx interface{}, input map[string]interface{}) (m
 	defer n.running.Add(-1)
 	n.started <- struct{}{}
 
-	c := ctx.(context.Context)
 	select {
 	case <-n.release:
-		return input, nil
-	case <-c.Done():
-		return nil, c.Err()
+		out.Send(0, msg)
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
-func (n *blockingNode) Validate() error                               { return nil }
-func (n *blockingNode) GetConfig() map[string]interface{}             { return nil }
-func (n *blockingNode) SetConfig(config map[string]interface{}) error { return nil }
+func (n *blockingNode) SetConfig(map[string]interface{}) error { return nil }
 
 // contextProbeNode records whether its context was still alive a little
 // while after the upstream node finished.
@@ -56,17 +54,14 @@ type contextProbeNode struct {
 	errs []error
 }
 
-func (n *contextProbeNode) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	c := ctx.(context.Context)
+func (n *contextProbeNode) Receive(ctx context.Context, _ registry.Msg, _ registry.Output) error {
 	time.Sleep(50 * time.Millisecond)
 	n.mu.Lock()
-	n.errs = append(n.errs, c.Err())
+	n.errs = append(n.errs, ctx.Err())
 	n.mu.Unlock()
-	return input, nil
+	return nil
 }
-func (n *contextProbeNode) Validate() error                               { return nil }
-func (n *contextProbeNode) GetConfig() map[string]interface{}             { return nil }
-func (n *contextProbeNode) SetConfig(config map[string]interface{}) error { return nil }
+func (n *contextProbeNode) SetConfig(map[string]interface{}) error { return nil }
 
 func twoNodeFlow(id, sourceType, targetType string) *Flow {
 	flow := NewFlow(id, id)
@@ -79,8 +74,8 @@ func twoNodeFlow(id, sourceType, targetType string) *Flow {
 func TestDispatch_BoundsInflightExecutionsAndUndeployWaitsForThem(t *testing.T) {
 	reg := registry.NewNodeRegistry()
 	blocker := newBlockingNode()
-	require.NoError(t, reg.RegisterFactory("pass", func() registry.NodeExecutor { return passthroughNode{} }, registry.NodeMetadata{Type: "pass"}))
-	require.NoError(t, reg.RegisterFactory("block", func() registry.NodeExecutor { return blocker }, registry.NodeMetadata{Type: "block"}))
+	require.NoError(t, reg.RegisterFactory("pass", passthrough, registry.NodeMetadata{Type: "pass"}))
+	require.NoError(t, reg.RegisterFactory("block", func() registry.Node { return blocker }, registry.NodeMetadata{Type: "block"}))
 
 	e := NewFlowEngine(EngineConfig{MessageBufferSize: 100, DefaultTimeout: 2 * time.Second}, reg)
 	require.NoError(t, e.Start())
@@ -117,8 +112,8 @@ func TestDispatch_BoundsInflightExecutionsAndUndeployWaitsForThem(t *testing.T) 
 func TestDispatch_DownstreamNodeKeepsALiveContext(t *testing.T) {
 	reg := registry.NewNodeRegistry()
 	probe := &contextProbeNode{}
-	require.NoError(t, reg.RegisterFactory("pass", func() registry.NodeExecutor { return passthroughNode{} }, registry.NodeMetadata{Type: "pass"}))
-	require.NoError(t, reg.RegisterFactory("probe", func() registry.NodeExecutor { return probe }, registry.NodeMetadata{Type: "probe"}))
+	require.NoError(t, reg.RegisterFactory("pass", passthrough, registry.NodeMetadata{Type: "pass"}))
+	require.NoError(t, reg.RegisterFactory("probe", func() registry.Node { return probe }, registry.NodeMetadata{Type: "probe"}))
 
 	e := NewFlowEngine(EngineConfig{MessageBufferSize: 10, DefaultTimeout: 5 * time.Second}, reg)
 	require.NoError(t, e.Start())
@@ -140,8 +135,8 @@ func TestDispatch_DownstreamNodeKeepsALiveContext(t *testing.T) {
 func TestDispatch_FullQueueDropsAndCounts(t *testing.T) {
 	reg := registry.NewNodeRegistry()
 	blocker := newBlockingNode()
-	require.NoError(t, reg.RegisterFactory("pass", func() registry.NodeExecutor { return passthroughNode{} }, registry.NodeMetadata{Type: "pass"}))
-	require.NoError(t, reg.RegisterFactory("block", func() registry.NodeExecutor { return blocker }, registry.NodeMetadata{Type: "block"}))
+	require.NoError(t, reg.RegisterFactory("pass", passthrough, registry.NodeMetadata{Type: "pass"}))
+	require.NoError(t, reg.RegisterFactory("block", func() registry.Node { return blocker }, registry.NodeMetadata{Type: "block"}))
 
 	e := NewFlowEngine(EngineConfig{MessageBufferSize: 2, DefaultTimeout: 2 * time.Second}, reg)
 	require.NoError(t, e.Start())
@@ -153,14 +148,18 @@ func TestDispatch_FullQueueDropsAndCounts(t *testing.T) {
 
 	// One execution holds the only slot; the dispatcher then blocks on the
 	// second message, so the queue (2) fills and everything beyond is dropped.
+	failed := 0
 	for i := 0; i < 20; i++ {
-		e.SubmitMessage(Message{FlowID: "drops", Path: []string{"src"}, Payload: map[string]interface{}{"i": i}, Context: context.Background()})
+		if e.InjectMessage("drops", "dst", map[string]interface{}{"i": i}) != nil {
+			failed++
+		}
 	}
-	assert.Greater(t, e.MessagesDropped(), uint64(0))
+	assert.Greater(t, failed, 0, "InjectMessage reports a full queue")
+	assert.Equal(t, uint64(failed), e.MessagesDropped())
 
-	// Messages for flows that are not deployed are dropped silently.
+	// Messages for flows that are not deployed are refused, not counted.
 	before := e.MessagesDropped()
-	e.SubmitMessage(Message{FlowID: "nope", Payload: map[string]interface{}{}})
+	assert.ErrorIs(t, e.InjectMessage("nope", "dst", map[string]interface{}{}), ErrFlowNotDeployed)
 	assert.Equal(t, before, e.MessagesDropped())
 
 	close(blocker.release)
@@ -170,8 +169,8 @@ func TestDispatch_FullQueueDropsAndCounts(t *testing.T) {
 func TestDispatch_RedeployCyclesLeakNoGoroutines(t *testing.T) {
 	reg := registry.NewNodeRegistry()
 	sink := &captureSinkNode{}
-	require.NoError(t, reg.RegisterFactory("pass", func() registry.NodeExecutor { return passthroughNode{} }, registry.NodeMetadata{Type: "pass"}))
-	require.NoError(t, reg.RegisterFactory("sink", func() registry.NodeExecutor { return sink }, registry.NodeMetadata{Type: "sink"}))
+	require.NoError(t, reg.RegisterFactory("pass", passthrough, registry.NodeMetadata{Type: "pass"}))
+	require.NoError(t, reg.RegisterFactory("sink", func() registry.Node { return sink }, registry.NodeMetadata{Type: "sink"}))
 
 	e := NewFlowEngine(EngineConfig{MessageBufferSize: 100, DefaultTimeout: time.Second}, reg)
 	require.NoError(t, e.Start())

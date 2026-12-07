@@ -81,15 +81,14 @@ type Node struct {
 	InsecureSkipVerify bool
 }
 
-// Execute resolves Url, issues the request (with msg.payload as the body
+// Receive resolves Url, issues the request (with msg.payload as the body
 // for a non-GET/HEAD method unless Headers/msg already sets Content-Length
-// 0), and returns a copy of input with payload/statusCode/headers set from
-// the response.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	c := base.Context(ctx)
-	rt, _ := registry.RuntimeFromContext(c)
+// 0), and sends msg on with payload/statusCode/headers set from the
+// response.
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	rt, _ := registry.RuntimeFromContext(ctx)
 
-	valueResolver := typedvalue.Resolver{Message: input}
+	valueResolver := typedvalue.Resolver{Message: msg}
 	if rt != nil {
 		if rt.FlowContext != nil {
 			valueResolver.FlowContext = rt.FlowContext
@@ -100,11 +99,11 @@ func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[strin
 	}
 	rawURL, err := n.Url.Resolve(valueResolver)
 	if err != nil {
-		return nil, fmt.Errorf("http request: %w", err)
+		return fmt.Errorf("http request: %w", err)
 	}
 	urlStr, _ := rawURL.(string)
 	if urlStr == "" {
-		return nil, fmt.Errorf("http request: url is empty")
+		return fmt.Errorf("http request: url is empty")
 	}
 
 	method := n.Method
@@ -114,9 +113,9 @@ func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[strin
 
 	var bodyReader io.Reader
 	if method != "GET" && method != "HEAD" {
-		body, err := requestBodyBytes(input["payload"])
+		body, err := requestBodyBytes(msg["payload"])
 		if err != nil {
-			return nil, fmt.Errorf("http request: %w", err)
+			return fmt.Errorf("http request: %w", err)
 		}
 		bodyReader = bytes.NewReader(body)
 	}
@@ -125,12 +124,12 @@ func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[strin
 	if timeout <= 0 {
 		timeout = defaultTimeout
 	}
-	reqCtx, cancel := context.WithTimeout(c, timeout)
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(reqCtx, method, urlStr, bodyReader)
 	if err != nil {
-		return nil, fmt.Errorf("http request: %w", err)
+		return fmt.Errorf("http request: %w", err)
 	}
 	for k, v := range n.Headers {
 		req.Header.Set(k, v)
@@ -138,7 +137,7 @@ func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[strin
 
 	client, err := n.buildClient(rt)
 	if err != nil {
-		return nil, fmt.Errorf("http request: %w", err)
+		return fmt.Errorf("http request: %w", err)
 	}
 	// buildClient makes a fresh Transport per call; without this its
 	// keep-alive connection (and the two goroutines behind it) would
@@ -147,34 +146,34 @@ func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[strin
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("http request: %w", err)
+		return fmt.Errorf("http request: %w", err)
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
-		return nil, fmt.Errorf("http request: reading response: %w", err)
+		return fmt.Errorf("http request: reading response: %w", err)
 	}
 
-	out := base.CloneMap(input)
-	out["statusCode"] = float64(resp.StatusCode)
-	out["headers"] = headerToMap(resp.Header)
+	msg["statusCode"] = float64(resp.StatusCode)
+	msg["headers"] = headerToMap(resp.Header)
 	if isJSON(resp.Header.Get("Content-Type")) {
 		var v interface{}
 		if err := json.Unmarshal(respBody, &v); err == nil {
-			out["payload"] = v
+			msg["payload"] = v
 		} else {
-			out["payload"] = string(respBody)
+			msg["payload"] = string(respBody)
 		}
 	} else {
-		out["payload"] = string(respBody)
+		msg["payload"] = string(respBody)
 	}
-	return out, nil
+	out.Send(0, msg)
+	return nil
 }
 
 // buildClient resolves an optional tls-config/http-proxy config node
-// reference (safe to do here: Execute always runs after Deploy completes,
-// unlike an EmittingNode's Start - see docs/NODE_PALETTE_PLAN.md, Phase 6).
+// reference (safe to do here: Receive always runs after Deploy completes,
+// unlike SetConfig - see registry.NodeRuntime.GetNode).
 func (n *Node) buildClient(rt *registry.NodeRuntime) (*http.Client, error) {
 	transport := &http.Transport{}
 
@@ -260,6 +259,7 @@ func headerToMap(h http.Header) map[string]interface{} {
 	return out
 }
 
+// Validate checks the configuration; SetConfig calls it.
 func (n *Node) Validate() error {
 	switch n.Url.Type {
 	case "":
@@ -274,23 +274,7 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	headers := make(map[string]interface{}, len(n.Headers))
-	for k, v := range n.Headers {
-		headers[k] = v
-	}
-	return map[string]interface{}{
-		"url":                base.ValueToConfig(n.Url),
-		"method":             n.Method,
-		"headers":            headers,
-		"timeoutMs":          n.TimeoutMs,
-		"maxRedirects":       n.MaxRedirects,
-		"tls":                n.TLS,
-		"proxy":              n.Proxy,
-		"insecureSkipVerify": n.InsecureSkipVerify,
-	}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Url = base.ParseValue(config["url"])
 	n.Method = "GET"
@@ -326,7 +310,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("http request", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("http request", func() registry.Node {
 		return &Node{Method: "GET"}
 	}, registry.NodeMetadata{
 		ID:          "http request",

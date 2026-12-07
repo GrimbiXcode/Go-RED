@@ -1,144 +1,133 @@
-# internal/registry — node types, metadata, runtime services
+# internal/registry — node API, node types, runtime services
 
-The registry is the catalogue of node types and the only package a node implementation
-depends on. It imports nothing else from `internal/`; `engine` imports it, never the
-other way round. Everything a node needs from the engine is handed in through
+The registry defines what a node is (the node API), holds the catalogue of
+node types, and is the only package a node implementation depends on. It
+imports nothing else from `internal/`; `engine` imports it, never the other
+way round. Everything a node needs from the engine reaches it through
 `NodeRuntime`.
 
 ## Files
 
 | File | Contents |
 |---|---|
-| `registry.go` | `NodeExecutor` and the optional interfaces, `NodeFactory`, `Port`, `Property`, `Schema`, `NodeMetadata`, `Node`, `NodeRegistry` |
+| `node.go` | `Msg`, `Node`, `NodeFactory`, `Output`, `InputNode`, `Starter`, `Closeable`, `EagerlyReadyNode`, `OutputPortIDs`, `CloneMsg`, `Defer`/`WithExecution` |
+| `runtime.go` | `NodeRuntime`, `RuntimeOptions`, `Status`, `DebugOutput`, `WithRuntime`, `RuntimeFromContext` |
+| `registry.go` | `Port`, `Property`, `Schema`, `NodeMetadata`, `NodeType`, `NodeRegistry` |
 | `schema.go` | schema v2: `Widget*`/`Typed*` constants, `Option`, `TypedInputOptions`, `Condition`, `OutputsFrom`, `Schema.Check`, `NodeMetadata.Check`, `Schema.Validate` |
-| `runtime.go` | `NodeRuntime`, `DebugOutput`, `NewNodeRuntime`, `WithRuntime`, `RuntimeFromContext` |
-| `eventbus.go` | `EventBus` with `NodeErrorEvent`, `NodeStatusEvent`, `NodeCompleteEvent` |
-| `context_store.go` | `ContextStore` (flow/global key-value context) |
+| `eventbus.go` | `EventBus` (copy-on-write handler lists) with `NodeErrorEvent`, `NodeStatusEvent`, `NodeCompleteEvent` |
+| `context_store.go` | `ContextStore` interface, `MemoryContext` |
 | `ready.go` | `WithReady`, `SignalReady` for `EagerlyReadyNode` |
 
-## Node interfaces
+## The node API
 
 ```go
-type NodeExecutor interface {
-    Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error)
-    Validate() error
-    GetConfig() map[string]interface{}
-    SetConfig(config map[string]interface{}) error
-}
-type NodeFactory func() NodeExecutor
+type Msg = map[string]any
+type Node interface { SetConfig(config map[string]any) error }
+type Output interface { Send(port int, msg Msg) }
+type InputNode interface { Node; Receive(ctx context.Context, msg Msg, out Output) error }
+type Starter interface { Node; Start(ctx context.Context, out Output) error }
+type Closeable interface { Close() error }
+type EagerlyReadyNode interface { Starter; EagerlyReady() }
+type NodeFactory func() Node
 ```
 
-`ctx` is typed `interface{}` for historical reasons; the engine always passes a
-`context.Context` (use `nodes/base.Context` / `base.Runtime`). Optional interfaces the
-engine detects by type assertion:
+Semantics (the full guide is `docs/NODE_DEVELOPMENT.md`):
 
-- `MultiOutputExecutor` — `ExecuteMulti(ctx, input) (map[string]map[string]interface{}, error)`:
-  one payload per output port ID (`Port.ID`); a missing or nil port sends nothing.
-  Used instead of `Execute` when implemented.
-- `Closeable` — `Close() error`, called once per instance on undeploy or failed deploy,
-  after the flow context is cancelled and `Start` has returned.
-- `EmittingNode` — `Start(ctx, emit func(payload)) error`, run in its own goroutine at
-  deploy; must block until `ctx` is done and call `emit` for every originated message.
-- `EagerlyReadyNode` — marker (`EagerlyReady()`) on an `EmittingNode` whose `Start`
-  subscribes to this flow's events synchronously; Deploy waits until it calls
-  `SignalReady(ctx)` (bounded by the engine's 2 s timeout). Implemented by
-  `catch`/`status`/`complete`. Not for nodes whose readiness depends on an external
-  source (listeners, brokers).
+- `SetConfig` decodes and validates; it is called once per instance and the
+  only validation step. `GetConfig`/`Validate` are not part of the API.
+- `Receive` may send any number of messages on any port, now or later, and
+  owns `msg`. Returning reports the message done or failed; `Defer(ctx)`
+  postpones that to a later `done(err)`.
+- `Send` is index based. `OutputPortIDs(meta, config)` maps indexes to the
+  port IDs connections carry and mirrors `outputPortIds` in
+  `web/src/schema/ports.ts` (declared `Outputs`; one port per element of the
+  `OutputsFrom` array, IDs `"0"`, `"1"`, ...; `"output"` for a type without
+  any ports). Change both together.
+- `CloneMsg` deep-copies maps, slices, `[]byte`, `[]string` and
+  `map[string]string` and shares everything else (handles). The engine uses
+  it on fan-out; nodes use it when one input produces several messages.
+- `WithExecution` is the engine's side of `Defer`; nodes never call it.
+
+## NodeRuntime
+
+One per deployed node, built by the engine with
+`NewNodeRuntime(RuntimeOptions{...})`. It implements `Output` and is passed
+as `out` to `Receive` and `Start`; `RuntimeFromContext` returns it from
+their context. Every option is optional and every method nil-safe, so a node
+unit-tested without an engine gets no-ops.
+
+- Fields: `FlowID`, `NodeID`, `NodeType`, `NodeName`, `NodeContext`,
+  `FlowContext`, `GlobalContext` (`ContextStore`, may be nil).
+- `Send(port, msg)`, `Deliver(nodeID, msg) bool` (to another node's input;
+  link out), `GetNode(id) (Node, bool)` (config nodes; resolve lazily).
+- `Status(Status{Fill, Shape, Text})` publishes a `NodeStatusEvent`; the
+  node chooses the colour, the engine does not interpret text.
+- `Warn(text)`, `Debug(DebugOutput)`: debug sidebar.
+- `Error(err, msg)`: a failed message without returning an error. With the
+  engine's `Error` option set it goes through the engine (counter, debug,
+  Catch); otherwise it is published on `Events` directly.
+- `Env(name)`: the `Env` option (flow environment first) or the process.
+- `OnError`, `OnStatus`, `OnComplete`: subscribe for the flow's lifetime;
+  call once, from `Start`.
+
+## ContextStore
+
+An interface (`Get`, `Set`, `Delete`, `Keys`) without errors: persistent
+stores keep their working set in memory and write in the background, as
+Node-RED's `localfilesystem` does. `MemoryContext` is the only
+implementation; the engine chooses the store per scope
+(`EngineConfig.NewContext`). `typedvalue` reads it through its own
+`ContextGetter`/`ContextAccessor` interfaces.
+
+## EventBus
+
+One per deployed flow. The engine publishes `NodeErrorEvent` for every failed
+message (with a copy of the message as it arrived, made only when someone
+listens: `HasErrorHandlers`), `NodeCompleteEvent` for every handled one
+(`HasCompleteHandlers`), and subscribes itself to `NodeStatusEvent` for the
+editor. Handlers run synchronously on the publishing goroutine in
+registration order and must not block; there is no replay, hence
+`EagerlyReadyNode`. A `complete` node whose output feeds back into its own
+scope re-triggers itself forever; scope it.
 
 ## Registry
 
-`GetGlobalRegistry()` is the process-wide singleton every built-in node registers into
-from `init()`; `NewNodeRegistry()` gives tests an isolated one.
-
-- `RegisterFactory(nodeType, factory, metadata)` builds a `Node{Type, Metadata, Factory}`
-  and calls `RegisterNode`, which rejects an empty type and duplicates.
-- `GetExecutor(type)` calls the factory; `InitializeNode(type, config)` then runs
-  `SetConfig` and `Validate` — this is what the engine uses at deploy.
-- `GetMetadata`, `GetAllNodes` (backs `GET /api/nodes`), `GetNodesByCategory`,
-  `IsRegistered`, `Unregister`.
-
-All methods are guarded by one `sync.RWMutex`. Errors are plain
-`errors.New("node type not found: " + t)` style; there are no sentinel errors here.
-There is no plugin loader: node types are Go packages compiled in and blank-imported
-from `cmd/go-red/main.go`.
+`GetGlobalRegistry()` is the process-wide catalogue every built-in node
+registers into from `init()`; `NewNodeRegistry()` gives tests an isolated
+one. `RegisterFactory(type, factory, meta)` rejects an empty type, a nil
+factory and duplicates. `Lookup`, `GetMetadata`, `GetAllNodes` (backs
+`GET /api/nodes`), `IsRegistered`, and `InitializeNode(type, config)` (new
+instance plus `SetConfig`, what deploy uses). Errors are plain; there are no
+sentinel errors here. There is no plugin loader.
 
 ## Metadata and schema (the editor contract)
 
 `NodeMetadata{ID, Type, Name, Description, Category, Inputs, Outputs []Port,
-ConfigSchema Schema, Icon, Tags, OutputsFrom *OutputsFrom, Color, Help, DefaultName}`.
-`Schema{Properties map[string]Property, Required []string}`.
+ConfigSchema Schema, Icon, Tags, OutputsFrom *OutputsFrom, Color, Help,
+DefaultName}`; `Schema{Properties map[string]Property, Required []string}`.
+`Property` has the value rules `Type`, `Default`, `Enum`, `Min`/`Max`,
+`Pattern` and the schema v2 editor hints (`Label`, `Placeholder`, `Group`,
+`Order`, `Widget`, `Language`, `Unit`, `Options`, `TypedInput`, `Items`,
+`NodeTypes`, `Multiple`, `VisibleWhen`). Field meanings: `docs/PROTOCOL.md`,
+"Node schemas".
 
-`Property` has the value rules `Type` (`string`, `number`, `boolean`, `object`,
-`array`), `Default`, `Enum`, `Min`/`Max` (`*float64`), `Pattern`, plus the schema v2
-editor hints: `Label`, `Placeholder`, `Group`, `Order`, `Widget`, `Language`, `Unit`,
-`Options`, `TypedInput`, `Items` (nested `*Schema` for `WidgetList`), `NodeTypes`,
-`Multiple`, `VisibleWhen`. Widgets are the `Widget*` constants in `schema.go`
-(`text`, `textarea`, `number`, `boolean`, `select`, `typedInput`, `code`, `list`,
-`keyValue`, `credential`, `duration`, `json`, `stringList`, `nodeSelect`); typed-input
-types are the `Typed*` constants matching `internal/typedvalue` (`PropertyRefTypes` for
-locations, `ValueTypes` for values). Field meanings are documented in
-`docs/PROTOCOL.md`, "Node schemas"; authoring rules in `docs/NODE_DEVELOPMENT.md`.
-
-- `Schema.Check()` / `NodeMetadata.Check()` reject unknown widgets, languages, units and
-  typed-input types, a list without `Items`, a select without `Enum`/`Options`, a
-  required or `VisibleWhen` property that does not exist, and an `OutputsFrom` that does
-  not name an array property. `internal/nodes/schema_test.go` runs `Check` on every
-  registered node.
-- `Schema.Validate(config) []string` applies the value rules (required non-empty,
-  `Pattern`, `Enum`, `Min`/`Max`, skipping properties hidden by `VisibleWhen`). Nodes
-  still validate in `SetConfig`; the editor mirrors these rules client-side.
-- Adding a widget here is only useful together with its control in `web/src/schema`.
-
-`NodeMetadata`, `Port`, `Schema`, `Property` and the helper types are part of the wire
-contract: `cmd/gentypes` generates them into `web/src/types/generated.ts`. After any
-change to these structs follow the regeneration steps in `internal/AGENTS.md`
-("Wire contract and generated types").
-
-## NodeRuntime
-
-The engine builds one `NodeRuntime` per node execution (and per `Start`) with
-`NewNodeRuntime(flowID, nodeID, nodeType, flowContext, globalContext, events, submit,
-getNode)`, attaches it with `WithRuntime(ctx, rt)` and nodes read it with
-`RuntimeFromContext(ctx)`. Every method is nil-safe, so a node executed in a unit test
-with `context.Background()` gets `ok == false` and no-ops.
-
-- Fields: `FlowID`, `NodeID`, `NodeType`, `FlowContext`, `GlobalContext`
-  (`*ContextStore` with `Get`/`Set`/`Delete`/`Keys`).
-- `Debug(DebugOutput{Payload, Topic, Level})` — debug sidebar entry (sink installed by
-  the engine via `SetDebugSink`).
-- `ReportStatus(status, detail)` — publishes a `NodeStatusEvent`; the engine turns it
-  into an editor status indicator. `ReportError(err)` — publishes a `NodeErrorEvent`
-  for a non-fatal problem (errors returned from `Execute` are published automatically).
-- `OnError`, `OnStatus`, `OnComplete` — subscribe for the flow's lifetime; call once,
-  from `Start`.
-- `SubmitToNode(nodeID, payload)` — enqueue `payload` as if `nodeID` had just emitted
-  it (same flow only). Used by `linkout` to reach `linkin`, and by `split`, `sortnode`
-  and `filein` with their own `NodeID` to emit several messages on one port.
-- `GetNode(nodeID) (NodeExecutor, bool)` — the live executor of another node in the
-  same flow, for config nodes. Resolve it lazily in `Execute`/`Start`, never in
-  `SetConfig`: deploy instantiates nodes in map order, so a referenced node may not
-  exist yet during `SetConfig`.
-
-## EventBus and ContextStore
-
-Each active flow owns an `EventBus`; the engine publishes `NodeErrorEvent` on every
-failed execution and `NodeCompleteEvent` on every successful one, and installs its own
-`OnStatus` handler for the editor. Handlers run synchronously on the publishing
-goroutine in registration order and must not block or call back into the engine in a
-way that could deadlock. There is no replay: a subscriber that arrives late misses
-earlier events (hence `EagerlyReadyNode`). A `complete` node whose output feeds back
-into a node in its own scope re-triggers itself forever; scope it to specific nodes.
-
-`ContextStore` is a mutex-guarded map. One per flow (`flow.get/set`), one per engine
-(`global.get/set`); `nodes/base.Resolvers` wires both into `typedvalue` resolvers.
+- `Schema.Check()` / `NodeMetadata.Check()` reject unknown widgets,
+  languages, units and typed-input types, a list without `Items`, a select
+  without `Enum`/`Options`, a required or `VisibleWhen` property that does
+  not exist, and an `OutputsFrom` that does not name an array property.
+  `internal/nodes/schema_test.go` runs it on every registered node, and also
+  checks that the node interfaces match the ports.
+- `Schema.Validate(config) []string` applies the value rules; the editor
+  mirrors them client-side.
+- These structs are part of the wire contract: `cmd/gentypes` generates them
+  into `web/src/types/generated.ts`; follow the regeneration steps in
+  `internal/AGENTS.md`.
 
 ## Testing patterns
 
-- `registry_test.go`: `NewNodeRegistry()` per test, `MockNodeExecutor` and the
-  embedding mocks `mockMultiOutputExecutor`, `mockLifecycleExecutor`,
-  `mockEagerlyReadyExecutor` (which calls `SignalReady` then blocks on `ctx.Done()`).
-- `schema_test.go`: table tests for `Check` and `Validate`; add a case for every new
-  rule.
-- `runtime_test.go`: context round trip and nil-safety of every `NodeRuntime` method.
-- `eventbus_test.go`, `context_store_test.go`, `ready_test.go`: one test each per
-  behaviour; keep them when changing semantics.
+- `registry_test.go`: registration and `InitializeNode` with a small
+  `configNode`.
+- `node_test.go`: `OutputPortIDs`, `CloneMsg` depth, `Defer`.
+- `runtime_test.go`: nil-safety and every service of `NodeRuntime`.
+- `schema_test.go`, `eventbus_test.go`, `context_store_test.go`,
+  `ready_test.go`: one test per behaviour; add a case for every new rule.

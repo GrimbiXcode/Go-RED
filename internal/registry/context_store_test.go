@@ -7,15 +7,15 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestContextStore(t *testing.T) {
+func TestMemoryContext(t *testing.T) {
 	t.Run("Get on an empty store returns false", func(t *testing.T) {
-		s := NewContextStore()
+		s := NewMemoryContext()
 		_, ok := s.Get("missing")
 		assert.False(t, ok)
 	})
 
 	t.Run("Set then Get returns the stored value", func(t *testing.T) {
-		s := NewContextStore()
+		s := NewMemoryContext()
 		s.Set("counter", 42)
 
 		v, ok := s.Get("counter")
@@ -24,7 +24,7 @@ func TestContextStore(t *testing.T) {
 	})
 
 	t.Run("Set overwrites an existing value", func(t *testing.T) {
-		s := NewContextStore()
+		s := NewMemoryContext()
 		s.Set("key", "first")
 		s.Set("key", "second")
 
@@ -33,7 +33,7 @@ func TestContextStore(t *testing.T) {
 	})
 
 	t.Run("Delete removes a key", func(t *testing.T) {
-		s := NewContextStore()
+		s := NewMemoryContext()
 		s.Set("key", "value")
 		s.Delete("key")
 
@@ -42,12 +42,12 @@ func TestContextStore(t *testing.T) {
 	})
 
 	t.Run("Delete on a missing key is a no-op", func(t *testing.T) {
-		s := NewContextStore()
+		s := NewMemoryContext()
 		s.Delete("missing")
 	})
 
 	t.Run("Keys returns every stored key", func(t *testing.T) {
-		s := NewContextStore()
+		s := NewMemoryContext()
 		s.Set("a", 1)
 		s.Set("b", 2)
 
@@ -55,7 +55,7 @@ func TestContextStore(t *testing.T) {
 	})
 
 	t.Run("is safe for concurrent use", func(t *testing.T) {
-		s := NewContextStore()
+		s := NewMemoryContext()
 		var wg sync.WaitGroup
 		for i := 0; i < 50; i++ {
 			wg.Add(1)

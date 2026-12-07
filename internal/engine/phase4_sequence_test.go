@@ -20,14 +20,14 @@ import (
 
 func TestPhase4_SplitJoinRoundTrip(t *testing.T) {
 	reg := registry.NewNodeRegistry()
-	require.NoError(t, reg.RegisterFactory("up", func() registry.NodeExecutor { return passthroughNode{} }, registry.NodeMetadata{Type: "up"}))
-	require.NoError(t, reg.RegisterFactory("split", func() registry.NodeExecutor {
+	require.NoError(t, reg.RegisterFactory("up", passthrough, registry.NodeMetadata{Type: "up"}))
+	require.NoError(t, reg.RegisterFactory("split", func() registry.Node {
 		return &split.Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}}
 	}, registry.NodeMetadata{Type: "split"}))
-	require.NoError(t, reg.RegisterFactory("join", func() registry.NodeExecutor { return &join.Node{} }, registry.NodeMetadata{Type: "join"}))
+	require.NoError(t, reg.RegisterFactory("join", func() registry.Node { return &join.Node{} }, registry.NodeMetadata{Type: "join"}))
 
 	resultSink := &captureSinkNode{}
-	require.NoError(t, reg.RegisterFactory("result-sink", func() registry.NodeExecutor { return resultSink }, registry.NodeMetadata{Type: "result-sink"}))
+	require.NoError(t, reg.RegisterFactory("result-sink", func() registry.Node { return resultSink }, registry.NodeMetadata{Type: "result-sink"}))
 
 	e := newTestEngine(reg)
 	defer e.Stop()

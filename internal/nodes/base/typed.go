@@ -17,11 +17,6 @@ func ParseValue(raw interface{}) typedvalue.Value {
 	return typedvalue.Value{Type: typedvalue.Type(t), Value: v}
 }
 
-// ValueToConfig is the inverse of ParseValue, for GetConfig.
-func ValueToConfig(v typedvalue.Value) map[string]interface{} {
-	return map[string]interface{}{"type": string(v.Type), "value": v.Value}
-}
-
 // ParsePropertyRef reads a property reference ({"type": "msg", "path":
 // "payload"}) from its config-map form, returning def when raw is not a
 // map or has no "type" (the usual default being msg.payload).
@@ -36,9 +31,4 @@ func ParsePropertyRef(raw interface{}, def typedvalue.PropertyRef) typedvalue.Pr
 		return def
 	}
 	return typedvalue.PropertyRef{Type: typedvalue.Type(t), Path: p}
-}
-
-// PropertyRefToConfig is the inverse of ParsePropertyRef, for GetConfig.
-func PropertyRefToConfig(ref typedvalue.PropertyRef) map[string]interface{} {
-	return map[string]interface{}{"type": string(ref.Type), "path": ref.Path}
 }

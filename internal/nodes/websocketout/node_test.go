@@ -5,6 +5,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,20 +26,15 @@ func (f *fakeServer) Send(data []byte, isText bool) error {
 	return f.sendErr
 }
 
-func (f *fakeServer) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	return nil, nil
-}
-func (f *fakeServer) Validate() error                               { return nil }
-func (f *fakeServer) GetConfig() map[string]interface{}             { return nil }
 func (f *fakeServer) SetConfig(config map[string]interface{}) error { return nil }
 
 func runtimeWithServer(s *fakeServer) context.Context {
-	rt := registry.NewNodeRuntime("f1", "wsout-1", "websocket out", nil, nil, nil, nil, func(nodeID string) (registry.NodeExecutor, bool) {
+	rt := registry.NewNodeRuntime(registry.RuntimeOptions{FlowID: "f1", NodeID: "wsout-1", NodeType: "websocket out", GetNode: func(nodeID string) (registry.Node, bool) {
 		if nodeID == "s1" {
 			return s, true
 		}
 		return nil, false
-	})
+	}})
 	return registry.WithRuntime(context.Background(), rt)
 }
 
@@ -53,12 +49,12 @@ func TestNode_ConfigRoundTrip(t *testing.T) {
 	assert.Equal(t, "s1", n.Server)
 }
 
-func TestNode_Execute_SendsStringAsText(t *testing.T) {
+func TestNode_Receive_SendsStringAsText(t *testing.T) {
 	fs := &fakeServer{}
 	ctx := runtimeWithServer(fs)
 
 	n := &Node{Server: "s1"}
-	out, err := n.Execute(ctx, map[string]interface{}{"payload": "hello"})
+	out, err := nodetest.Single(t, ctx, n, registry.Msg{"payload": "hello"})
 	require.NoError(t, err)
 	assert.Equal(t, "hello", out["payload"])
 
@@ -69,12 +65,12 @@ func TestNode_Execute_SendsStringAsText(t *testing.T) {
 	assert.True(t, fs.sentText[0])
 }
 
-func TestNode_Execute_SendsBytesAsBinary(t *testing.T) {
+func TestNode_Receive_SendsBytesAsBinary(t *testing.T) {
 	fs := &fakeServer{}
 	ctx := runtimeWithServer(fs)
 
 	n := &Node{Server: "s1"}
-	_, err := n.Execute(ctx, map[string]interface{}{"payload": []byte{1, 2, 3}})
+	_, err := nodetest.Single(t, ctx, n, registry.Msg{"payload": []byte{1, 2, 3}})
 	require.NoError(t, err)
 
 	fs.mu.Lock()
@@ -83,12 +79,12 @@ func TestNode_Execute_SendsBytesAsBinary(t *testing.T) {
 	assert.False(t, fs.sentText[0])
 }
 
-func TestNode_Execute_SendsObjectAsJSON(t *testing.T) {
+func TestNode_Receive_SendsObjectAsJSON(t *testing.T) {
 	fs := &fakeServer{}
 	ctx := runtimeWithServer(fs)
 
 	n := &Node{Server: "s1"}
-	_, err := n.Execute(ctx, map[string]interface{}{"payload": map[string]interface{}{"a": float64(1)}})
+	_, err := nodetest.Single(t, ctx, n, registry.Msg{"payload": map[string]interface{}{"a": float64(1)}})
 	require.NoError(t, err)
 
 	fs.mu.Lock()
@@ -97,12 +93,12 @@ func TestNode_Execute_SendsObjectAsJSON(t *testing.T) {
 	assert.True(t, fs.sentText[0])
 }
 
-func TestNode_Execute_SendError(t *testing.T) {
+func TestNode_Receive_SendError(t *testing.T) {
 	fs := &fakeServer{sendErr: assertErr{}}
 	ctx := runtimeWithServer(fs)
 
 	n := &Node{Server: "s1"}
-	_, err := n.Execute(ctx, map[string]interface{}{"payload": "x"})
+	_, err := nodetest.Single(t, ctx, n, registry.Msg{"payload": "x"})
 	assert.Error(t, err)
 }
 
@@ -110,15 +106,15 @@ type assertErr struct{}
 
 func (assertErr) Error() string { return "send failed" }
 
-func TestNode_Execute_NoRuntime_Errors(t *testing.T) {
+func TestNode_Receive_NoRuntime_Errors(t *testing.T) {
 	n := &Node{Server: "s1"}
-	_, err := n.Execute(context.Background(), map[string]interface{}{"payload": "x"})
+	_, err := nodetest.Single(t, context.Background(), n, registry.Msg{"payload": "x"})
 	assert.Error(t, err)
 }
 
-func TestNode_Execute_UnknownServer_Errors(t *testing.T) {
+func TestNode_Receive_UnknownServer_Errors(t *testing.T) {
 	ctx := runtimeWithServer(nil)
 	n := &Node{Server: "wrong-id"}
-	_, err := n.Execute(ctx, map[string]interface{}{"payload": "x"})
+	_, err := nodetest.Single(t, ctx, n, registry.Msg{"payload": "x"})
 	assert.Error(t, err)
 }

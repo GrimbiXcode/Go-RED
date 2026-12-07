@@ -13,22 +13,23 @@ internal/nodes/
 ├── AGENTS.md
 ├── schema_test.go        checks every registered node's metadata (see below)
 ├── base/                 shared helpers: config.go, context.go, typed.go, values.go
+├── nodetest/             test helpers: Recorder, Run, Single, Ports, Start, Runtime
 └── <package>/            node.go, node_test.go, ctx_test.go for network/timing nodes
                           (httpin also has server.go and response_handle.go)
 ```
 
-Registered type, package and optional interfaces (`M` = `MultiOutputExecutor`,
-`E` = `EmittingNode`, `C` = `Closeable`, `R` = `EagerlyReadyNode`):
+Registered type, package and interfaces (`I` = `InputNode`, `S` = `Starter`,
+`C` = `Closeable`, `R` = `EagerlyReadyNode`; every node is a `registry.Node`):
 
 | Category | Type → package (interfaces) |
 |---|---|
-| `input` | `inject` (E C) |
-| `output` | `debug` |
-| `function` | `function` (goja), `change`, `range` → `rangenode`, `rbe` (M), `template`, `delay` (M E C), `trigger` (C), `exec` → `execnode` |
-| `parser` | `json` → `jsonnode`, `yaml` → `yamlnode`, `csv` → `csvnode`, `xml` → `xmlnode`, `html` → `htmlnode` |
-| `flow-control` | `junction`, `comment`, `catch` (E R), `status` (E R), `complete` (E R), `link in` → `linkin`, `link out` → `linkout` (M), `switch` → `switchnode` (M), `split` (M), `join` (M C), `sort` → `sortnode` (M), `batch` (M E C) |
-| `storage` | `file` (M), `file in` → `filein` (M), `watch` (E) |
-| `network` | `http in` → `httpin` (E), `http response` → `httpresponse`, `http request` → `httprequest`, `mqtt in` → `mqttin` (E), `mqtt out` → `mqttout`, `websocket in` → `websocketin` (E), `websocket out` → `websocketout`, `tcp in` → `tcpin` (E), `tcp out` → `tcpout`, `tcp request` → `tcprequest`, `udp in` → `udpin` (E), `udp out` → `udpout` |
+| `input` | `inject` (I S C) |
+| `output` | `debug` (I) |
+| `function` | `function` (I, goja), `change` (I), `range` → `rangenode` (I), `rbe` (I), `template` (I), `delay` (I S C), `trigger` (I C), `exec` → `execnode` (I) |
+| `parser` | `json` → `jsonnode`, `yaml` → `yamlnode`, `csv` → `csvnode`, `xml` → `xmlnode`, `html` → `htmlnode` (all I) |
+| `flow-control` | `junction` (I), `comment` (–), `catch` (S R), `status` (S R), `complete` (S R), `link in` → `linkin` (I, via Deliver), `link out` → `linkout` (I), `switch` → `switchnode` (I), `split` (I), `join` (I C), `sort` → `sortnode` (I), `batch` (I S C) |
+| `storage` | `file` (I), `file in` → `filein` (I), `watch` (S) |
+| `network` | `http in` → `httpin` (S), `http response` → `httpresponse` (I), `http request` → `httprequest` (I), `mqtt in` → `mqttin` (S), `mqtt out` → `mqttout` (I), `websocket in` → `websocketin` (S), `websocket out` → `websocketout` (I), `tcp in` → `tcpin` (S), `tcp out` → `tcpout` (I), `tcp request` → `tcprequest` (I), `udp in` → `udpin` (S), `udp out` → `udpout` (I) |
 | `config` | `tls-config` → `tlsconfig`, `http proxy` → `httpproxy`, `mqtt-broker` → `mqttbroker` (C), `websocket-listener` → `websocketlistener` (C), `websocket-client` → `websocketclient` (C) |
 
 Package names differ from the registered type where the type is a Go keyword
@@ -38,47 +39,55 @@ Package names differ from the registered type where the type is a Go keyword
 A new node must be blank-imported in `cmd/go-red/main.go` and in `schema_test.go`,
 otherwise it is neither served nor checked.
 
-## Registration and the executor contract
+## Registration and the node contract
 
-`internal/nodes/debug/node.go` and `internal/nodes/catch/node.go` are the reference
-implementations. The shape every node follows:
+`internal/nodes/debug/node.go` (sink), `switchnode` (several ports), `split`
+(several messages), `delay` (asynchronous, `registry.Defer`, `Close`) and
+`catch` (event subscriber) are the reference implementations. The shape every
+node follows:
 
 ```go
 func init() {
     err := registry.GetGlobalRegistry().RegisterFactory("my-type",
-        func() registry.NodeExecutor { return &Node{} },   // no arguments; config comes via SetConfig
+        func() registry.Node { return &Node{} },   // no arguments; config comes via SetConfig
         registry.NodeMetadata{ID: "my-type", Type: "my-type", Name: "...", Description: "...",
             Category: "...", Icon: "...", Inputs: ..., Outputs: ..., ConfigSchema: ..., Help: "..."})
     if err != nil { panic(err) }
 }
 ```
 
-- `registry.InitializeNode` runs factory → `SetConfig(config)` → `Validate()` at
-  deploy. `SetConfig` receives the JSON-decoded editor config (numbers are `float64`);
-  read it with `base.Config` accessors or `base.Decode` into a struct, then return
-  `n.Validate()`. `GetConfig` returns the same keys in config-map form
-  (`base.StringsToConfig`, `base.ValueToConfig`, `base.PropertyRefToConfig`).
-- `Execute(ctx interface{}, input)`: `ctx` is a `context.Context` carrying the
-  `NodeRuntime`; use `base.Context(ctx)` and `base.Runtime(ctx)`. Do not mutate
-  `input`; copy with `base.CloneMap` and return the copy. A returned error fails the
-  message: the engine counts it, writes a debug entry and publishes a `NodeErrorEvent`
-  for Catch nodes.
-- Implement `registry.MultiOutputExecutor` to pick output ports (`switchnode`, `rbe`,
-  `file`); a nil or missing port sends nothing. One message per port per call: to emit
-  several messages on the same port, return the first and send the rest with
-  `rt.SubmitToNode(rt.NodeID, payload)` (`split`, `sortnode`, `filein`).
-- Implement `registry.EmittingNode` for sources: `Start(ctx, emit)` must block until
-  `ctx` is done, close its listener or subscription, and stop emitting. Nodes with no
-  input port (`watch`, `tcpin`, ...) keep an `Execute` that only satisfies the interface.
-- Implement `registry.Closeable` when you hold connections, timers or queued work
-  (`delay`, `batch`, `join`, `trigger`, the config nodes).
-- Event subscribers (`catch`, `status`, `complete`) implement `EagerlyReadyNode` and
-  call `registry.SignalReady(ctx)` right after subscribing in `Start`.
-- Report state with `rt.ReportStatus(status, detail)` (`httpin`, `mqttin`, `tcpin`)
-  and non-fatal problems with `rt.ReportError(err)` (`watch`), so the editor and Catch
-  nodes see them without failing the message.
-- Sequence metadata is a plain `"parts"` key on the message map (`split`, `join`,
-  `sortnode`); there is no dedicated engine field.
+- `SetConfig` is called once at deploy with the JSON-decoded editor config
+  (numbers are `float64`); read it with `base.Config` accessors or
+  `base.Decode`, validate, and return the error. It is the only validation
+  step; there is no `GetConfig`.
+- A node with an input port implements `Receive(ctx, msg, out)`: it owns
+  `msg`, may change it and sends with `out.Send(port, msg)` — any number of
+  messages, on any port (index into `Outputs`, or the element index for
+  `OutputsFrom`), now or later from timers and callbacks. Every message but
+  the last derived from one input is a `registry.CloneMsg` copy. Returning an
+  error fails the message (counter, debug entry, Catch nodes).
+- A node that holds a message and finishes later calls `registry.Defer(ctx)`
+  and the returned `done(err)` (delay).
+- Sources (`watch`, `tcpin`, `httpin`, ...) implement `Start(ctx, out)`: block
+  until `ctx` is done, close the listener or subscription, stop sending.
+  They have no `Receive`.
+- Implement `registry.Closeable` when you hold connections, timers or queued
+  work (`delay`, `trigger`, `batch`, `join`, the config nodes). Work that
+  outlives `Receive` must not use `Receive`'s context.
+- Event subscribers (`catch`, `status`, `complete`) implement
+  `EagerlyReadyNode` and call `registry.SignalReady(ctx)` right after
+  subscribing in `Start`.
+- Report state with `rt.Status(registry.Status{Fill, Shape, Text})` (the
+  node picks the colour: red error, yellow connecting, green connected/
+  listening, grey otherwise), warnings with `rt.Warn` and non-fatal errors
+  with `rt.Error(err, msg)`.
+- Link Out reaches Link In with `rt.Deliver(nodeID, msg)`.
+- Sequence metadata is a plain `"parts"` key on the message (`split`, `join`,
+  `sortnode`); the engine adds `_msgid`.
+
+`schema_test.go` checks that the implemented interfaces match the ports: a
+node with an input port is an `InputNode`, a source a `Starter`, a config
+node neither.
 
 ## Context cancellation
 
@@ -90,19 +99,19 @@ derive deadlines from `ctx.Deadline()`, never `time.Sleep` (select on a timer an
 `ctx.Done()`), return from `Start` and close listeners when `ctx` ends, release queued
 work in `Close()`, wrap the context error so `errors.Is(err, context.Canceled)` works.
 Every network or timing node has a `ctx_test.go` proving that a cancelled context makes
-`Execute` return promptly and `Start` return after cancel; add one for a new such node.
+`Receive` return promptly and `Start` return after cancel; add one for a new such node.
 
 ## Config nodes
 
 `Category: "config"`, no ports, referenced by ID from a consumer's string property
 (`Widget: registry.WidgetNodeSelect` with `NodeTypes`). The consumer resolves the live
-instance lazily with `rt.GetNode(id)` inside `Execute`/`Start` and type-asserts a small
+instance lazily with `rt.GetNode(id)` inside `Receive`/`Start` and type-asserts a small
 interface exported by the config package: `mqttbroker.Broker`, `tlsconfig.Provider`,
 `httpproxy.Provider`; `websocketin`/`websocketout` reach `websocketlistener`/
 `websocketclient` the same way. Deploy instantiates nodes in map order and launches
 `Start` goroutines without ordering, so a config node must be usable right after its own
 `SetConfig`: `mqttbroker` connects, `websocketclient` dials and `websocketlistener`
-mounts its handler there, and they implement `Closeable`, not `EmittingNode`.
+mounts its handler there, and they implement `Closeable`, not `Starter`.
 
 ## Shared process-wide services
 
@@ -134,26 +143,31 @@ c := base.Config(config)                       // Has, String, Int, Int64, Float
 host := c.String("host", "localhost")          // Duration (number = ms, or "1.5s"),
                                                // StringSlice, Map, Slice
 base.Decode(config, &settings)                 // JSON round trip into a tagged struct
-base.ToFloat, base.ParseFloat, base.ToInt, base.ToBool, base.ToString, base.ToBytes
-base.CloneMap, base.FloatPtr, base.StringsToConfig
-base.ParseValue / base.ValueToConfig           // typedvalue.Value  <-> {type, value}
-base.ParsePropertyRef / base.PropertyRefToConfig // typedvalue.PropertyRef <-> {type, path}
-base.Context(ctx), base.Runtime(ctx)           // context.Context / *registry.NodeRuntime
-base.Resolvers(ctx, msg), base.Resolver(ctx, msg) // typedvalue resolvers over msg/flow/global
+base.ToFloat, base.ParseFloat, base.ToInt, base.ToBool, base.ToString, base.ToBytes, base.FloatPtr
+base.ParseValue(raw)                           // {type, value} -> typedvalue.Value
+base.ParsePropertyRef(raw, def)                // {type, path}  -> typedvalue.PropertyRef
+base.Runtime(ctx)                              // *registry.NodeRuntime (ok == false in unit tests)
+base.Resolvers(ctx, msg), base.Resolver(ctx, msg) // typedvalue resolvers over msg/flow/global/env
 ```
 
 `base` has table-driven tests for every helper; a node package tests only what it adds.
 
 ## Testing patterns
 
-- `node_test.go`: construct the node directly, call `SetConfig`/`Validate`, then
-  `Execute(context.Background(), input)`. Without a runtime every `NodeRuntime` method
-  is a no-op, so plain executions need no engine. For runtime behaviour build one with
-  `registry.NewNodeRuntime(...)` (nil event bus and callbacks are allowed), install a
-  collector with `SetDebugSink`, and pass `registry.WithRuntime(ctx, rt)`.
-- `ctx_test.go`: cancelled or short-deadline contexts against a real local listener
-  (`net.Listen("tcp", "127.0.0.1:0")`), fake clients for brokers, assertions on prompt
-  return and `errors.Is(err, context.Canceled)`.
-- End-to-end behaviour through the engine lives in `internal/engine/phaseN_*_test.go`.
-- `schema_test.go` fails the build of a node whose metadata is malformed; run
-  `go test ./internal/nodes/...` after touching any schema.
+- `node_test.go`: construct the node directly, call `SetConfig`, then drive
+  it with `nodetest`: `Single(t, ctx, node, msg)` (the one message on port
+  0), `Ports(ctx, node, msg)` (map by port index), `Run(ctx, node, msg)`
+  (a `Recorder` with every send, `WaitFor` for asynchronous ones),
+  `Start(t, node, rt, out)` (runs `Start`, waits for `SignalReady`, stop
+  asserts it returns). Without a runtime every `NodeRuntime` method is a
+  no-op; build one with `registry.NewNodeRuntime(registry.RuntimeOptions{...})`
+  (`nodetest.Runtime` records its sends) and attach it with
+  `nodetest.Context(rt)`.
+- `ctx_test.go`: cancelled or short-deadline contexts against a real local
+  listener (`net.Listen("tcp", "127.0.0.1:0")`), fake clients for brokers,
+  assertions on prompt return and `errors.Is(err, context.Canceled)`.
+- End-to-end behaviour through the engine lives in
+  `internal/engine/phaseN_*_test.go`.
+- `schema_test.go` fails for a node whose metadata is malformed or whose
+  interfaces do not match its ports; run `go test ./internal/nodes/...`
+  after touching any node.

@@ -7,10 +7,10 @@
 package jsonnode
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 
-	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
@@ -20,18 +20,16 @@ type Node struct {
 	Pretty bool
 }
 
-// Execute parses input["payload"] if it's a string, or marshals it to a
-// JSON string otherwise.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	output := base.CloneMap(input)
-
-	switch payload := input["payload"].(type) {
+// Receive parses msg.payload if it's a string, or marshals it to a JSON
+// string otherwise, and sends the message on.
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	switch payload := msg["payload"].(type) {
 	case string:
 		var parsed interface{}
 		if err := json.Unmarshal([]byte(payload), &parsed); err != nil {
-			return nil, fmt.Errorf("json: %w", err)
+			return fmt.Errorf("json: %w", err)
 		}
-		output["payload"] = parsed
+		msg["payload"] = parsed
 	default:
 		var (
 			data []byte
@@ -43,29 +41,25 @@ func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[strin
 			data, err = json.Marshal(payload)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("json: %w", err)
+			return fmt.Errorf("json: %w", err)
 		}
-		output["payload"] = string(data)
+		msg["payload"] = string(data)
 	}
-	return output, nil
+	out.Send(0, msg)
+	return nil
 }
 
-func (n *Node) Validate() error { return nil }
-
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{"pretty": n.Pretty}
-}
-
-func (n *Node) SetConfig(config map[string]interface{}) error {
+// SetConfig implements registry.Node.
+func (n *Node) SetConfig(config map[string]any) error {
 	if p, ok := config["pretty"].(bool); ok {
 		n.Pretty = p
 	}
-	return n.Validate()
+	return nil
 }
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("json", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("json", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
 		ID:          "json",

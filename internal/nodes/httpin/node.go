@@ -50,8 +50,8 @@ type Node struct {
 	Path              string
 	ResponseTimeoutMs int64
 
-	mu   sync.Mutex
-	emit func(map[string]interface{})
+	mu  sync.Mutex
+	out registry.Output
 	// flowCtx is the Start context: a request still waiting for its
 	// "http response" when the flow is undeployed is completed with a 503
 	// instead of being held open until ResponseTimeoutMs.
@@ -62,13 +62,13 @@ type Node struct {
 // requests until ctx is cancelled, at which point the route is removed
 // (the shared listener itself keeps running for other nodes/flows) and
 // every request still pending on this node is answered with a 503.
-func (n *Node) Start(ctx context.Context, emit func(payload map[string]interface{})) error {
+func (n *Node) Start(ctx context.Context, out registry.Output) error {
 	if err := ensureServerStarted(); err != nil {
 		return fmt.Errorf("http in: %w", err)
 	}
 
 	n.mu.Lock()
-	n.emit = emit
+	n.out = out
 	n.flowCtx = ctx
 	n.mu.Unlock()
 
@@ -76,7 +76,7 @@ func (n *Node) Start(ctx context.Context, emit func(payload map[string]interface
 	defer sharedRouter.remove(r)
 
 	if rt, ok := registry.RuntimeFromContext(ctx); ok {
-		rt.ReportStatus("listening", n.Method+" "+n.Path+" on "+SharedAddr())
+		rt.Status(registry.Status{Fill: "green", Shape: "dot", Text: "listening " + n.Method + " " + n.Path + " on " + SharedAddr()})
 	}
 
 	<-ctx.Done()
@@ -85,10 +85,10 @@ func (n *Node) Start(ctx context.Context, emit func(payload map[string]interface
 
 func (n *Node) handle(w http.ResponseWriter, r *http.Request, params map[string]string) {
 	n.mu.Lock()
-	emit := n.emit
+	out := n.out
 	flowCtx := n.flowCtx
 	n.mu.Unlock()
-	if emit == nil {
+	if out == nil {
 		http.Error(w, "node not ready", http.StatusServiceUnavailable)
 		return
 	}
@@ -106,7 +106,7 @@ func (n *Node) handle(w http.ResponseWriter, r *http.Request, params map[string]
 	}
 
 	handle := newResponseHandle(w)
-	msg := map[string]interface{}{
+	msg := registry.Msg{
 		"payload": payload,
 		"req": map[string]interface{}{
 			"method":  r.Method,
@@ -117,7 +117,7 @@ func (n *Node) handle(w http.ResponseWriter, r *http.Request, params map[string]
 		},
 		KeyResponseHandle: handle,
 	}
-	emit(msg)
+	out.Send(0, msg)
 
 	timeout := time.Duration(n.ResponseTimeoutMs) * time.Millisecond
 	if timeout <= 0 {
@@ -169,13 +169,7 @@ func paramsToMap(params map[string]string) map[string]interface{} {
 	return out
 }
 
-// Execute exists only to satisfy registry.NodeExecutor (embedded in
-// registry.EmittingNode) - HTTP in has no input port; the engine never
-// calls it for a node with no wired input.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	return nil, fmt.Errorf("http in: has no input port")
-}
-
+// Validate checks that Path is set and absolute.
 func (n *Node) Validate() error {
 	if n.Path == "" {
 		return fmt.Errorf("http in: path is required")
@@ -186,14 +180,7 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"method":            n.Method,
-		"path":              n.Path,
-		"responseTimeoutMs": n.ResponseTimeoutMs,
-	}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Method = "GET"
 	if v, ok := config["method"].(string); ok && v != "" {
@@ -210,7 +197,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("http in", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("http in", func() registry.Node {
 		return &Node{Method: "GET"}
 	}, registry.NodeMetadata{
 		ID:          "http in",

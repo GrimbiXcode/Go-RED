@@ -4,8 +4,9 @@
 // config-node concept).
 //
 // Like websocketlistener, the connection is established from SetConfig
-// (via a background reconnect loop, not blocking Deploy), not from an
-// EmittingNode.Start - see that package's doc comment for why.
+// (via a background reconnect loop, not blocking Deploy), not from a
+// Start - see that package's doc comment for why. Like every config node
+// it implements only registry.Node and registry.Closeable.
 package websocketclient
 
 import (
@@ -40,7 +41,7 @@ type Node struct {
 
 	// writeMu serializes writers: gorilla/websocket allows only one
 	// concurrent writer per connection, and several websocket-out
-	// Executes may run at once.
+	// Receive calls may run at once.
 	writeMu sync.Mutex
 }
 
@@ -206,13 +207,7 @@ func (n *Node) Close() error {
 	return nil
 }
 
-// Execute exists only to satisfy registry.NodeExecutor - a config node has
-// no message inputs/outputs of its own and is never wired into a flow's
-// message path.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	return nil, fmt.Errorf("websocket-client: config nodes have no message input")
-}
-
+// Validate checks the configuration; SetConfig calls it.
 func (n *Node) Validate() error {
 	if n.URL == "" {
 		return fmt.Errorf("websocket-client: url is required")
@@ -220,10 +215,8 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{"url": n.URL}
-}
-
+// SetConfig implements registry.Node: it validates the URL and starts the
+// background reconnect loop, which Close stops.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	if v, ok := config["url"].(string); ok {
 		n.URL = v
@@ -242,7 +235,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("websocket-client", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("websocket-client", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
 		ID:          "websocket-client",

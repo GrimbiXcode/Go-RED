@@ -3,8 +3,9 @@
 // Complete has no input port - like Node-RED, it never runs via a normal
 // wire. Instead it subscribes to its flow's completion events (see
 // registry.NodeRuntime.OnComplete, published by the engine after every
-// successful Execute/ExecuteMulti) and emits a copy of the finished node's
-// output whenever a node in its scope finishes successfully.
+// Receive that returned without an error) and sends a copy of the message
+// the finished node handled whenever a node in its scope finishes
+// successfully.
 //
 // Feedback-loop warning: unlike Catch/Status (which react to error/status
 // events that a normal successful message never produces), Complete reacts
@@ -31,20 +32,8 @@ type Node struct {
 	Scope []string
 }
 
-// Execute returns input unchanged; only runs if something is mistakenly
-// wired directly into Complete, which Node-RED's editor doesn't allow
-// either.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	return input, nil
-}
-
-func (n *Node) Validate() error { return nil }
-
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{"scope": base.StringsToConfig(n.Scope)}
-}
-
-func (n *Node) SetConfig(config map[string]interface{}) error {
+// SetConfig implements registry.Node.
+func (n *Node) SetConfig(config map[string]any) error {
 	n.Scope = base.Config(config).StringSlice("scope")
 	return nil
 }
@@ -68,9 +57,9 @@ func (n *Node) inScope(nodeID string) bool {
 func (n *Node) EagerlyReady() {}
 
 // Start subscribes to the flow's complete events for the lifetime of ctx,
-// emitting a copy of the finished node's output for every completion that
-// falls within this Complete node's scope.
-func (n *Node) Start(ctx context.Context, emit func(map[string]interface{})) error {
+// sending a copy of the completed message for every completion that falls
+// within this Complete node's scope.
+func (n *Node) Start(ctx context.Context, out registry.Output) error {
 	rt, ok := registry.RuntimeFromContext(ctx)
 	if !ok {
 		registry.SignalReady(ctx)
@@ -82,7 +71,11 @@ func (n *Node) Start(ctx context.Context, emit func(map[string]interface{})) err
 		if evt.NodeID == rt.NodeID || !n.inScope(evt.NodeID) {
 			return
 		}
-		emit(base.CloneMap(evt.Payload))
+		msg := registry.CloneMsg(evt.Msg)
+		if msg == nil {
+			msg = registry.Msg{}
+		}
+		out.Send(0, msg)
 	})
 
 	registry.SignalReady(ctx)
@@ -92,7 +85,7 @@ func (n *Node) Start(ctx context.Context, emit func(map[string]interface{})) err
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("complete", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("complete", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
 		ID:          "complete",

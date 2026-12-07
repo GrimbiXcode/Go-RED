@@ -2,10 +2,13 @@ package delay
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -19,9 +22,6 @@ func TestNode_ConfigRoundTrip(t *testing.T) {
 	assert.Equal(t, 5, n.RateLimit)
 	assert.Equal(t, int64(2000), n.RateIntervalMs)
 	assert.True(t, n.DropIntermediate)
-
-	cfg := n.GetConfig()
-	assert.Equal(t, "rate", cfg["mode"])
 }
 
 func TestNode_SetConfig_Defaults(t *testing.T) {
@@ -39,140 +39,116 @@ func TestNode_Validate(t *testing.T) {
 	assert.NoError(t, (&Node{Mode: "delay", DelayMs: 100}).Validate())
 }
 
-func TestNode_ExecuteMulti_DelayMode(t *testing.T) {
-	t.Run("sends on output after the configured delay elapses", func(t *testing.T) {
-		n := &Node{Mode: "delay", DelayMs: 20}
-		start := time.Now()
-		outputs, err := n.ExecuteMulti(context.Background(), map[string]interface{}{"payload": "x"})
-		elapsed := time.Since(start)
-
-		require.NoError(t, err)
-		assert.Contains(t, outputs, "output")
-		assert.Equal(t, "x", outputs["output"]["payload"])
-		assert.GreaterOrEqual(t, elapsed, 20*time.Millisecond)
+// deferred returns a Receive context whose Defer completion records into
+// the returned channel.
+func deferred() (context.Context, chan error) {
+	done := make(chan error, 16)
+	ctx := registry.WithExecution(context.Background(), func() func(error) {
+		return func(err error) { done <- err }
 	})
-
-	t.Run("errors if the context is cancelled before the delay elapses", func(t *testing.T) {
-		n := &Node{Mode: "delay", DelayMs: 5000}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
-		defer cancel()
-
-		_, err := n.ExecuteMulti(ctx, map[string]interface{}{})
-		assert.Error(t, err)
-	})
+	return ctx, done
 }
 
-func TestNode_ExecuteMulti_RateMode_Enqueues(t *testing.T) {
-	n := &Node{Mode: "rate", RateLimit: 1, RateIntervalMs: 1000}
-	outputs, err := n.ExecuteMulti(context.Background(), map[string]interface{}{"payload": "x"})
-	require.NoError(t, err)
-	assert.Empty(t, outputs, "rate mode never sends immediately")
+func TestNode_DelayMode_SendsAfterTheDelayAndCompletes(t *testing.T) {
+	n := &Node{Mode: "delay", DelayMs: 30}
+	ctx, done := deferred()
+	rec := &nodetest.Recorder{}
 
-	n.mu.Lock()
-	assert.Len(t, n.queue, 1)
-	n.mu.Unlock()
+	start := time.Now()
+	require.NoError(t, n.Receive(ctx, registry.Msg{"payload": 1.0}, rec))
+	assert.Less(t, time.Since(start), 20*time.Millisecond, "Receive does not block for the delay")
+	assert.Zero(t, rec.Len())
+	assert.Equal(t, 1, n.Pending())
+
+	sent := rec.WaitFor(t, 1, time.Second)
+	assert.GreaterOrEqual(t, time.Since(start), 30*time.Millisecond)
+	assert.Equal(t, registry.Msg{"payload": 1.0}, sent[0].Msg)
+	assert.NoError(t, <-done)
+	assert.Zero(t, n.Pending())
 }
 
-func TestNode_ExecuteMulti_RateMode_DropIntermediate(t *testing.T) {
-	n := &Node{Mode: "rate", DropIntermediate: true, RateLimit: 1, RateIntervalMs: 1000}
-	_, err := n.ExecuteMulti(context.Background(), map[string]interface{}{"payload": "first"})
-	require.NoError(t, err)
-	_, err = n.ExecuteMulti(context.Background(), map[string]interface{}{"payload": "second"})
-	require.NoError(t, err)
-
-	n.mu.Lock()
-	require.Len(t, n.queue, 1)
-	assert.Equal(t, "second", n.queue[0]["payload"])
-	n.mu.Unlock()
-}
-
-func TestNode_ExecuteMulti_RateMode_QueuesAllWithoutDrop(t *testing.T) {
-	n := &Node{Mode: "rate", RateLimit: 1, RateIntervalMs: 1000}
-	_, _ = n.ExecuteMulti(context.Background(), map[string]interface{}{"payload": "first"})
-	_, _ = n.ExecuteMulti(context.Background(), map[string]interface{}{"payload": "second"})
-
-	n.mu.Lock()
-	require.Len(t, n.queue, 2)
-	n.mu.Unlock()
-}
-
-func TestNode_Start_RateMode_ReleasesQueuedMessages(t *testing.T) {
-	n := &Node{Mode: "rate", RateLimit: 10, RateIntervalMs: 100} // releases roughly every 10ms
-	_, _ = n.ExecuteMulti(context.Background(), map[string]interface{}{"payload": "a"})
-	_, _ = n.ExecuteMulti(context.Background(), map[string]interface{}{"payload": "b"})
-
+func TestNode_DelayMode_LongerThanAnyExecutionTimeout(t *testing.T) {
+	// The old synchronous delay failed once the delay exceeded the engine's
+	// per-execution timeout; the timer does not depend on ctx at all.
+	n := &Node{Mode: "delay", DelayMs: 20}
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	rec := &nodetest.Recorder{}
+	require.NoError(t, n.Receive(ctx, registry.Msg{"payload": 1.0}, rec))
+	cancel()
+	rec.WaitFor(t, 1, time.Second)
+}
 
-	var mu sync.Mutex
-	var received []map[string]interface{}
-	done := make(chan error, 1)
-	go func() {
-		done <- n.Start(ctx, func(payload map[string]interface{}) {
-			mu.Lock()
-			received = append(received, payload)
-			mu.Unlock()
-		})
-	}()
+func TestNode_DelayMode_CloseDropsPending(t *testing.T) {
+	n := &Node{Mode: "delay", DelayMs: 10_000}
+	ctx, done := deferred()
+	rec := &nodetest.Recorder{}
+	require.NoError(t, n.Receive(ctx, registry.Msg{"payload": 1.0}, rec))
 
-	require.Eventually(t, func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return len(received) == 2
-	}, time.Second, 5*time.Millisecond)
+	require.NoError(t, n.Close())
+	assert.True(t, errors.Is(<-done, errStopped))
+	assert.Zero(t, n.Pending())
+	assert.Zero(t, rec.Len())
+	assert.ErrorIs(t, n.Receive(context.Background(), registry.Msg{}, rec), errStopped, "a closed node refuses messages")
+}
 
+func TestNode_RateMode_QueuesAndReleases(t *testing.T) {
+	n := &Node{Mode: "rate", RateLimit: 1, RateIntervalMs: 10}
+	rec := &nodetest.Recorder{}
+	ctx, done := deferred()
+	for i := 0; i < 3; i++ {
+		require.NoError(t, n.Receive(ctx, registry.Msg{"payload": float64(i)}, rec))
+	}
+	assert.Equal(t, 3, n.Pending())
+
+	startCtx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { _ = n.Start(startCtx, rec); close(stopped) }()
+
+	sent := rec.WaitFor(t, 3, time.Second)
+	for i := range sent {
+		assert.Equal(t, float64(i), sent[i].Msg["payload"], "FIFO order")
+		assert.NoError(t, <-done)
+	}
 	cancel()
 	select {
-	case err := <-done:
-		assert.NoError(t, err)
+	case <-stopped:
 	case <-time.After(time.Second):
-		t.Fatal("Start did not return after context cancellation")
+		t.Fatal("Start did not return after cancel")
 	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	assert.Equal(t, "a", received[0]["payload"])
-	assert.Equal(t, "b", received[1]["payload"])
 }
 
-func TestNode_Start_DelayMode_ReturnsOnCancelWithoutReleasingAnything(t *testing.T) {
+func TestNode_RateMode_DropIntermediate(t *testing.T) {
+	n := &Node{Mode: "rate", RateLimit: 1, RateIntervalMs: 1000, DropIntermediate: true}
+	ctx, done := deferred()
+	rec := &nodetest.Recorder{}
+	require.NoError(t, n.Receive(ctx, registry.Msg{"payload": "old"}, rec))
+	require.NoError(t, n.Receive(ctx, registry.Msg{"payload": "new"}, rec))
+
+	assert.Equal(t, 1, n.Pending())
+	assert.NoError(t, <-done, "the replaced message is completed")
+	next, ok := n.dequeue()
+	require.True(t, ok)
+	assert.Equal(t, "new", next.msg["payload"])
+}
+
+func TestNode_DelayMode_StartReturnsAtOnce(t *testing.T) {
 	n := &Node{Mode: "delay"}
-	ctx, cancel := context.WithCancel(context.Background())
-
-	called := false
-	done := make(chan error, 1)
-	go func() { done <- n.Start(ctx, func(map[string]interface{}) { called = true }) }()
-
-	cancel()
-	select {
-	case err := <-done:
-		assert.NoError(t, err)
-	case <-time.After(time.Second):
-		t.Fatal("Start did not return after context cancellation")
-	}
-	assert.False(t, called)
+	assert.NoError(t, n.Start(context.Background(), &nodetest.Recorder{}))
 }
 
-func TestNode_Execute_DelegatesToExecuteMulti(t *testing.T) {
-	n := &Node{Mode: "delay", DelayMs: 5}
-	output, err := n.Execute(context.Background(), map[string]interface{}{"payload": "x"})
-	require.NoError(t, err)
-	assert.Equal(t, "x", output["payload"])
-}
-
-func TestNode_ExecuteMulti_ConcurrentEnqueueIsSafe(t *testing.T) {
+func TestNode_ConcurrentReceiveIsSafe(t *testing.T) {
 	n := &Node{Mode: "rate", RateLimit: 1, RateIntervalMs: 1000}
+	rec := &nodetest.Recorder{}
 	var wg sync.WaitGroup
 	for i := 0; i < 50; i++ {
 		wg.Add(1)
-		go func(i int) {
+		go func() {
 			defer wg.Done()
-			_, _ = n.ExecuteMulti(context.Background(), map[string]interface{}{"i": i})
-		}(i)
+			_ = n.Receive(context.Background(), registry.Msg{}, rec)
+		}()
 	}
 	wg.Wait()
-
-	n.mu.Lock()
-	assert.Len(t, n.queue, 50)
-	n.mu.Unlock()
+	assert.Equal(t, 50, n.Pending())
+	require.NoError(t, n.Close())
+	assert.Zero(t, n.Pending())
 }

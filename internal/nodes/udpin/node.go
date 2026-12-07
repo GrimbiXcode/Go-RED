@@ -1,5 +1,6 @@
 // Package udpin provides the "udp in" node implementation - listens for
-// UDP datagrams on Port and emits one message per received datagram.
+// UDP datagrams on Port and sends one message per received datagram. It is
+// a source node (registry.Starter only) without an input port.
 //
 // Node-RED's udp in also supports joining a multicast group; that is not
 // implemented here (unicast/broadcast reception only) - see
@@ -25,9 +26,9 @@ type Node struct {
 	Datatype string
 }
 
-// Start listens on Port and emits one message per received datagram until
-// ctx is cancelled.
-func (n *Node) Start(ctx context.Context, emit func(payload map[string]interface{})) error {
+// Start implements registry.Starter: it listens on Port and sends one
+// message per received datagram until ctx is cancelled.
+func (n *Node) Start(ctx context.Context, out registry.Output) error {
 	addr, err := net.ResolveUDPAddr("udp", fmt.Sprintf(":%d", n.Port))
 	if err != nil {
 		return fmt.Errorf("udp in: %w", err)
@@ -44,7 +45,7 @@ func (n *Node) Start(ctx context.Context, emit func(payload map[string]interface
 		for {
 			nRead, remote, err := conn.ReadFromUDP(buf)
 			if nRead > 0 {
-				emit(n.buildMessage(buf[:nRead], remote))
+				out.Send(0, n.buildMessage(buf[:nRead], remote))
 			}
 			if err != nil {
 				return
@@ -61,25 +62,19 @@ func (n *Node) Start(ctx context.Context, emit func(payload map[string]interface
 	return nil
 }
 
-func (n *Node) buildMessage(data []byte, remote *net.UDPAddr) map[string]interface{} {
+func (n *Node) buildMessage(data []byte, remote *net.UDPAddr) registry.Msg {
 	var payload interface{} = append([]byte(nil), data...)
 	if n.Datatype == "utf8" {
 		payload = string(data)
 	}
-	return map[string]interface{}{
+	return registry.Msg{
 		"payload": payload,
 		"ip":      remote.IP.String(),
 		"port":    float64(remote.Port),
 	}
 }
 
-// Execute exists only to satisfy registry.NodeExecutor (embedded in
-// registry.EmittingNode) - UDP in has no input port; the engine never
-// calls it for a node with no wired input.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	return nil, fmt.Errorf("udp in: has no input port")
-}
-
+// Validate checks the configuration; SetConfig calls it.
 func (n *Node) Validate() error {
 	if n.Port <= 0 || n.Port > 65535 {
 		return fmt.Errorf("udp in: port must be between 1 and 65535")
@@ -92,11 +87,8 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{"port": float64(n.Port), "datatype": n.Datatype}
-}
-
-func (n *Node) SetConfig(config map[string]interface{}) error {
+// SetConfig implements registry.Node.
+func (n *Node) SetConfig(config map[string]any) error {
 	if v, ok := config["port"].(float64); ok {
 		n.Port = int(v)
 	}
@@ -109,7 +101,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("udp in", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("udp in", func() registry.Node {
 		return &Node{Datatype: "buffer"}
 	}, registry.NodeMetadata{
 		ID:          "udp in",

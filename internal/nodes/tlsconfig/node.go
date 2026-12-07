@@ -118,13 +118,7 @@ func readIfSet(path string) ([]byte, error) {
 	return data, nil
 }
 
-// Execute exists only to satisfy registry.NodeExecutor - a config node has
-// no message inputs/outputs of its own and is never wired into a flow's
-// message path.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	return nil, fmt.Errorf("tls-config: config nodes have no message input")
-}
-
+// Validate checks the configuration; SetConfig calls it.
 func (n *Node) Validate() error {
 	switch n.CertType {
 	case "", "files", "pem", "env":
@@ -134,17 +128,9 @@ func (n *Node) Validate() error {
 	}
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"certType":         n.CertType,
-		"cert":             n.Cert,
-		"key":              n.Key,
-		"ca":               n.CA,
-		"servername":       n.ServerName,
-		"verifyServerCert": n.VerifyServerCert,
-	}
-}
-
+// SetConfig implements registry.Node. Config nodes have no ports and
+// implement nothing else; consumers reach them through
+// registry.NodeRuntime.GetNode.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.CertType = "files"
 	if ct, ok := config["certType"].(string); ok && ct != "" {
@@ -170,7 +156,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("tls-config", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("tls-config", func() registry.Node {
 		return &Node{CertType: "files", VerifyServerCert: true}
 	}, registry.NodeMetadata{
 		ID:          "tls-config",

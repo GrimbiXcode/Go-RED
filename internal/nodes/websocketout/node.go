@@ -19,7 +19,7 @@ type Provider interface {
 
 // ContextProvider is the context-aware variant both config nodes also
 // implement: the send is bounded by ctx (its deadline becomes the write
-// deadline; an already-ended ctx fails at once). Execute prefers it over
+// deadline; an already-ended ctx fails at once). Receive prefers it over
 // Provider.Send whenever the provider offers it.
 type ContextProvider interface {
 	SendContext(ctx context.Context, data []byte, isText bool) error
@@ -31,43 +31,41 @@ type Node struct {
 	Server string
 }
 
-// Execute sends input's payload (passed through as-is for a string/[]byte
+// Receive sends msg's payload (passed through as-is for a string/[]byte
 // - sent as a text/binary frame respectively - JSON-encoded as a text
-// frame otherwise) via the shared server/client connection.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	c, ok := ctx.(context.Context)
+// frame otherwise) via the shared server/client connection, then sends msg
+// on.
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	rt, ok := registry.RuntimeFromContext(ctx)
 	if !ok {
-		c = context.Background()
-	}
-	rt, ok := registry.RuntimeFromContext(c)
-	if !ok {
-		return nil, fmt.Errorf("websocket out: no runtime available")
+		return fmt.Errorf("websocket out: no runtime available")
 	}
 	exec, ok := rt.GetNode(n.Server)
 	if !ok {
-		return nil, fmt.Errorf("websocket out: server config node %q not found", n.Server)
+		return fmt.Errorf("websocket out: server config node %q not found", n.Server)
 	}
 	provider, ok := exec.(Provider)
 	if !ok {
-		return nil, fmt.Errorf("websocket out: node %q is not a websocket-listener/websocket-client", n.Server)
+		return fmt.Errorf("websocket out: node %q is not a websocket-listener/websocket-client", n.Server)
 	}
 
-	data, isText, err := toFrame(input["payload"])
+	data, isText, err := toFrame(msg["payload"])
 	if err != nil {
-		return nil, fmt.Errorf("websocket out: %w", err)
+		return fmt.Errorf("websocket out: %w", err)
 	}
-	if err := c.Err(); err != nil {
-		return nil, fmt.Errorf("websocket out: %w", err)
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("websocket out: %w", err)
 	}
 	if cp, ok := provider.(ContextProvider); ok {
-		err = cp.SendContext(c, data, isText)
+		err = cp.SendContext(ctx, data, isText)
 	} else {
 		err = provider.Send(data, isText)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("websocket out: %w", err)
+		return fmt.Errorf("websocket out: %w", err)
 	}
-	return input, nil
+	out.Send(0, msg)
+	return nil
 }
 
 func toFrame(payload interface{}) (data []byte, isText bool, err error) {
@@ -87,6 +85,7 @@ func toFrame(payload interface{}) (data []byte, isText bool, err error) {
 	}
 }
 
+// Validate checks the configuration; SetConfig calls it.
 func (n *Node) Validate() error {
 	if n.Server == "" {
 		return fmt.Errorf("websocket out: server is required")
@@ -94,10 +93,7 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{"server": n.Server}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	if v, ok := config["server"].(string); ok {
 		n.Server = v
@@ -107,7 +103,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("websocket out", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("websocket out", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
 		ID:          "websocket out",

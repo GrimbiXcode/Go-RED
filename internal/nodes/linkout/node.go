@@ -2,7 +2,7 @@
 //
 // Link Out has no output port of its own in Node-RED - it delivers its
 // input directly to one or more Link In nodes (see
-// registry.NodeRuntime.SubmitToNode) instead of a drawn wire. Cross-flow
+// registry.NodeRuntime.Deliver) instead of a drawn wire. Cross-flow
 // linking (Node-RED's usual cross-tab use case) is not supported yet: a
 // target must be a Link In node ID in the same flow. See
 // docs/NODE_PALETTE_PLAN.md, Phase 1.
@@ -19,39 +19,24 @@ type Node struct {
 	Links []string
 }
 
-// ExecuteMulti delivers input to every configured target via
-// NodeRuntime.SubmitToNode and always sends on no output port - Link Out
-// has none. If no NodeRuntime is available (e.g. Execute called outside the
-// engine), it is a no-op rather than an error.
-func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[string]map[string]interface{}, error) {
-	if c, ok := ctx.(context.Context); ok {
-		if rt, ok := registry.RuntimeFromContext(c); ok {
-			for _, target := range n.Links {
-				rt.SubmitToNode(target, input)
-			}
+// Receive delivers msg to every linked Link In node; Link Out has no
+// output port of its own. Each target gets its own copy.
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, _ registry.Output) error {
+	rt, ok := registry.RuntimeFromContext(ctx)
+	if !ok {
+		return nil
+	}
+	for i, target := range n.Links {
+		m := msg
+		if i < len(n.Links)-1 {
+			m = registry.CloneMsg(msg)
 		}
+		rt.Deliver(target, m)
 	}
-	return map[string]map[string]interface{}{}, nil
+	return nil
 }
 
-// Execute exists only to satisfy registry.NodeExecutor (embedded in
-// registry.MultiOutputExecutor) - the engine always calls ExecuteMulti for
-// a node implementing it, never this.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	_, err := n.ExecuteMulti(ctx, input)
-	return map[string]interface{}{}, err
-}
-
-func (n *Node) Validate() error { return nil }
-
-func (n *Node) GetConfig() map[string]interface{} {
-	links := make([]interface{}, len(n.Links))
-	for i, l := range n.Links {
-		links[i] = l
-	}
-	return map[string]interface{}{"links": links}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Links = nil
 	if raw, ok := config["links"].([]interface{}); ok {
@@ -66,7 +51,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("link out", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("link out", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
 		ID:          "link out",

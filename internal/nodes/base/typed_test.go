@@ -28,14 +28,6 @@ func TestParseValue(t *testing.T) {
 	}
 }
 
-func TestValueToConfigRoundTrip(t *testing.T) {
-	v := typedvalue.Value{Type: typedvalue.TypeJSON, Value: `{"a":1}`}
-	cfg := ValueToConfig(v)
-	assert.Equal(t, map[string]interface{}{"type": "json", "value": `{"a":1}`}, cfg)
-	assert.Equal(t, v, ParseValue(cfg))
-	assert.Equal(t, map[string]interface{}{"type": "", "value": ""}, ValueToConfig(typedvalue.Value{}))
-}
-
 func TestParsePropertyRef(t *testing.T) {
 	def := typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}
 	tests := []struct {
@@ -56,11 +48,4 @@ func TestParsePropertyRef(t *testing.T) {
 			assert.Equal(t, tt.want, ParsePropertyRef(tt.raw, def))
 		})
 	}
-}
-
-func TestPropertyRefToConfigRoundTrip(t *testing.T) {
-	ref := typedvalue.PropertyRef{Type: typedvalue.TypeFlow, Path: "counter"}
-	cfg := PropertyRefToConfig(ref)
-	assert.Equal(t, map[string]interface{}{"type": "flow", "path": "counter"}, cfg)
-	assert.Equal(t, ref, ParsePropertyRef(cfg, typedvalue.PropertyRef{}))
 }

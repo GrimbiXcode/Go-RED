@@ -15,7 +15,7 @@ import (
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 )
 
-// publishTimeout bounds how long Execute waits for the broker to
+// publishTimeout bounds how long Receive waits for the broker to
 // acknowledge a publish (or, if not yet connected, to become connected -
 // see the mqttbroker package doc: the client is created eagerly in the
 // broker's own SetConfig, but the initial network handshake still happens
@@ -32,55 +32,53 @@ type Node struct {
 	Retain bool
 }
 
-// Execute publishes input's payload (converted to bytes: passed through
-// as-is for a string/[]byte, JSON-encoded otherwise) to Topic (or
-// msg.topic if Topic is unset) via the shared broker connection.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	c, ok := ctx.(context.Context)
+// Receive implements registry.InputNode: it publishes msg.payload
+// (converted to bytes: passed through as-is for a string/[]byte,
+// JSON-encoded otherwise) to Topic (or msg.topic if Topic is unset) via the
+// shared broker connection, then sends msg on unchanged.
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	rt, ok := registry.RuntimeFromContext(ctx)
 	if !ok {
-		c = context.Background()
-	}
-	rt, ok := registry.RuntimeFromContext(c)
-	if !ok {
-		return nil, fmt.Errorf("mqtt out: no runtime available")
+		return fmt.Errorf("mqtt out: no runtime available")
 	}
 	exec, ok := rt.GetNode(n.Broker)
 	if !ok {
-		return nil, fmt.Errorf("mqtt out: broker config node %q not found", n.Broker)
+		return fmt.Errorf("mqtt out: broker config node %q not found", n.Broker)
 	}
 	broker, ok := exec.(mqttbroker.Broker)
 	if !ok {
-		return nil, fmt.Errorf("mqtt out: node %q is not an mqtt-broker", n.Broker)
+		return fmt.Errorf("mqtt out: node %q is not an mqtt-broker", n.Broker)
 	}
 
 	topic := n.Topic
 	if topic == "" {
-		if t, ok := input["topic"].(string); ok {
+		if t, ok := msg["topic"].(string); ok {
 			topic = t
 		}
 	}
 	if topic == "" {
-		return nil, fmt.Errorf("mqtt out: no topic configured and msg.topic is empty")
+		return fmt.Errorf("mqtt out: no topic configured and msg.topic is empty")
 	}
 
-	payload, err := toPayloadBytes(input["payload"])
+	payload, err := toPayloadBytes(msg["payload"])
 	if err != nil {
-		return nil, fmt.Errorf("mqtt out: %w", err)
+		return fmt.Errorf("mqtt out: %w", err)
 	}
 
 	client := broker.Client()
 	if client == nil {
-		return nil, fmt.Errorf("mqtt out: broker %q has no client yet", n.Broker)
+		return fmt.Errorf("mqtt out: broker %q has no client yet", n.Broker)
 	}
-	if err := c.Err(); err != nil {
-		return nil, fmt.Errorf("mqtt out: %w", err)
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("mqtt out: %w", err)
 	}
 	token := client.Publish(topic, n.QoS, n.Retain, payload)
-	if err := awaitToken(c, token, publishTimeout); err != nil {
-		return nil, fmt.Errorf("mqtt out: publish to %q: %w", topic, err)
+	if err := awaitToken(ctx, token, publishTimeout); err != nil {
+		return fmt.Errorf("mqtt out: publish to %q: %w", topic, err)
 	}
 
-	return input, nil
+	out.Send(0, msg)
+	return nil
 }
 
 // awaitToken waits for token to complete, giving up when ctx ends or
@@ -119,6 +117,7 @@ func toPayloadBytes(payload interface{}) ([]byte, error) {
 	}
 }
 
+// Validate checks the configuration; SetConfig calls it.
 func (n *Node) Validate() error {
 	if n.Broker == "" {
 		return fmt.Errorf("mqtt out: broker is required")
@@ -129,16 +128,8 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"broker": n.Broker,
-		"topic":  n.Topic,
-		"qos":    float64(n.QoS),
-		"retain": n.Retain,
-	}
-}
-
-func (n *Node) SetConfig(config map[string]interface{}) error {
+// SetConfig implements registry.Node.
+func (n *Node) SetConfig(config map[string]any) error {
 	if v, ok := config["broker"].(string); ok {
 		n.Broker = v
 	}
@@ -156,7 +147,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("mqtt out", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("mqtt out", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
 		ID:          "mqtt out",

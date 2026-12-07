@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"sort"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -184,12 +183,6 @@ func (h *eventHub) dispatch(ctx context.Context) {
 	}
 }
 
-// nodeCounter holds a node's runtime counters.
-type nodeCounter struct {
-	messages atomic.Uint64
-	errors   atomic.Uint64
-}
-
 // SubscribeEvents registers fn for every runtime event. The returned
 // function removes the subscription. fn runs on the engine's dispatcher
 // goroutine and must not block.
@@ -303,20 +296,16 @@ type NodeStats struct {
 // node ID.
 func (e *FlowEngine) NodeStats() []NodeStats {
 	e.mu.RLock()
-	flows := make([]*ActiveFlow, 0, len(e.active))
-	for _, af := range e.active {
-		flows = append(flows, af)
+	flows := make([]*flowRuntime, 0, len(e.active))
+	for _, fr := range e.active {
+		flows = append(flows, fr)
 	}
 	e.mu.RUnlock()
 
 	var out []NodeStats
-	for _, af := range flows {
-		for nodeID, counter := range af.counters {
-			var nodeType string
-			if node, ok := af.Flow.Nodes[nodeID]; ok {
-				nodeType = node.Type
-			}
-			out = append(out, NodeStats{FlowID: af.Flow.ID, NodeID: nodeID, NodeType: nodeType, Messages: counter.messages.Load(), Errors: counter.errors.Load()})
+	for _, fr := range flows {
+		for id, inst := range fr.nodes {
+			out = append(out, NodeStats{FlowID: fr.def.ID, NodeID: id, NodeType: inst.typ, Messages: inst.messages.Load(), Errors: inst.errors.Load()})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -349,38 +338,12 @@ func (e *FlowEngine) EventsDropped() uint64 {
 // processed at least one message. Empty for flows that are not running.
 func (e *FlowEngine) GetMetrics(flowID string) map[string]NodeMetrics {
 	e.mu.RLock()
-	activeFlow, ok := e.active[flowID]
+	fr, ok := e.active[flowID]
 	e.mu.RUnlock()
 	if !ok {
 		return map[string]NodeMetrics{}
 	}
-	return activeFlow.metricsSnapshot()
-}
-
-// metricsSnapshot reads every node counter of the flow.
-func (af *ActiveFlow) metricsSnapshot() map[string]NodeMetrics {
-	out := make(map[string]NodeMetrics)
-	for nodeID, counter := range af.counters {
-		messages := counter.messages.Load()
-		errors := counter.errors.Load()
-		if messages == 0 && errors == 0 {
-			continue
-		}
-		out[nodeID] = NodeMetrics{Messages: messages, Errors: errors}
-	}
-	return out
-}
-
-func (af *ActiveFlow) countMessage(nodeID string) {
-	if counter, ok := af.counters[nodeID]; ok {
-		counter.messages.Add(1)
-	}
-}
-
-func (af *ActiveFlow) countError(nodeID string) {
-	if counter, ok := af.counters[nodeID]; ok {
-		counter.errors.Add(1)
-	}
+	return fr.metricsSnapshot()
 }
 
 // metricsLoop publishes the counters of every running flow whose counters
@@ -394,19 +357,19 @@ func (e *FlowEngine) metricsLoop() {
 		select {
 		case <-ticker.C:
 			e.mu.RLock()
-			flows := make([]*ActiveFlow, 0, len(e.active))
-			for _, af := range e.active {
-				flows = append(flows, af)
+			flows := make([]*flowRuntime, 0, len(e.active))
+			for _, fr := range e.active {
+				flows = append(flows, fr)
 			}
 			e.mu.RUnlock()
 
-			for _, af := range flows {
-				snapshot := af.metricsSnapshot()
-				if metricsEqual(snapshot, af.lastMetrics) {
+			for _, fr := range flows {
+				snapshot := fr.metricsSnapshot()
+				if metricsEqual(snapshot, fr.lastMetrics) {
 					continue
 				}
-				af.lastMetrics = snapshot
-				e.events.publish(FlowMetricsEvent{FlowID: af.Flow.ID, Nodes: snapshot, Timestamp: time.Now().UTC()})
+				fr.lastMetrics = snapshot
+				e.events.publish(FlowMetricsEvent{FlowID: fr.def.ID, Nodes: snapshot, Timestamp: time.Now().UTC()})
 			}
 		case <-e.ctx.Done():
 			return
@@ -424,20 +387,4 @@ func metricsEqual(a, b map[string]NodeMetrics) bool {
 		}
 	}
 	return true
-}
-
-// fillForStatus picks an indicator color for a free-form status string
-// reported through registry.NodeRuntime.ReportStatus.
-func fillForStatus(status string) string {
-	s := strings.ToLower(status)
-	switch {
-	case strings.Contains(s, "error"), strings.Contains(s, "fail"), strings.Contains(s, "disconnect"), strings.Contains(s, "closed"):
-		return "red"
-	case strings.Contains(s, "connecting"), strings.Contains(s, "waiting"), strings.Contains(s, "pending"), strings.Contains(s, "retry"):
-		return "yellow"
-	case strings.Contains(s, "connected"), strings.Contains(s, "listening"), strings.Contains(s, "ready"), strings.Contains(s, "ok"), strings.Contains(s, "running"):
-		return "green"
-	default:
-		return "blue"
-	}
 }

@@ -40,13 +40,13 @@ func TestMain(m *testing.M) {
 
 func TestPhase6_HTTPRoundtrip(t *testing.T) {
 	reg := registry.NewNodeRegistry()
-	require.NoError(t, reg.RegisterFactory("http in", func() registry.NodeExecutor { return &httpin.Node{} }, registry.NodeMetadata{Type: "http in"}))
-	require.NoError(t, reg.RegisterFactory("http response", func() registry.NodeExecutor { return &httpresponse.Node{} }, registry.NodeMetadata{Type: "http response"}))
-	require.NoError(t, reg.RegisterFactory("http request", func() registry.NodeExecutor { return &httprequest.Node{} }, registry.NodeMetadata{Type: "http request"}))
-	require.NoError(t, reg.RegisterFactory("up", func() registry.NodeExecutor { return passthroughNode{} }, registry.NodeMetadata{Type: "up"}))
+	require.NoError(t, reg.RegisterFactory("http in", func() registry.Node { return &httpin.Node{} }, registry.NodeMetadata{Type: "http in"}))
+	require.NoError(t, reg.RegisterFactory("http response", func() registry.Node { return &httpresponse.Node{} }, registry.NodeMetadata{Type: "http response"}))
+	require.NoError(t, reg.RegisterFactory("http request", func() registry.Node { return &httprequest.Node{} }, registry.NodeMetadata{Type: "http request"}))
+	require.NoError(t, reg.RegisterFactory("up", passthrough, registry.NodeMetadata{Type: "up"}))
 
 	resultSink := &captureSinkNode{}
-	require.NoError(t, reg.RegisterFactory("result-sink", func() registry.NodeExecutor { return resultSink }, registry.NodeMetadata{Type: "result-sink"}))
+	require.NoError(t, reg.RegisterFactory("result-sink", func() registry.Node { return resultSink }, registry.NodeMetadata{Type: "result-sink"}))
 
 	e := newTestEngine(reg)
 	defer e.Stop()
@@ -98,10 +98,10 @@ func TestPhase6_HTTPRoundtrip(t *testing.T) {
 
 func TestPhase6_TCPRoundtrip(t *testing.T) {
 	reg := registry.NewNodeRegistry()
-	require.NoError(t, reg.RegisterFactory("tcp in", func() registry.NodeExecutor { return &tcpin.Node{} }, registry.NodeMetadata{Type: "tcp in"}))
+	require.NoError(t, reg.RegisterFactory("tcp in", func() registry.Node { return &tcpin.Node{} }, registry.NodeMetadata{Type: "tcp in"}))
 
 	resultSink := &captureSinkNode{}
-	require.NoError(t, reg.RegisterFactory("result-sink", func() registry.NodeExecutor { return resultSink }, registry.NodeMetadata{Type: "result-sink"}))
+	require.NoError(t, reg.RegisterFactory("result-sink", func() registry.Node { return resultSink }, registry.NodeMetadata{Type: "result-sink"}))
 
 	e := newTestEngine(reg)
 	defer e.Stop()

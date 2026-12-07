@@ -12,6 +12,7 @@
 package join
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -34,18 +35,17 @@ type Node struct {
 	groups map[string]*group
 }
 
-// ExecuteMulti accumulates input into its msg.parts group, sending the
-// combined message on "output" once the group is complete, or on no port
-// otherwise.
-func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[string]map[string]interface{}, error) {
+// Receive accumulates input into its msg.parts group and sends the combined
+// message on port 0 once the group is complete; otherwise it sends nothing.
+func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Output) error {
 	info, ok := input["parts"].(map[string]interface{})
 	if !ok {
-		return nil, fmt.Errorf("join: message has no \"parts\" metadata (msg.parts) - not part of a Split sequence")
+		return fmt.Errorf("join: message has no \"parts\" metadata (msg.parts) - not part of a Split sequence")
 	}
 
 	id, _ := info["id"].(string)
 	if id == "" {
-		return nil, fmt.Errorf("join: parts.id is required")
+		return fmt.Errorf("join: parts.id is required")
 	}
 	index, _ := base.ToInt(info["index"])
 	count, _ := base.ToInt(info["count"])
@@ -69,21 +69,22 @@ func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[
 		g.separator = ch
 	}
 
-	var result map[string]interface{}
+	var result registry.Msg
 	if g.count > 0 && len(g.values) >= g.count {
 		result = assemble(g, input)
 		delete(n.groups, id)
 	}
 	n.mu.Unlock()
 
-	if result == nil {
-		return map[string]map[string]interface{}{}, nil
+	if result != nil {
+		out.Send(0, result)
 	}
-	return map[string]map[string]interface{}{"output": result}, nil
+	return nil
 }
 
-func assemble(g *group, sample map[string]interface{}) map[string]interface{} {
-	out := base.CloneMap(sample)
+// assemble turns the completing message (owned by Receive) into the combined
+// message.
+func assemble(g *group, out registry.Msg) registry.Msg {
 	delete(out, "parts")
 
 	switch g.partType {
@@ -110,17 +111,6 @@ func assemble(g *group, sample map[string]interface{}) map[string]interface{} {
 	return out
 }
 
-// Execute exists only to satisfy registry.NodeExecutor (embedded in
-// registry.MultiOutputExecutor) - the engine always calls ExecuteMulti for
-// a node implementing it, never this.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	outputs, err := n.ExecuteMulti(ctx, input)
-	if err != nil {
-		return nil, err
-	}
-	return outputs["output"], nil
-}
-
 // Close drops every in-progress group, so a flow that is undeployed with
 // incomplete sequences buffered does not keep their parts alive
 // (registry.Closeable).
@@ -131,15 +121,12 @@ func (n *Node) Close() error {
 	return nil
 }
 
-func (n *Node) Validate() error { return nil }
-
-func (n *Node) GetConfig() map[string]interface{} { return map[string]interface{}{} }
-
+// SetConfig implements registry.Node; Join has no configuration.
 func (n *Node) SetConfig(config map[string]interface{}) error { return nil }
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("join", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("join", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
 		ID:          "join",

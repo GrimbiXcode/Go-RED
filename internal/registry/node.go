@@ -1,0 +1,188 @@
+package registry
+
+import (
+	"context"
+	"strconv"
+)
+
+// Msg is a message as a node sees it: the Node-RED msg object, a JSON-like
+// map (payload, topic, parts, ...). Values are what encoding/json produces
+// (float64, string, bool, nil, []any, map[string]any) plus a few Go values
+// nodes attach on purpose (e.g. []byte payloads, an HTTP response handle).
+type Msg = map[string]any
+
+// Node is a configured node instance. Every node type implements it; what a
+// node can do beyond holding its configuration is expressed by the optional
+// interfaces below, which the engine detects by type assertion.
+//
+// The engine creates one instance per node and deploy with the type's
+// NodeFactory, calls SetConfig once and, if that succeeds, starts the
+// instance. SetConfig decodes and validates the editor configuration (JSON
+// numbers are float64); an error fails the deploy.
+type Node interface {
+	SetConfig(config map[string]any) error
+}
+
+// NodeFactory creates an unconfigured node instance.
+type NodeFactory func() Node
+
+// Output sends messages from a node. port is the zero-based index of the
+// node's output port (see OutputPortIDs). Send never blocks and is safe to
+// call from any goroutine, during Receive and after it returned (timers,
+// callbacks, listeners), for as long as the node is deployed; afterwards
+// messages are dropped. The node hands the message over: it must not read
+// or modify msg after Send.
+type Output interface {
+	Send(port int, msg Msg)
+}
+
+// InputNode is a node with an input port. The engine calls Receive for every
+// message wired to the node, possibly concurrently (bounded per flow), so
+// Receive must be safe for concurrent use.
+//
+// Receive may send any number of messages on any port through out, now or
+// later. It owns msg (the engine clones messages on fan-out) and may modify
+// and send it. Returning nil reports the message as handled (Complete
+// nodes), returning an error reports it as failed (debug sidebar, Catch
+// nodes). A node that finishes a message asynchronously calls Defer first.
+//
+// ctx is cancelled when the node's flow stops and when the per-execution
+// timeout expires; it also carries the node's *NodeRuntime
+// (RuntimeFromContext). Work that outlives Receive must not use ctx; it
+// watches Start's context or stops in Close.
+type InputNode interface {
+	Node
+	Receive(ctx context.Context, msg Msg, out Output) error
+}
+
+// Starter is a node that runs for as long as it is deployed: a listener, a
+// subscription, a timer. The engine calls Start once per deploy in its own
+// goroutine; Start must block until ctx is cancelled (undeploy, redeploy,
+// shutdown), stop sending and release what it opened. out is the same
+// Output Receive gets. ctx carries the node's *NodeRuntime.
+type Starter interface {
+	Node
+	Start(ctx context.Context, out Output) error
+}
+
+// Closeable is a node holding resources (connections, timers, queued
+// messages) that must be released when its flow stops. The engine calls
+// Close exactly once per instance, after the flow context is cancelled,
+// Start has returned and running Receive calls have finished (or timed out),
+// and also when a deploy fails after the instance was configured.
+type Closeable interface {
+	Close() error
+}
+
+// EagerlyReadyNode is a Starter whose Start does synchronous setup other
+// nodes' first messages could race against (subscribing to this flow's
+// events). Deploy waits until Start calls SignalReady(ctx), bounded by the
+// engine's timeout, so a message injected right after Deploy is observed.
+// Catch, Status and Complete implement it. Not for nodes whose readiness
+// depends on an external source (listeners, brokers).
+type EagerlyReadyNode interface {
+	Starter
+	EagerlyReady()
+}
+
+// OutputPortIDs returns the IDs of a node's output ports in index order, the
+// mapping between Output.Send's port index and the SourcePort of a flow
+// connection. It mirrors outputPortIds in web/src/schema/ports.ts:
+//
+//   - a type with OutputsFrom has one port per element of that config array
+//     (at least OutputsFrom.Min), with IDs "0", "1", ...;
+//   - otherwise the declared Outputs in order;
+//   - a type that declares neither inputs nor outputs gets one "output" port.
+func OutputPortIDs(meta NodeMetadata, config map[string]any) []string {
+	if from := meta.OutputsFrom; from != nil {
+		n := 0
+		if items, ok := config[from.Property].([]any); ok {
+			n = len(items)
+		}
+		if n < from.Min {
+			n = from.Min
+		}
+		ids := make([]string, n)
+		for i := range ids {
+			ids[i] = strconv.Itoa(i)
+		}
+		return ids
+	}
+	if len(meta.Outputs) == 0 && len(meta.Inputs) == 0 {
+		return []string{"output"}
+	}
+	ids := make([]string, len(meta.Outputs))
+	for i, port := range meta.Outputs {
+		ids[i] = port.ID
+	}
+	return ids
+}
+
+// CloneMsg returns a deep copy of msg: nested maps and slices are copied,
+// []byte payloads too; other values (numbers, strings, handles such as an
+// HTTP response) are shared. The engine uses it when one message fans out to
+// several nodes, so concurrently running nodes never share mutable state.
+func CloneMsg(msg Msg) Msg {
+	if msg == nil {
+		return nil
+	}
+	out := make(Msg, len(msg))
+	for k, v := range msg {
+		out[k] = cloneValue(v)
+	}
+	return out
+}
+
+func cloneValue(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		return CloneMsg(t)
+	case []any:
+		out := make([]any, len(t))
+		for i, e := range t {
+			out[i] = cloneValue(e)
+		}
+		return out
+	case []byte:
+		return append([]byte(nil), t...)
+	case []string:
+		return append([]string(nil), t...)
+	case map[string]string:
+		out := make(map[string]string, len(t))
+		for k, s := range t {
+			out[k] = s
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+// execution is what the engine attaches to the context of one Receive call
+// so the node can defer its completion.
+type execution struct {
+	deferred func() func(error)
+}
+
+type executionKey struct{}
+
+// WithExecution attaches the deferral hook of one Receive call to ctx. defer_
+// is called at most once, by Defer, and returns the completion function. It
+// is the engine's side of Defer.
+func WithExecution(ctx context.Context, defer_ func() func(error)) context.Context {
+	return context.WithValue(ctx, executionKey{}, &execution{deferred: defer_})
+}
+
+// Defer tells the engine that the message handled by the current Receive
+// call (ctx is Receive's context) completes later: it is reported as done or
+// failed when the returned function is called, not when Receive returns.
+// Call the function exactly once, from any goroutine; later calls are
+// ignored. If Receive returns an error after Defer, that error completes the
+// message and the function becomes a no-op. Without an engine (unit tests)
+// Defer returns a no-op.
+func Defer(ctx context.Context) func(error) {
+	if ex, ok := ctx.Value(executionKey{}).(*execution); ok && ex.deferred != nil {
+		return ex.deferred()
+	}
+	return func(error) {}
+}

@@ -5,12 +5,13 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestNode_ConfigRoundTrip(t *testing.T) {
+func TestNode_SetConfig(t *testing.T) {
 	n := &Node{}
 	require.NoError(t, n.SetConfig(map[string]interface{}{
 		"filename":      map[string]interface{}{"type": "str", "value": "/tmp/x.txt"},
@@ -39,81 +40,81 @@ func TestNode_Validate(t *testing.T) {
 	assert.Error(t, (&Node{Action: "append", Encoding: "bogus"}).Validate())
 }
 
-func TestNode_ExecuteMulti_AppendThenOverwrite(t *testing.T) {
+func TestNode_Receive_AppendThenOverwrite(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.txt")
 
 	n := &Node{Filename: typedvalue.Value{Type: typedvalue.TypeString, Value: path}, Action: "append", AppendNewline: true, Encoding: "utf8"}
 
-	outputs, err := n.ExecuteMulti(nil, map[string]interface{}{"payload": "hello"})
+	outputs, err := nodetest.Ports(nil, n, map[string]interface{}{"payload": "hello"})
 	require.NoError(t, err)
-	require.Contains(t, outputs, "output")
-	assert.Equal(t, path, outputs["output"]["filename"])
+	require.Contains(t, outputs, "0")
+	assert.Equal(t, path, outputs["0"]["filename"])
 
-	outputs, err = n.ExecuteMulti(nil, map[string]interface{}{"payload": "world"})
+	outputs, err = nodetest.Ports(nil, n, map[string]interface{}{"payload": "world"})
 	require.NoError(t, err)
-	require.Contains(t, outputs, "output")
+	require.Contains(t, outputs, "0")
 
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, "hello\nworld\n", string(data))
 
 	n2 := &Node{Filename: typedvalue.Value{Type: typedvalue.TypeString, Value: path}, Action: "overwrite"}
-	outputs, err = n2.ExecuteMulti(nil, map[string]interface{}{"payload": "replaced"})
+	outputs, err = nodetest.Ports(nil, n2, map[string]interface{}{"payload": "replaced"})
 	require.NoError(t, err)
-	require.Contains(t, outputs, "output")
+	require.Contains(t, outputs, "0")
 
 	data, err = os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, "replaced", string(data))
 }
 
-func TestNode_ExecuteMulti_Delete(t *testing.T) {
+func TestNode_Receive_Delete(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gone.txt")
 	require.NoError(t, os.WriteFile(path, []byte("bye"), 0o644))
 
 	n := &Node{Filename: typedvalue.Value{Type: typedvalue.TypeString, Value: path}, Action: "delete"}
-	outputs, err := n.ExecuteMulti(nil, map[string]interface{}{})
+	outputs, err := nodetest.Ports(nil, n, map[string]interface{}{})
 	require.NoError(t, err)
-	require.Contains(t, outputs, "output")
+	require.Contains(t, outputs, "0")
 
 	_, statErr := os.Stat(path)
 	assert.True(t, os.IsNotExist(statErr))
 
 	// Deleting an already-missing file is not an error.
-	outputs, err = n.ExecuteMulti(nil, map[string]interface{}{})
+	outputs, err = nodetest.Ports(nil, n, map[string]interface{}{})
 	require.NoError(t, err)
-	require.Contains(t, outputs, "output")
+	require.Contains(t, outputs, "0")
 }
 
-func TestNode_ExecuteMulti_CreateDir(t *testing.T) {
+func TestNode_Receive_CreateDir(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "nested", "deep", "out.txt")
 
 	n := &Node{Filename: typedvalue.Value{Type: typedvalue.TypeString, Value: path}, Action: "overwrite", CreateDir: true}
-	outputs, err := n.ExecuteMulti(nil, map[string]interface{}{"payload": "x"})
+	outputs, err := nodetest.Ports(nil, n, map[string]interface{}{"payload": "x"})
 	require.NoError(t, err)
-	require.Contains(t, outputs, "output")
+	require.Contains(t, outputs, "0")
 
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, "x", string(data))
 }
 
-func TestNode_ExecuteMulti_NoFilename_NoOp(t *testing.T) {
+func TestNode_Receive_NoFilename_NoOp(t *testing.T) {
 	n := &Node{Filename: typedvalue.Value{Type: typedvalue.TypeString, Value: ""}, Action: "append"}
-	outputs, err := n.ExecuteMulti(nil, map[string]interface{}{"payload": "x"})
+	outputs, err := nodetest.Ports(nil, n, map[string]interface{}{"payload": "x"})
 	require.NoError(t, err)
 	assert.Empty(t, outputs)
 }
 
-func TestNode_ExecuteMulti_NoPayload_NoOp(t *testing.T) {
+func TestNode_Receive_NoPayload_NoOp(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "untouched.txt")
 
 	n := &Node{Filename: typedvalue.Value{Type: typedvalue.TypeString, Value: path}, Action: "append"}
-	outputs, err := n.ExecuteMulti(nil, map[string]interface{}{})
+	outputs, err := nodetest.Ports(nil, n, map[string]interface{}{})
 	require.NoError(t, err)
 	assert.Empty(t, outputs)
 
@@ -121,26 +122,16 @@ func TestNode_ExecuteMulti_NoPayload_NoOp(t *testing.T) {
 	assert.True(t, os.IsNotExist(statErr))
 }
 
-func TestNode_ExecuteMulti_JSONPayload(t *testing.T) {
+func TestNode_Receive_JSONPayload(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.json")
 
 	n := &Node{Filename: typedvalue.Value{Type: typedvalue.TypeString, Value: path}, Action: "overwrite"}
-	outputs, err := n.ExecuteMulti(nil, map[string]interface{}{"payload": map[string]interface{}{"a": float64(1)}})
+	outputs, err := nodetest.Ports(nil, n, map[string]interface{}{"payload": map[string]interface{}{"a": float64(1)}})
 	require.NoError(t, err)
-	require.Contains(t, outputs, "output")
+	require.Contains(t, outputs, "0")
 
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"a":1}`, string(data))
-}
-
-func TestNode_Execute_DelegatesToExecuteMulti(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "out.txt")
-
-	n := &Node{Filename: typedvalue.Value{Type: typedvalue.TypeString, Value: path}, Action: "overwrite"}
-	out, err := n.Execute(nil, map[string]interface{}{"payload": "x"})
-	require.NoError(t, err)
-	assert.Equal(t, path, out["filename"])
 }

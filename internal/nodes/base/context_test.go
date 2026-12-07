@@ -10,27 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestContext(t *testing.T) {
-	t.Run("returns the context as is", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		assert.Equal(t, ctx, Context(ctx))
-	})
-	t.Run("nil yields Background", func(t *testing.T) {
-		assert.Equal(t, context.Background(), Context(nil))
-	})
-	t.Run("a typed nil context yields Background", func(t *testing.T) {
-		var c context.Context
-		assert.Equal(t, context.Background(), Context(c))
-	})
-	t.Run("a non-context yields Background", func(t *testing.T) {
-		assert.Equal(t, context.Background(), Context("not a context"))
-		assert.Equal(t, context.Background(), Context(42))
-	})
-}
-
 func TestRuntime(t *testing.T) {
-	rt := registry.NewNodeRuntime("f1", "n1", "test", nil, nil, nil, nil, nil)
+	rt := registry.NewNodeRuntime(registry.RuntimeOptions{FlowID: "f1", NodeID: "n1"})
 
 	t.Run("finds the embedded runtime", func(t *testing.T) {
 		got, ok := Runtime(registry.WithRuntime(context.Background(), rt))
@@ -43,12 +24,7 @@ func TestRuntime(t *testing.T) {
 		assert.Nil(t, got)
 	})
 	t.Run("nil has no runtime", func(t *testing.T) {
-		got, ok := Runtime(nil)
-		assert.False(t, ok)
-		assert.Nil(t, got)
-	})
-	t.Run("non-context has no runtime", func(t *testing.T) {
-		got, ok := Runtime("ctx")
+		got, ok := Runtime(nil) //nolint:staticcheck // nil is what a careless caller passes
 		assert.False(t, ok)
 		assert.Nil(t, got)
 	})
@@ -71,11 +47,11 @@ func TestResolvers(t *testing.T) {
 	})
 
 	t.Run("with a runtime the stores are wired in", func(t *testing.T) {
-		flow := registry.NewContextStore()
-		global := registry.NewContextStore()
+		flow := registry.NewMemoryContext()
+		global := registry.NewMemoryContext()
 		flow.Set("k", "flow-value")
 		global.Set("k", "global-value")
-		rt := registry.NewNodeRuntime("f1", "n1", "test", flow, global, nil, nil, nil)
+		rt := registry.NewNodeRuntime(registry.RuntimeOptions{FlowContext: flow, GlobalContext: global})
 		ctx := registry.WithRuntime(context.Background(), rt)
 
 		vr, pr := Resolvers(ctx, msg)
@@ -93,7 +69,7 @@ func TestResolvers(t *testing.T) {
 	})
 
 	t.Run("nil stores on the runtime stay nil interfaces", func(t *testing.T) {
-		rt := registry.NewNodeRuntime("f1", "n1", "test", nil, nil, nil, nil, nil)
+		rt := registry.NewNodeRuntime(registry.RuntimeOptions{FlowID: "f1", NodeID: "n1"})
 		vr, pr := Resolvers(registry.WithRuntime(context.Background(), rt), msg)
 		assert.Nil(t, vr.FlowContext)
 		assert.Nil(t, vr.GlobalContext)
@@ -102,10 +78,20 @@ func TestResolvers(t *testing.T) {
 		assert.Error(t, typedvalue.PropertyRef{Type: typedvalue.TypeGlobal, Path: "w"}.Set(pr, 1))
 	})
 
+	t.Run("env values use the runtime's environment", func(t *testing.T) {
+		rt := registry.NewNodeRuntime(registry.RuntimeOptions{Env: func(name string) (string, bool) {
+			return "flow:" + name, true
+		}})
+		r := Resolver(registry.WithRuntime(context.Background(), rt), msg)
+		got, err := typedvalue.Value{Type: typedvalue.TypeEnv, Value: "HOST"}.Resolve(r)
+		require.NoError(t, err)
+		assert.Equal(t, "flow:HOST", got)
+	})
+
 	t.Run("Resolver returns the value resolver alone", func(t *testing.T) {
-		flow := registry.NewContextStore()
+		flow := registry.NewMemoryContext()
 		flow.Set("k", "v")
-		rt := registry.NewNodeRuntime("f1", "n1", "test", flow, nil, nil, nil, nil)
+		rt := registry.NewNodeRuntime(registry.RuntimeOptions{FlowContext: flow})
 		r := Resolver(registry.WithRuntime(context.Background(), rt), msg)
 		got, err := typedvalue.Value{Type: typedvalue.TypeFlow, Value: "k"}.Resolve(r)
 		require.NoError(t, err)

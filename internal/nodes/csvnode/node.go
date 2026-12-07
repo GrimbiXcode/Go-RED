@@ -8,12 +8,12 @@
 package csvnode
 
 import (
+	"context"
 	"encoding/csv"
 	"fmt"
 	"sort"
 	"strings"
 
-	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
@@ -32,28 +32,27 @@ type Node struct {
 	Delimiter string
 }
 
-// Execute parses input["payload"] if it's a string, or serializes it to a
-// CSV string if it's an array.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	output := base.CloneMap(input)
-
-	switch payload := input["payload"].(type) {
+// Receive parses msg.payload if it's a string, or serializes it to a CSV
+// string if it's an array, and sends the message on.
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	switch payload := msg["payload"].(type) {
 	case string:
 		parsed, err := n.parse(payload)
 		if err != nil {
-			return nil, fmt.Errorf("csv: %w", err)
+			return fmt.Errorf("csv: %w", err)
 		}
-		output["payload"] = parsed
+		msg["payload"] = parsed
 	case []interface{}:
 		serialized, err := n.serialize(payload)
 		if err != nil {
-			return nil, fmt.Errorf("csv: %w", err)
+			return fmt.Errorf("csv: %w", err)
 		}
-		output["payload"] = serialized
+		msg["payload"] = serialized
 	default:
-		return nil, fmt.Errorf("csv: payload must be a string (to parse) or an array (to serialize), got %T", payload)
+		return fmt.Errorf("csv: payload must be a string (to parse) or an array (to serialize), got %T", payload)
 	}
-	return output, nil
+	out.Send(0, msg)
+	return nil
 }
 
 func (n *Node) reader(text string) *csv.Reader {
@@ -157,21 +156,8 @@ func (n *Node) serialize(rows []interface{}) (string, error) {
 	return buf.String(), nil
 }
 
-func (n *Node) Validate() error { return nil }
-
-func (n *Node) GetConfig() map[string]interface{} {
-	columns := make([]interface{}, len(n.Columns))
-	for i, c := range n.Columns {
-		columns[i] = c
-	}
-	return map[string]interface{}{
-		"hasHeaderRow": n.HasHeaderRow,
-		"columns":      columns,
-		"delimiter":    n.Delimiter,
-	}
-}
-
-func (n *Node) SetConfig(config map[string]interface{}) error {
+// SetConfig implements registry.Node.
+func (n *Node) SetConfig(config map[string]any) error {
 	if h, ok := config["hasHeaderRow"].(bool); ok {
 		n.HasHeaderRow = h
 	}
@@ -186,12 +172,12 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 	if d, ok := config["delimiter"].(string); ok {
 		n.Delimiter = d
 	}
-	return n.Validate()
+	return nil
 }
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("csv", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("csv", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
 		ID:          "csv",

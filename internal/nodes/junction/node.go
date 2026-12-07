@@ -8,26 +8,26 @@
 package junction
 
 import (
+	"context"
+
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
 // Node is a pure passthrough - see the package doc.
 type Node struct{}
 
-// Execute returns input unchanged.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	return input, nil
+// Receive sends msg on unchanged.
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	out.Send(0, msg)
+	return nil
 }
 
-func (n *Node) Validate() error { return nil }
-
-func (n *Node) GetConfig() map[string]interface{} { return map[string]interface{}{} }
-
-func (n *Node) SetConfig(config map[string]interface{}) error { return nil }
+// SetConfig implements registry.Node; there is nothing to configure.
+func (n *Node) SetConfig(config map[string]any) error { return nil }
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("junction", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("junction", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
 		ID:          "junction",

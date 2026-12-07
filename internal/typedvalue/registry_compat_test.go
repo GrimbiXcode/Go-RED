@@ -15,5 +15,6 @@ import (
 )
 
 func TestContextStoreSatisfiesContextAccessor(t *testing.T) {
-	var _ typedvalue.ContextAccessor = (*registry.ContextStore)(nil)
+	var store registry.ContextStore = registry.NewMemoryContext()
+	var _ typedvalue.ContextAccessor = store
 }

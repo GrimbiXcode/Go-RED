@@ -1,10 +1,11 @@
 // Package inject provides the Inject node implementation.
 //
 // An Inject node originates messages: manually (the editor's inject button
-// routes through FlowEngine.InjectMessage, which calls Execute), once when
-// the flow is deployed (InjectOnce), or repeatedly on a fixed interval
-// (Interval > 0). The automatic variants run in Start, which the engine
-// invokes for every registry.EmittingNode when the flow is deployed.
+// routes through FlowEngine.InjectMessage, which delivers the payload to the
+// node's input, so Receive sends it), once when the flow is deployed
+// (InjectOnce), or repeatedly on a fixed interval (Interval > 0). The
+// automatic variants run in Start (registry.Starter) for as long as the flow
+// is deployed.
 package inject
 
 import (
@@ -22,7 +23,7 @@ type InjectNode struct {
 	config InjectConfig
 
 	// mu guards ticker, lastPayload and stopped: Start runs in its own
-	// goroutine and races with Execute/Stop calls from other goroutines
+	// goroutine and races with Receive/Stop calls from other goroutines
 	// otherwise.
 	mu sync.Mutex
 
@@ -68,24 +69,27 @@ func NewInjectNode() *InjectNode {
 	}
 }
 
-// Execute handles a manual injection: the payload given by the caller (or
-// the configured payload when none is given) becomes the emitted message.
-func (n *InjectNode) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	if input != nil {
+// Receive handles a manual injection: the message given by the caller (or
+// the configured payload when none is given) is sent on the output, with
+// the configured topic. A given message is remembered and reused by later
+// injections without one.
+func (n *InjectNode) Receive(_ context.Context, msg registry.Msg, out registry.Output) error {
+	if msg != nil {
 		n.mu.Lock()
-		n.lastPayload = input
+		n.lastPayload = msg
 		n.mu.Unlock()
 	}
-	return n.injectPayload(), nil
+	out.Send(0, n.injectPayload())
+	return nil
 }
 
 // Start runs the automatic injections for the lifetime of the flow: one
 // message right away when InjectOnce is set, and one message per Interval
 // while Interval > 0. It blocks until ctx is cancelled (flow undeployed)
-// or the node is stopped, as the registry.EmittingNode contract requires.
-func (n *InjectNode) Start(ctx context.Context, emit func(payload map[string]interface{})) error {
+// or the node is stopped, as the registry.Starter contract requires.
+func (n *InjectNode) Start(ctx context.Context, out registry.Output) error {
 	if n.config.InjectOnce {
-		emit(n.configuredPayload())
+		out.Send(0, n.configuredPayload())
 	}
 
 	if n.config.Interval <= 0 {
@@ -118,23 +122,23 @@ func (n *InjectNode) Start(ctx context.Context, emit func(payload map[string]int
 		case <-n.done:
 			return nil
 		case <-ticker.C:
-			emit(n.configuredPayload())
+			out.Send(0, n.configuredPayload())
 		}
 	}
 }
 
 // configuredPayload returns a fresh copy of the configured payload (plus
 // topic), so downstream nodes mutating the message never touch the config.
-func (n *InjectNode) configuredPayload() map[string]interface{} {
+func (n *InjectNode) configuredPayload() registry.Msg {
 	n.mu.Lock()
 	payload := clonePayload(n.config.Payload)
 	n.mu.Unlock()
 	return n.withTopic(payload)
 }
 
-// injectPayload returns the payload for a manual injection: the last
-// payload handed to Execute, or the configured one.
-func (n *InjectNode) injectPayload() map[string]interface{} {
+// injectPayload returns the payload for a manual injection: a copy of the
+// last message handed to Receive, or of the configured payload.
+func (n *InjectNode) injectPayload() registry.Msg {
 	n.mu.Lock()
 	source := n.config.Payload
 	if n.lastPayload != nil {
@@ -155,15 +159,10 @@ func (n *InjectNode) withTopic(payload map[string]interface{}) map[string]interf
 	return payload
 }
 
-func clonePayload(m map[string]interface{}) map[string]interface{} {
-	if m == nil {
-		return nil
-	}
-	clone := make(map[string]interface{}, len(m))
-	for k, v := range m {
-		clone[k] = v
-	}
-	return clone
+// clonePayload deep-copies m: the receiver of a sent message owns it, so
+// nothing reachable from the config or lastPayload may be shared.
+func clonePayload(m registry.Msg) registry.Msg {
+	return registry.CloneMsg(m)
 }
 
 // Ticker returns the currently running interval ticker, if any, for
@@ -174,6 +173,7 @@ func (n *InjectNode) Ticker() *time.Ticker {
 	return n.ticker
 }
 
+// Validate checks the configuration.
 func (n *InjectNode) Validate() error {
 	if n.config.Interval < 0 {
 		return errors.New("interval cannot be negative")
@@ -181,15 +181,7 @@ func (n *InjectNode) Validate() error {
 	return nil
 }
 
-func (n *InjectNode) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"payload":    n.config.Payload,
-		"interval":   n.config.Interval,
-		"topic":      n.config.Topic,
-		"injectOnce": n.config.InjectOnce,
-	}
-}
-
+// SetConfig implements registry.Node.
 func (n *InjectNode) SetConfig(config map[string]interface{}) error {
 	if payload, ok := config["payload"].(map[string]interface{}); ok {
 		n.config.Payload = payload
@@ -232,13 +224,14 @@ func (n *InjectNode) Close() error {
 }
 
 var (
-	_ registry.EmittingNode = (*InjectNode)(nil)
-	_ registry.Closeable    = (*InjectNode)(nil)
+	_ registry.InputNode = (*InjectNode)(nil)
+	_ registry.Starter   = (*InjectNode)(nil)
+	_ registry.Closeable = (*InjectNode)(nil)
 )
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("inject", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("inject", func() registry.Node {
 		return NewInjectNode()
 	}, registry.NodeMetadata{
 		ID:          "inject",

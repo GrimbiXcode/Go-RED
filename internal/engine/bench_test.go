@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"runtime"
 	"sync/atomic"
@@ -29,18 +30,16 @@ type benchSink struct {
 	done   chan struct{}
 }
 
-func (n *benchSink) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
+func (n *benchSink) Receive(context.Context, registry.Msg, registry.Output) error {
 	if n.count.Add(1) == n.target.Load() {
 		select {
 		case n.done <- struct{}{}:
 		default:
 		}
 	}
-	return nil, nil
+	return nil
 }
-func (n *benchSink) Validate() error                               { return nil }
-func (n *benchSink) GetConfig() map[string]interface{}             { return nil }
-func (n *benchSink) SetConfig(config map[string]interface{}) error { return nil }
+func (n *benchSink) SetConfig(map[string]interface{}) error { return nil }
 
 func (n *benchSink) reset(target int64) {
 	n.count.Store(0)
@@ -59,22 +58,25 @@ func (n *benchSink) wait(b *testing.B) {
 	}
 }
 
-var benchRegistryReady atomic.Bool
+var (
+	benchRegistryReady atomic.Bool
+	// currentBenchSink is what the "bench-sink" factory returns, so each
+	// benchmark counts into its own sink.
+	currentBenchSink atomic.Pointer[benchSink]
+)
 
 // benchRegistry is the global registry (the real nodes register there on
 // import) plus the benchmark's own source and sink types.
 func benchRegistry(b *testing.B, sink *benchSink) *registry.NodeRegistry {
 	reg := registry.GetGlobalRegistry()
+	currentBenchSink.Store(sink)
 	if benchRegistryReady.CompareAndSwap(false, true) {
-		if err := reg.RegisterFactory("bench-source", func() registry.NodeExecutor { return passthroughNode{} }, registry.NodeMetadata{Type: "bench-source"}); err != nil {
+		if err := reg.RegisterFactory("bench-source", passthrough, registry.NodeMetadata{Type: "bench-source", Inputs: oneInOneOut.Inputs, Outputs: oneInOneOut.Outputs}); err != nil {
 			b.Fatal(err)
 		}
-	}
-	// The sink factory is re-registered per benchmark so each run counts
-	// into its own sink.
-	_ = reg.Unregister("bench-sink")
-	if err := reg.RegisterFactory("bench-sink", func() registry.NodeExecutor { return sink }, registry.NodeMetadata{Type: "bench-sink"}); err != nil {
-		b.Fatal(err)
+		if err := reg.RegisterFactory("bench-sink", func() registry.Node { return currentBenchSink.Load() }, registry.NodeMetadata{Type: "bench-sink", Inputs: sinkMeta.Inputs}); err != nil {
+			b.Fatal(err)
+		}
 	}
 	return reg
 }
@@ -140,10 +142,6 @@ func node(id, typ string, config map[string]interface{}) *Node {
 		config = map[string]interface{}{}
 	}
 	return &Node{ID: id, Type: typ, Config: config}
-}
-
-func wire(from, fromPort, to string) NodeConnection {
-	return NodeConnection{ID: from + "-" + fromPort + "-" + to, SourceNode: from, SourcePort: fromPort, TargetNode: to, TargetPort: "input"}
 }
 
 // BenchmarkFunctionChain: source → function (JavaScript) → sink.

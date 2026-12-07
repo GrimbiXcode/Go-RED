@@ -1,22 +1,22 @@
 package yamlnode
 
 import (
-	"context"
 	"testing"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestNode_ConfigRoundTrip(t *testing.T) {
+func TestNode_SetConfig(t *testing.T) {
 	n := &Node{}
 	require.NoError(t, n.SetConfig(map[string]interface{}{}))
-	assert.Equal(t, map[string]interface{}{}, n.GetConfig())
 }
 
-func TestNode_Execute_ParsesStringPayload(t *testing.T) {
+func TestNode_Receive_ParsesStringPayload(t *testing.T) {
 	n := &Node{}
-	output, err := n.Execute(context.Background(), map[string]interface{}{"payload": "a: 1\nb: x\n"})
+	output, err := nodetest.Single(t, nil, n, registry.Msg{"payload": "a: 1\nb: x\n"})
 	require.NoError(t, err)
 	parsed, ok := output["payload"].(map[string]interface{})
 	require.True(t, ok)
@@ -24,9 +24,9 @@ func TestNode_Execute_ParsesStringPayload(t *testing.T) {
 	assert.Equal(t, "x", parsed["b"])
 }
 
-func TestNode_Execute_ParsesNestedMapping(t *testing.T) {
+func TestNode_Receive_ParsesNestedMapping(t *testing.T) {
 	n := &Node{}
-	output, err := n.Execute(context.Background(), map[string]interface{}{"payload": "a:\n  b: 1\n  c: 2\n"})
+	output, err := nodetest.Single(t, nil, n, registry.Msg{"payload": "a:\n  b: 1\n  c: 2\n"})
 	require.NoError(t, err)
 	parsed, ok := output["payload"].(map[string]interface{})
 	require.True(t, ok)
@@ -35,29 +35,30 @@ func TestNode_Execute_ParsesNestedMapping(t *testing.T) {
 	assert.Equal(t, 1, nested["b"])
 }
 
-func TestNode_Execute_InvalidYAMLErrors(t *testing.T) {
+func TestNode_Receive_InvalidYAMLErrors(t *testing.T) {
 	n := &Node{}
-	_, err := n.Execute(context.Background(), map[string]interface{}{"payload": "a: [1, 2\n"})
+	output, err := nodetest.Single(t, nil, n, registry.Msg{"payload": "a: [1, 2\n"})
 	assert.Error(t, err)
+	assert.Nil(t, output, "nothing is sent on error")
 }
 
-func TestNode_Execute_StringifiesObjectPayload(t *testing.T) {
+func TestNode_Receive_StringifiesObjectPayload(t *testing.T) {
 	n := &Node{}
-	output, err := n.Execute(context.Background(), map[string]interface{}{"payload": map[string]interface{}{"a": 1}})
+	output, err := nodetest.Single(t, nil, n, registry.Msg{"payload": map[string]interface{}{"a": 1}})
 	require.NoError(t, err)
 	str, ok := output["payload"].(string)
 	require.True(t, ok)
 	assert.Contains(t, str, "a: 1")
 }
 
-func TestNode_Execute_RoundTrip(t *testing.T) {
+func TestNode_Receive_RoundTrip(t *testing.T) {
 	n := &Node{}
 	original := map[string]interface{}{"a": 1, "b": []interface{}{"x", "y"}, "c": true}
 
-	stringified, err := n.Execute(context.Background(), map[string]interface{}{"payload": original})
+	stringified, err := nodetest.Single(t, nil, n, registry.Msg{"payload": original})
 	require.NoError(t, err)
 
-	parsed, err := n.Execute(context.Background(), map[string]interface{}{"payload": stringified["payload"]})
+	parsed, err := nodetest.Single(t, nil, n, registry.Msg{"payload": stringified["payload"]})
 	require.NoError(t, err)
 
 	assert.Equal(t, original, parsed["payload"])

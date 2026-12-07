@@ -1,9 +1,9 @@
 // Package comment provides the Comment node implementation.
 //
 // A comment is an editor annotation with no runtime effect: it has no
-// input or output ports, so its Execute is never actually invoked by the
-// engine in a well-formed flow. It still needs to be a registered node type
-// so a flow containing one can deploy.
+// input or output ports, so it implements only registry.Node (it holds its
+// configuration and nothing else). It still needs to be a registered node
+// type so a flow containing one can deploy.
 package comment
 
 import (
@@ -15,19 +15,8 @@ type Node struct {
 	Text string
 }
 
-// Execute returns input unchanged; never actually invoked since a comment
-// has no wired ports.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	return input, nil
-}
-
-func (n *Node) Validate() error { return nil }
-
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{"text": n.Text}
-}
-
-func (n *Node) SetConfig(config map[string]interface{}) error {
+// SetConfig implements registry.Node.
+func (n *Node) SetConfig(config map[string]any) error {
 	if text, ok := config["text"].(string); ok {
 		n.Text = text
 	}
@@ -36,7 +25,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("comment", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("comment", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
 		ID:          "comment",

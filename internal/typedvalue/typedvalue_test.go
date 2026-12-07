@@ -133,3 +133,11 @@ func TestValueResolve_FlowAndGlobal(t *testing.T) {
 		assert.Nil(t, v)
 	})
 }
+
+func TestEnvUsesTheResolverLookup(t *testing.T) {
+	r := Resolver{Env: func(name string) (string, bool) { return "x-" + name, true }}
+	v, err := Value{Type: TypeEnv, Value: "HOST"}.Resolve(r)
+	if err != nil || v != "x-HOST" {
+		t.Fatalf("got %v, %v", v, err)
+	}
+}

@@ -1,7 +1,10 @@
-// Package function provides the Function node implementation.
+// Package function provides the Function node implementation: a goja
+// JavaScript runtime that runs the configured code for every message
+// received and sends the result on its single output.
 package function
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -35,7 +38,21 @@ func NewFunctionNode() *FunctionNode {
 	}
 }
 
-func (n *FunctionNode) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
+// Receive implements registry.InputNode: it runs the code with the message
+// and sends the result on port 0.
+func (n *FunctionNode) Receive(_ context.Context, msg registry.Msg, out registry.Output) error {
+	result, err := n.run(msg)
+	if err != nil {
+		return err
+	}
+	out.Send(0, result)
+	return nil
+}
+
+// run executes the compiled code for input and returns the outgoing message:
+// the returned object, {"payload": value} for any other return value, or
+// input itself when the code returns undefined.
+func (n *FunctionNode) run(input registry.Msg) (registry.Msg, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
@@ -159,6 +176,7 @@ func setObjectProperty(vm *goja.Runtime, obj *goja.Object, key string, value int
 	return obj.Set(key, val)
 }
 
+// Validate checks the code and compiles it.
 func (n *FunctionNode) Validate() error {
 	if n.config.Code == "" {
 		return errors.New("code cannot be empty")
@@ -166,10 +184,7 @@ func (n *FunctionNode) Validate() error {
 	return n.compileCode()
 }
 
-func (n *FunctionNode) GetConfig() map[string]interface{} {
-	return map[string]interface{}{"code": n.config.Code, "useMsg": n.config.UseMsg}
-}
-
+// SetConfig implements registry.Node.
 func (n *FunctionNode) SetConfig(config map[string]interface{}) error {
 	if code, ok := config["code"].(string); ok {
 		n.config.Code = code
@@ -192,7 +207,7 @@ func (n *FunctionNode) GetError() (bool, string) {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("function", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("function", func() registry.Node {
 		return NewFunctionNode()
 	}, registry.NodeMetadata{
 		ID:          "function",

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -27,7 +28,7 @@ func TestNode_Start_ClientMode_CancelledContext_ReturnsPromptly(t *testing.T) {
 	n := &Node{Host: "127.0.0.1", Port: port, Server: false, Datatype: "utf8"}
 	done := make(chan error, 1)
 	go func() {
-		done <- n.Start(ctx, func(map[string]interface{}) { t.Error("nothing should be emitted") })
+		done <- n.Start(ctx, failOutput{t})
 	}()
 
 	select {
@@ -44,3 +45,8 @@ func TestNode_Start_ClientMode_CancelledContext_ReturnsPromptly(t *testing.T) {
 	require.NoError(t, err)
 	conn.Close()
 }
+
+// failOutput fails the test for every message sent.
+type failOutput struct{ t *testing.T }
+
+func (f failOutput) Send(int, registry.Msg) { f.t.Error("nothing should be sent") }

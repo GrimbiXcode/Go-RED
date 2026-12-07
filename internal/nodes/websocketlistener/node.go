@@ -3,14 +3,13 @@
 // (internal/nodes/httpin), referenced by ID from websocket in/websocket out
 // (see docs/NODE_PALETTE_PLAN.md, Phase 6's config-node concept).
 //
-// Connection setup happens in SetConfig, not in an EmittingNode.Start, for
-// the same reason internal/nodes/mqttbroker does: SetConfig runs
-// synchronously inside Deploy's single-node-at-a-time initialization loop,
-// which always finishes before any Start goroutine is launched, so a
-// consumer resolving this node via registry.NodeRuntime.GetNode from its
-// own Start is guaranteed the handler is already mounted - no ordering
-// race against internal/engine/engine.go's startEmittingNodes, which gives
-// no ordering guarantee between different EmittingNode goroutines.
+// The handler is mounted in SetConfig, not in a Start, for the same reason
+// internal/nodes/mqttbroker connects there: Deploy configures every node
+// before it starts any, so a consumer resolving this node via
+// registry.NodeRuntime.GetNode from its own Start is guaranteed the
+// handler is already mounted - Start goroutines have no ordering guarantee
+// between each other. Like every config node it implements only
+// registry.Node and registry.Closeable.
 package websocketlistener
 
 import (
@@ -32,7 +31,7 @@ var upgrader = websocket.Upgrader{
 
 // client is one connected WebSocket peer. writeMu serializes writers on
 // it: gorilla/websocket allows only one concurrent writer per connection,
-// and several websocket-out Executes may broadcast at once.
+// and several websocket-out Receive calls may broadcast at once.
 type client struct {
 	conn    *websocket.Conn
 	writeMu sync.Mutex
@@ -167,13 +166,7 @@ func (n *Node) Close() error {
 	return nil
 }
 
-// Execute exists only to satisfy registry.NodeExecutor - a config node has
-// no message inputs/outputs of its own and is never wired into a flow's
-// message path.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	return nil, fmt.Errorf("websocket-listener: config nodes have no message input")
-}
-
+// Validate checks the configuration; SetConfig calls it.
 func (n *Node) Validate() error {
 	if n.Path == "" {
 		return fmt.Errorf("websocket-listener: path is required")
@@ -181,10 +174,8 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{"path": n.Path}
-}
-
+// SetConfig implements registry.Node: it validates the path and mounts
+// the upgrade handler on the shared listener.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	if v, ok := config["path"].(string); ok {
 		n.Path = v
@@ -206,7 +197,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("websocket-listener", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("websocket-listener", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
 		ID:          "websocket-listener",

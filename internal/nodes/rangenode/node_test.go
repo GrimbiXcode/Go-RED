@@ -2,6 +2,7 @@ package rangenode
 
 import (
 	"context"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"testing"
 
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
@@ -17,7 +18,7 @@ func defaultNode() *Node {
 	}
 }
 
-func TestNode_ConfigRoundTrip(t *testing.T) {
+func TestNode_SetConfig(t *testing.T) {
 	n := &Node{}
 	require.NoError(t, n.SetConfig(map[string]interface{}{
 		"minin": float64(0), "maxin": float64(255), "minout": float64(0), "maxout": float64(1),
@@ -26,9 +27,6 @@ func TestNode_ConfigRoundTrip(t *testing.T) {
 	assert.Equal(t, float64(255), n.MaxIn)
 	assert.Equal(t, "clamp", n.Action)
 	assert.True(t, n.Round)
-
-	cfg := n.GetConfig()
-	assert.Equal(t, "clamp", cfg["action"])
 }
 
 func TestNode_SetConfig_Defaults(t *testing.T) {
@@ -46,42 +44,42 @@ func TestNode_Validate(t *testing.T) {
 	assert.NoError(t, n.Validate())
 }
 
-func TestNode_Execute_Scale(t *testing.T) {
+func TestNode_Receive_Scale(t *testing.T) {
 	n := defaultNode()
-	output, err := n.Execute(context.Background(), map[string]interface{}{"payload": float64(50)})
+	output, err := nodetest.Single(t, context.Background(), n, map[string]interface{}{"payload": float64(50)})
 	require.NoError(t, err)
 	assert.InDelta(t, 5.0, output["payload"], 0.0001)
 }
 
-func TestNode_Execute_ScaleOutOfRangeIsUnclamped(t *testing.T) {
+func TestNode_Receive_ScaleOutOfRangeIsUnclamped(t *testing.T) {
 	n := defaultNode()
-	output, err := n.Execute(context.Background(), map[string]interface{}{"payload": float64(200)})
+	output, err := nodetest.Single(t, context.Background(), n, map[string]interface{}{"payload": float64(200)})
 	require.NoError(t, err)
 	assert.InDelta(t, 20.0, output["payload"], 0.0001)
 }
 
-func TestNode_Execute_Clamp(t *testing.T) {
+func TestNode_Receive_Clamp(t *testing.T) {
 	n := defaultNode()
 	n.Action = "clamp"
-	output, err := n.Execute(context.Background(), map[string]interface{}{"payload": float64(200)})
+	output, err := nodetest.Single(t, context.Background(), n, map[string]interface{}{"payload": float64(200)})
 	require.NoError(t, err)
 	assert.InDelta(t, 10.0, output["payload"], 0.0001)
 
-	output, err = n.Execute(context.Background(), map[string]interface{}{"payload": float64(-50)})
+	output, err = nodetest.Single(t, context.Background(), n, map[string]interface{}{"payload": float64(-50)})
 	require.NoError(t, err)
 	assert.InDelta(t, 0.0, output["payload"], 0.0001)
 }
 
-func TestNode_Execute_Roll(t *testing.T) {
+func TestNode_Receive_Roll(t *testing.T) {
 	n := defaultNode()
 	n.Action = "roll"
 	// 110 -> scaled to 11 -> wraps into [0,10) -> 1
-	output, err := n.Execute(context.Background(), map[string]interface{}{"payload": float64(110)})
+	output, err := nodetest.Single(t, context.Background(), n, map[string]interface{}{"payload": float64(110)})
 	require.NoError(t, err)
 	assert.InDelta(t, 1.0, output["payload"], 0.0001)
 
 	t.Run("negative input wraps into range too", func(t *testing.T) {
-		output, err := n.Execute(context.Background(), map[string]interface{}{"payload": float64(-10)})
+		output, err := nodetest.Single(t, context.Background(), n, map[string]interface{}{"payload": float64(-10)})
 		require.NoError(t, err)
 		v := output["payload"].(float64)
 		assert.GreaterOrEqual(t, v, 0.0)
@@ -89,25 +87,25 @@ func TestNode_Execute_Roll(t *testing.T) {
 	})
 }
 
-func TestNode_Execute_Round(t *testing.T) {
+func TestNode_Receive_Round(t *testing.T) {
 	n := defaultNode()
 	n.Round = true
-	output, err := n.Execute(context.Background(), map[string]interface{}{"payload": float64(53)})
+	output, err := nodetest.Single(t, context.Background(), n, map[string]interface{}{"payload": float64(53)})
 	require.NoError(t, err)
 	assert.Equal(t, 5.0, output["payload"])
 }
 
-func TestNode_Execute_MissingPropertyIsNoop(t *testing.T) {
+func TestNode_Receive_MissingPropertyIsNoop(t *testing.T) {
 	n := defaultNode()
-	output, err := n.Execute(context.Background(), map[string]interface{}{})
+	output, err := nodetest.Single(t, context.Background(), n, map[string]interface{}{})
 	require.NoError(t, err)
 	_, exists := output["payload"]
 	assert.False(t, exists)
 }
 
-func TestNode_Execute_NonNumericPropertyErrors(t *testing.T) {
+func TestNode_Receive_NonNumericPropertyErrors(t *testing.T) {
 	n := defaultNode()
-	_, err := n.Execute(context.Background(), map[string]interface{}{"payload": "not a number"})
+	_, err := nodetest.Single(t, context.Background(), n, map[string]interface{}{"payload": "not a number"})
 	assert.Error(t, err)
 }
 

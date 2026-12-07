@@ -8,6 +8,7 @@
 package rangenode
 
 import (
+	"context"
 	"fmt"
 	"math"
 
@@ -28,19 +29,23 @@ type Node struct {
 	Round  bool
 }
 
-// Execute scales Property in a copy of input.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	output := base.CloneMap(input)
-	_, propResolver := base.Resolvers(ctx, output)
+// Receive implements registry.InputNode: it scales Property in msg and
+// sends msg on port 0 (unchanged when the property is missing).
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	if msg == nil {
+		msg = registry.Msg{}
+	}
+	_, propResolver := base.Resolvers(ctx, msg)
 
 	val, exists := n.Property.Get(propResolver)
 	if !exists {
-		return output, nil
+		out.Send(0, msg)
+		return nil
 	}
 
 	num, ok := base.ToFloat(val)
 	if !ok {
-		return nil, fmt.Errorf("range: property value %v is not numeric", val)
+		return fmt.Errorf("range: property value %v is not numeric", val)
 	}
 
 	result := scale(num, n.MinIn, n.MaxIn, n.MinOut, n.MaxOut)
@@ -55,9 +60,10 @@ func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[strin
 	}
 
 	if err := n.Property.Set(propResolver, result); err != nil {
-		return nil, fmt.Errorf("range: %w", err)
+		return fmt.Errorf("range: %w", err)
 	}
-	return output, nil
+	out.Send(0, msg)
+	return nil
 }
 
 func scale(v, minIn, maxIn, minOut, maxOut float64) float64 {
@@ -96,6 +102,7 @@ func roll(v, minOut, maxOut float64) float64 {
 	return minOut + m
 }
 
+// Validate checks the configuration.
 func (n *Node) Validate() error {
 	switch n.Action {
 	case "", "scale", "clamp", "roll":
@@ -105,18 +112,7 @@ func (n *Node) Validate() error {
 	}
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"property": base.PropertyRefToConfig(n.Property),
-		"minin":    n.MinIn,
-		"maxin":    n.MaxIn,
-		"minout":   n.MinOut,
-		"maxout":   n.MaxOut,
-		"action":   n.Action,
-		"round":    n.Round,
-	}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Property = base.ParsePropertyRef(config["property"], typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"})
 	c := base.Config(config)
@@ -137,7 +133,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("range", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("range", func() registry.Node {
 		return &Node{
 			Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"},
 			MinIn:    0, MaxIn: 100, MinOut: 0, MaxOut: 100,

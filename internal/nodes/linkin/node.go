@@ -1,33 +1,33 @@
 // Package linkin provides the Link In node implementation.
 //
 // Link In has no input port of its own in Node-RED - it's a virtual entry
-// point that a Link Out node jumps to directly (see
-// registry.NodeRuntime.SubmitToNode), which delivers straight to Link In's
-// outgoing wires without ever calling Link In's own Execute. Execute exists
-// only so the type satisfies registry.NodeExecutor and behaves safely if
-// something is wired into it despite that not being the intended usage.
+// point that a Link Out node delivers to (registry.NodeRuntime.Deliver);
+// Link In forwards every such message on its output.
 package linkin
 
 import (
+	"context"
+
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
 // Node is a pure passthrough - see the package doc.
+// Node is the Link In node. It has no wired input: Link Out delivers to it
+// through NodeRuntime.Deliver, and it forwards what it receives.
 type Node struct{}
 
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	return input, nil
+// Receive forwards msg on the output port.
+func (n *Node) Receive(_ context.Context, msg registry.Msg, out registry.Output) error {
+	out.Send(0, msg)
+	return nil
 }
 
-func (n *Node) Validate() error { return nil }
-
-func (n *Node) GetConfig() map[string]interface{} { return map[string]interface{}{} }
-
-func (n *Node) SetConfig(config map[string]interface{}) error { return nil }
+// SetConfig implements registry.Node; Link In has no configuration.
+func (n *Node) SetConfig(map[string]interface{}) error { return nil }
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("link in", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("link in", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
 		ID:          "link in",

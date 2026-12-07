@@ -2,9 +2,11 @@
 //
 // Status has no input port - like Node-RED, it never runs via a normal
 // wire. Instead it subscribes to its flow's status events (see
-// registry.NodeRuntime.OnStatus) and emits a message describing the change
-// whenever a node in its scope reports one via
-// registry.NodeRuntime.ReportStatus.
+// registry.NodeRuntime.OnStatus) and sends a message describing the change
+// whenever a node in its scope reports one via registry.NodeRuntime.Status.
+// The message has Node-RED's shape:
+//
+//	msg.status = {fill, shape, text, source: {id, type}}
 package status
 
 import (
@@ -20,19 +22,8 @@ type Node struct {
 	Scope []string
 }
 
-// Execute returns input unchanged; only runs if something is mistakenly
-// wired directly into Status, which Node-RED's editor doesn't allow either.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	return input, nil
-}
-
-func (n *Node) Validate() error { return nil }
-
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{"scope": base.StringsToConfig(n.Scope)}
-}
-
-func (n *Node) SetConfig(config map[string]interface{}) error {
+// SetConfig implements registry.Node.
+func (n *Node) SetConfig(config map[string]any) error {
 	n.Scope = base.Config(config).StringSlice("scope")
 	return nil
 }
@@ -56,9 +47,9 @@ func (n *Node) inScope(nodeID string) bool {
 func (n *Node) EagerlyReady() {}
 
 // Start subscribes to the flow's status events for the lifetime of ctx,
-// emitting a message for every status report that falls within this Status
+// sending a message for every status report that falls within this Status
 // node's scope.
-func (n *Node) Start(ctx context.Context, emit func(map[string]interface{})) error {
+func (n *Node) Start(ctx context.Context, out registry.Output) error {
 	rt, ok := registry.RuntimeFromContext(ctx)
 	if !ok {
 		registry.SignalReady(ctx)
@@ -71,14 +62,15 @@ func (n *Node) Start(ctx context.Context, emit func(map[string]interface{})) err
 			return
 		}
 
-		emit(map[string]interface{}{
-			"status": map[string]interface{}{
-				"text":  evt.Detail,
-				"value": evt.Status,
-			},
-			"source": map[string]interface{}{
-				"id":   evt.NodeID,
-				"type": evt.NodeType,
+		out.Send(0, registry.Msg{
+			"status": map[string]any{
+				"fill":  evt.Status.Fill,
+				"shape": evt.Status.Shape,
+				"text":  evt.Status.Text,
+				"source": map[string]any{
+					"id":   evt.NodeID,
+					"type": evt.NodeType,
+				},
 			},
 		})
 	})
@@ -90,7 +82,7 @@ func (n *Node) Start(ctx context.Context, emit func(map[string]interface{})) err
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("status", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("status", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
 		ID:          "status",

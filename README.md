@@ -64,7 +64,7 @@ starts them.
   `GET /api/version`, Prometheus `GET /metrics`, configuration by flags,
   `GORED_*` environment or a YAML file.
 - **Measured performance**: see [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)
-  (on 4 vCPUs a function-node chain moves about 90 000 messages per second).
+  (on 4 vCPUs a function-node chain moves about 115 000 messages per second).
 
 ## Compared with Node-RED
 

@@ -7,10 +7,8 @@
 //   - "utf8": the whole file decoded as a UTF-8 string.
 //   - "lines": the file split on "\n" into one message per line, each
 //     carrying msg.parts grouping metadata (see internal/nodes/split for
-//     the same convention). One input message becomes N output messages on
-//     the same port, so - like Split - only the first line is returned via
-//     ExecuteMulti's normal result; the rest go through
-//     registry.NodeRuntime.SubmitToNode(rt.NodeID, ...).
+//     the same convention). One input message becomes N output messages,
+//     each sent on port 0 in order, like Split.
 //
 // Node-RED's "stream" format (chunked reads honoring the OS read
 // buffer's high-water mark, for very large files) is not implemented -
@@ -22,6 +20,7 @@
 package filein
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -44,53 +43,56 @@ type Node struct {
 	AllProps bool
 }
 
-// ExecuteMulti resolves Filename, reads it, and returns the file's content
-// per Format - a single message on "output", or (in "lines" mode) the
-// first line via the normal return with the rest dispatched through
-// SubmitToNode.
-func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[string]map[string]interface{}, error) {
+// Receive resolves Filename, reads it, and sends the file's content per
+// Format on port 0 - a single message, or (in "lines" mode) one message per
+// line.
+func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Output) error {
 	valueResolver, _ := base.Resolvers(ctx, input)
 	raw, err := n.Filename.Resolve(valueResolver)
 	if err != nil {
-		return nil, fmt.Errorf("filein: %w", err)
+		return fmt.Errorf("filein: %w", err)
 	}
 	filename := toFilename(raw)
 	if filename == "" {
-		return map[string]map[string]interface{}{}, nil
+		return nil
 	}
 
 	data, err := os.ReadFile(filename)
 	if err != nil {
-		return nil, fmt.Errorf("filein: read %s: %w", filename, err)
+		return fmt.Errorf("filein: read %s: %w", filename, err)
 	}
 
 	switch n.Format {
 	case "lines":
-		return n.executeLines(ctx, input, filename, data)
+		n.sendLines(input, filename, data, out)
 	case "utf8":
-		out := base.CloneMap(input)
-		out["filename"] = filename
-		out["payload"] = string(data)
-		return map[string]map[string]interface{}{"output": out}, nil
+		input["filename"] = filename
+		input["payload"] = string(data)
+		out.Send(0, input)
 	default:
-		out := base.CloneMap(input)
-		out["filename"] = filename
-		out["payload"] = data
-		return map[string]map[string]interface{}{"output": out}, nil
+		input["filename"] = filename
+		input["payload"] = data
+		out.Send(0, input)
 	}
+	return nil
 }
 
-func (n *Node) executeLines(ctx interface{}, input map[string]interface{}, filename string, data []byte) (map[string]map[string]interface{}, error) {
+// sendLines sends one message per line of data. With AllProps every line
+// carries a copy of input (the last line gets input itself).
+func (n *Node) sendLines(input registry.Msg, filename string, data []byte, out registry.Output) {
 	lines := strings.Split(string(data), "\n")
 	groupID := uuid.New().String()
 
-	msgs := make([]map[string]interface{}, len(lines))
 	for i, line := range lines {
-		var m map[string]interface{}
+		var m registry.Msg
 		if n.AllProps {
-			m = base.CloneMap(input)
+			if i == len(lines)-1 {
+				m = input
+			} else {
+				m = registry.CloneMsg(input)
+			}
 		} else {
-			m = map[string]interface{}{}
+			m = registry.Msg{}
 			if topic, ok := input["topic"]; ok {
 				m["topic"] = topic
 			}
@@ -100,19 +102,8 @@ func (n *Node) executeLines(ctx interface{}, input map[string]interface{}, filen
 		m["parts"] = map[string]interface{}{
 			"id": groupID, "index": float64(i), "count": float64(len(lines)), "type": "string", "ch": "\n",
 		}
-		msgs[i] = m
+		out.Send(0, m)
 	}
-
-	if len(msgs) == 0 {
-		return map[string]map[string]interface{}{}, nil
-	}
-
-	if rt, ok := base.Runtime(ctx); ok {
-		for _, m := range msgs[1:] {
-			rt.SubmitToNode(rt.NodeID, m)
-		}
-	}
-	return map[string]map[string]interface{}{"output": msgs[0]}, nil
 }
 
 func toFilename(v interface{}) string {
@@ -126,17 +117,7 @@ func toFilename(v interface{}) string {
 	}
 }
 
-// Execute exists only to satisfy registry.NodeExecutor (embedded in
-// registry.MultiOutputExecutor) - the engine always calls ExecuteMulti for
-// a node implementing it, never this.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	outputs, err := n.ExecuteMulti(ctx, input)
-	if err != nil {
-		return nil, err
-	}
-	return outputs["output"], nil
-}
-
+// Validate checks the configuration.
 func (n *Node) Validate() error {
 	switch n.Format {
 	case "", "utf8", "lines":
@@ -146,14 +127,7 @@ func (n *Node) Validate() error {
 	}
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"filename": base.ValueToConfig(n.Filename),
-		"format":   n.Format,
-		"allProps": n.AllProps,
-	}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Filename = base.ParseValue(config["filename"])
 	if f, ok := config["format"].(string); ok {
@@ -167,7 +141,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("file in", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("file in", func() registry.Node {
 		return &Node{Filename: typedvalue.Value{Type: typedvalue.TypeString, Value: ""}}
 	}, registry.NodeMetadata{
 		ID:          "file in",

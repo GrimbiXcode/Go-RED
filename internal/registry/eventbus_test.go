@@ -25,10 +25,10 @@ func TestEventBus(t *testing.T) {
 		var calls []NodeStatusEvent
 		bus.OnStatus(func(evt NodeStatusEvent) { calls = append(calls, evt) })
 
-		bus.PublishStatus(NodeStatusEvent{NodeID: "n1", Status: "connected"})
+		bus.PublishStatus(NodeStatusEvent{NodeID: "n1", Status: Status{Fill: "green", Text: "connected"}})
 
 		assert.Len(t, calls, 1)
-		assert.Equal(t, "connected", calls[0].Status)
+		assert.Equal(t, "connected", calls[0].Status.Text)
 	})
 
 	t.Run("PublishComplete calls every registered complete handler", func(t *testing.T) {
@@ -36,10 +36,10 @@ func TestEventBus(t *testing.T) {
 		var calls []NodeCompleteEvent
 		bus.OnComplete(func(evt NodeCompleteEvent) { calls = append(calls, evt) })
 
-		bus.PublishComplete(NodeCompleteEvent{NodeID: "n1", Payload: map[string]interface{}{"a": 1}})
+		bus.PublishComplete(NodeCompleteEvent{NodeID: "n1", Msg: map[string]interface{}{"a": 1}})
 
 		assert.Len(t, calls, 1)
-		assert.Equal(t, map[string]interface{}{"a": 1}, calls[0].Payload)
+		assert.Equal(t, map[string]interface{}{"a": 1}, calls[0].Msg)
 	})
 
 	t.Run("PublishError with no handlers registered does not panic", func(t *testing.T) {
@@ -69,4 +69,25 @@ func TestEventBus(t *testing.T) {
 		assert.Equal(t, 1, statusCalls)
 		assert.Equal(t, 1, completeCalls)
 	})
+}
+
+func TestEventBusHasHandlers(t *testing.T) {
+	bus := NewEventBus()
+	assert.False(t, bus.HasErrorHandlers())
+	assert.False(t, bus.HasCompleteHandlers())
+	bus.OnError(func(NodeErrorEvent) {})
+	bus.OnComplete(func(NodeCompleteEvent) {})
+	assert.True(t, bus.HasErrorHandlers())
+	assert.True(t, bus.HasCompleteHandlers())
+}
+
+func TestEventBusSubscribeWhilePublishing(t *testing.T) {
+	bus := NewEventBus()
+	calls := 0
+	bus.OnStatus(func(NodeStatusEvent) {
+		calls++
+		bus.OnStatus(func(NodeStatusEvent) {}) // must not deadlock
+	})
+	bus.PublishStatus(NodeStatusEvent{})
+	assert.Equal(t, 1, calls)
 }

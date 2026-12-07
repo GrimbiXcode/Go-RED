@@ -143,16 +143,13 @@ func TestRuntimeEvents_NodeStatusReportedByNodes(t *testing.T) {
 	defer engine.SubscribeEvents(rec.record)()
 
 	require.NoError(t, engine.Deploy(injectDebugFlow("ev-status")))
-	_, bus, err := engine.GetFlowContext("ev-status")
-	require.NoError(t, err)
-
-	// What a node does through registry.NodeRuntime.ReportStatus.
-	bus.PublishStatus(registry.NodeStatusEvent{FlowID: "ev-status", NodeID: "n1", NodeType: "inject", Status: "connected", Detail: "broker-1", Timestamp: time.Now()})
+	// What a node does through registry.NodeRuntime.Status.
+	runtimeOf(engine, "ev-status").nodes["n1"].rt.Status(registry.Status{Fill: "green", Text: "connected broker-1"})
 
 	assert.Eventually(t, func() bool {
 		return rec.has(func(ev Event) bool {
 			ns, ok := ev.(NodeStatusEvent)
-			return ok && ns.NodeID == "n1" && ns.Status.Fill == "green" && ns.Status.Shape == "dot" && ns.Status.Text == "connected broker-1"
+			return ok && ns.NodeID == "n1" && ns.Status.Fill == "green" && ns.Status.Text == "connected broker-1"
 		})
 	}, 2*time.Second, 10*time.Millisecond)
 
@@ -189,15 +186,6 @@ func TestRuntimeEvents_FailedDeployIsReported(t *testing.T) {
 	assert.Equal(t, DebugLevelError, log[0].Level)
 }
 
-func TestFillForStatus(t *testing.T) {
-	assert.Equal(t, "green", fillForStatus("connected"))
-	assert.Equal(t, "green", fillForStatus("listening"))
-	assert.Equal(t, "yellow", fillForStatus("connecting"))
-	assert.Equal(t, "red", fillForStatus("disconnected"))
-	assert.Equal(t, "red", fillForStatus("error: timeout"))
-	assert.Equal(t, "blue", fillForStatus("42 msgs"))
-}
-
 func TestDisabledNodes_AreNeitherStartedNorRoutedTo(t *testing.T) {
 	engine := createTestEngine()
 	require.NoError(t, engine.Start())
@@ -213,10 +201,8 @@ func TestDisabledNodes_AreNeitherStartedNorRoutedTo(t *testing.T) {
 	flow.Connections = append(flow.Connections, NodeConnection{ID: "c2", SourceNode: "n1", SourcePort: "output", TargetNode: "n3", TargetPort: "input"})
 	require.NoError(t, engine.Deploy(flow))
 
-	engine.mu.RLock()
-	_, started := engine.active["dis-1"].nodeExecutors["n2"]
-	engine.mu.RUnlock()
-	assert.False(t, started, "a disabled node gets no executor")
+	_, started := runtimeOf(engine, "dis-1").nodes["n2"]
+	assert.False(t, started, "a disabled node gets no instance")
 
 	require.NoError(t, engine.InjectMessage("dis-1", "n1", map[string]interface{}{"payload": "hi"}))
 	assert.Eventually(t, func() bool {

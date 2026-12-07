@@ -1,158 +1,153 @@
 # internal/engine — flow engine
 
-The engine owns flow definitions, deploys them into per-flow runtimes, routes messages
-between nodes and publishes runtime events. It imports `internal/registry` and nothing
-else from `internal/` (node packages appear only in `_test.go` files).
+The engine owns flow definitions, deploys them into per-flow runtimes, routes
+messages between node instances and publishes runtime events. It imports
+`internal/registry` and nothing else from `internal/` (node packages appear
+only in `_test.go` files).
 
 ## Files
 
 | File | Contents |
 |---|---|
-| `engine.go` | `EngineConfig`, `StateManager`, `FlowEngine`, `ActiveFlow`, sentinel errors, `ValidateFlowID`, lifecycle, dispatch, routing, message log |
-| `flow.go` | `Flow`, `Node`, `NodeConnection`, `FlowConfig`, `FlowStatus`, `NewFlow`, `Validate`, `Clone` |
-| `message.go` | `Message`, `NewMessage`, `NewMessageWithContext`, `Clone`, `AddToPath` |
+| `engine.go` | `EngineConfig`, `StateManager`, `FlowEngine`, sentinel errors, `ValidateFlowID`, definition API, deploy/undeploy, `InjectMessage` |
+| `runtime.go` | `flowRuntime`, `nodeInstance`, `plan`, wiring, `send`/`deliver`/`enqueue`, dispatcher, `execute`/`completion`, `stop`, `ContextScope`, `newContext` |
+| `flow.go` | `Flow`, `Node`, `NodeConnection`, `FlowConfig`, `FlowStatus`, `NewFlow`, `AddNode`/`RemoveNode`/`AddConnection`/`RemoveConnection`, `Validate`, `Clone` |
 | `events.go` | `Event` types, the event hub, debug log, node status, counters, `/metrics` helpers |
-| `engine_test.go`, `flow_test.go`, `events_test.go`, `dispatch_test.go`, `eagerly_ready_test.go`, `order_test.go` | unit tests |
-| `phase0_test.go` … `phase6_network_test.go`, `flow_integration_test.go` | end-to-end tests with real nodes |
+| `mocks_test.go` | test helpers: `funcNode`, `passthrough`, `captureSinkNode`, `register`, `registerReal`, `newFlow`, `wire`, `runtimeOf` |
+| `runtime_test.go`, `dispatch_test.go`, `eagerly_ready_test.go`, `engine_test.go`, `events_test.go`, `flow_test.go`, `order_test.go` | unit tests |
+| `phase1_…` … `phase6_…_test.go` | end-to-end tests with real nodes |
 | `bench_test.go` | benchmarks behind `docs/PERFORMANCE.md` |
 
-## Two views of a flow
+## Definition vs. runtime
 
-`FlowEngine.flows` holds the editable definition of every known flow (deployed or not);
-`FlowEngine.active` holds an `ActiveFlow` per deployed flow. `deployLocked` takes
-`def.Clone()` as the runtime snapshot; `ActiveFlow.Flow` is never mutated afterwards.
-Editing a definition (`UpdateFlow`) does not touch the running flow until `DeployFlow`
-is called again. `Deploy` on a running flow is the redeploy: the old runtime is stopped
-first. `Flow.UpdatedAt` later than `Flow.DeployedAt` means "has undeployed changes".
+`FlowEngine.flows` holds the editable definition of every known flow
+(deployed or not); `FlowEngine.active` holds a `flowRuntime` per deployed
+flow. `deployLocked` builds the runtime from `def.Clone()`; the runtime's
+`def` is never mutated afterwards. Editing a definition (`UpdateFlow`) does
+not touch the running flow until `DeployFlow`. `Deploy` on a running flow is
+the redeploy: the old runtime is stopped first. `Flow.UpdatedAt` later than
+`Flow.DeployedAt` means "has undeployed changes".
 
-`GetFlow`/`GetAllFlows` return clones. `Deploy` and `AddFlow` take ownership of the
-pointer; callers must not mutate it afterwards.
+`GetFlow`/`GetAllFlows` return clones. `Deploy` and `AddFlow` take ownership
+of the pointer; callers must not mutate it afterwards.
 
 ## Public API (all on `*FlowEngine`)
 
 - Construction: `NewFlowEngine(config, registry)`, `DefaultEngineConfig()`,
-  `SetStateManager`/`GetStateManager`, `Start` (event dispatcher + metrics loop),
-  `Stop` (stops every flow, idempotent).
-- Definitions: `CreateFlow(id, name, description)`, `AddFlow(flow)`,
-  `UpdateFlow(id, func(*Flow) error)`, `DeleteFlow`, `GetFlow`, `GetAllFlows` (sorted by
-  `Order`, `CreatedAt`, ID), `GetFlowStatus`, `LoadAllFlows` (redeploys flows that were
-  `FlowStatusActive` when saved; failures become `FlowStatusError`).
+  `SetStateManager`, `Start` (event dispatcher + metrics loop), `Stop`
+  (stops every flow, idempotent).
+- Definitions: `CreateFlow`, `AddFlow`, `UpdateFlow(id, func(*Flow) error)`,
+  `DeleteFlow`, `GetFlow`, `GetAllFlows` (sorted by `Order`, `CreatedAt`,
+  ID), `LoadAllFlows` (redeploys flows that were `FlowStatusActive` when
+  saved; failures become `FlowStatusError`).
 - Runtime: `Deploy(flow)`, `DeployFlow(id)`, `Undeploy(id)`, `IsDeployed`,
-  `InjectMessage(flowID, nodeID, payload)`, `SubmitMessage(msg)`, `GetFlowContext`
-  (a running flow's `ContextStore` and `EventBus`), `GlobalContext`.
-- Observability: `SubscribeEvents`, `GetDebugLog`/`ClearDebugLog`, `GetNodeStatuses`,
-  `GetMetrics`, `NodeStats`, `FlowCounts`, `EventsDropped`, `MessagesDropped`,
-  `AddMessageToLog`/`GetMessageLog`/`GetMessageLogForFlow`/`ClearMessageLog`/
-  `SetMaxMessageLog`.
+  `InjectMessage(flowID, nodeID, msg)` (hands `msg` to the node's input),
+  `GlobalContext`.
+- Observability: `SubscribeEvents`, `GetDebugLog`/`ClearDebugLog`,
+  `GetNodeStatuses`, `GetMetrics`, `NodeStats`, `FlowCounts`,
+  `EventsDropped`, `MessagesDropped`.
+
+`EngineConfig`: `MessageBufferSize` (queue per flow, 1000),
+`MaxInflightPerFlow` (1024), `DefaultTimeout` (one `Receive`, 30 s) and
+`NewContext(scope, id)` (store per context scope; nil means memory — the
+hook for persistent context).
 
 Sentinel errors: `ErrFlowNotFound`, `ErrFlowExists`, `ErrFlowNotDeployed`,
-`ErrInvalidFlowID`, `ErrInvalidFlow`, `ErrNodeInit`, `ErrPersist`. Return them wrapped
-(`fmt.Errorf("%w: %s", ErrFlowNotFound, id)`); `cmd/go-red/main.go` maps them to HTTP
-status codes with `errors.Is` in `statusForError`. `ErrPersist` may wrap file-system
-details and is never echoed to clients. `ValidateFlowID` enforces
-`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$` because IDs become file names and URLs.
+`ErrInvalidFlowID`, `ErrInvalidFlow`, `ErrNodeInit`, `ErrPersist`. Return them
+wrapped (`fmt.Errorf("%w: %s", ErrFlowNotFound, id)`); `cmd/go-red` maps them
+to status codes. `ErrPersist` may wrap file-system details and is never
+echoed to clients. `ValidateFlowID` enforces
+`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`.
 
 ## Locking
 
-- `e.mu` (RWMutex) protects `flows` and `active`. Functions with the `Locked` suffix
-  (`deployLocked`, `stopActiveLocked`, `persistLocked`, `nextOrderLocked`) require it
-  held; everything else takes it.
-- `persistLocked` calls the state manager under `e.mu` so nothing mutates the flow while
-  it is serialized. Persist failures are logged and returned as `ErrPersist`.
-- `debugMu`, `statusMu` and `stopMu` are independent and never nested
-  with `e.mu` inside a node execution.
-- Node counters are atomics; `ActiveFlow.lastMetrics` is touched only by `metricsLoop`.
+- `e.mu` (RWMutex) protects `flows` and `active`. Functions with the
+  `Locked` suffix require it held; everything else takes it.
+- `persistLocked` calls the state manager under `e.mu`, so nothing mutates
+  the flow while it is serialized.
+- `debugMu`, `statusMu` and `stopMu` are independent and never nested with
+  `e.mu` inside a node execution. A runtime is immutable after deploy except
+  for atomic counters and `lastMetrics` (metrics loop only), so the message
+  path takes no engine lock.
 
-## Dispatch (per flow, no engine-wide pool)
+## Runtime (`runtime.go`)
 
-`deployLocked` creates per flow: `msgChan` (capacity `EngineConfig.MessageBufferSize`,
-default 1000), `slots` (capacity `FlowConfig.MaxConcurrency`, or
-`EngineConfig.MaxInflightPerFlow` = 1024 when 0), a `ContextStore`, an `EventBus`, a
-`nodeCounter` per node, a context derived from the engine context, and one dispatcher
-goroutine (`processFlowMessages`). Nodes are instantiated with
-`registry.InitializeNode` (factory → `SetConfig` → `Validate`); the first failure closes
-already-created `Closeable` nodes, sets `FlowStatusError`, persists, publishes a
-`FlowStatusEvent` and a `DebugEvent`, and returns `ErrNodeInit`. Disabled nodes are
-neither instantiated, started nor routed to.
+Deploy: `plan(def)` turns the snapshot into a flat list of node specs and
+wires (disabled nodes and wires touching them are dropped). That function is
+the extension point for nested instances (subflows): expand them into specs
+with prefixed IDs before instantiation. `newFlowRuntime` creates and
+configures one `nodeInstance` per spec (`registry.InitializeNode`), builds
+its `NodeRuntime` (node/flow/global context, flow environment over the
+process environment, event bus, send, deliver, get node, debug, error) and
+then the wiring: per instance and output port the target instances, port
+index from `registry.OutputPortIDs` (empty `SourcePort` = port 0; unknown
+ports and targets without input are dropped with a warning). The first
+failing node closes what was created and fails the deploy with
+`ErrNodeInit`. `start` launches the dispatcher and every `registry.Starter`
+and waits for `EagerlyReadyNode`s to call `SignalReady` (at most
+`eagerReadyTimeout` = 2 s).
 
-`processMessage` looks up the targets (`findTargetNodes`: root nodes for an empty
-`Path`, otherwise the connections leaving the last node in `Path`, filtered by
-`Message.OutputPort` when set), takes a slot per target (waiting on the slot or the flow
-context), and runs each target in its own goroutine tracked by `ActiveFlow.inflight`.
-Each execution gets `context.WithTimeout(activeFlow.ctx, EngineConfig.DefaultTimeout)`
-with a `registry.NodeRuntime` attached via `registry.WithRuntime`; a message never
-inherits the context of the node that produced it.
+Messages: `nodeInstance.send` (the node's `Output`) adds `_msgid` when
+missing and enqueues one `delivery{target, msg}` per wired target — the
+first target gets `msg`, the others `registry.CloneMsg` copies.
+`flowRuntime.deliver(nodeID, msg)` is the only runtime lookup by ID (Link
+Out via `NodeRuntime.Deliver`, `InjectMessage`); routing across flows will
+extend it. `enqueue` never blocks: a stopped flow or a full queue drops and
+counts (`MessagesDropped`); `InjectMessage` reports that as an error.
 
-`executeNode` calls `ExecuteMulti` for `registry.MultiOutputExecutor` nodes (one
-submitted message per non-nil port, `OutputPort` set) and `Execute` otherwise (single
-output, every outgoing connection). Errors go to `handleNodeError` (counter, `slog`,
-`DebugEvent` with `DebugLevelError`, `EventBus.PublishError`); success to
-`handleNodeComplete` (`EventBus.PublishComplete`).
+Dispatch: one goroutine per flow takes deliveries, waits for a slot
+(`FlowConfig.MaxConcurrency` or `MaxInflightPerFlow`) and runs `execute` in
+its own goroutine tracked by `inflight`. `execute` counts the message, gives
+`Receive` a context with `DefaultTimeout`, the runtime and the deferral hook,
+and completes the message on return — or, after `registry.Defer`, when the
+node calls `done`. Completion publishes `NodeCompleteEvent`; failure (`fail`)
+counts, logs, writes a debug entry and publishes `NodeErrorEvent`. Catch and
+Complete get a copy of the message as it arrived, made only when someone
+subscribed.
 
-`submitMessage` never blocks: a stopped flow or a full queue drops the message and
-counts it (`MessagesDropped`, `ActiveFlow.dropped`). `InjectMessage` returns an error
-on a full queue instead.
-
-`startEmittingNodes` runs `Start(ctx, emit)` of every `registry.EmittingNode` in its
-own goroutine tracked by `ActiveFlow.wg`. For nodes that also implement
-`registry.EagerlyReadyNode`, Deploy waits until they call `registry.SignalReady` (or
-`eagerReadyTimeout` = 2 s) so a message injected right after `Deploy` cannot race ahead
-of a Catch/Status/Complete subscription. `NodeRuntime.SubmitToNode` and `linkout` go
-through `submitToFlowNode`, which enqueues a message whose `Path` ends at the target
-node (same flow only).
-
-Undeploy (`stopActiveLocked`): cancel the flow context, wait for the dispatcher and
-`Start` goroutines, wait up to `DefaultTimeout + 1s` for in-flight executions
-(`waitTimeout`, warns if they ignore cancellation), then `Close()` every
-`registry.Closeable`, then remove from `active`. `Undeploy` on a known but not running
-flow is a no-op; on an unknown flow returns `ErrFlowNotFound`.
-
-There is no retry logic; a failed execution is reported (debug entry, Catch nodes) and
-the message is gone.
+Undeploy (`stopRuntimeLocked` → `flowRuntime.stop`): cancel the flow
+context, wait for the dispatcher and `Start` goroutines, wait up to
+`DefaultTimeout + 1s` for running `Receive` calls, then `Close()` every
+`registry.Closeable`. `Undeploy` on a known idle flow is a no-op, on an
+unknown flow `ErrFlowNotFound`. There is no retry logic.
 
 ## Runtime events (`events.go`)
 
-`Event` is implemented by `FlowStatusEvent` (deployed/undeployed/deploy failure),
-`NodeStatusEvent` (`NodeStatus{Fill, Shape, Text, Timestamp}`), `DebugEvent`
-(`DebugLevelDebug|Warn|Error`, from Debug nodes via `NodeRuntime.Debug` and from node
-errors) and `FlowMetricsEvent` (per-node `NodeMetrics{Messages, Errors}`, published at
-most once per second while counters change). Publishing goes through a bounded queue
-(`eventQueueSize` = 4096) drained by one dispatcher goroutine; a full queue drops and
-counts (`EventsDropped`). Subscribers (`SubscribeEvents`) run on the dispatcher
-goroutine and must not block. The WebSocket hub in `cmd/go-red/websocket` is the main
-subscriber; it re-reads `GetNodeStatuses`/`GetDebugLog`/`GetMetrics` on subscribe
-because the stream may drop.
+`Event` is implemented by `FlowStatusEvent`, `NodeStatusEvent`
+(`NodeStatus{Fill, Shape, Text, Timestamp}`, passed through from
+`NodeRuntime.Status`), `DebugEvent` (`DebugLevelDebug|Warn|Error`) and
+`FlowMetricsEvent` (per-node `NodeMetrics{Messages, Errors}`, at most once
+per second while counters change). Publishing goes through a bounded queue
+(`eventQueueSize` = 4096) drained by one dispatcher goroutine; a full queue
+drops and counts (`EventsDropped`). Subscribers run on that goroutine and
+must not block. The WebSocket hub re-reads `GetNodeStatuses`/`GetDebugLog`/
+`GetMetrics` on subscribe because the stream may drop. Debug entries are
+kept per flow in a ring of `debugLogSize` = 200; statuses until undeploy.
 
-Debug entries are kept per flow in a ring of `debugLogSize` = 200. Node statuses
-reported through `NodeRuntime.ReportStatus` are turned into `NodeStatus` by
-`fillForStatus` (keyword heuristics for the colour) and remembered until undeploy.
+## Testing patterns
 
-## Testing patterns in this package
-
-- `createTestEngine()` (`engine_test.go`) uses the global registry with the real
-  `inject`/`function`/`debug` nodes; `newTestEngine(reg)` (`phase0_test.go`) takes an
-  isolated `registry.NewNodeRegistry()` populated with mock nodes (`passthroughNode`,
-  `captureSinkNode`, `routerNode`; `blockingNode`/`contextProbeNode` in
-  `dispatch_test.go`). Register the same pointer you inspect later.
-- `memoryStateManager` (`engine_test.go`) is the in-memory `StateManager` for
-  lifecycle and `LoadAllFlows` tests.
-- `phaseN_*_test.go` deploy real node chains and assert on a capture node, the debug
-  log or events; `events_test.go` subscribes with `SubscribeEvents` and collects.
-- `dispatch_test.go` checks the slot bound, that undeploy waits for in-flight
-  executions, that a full queue drops and counts, and that redeploy cycles leak no
-  goroutines (`runtime.NumGoroutine`). Keep those green when touching dispatch.
+- `mocks_test.go`: build mocks with `funcNode{receive: ...}`, register them
+  into an isolated `registry.NewNodeRegistry()` with `register`/
+  `registerSink` (the metadata decides the ports), copy real types with
+  `registerReal`. Register the same sink pointer you inspect later.
+- `createTestEngine()` (`engine_test.go`) uses the global registry with the
+  real inject/function/debug nodes; `memoryStateManager` is the in-memory
+  `StateManager`.
+- `runtime_test.go` covers routing, copies, async sends, deferred
+  completion, errors, lifecycle and runtime services; `dispatch_test.go` the
+  slot bound, undeploy waiting for executions, full-queue drops and
+  goroutine leaks over redeploys. Keep them green when touching dispatch.
 - Benchmarks: `BenchmarkFunctionChain`, `BenchmarkInjectFunctionDebug`,
-  `BenchmarkSwitchFanout`, `BenchmarkSplitJoin`. Update `docs/PERFORMANCE.md` from
-  `go test -bench . -run ^$ ./internal/engine` when the hot path changes.
+  `BenchmarkSwitchFanout`, `BenchmarkSplitJoin`; update
+  `docs/PERFORMANCE.md` when the hot path changes.
 - Run `go test -race ./internal/engine/...` before committing.
 
 ## Rules
 
 - No engine-wide lock, channel or log line on the per-message path.
-- Do not add fields to `Flow`/`Message` that the wire needs without going through
-  `internal/dto` (see `internal/AGENTS.md`, wire contract). `Message.Context` and
-  `Message.OutputPort` are `json:"-"` engine-only state.
-- New optional node capabilities are interfaces in `internal/registry` that the engine
-  type-asserts; do not make the engine depend on concrete node packages.
-- Undeploy must always terminate: anything a node can block on must watch the flow
-  context, and cleanup must be best-effort (`closeNodeExecutors` logs, never returns).
+- Wire shapes go through `internal/dto` (see `internal/AGENTS.md`).
+- New optional node capabilities are interfaces or `NodeRuntime` services in
+  `internal/registry`; the engine never depends on concrete node packages.
+- Undeploy must always terminate: anything a node can block on watches the
+  flow context, and cleanup is best effort (`closeNodes` logs, never
+  returns).

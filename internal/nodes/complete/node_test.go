@@ -1,89 +1,67 @@
 package complete
 
 import (
-	"context"
-	"sync"
 	"testing"
-	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestNode_ConfigRoundTrip(t *testing.T) {
+func TestNode_SetConfig(t *testing.T) {
 	n := &Node{}
 	require.NoError(t, n.SetConfig(map[string]interface{}{"scope": []interface{}{"a"}}))
 	assert.Equal(t, []string{"a"}, n.Scope)
-	assert.Equal(t, map[string]interface{}{"scope": []interface{}{"a"}}, n.GetConfig())
 }
 
-func TestNode_Execute(t *testing.T) {
-	n := &Node{}
-	input := map[string]interface{}{"payload": 1}
-	output, err := n.Execute(nil, input)
-	require.NoError(t, err)
-	assert.Equal(t, input, output)
+func TestNode_InScope(t *testing.T) {
+	assert.True(t, (&Node{}).inScope("anything"), "empty scope matches every node")
+	n := &Node{Scope: []string{"a"}}
+	assert.True(t, n.inScope("a"))
+	assert.False(t, n.inScope("b"))
 }
 
-func TestNode_Start(t *testing.T) {
-	t.Run("emits a copy of the payload for an in-scope completion", func(t *testing.T) {
-		n := &Node{}
-		bus := registry.NewEventBus()
-		rt := registry.NewNodeRuntime("flow-1", "complete-1", "complete", nil, nil, bus, nil, nil)
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		rtCtx := registry.WithRuntime(ctx, rt)
+func start(t *testing.T, n *Node) (*registry.EventBus, *nodetest.Recorder) {
+	bus := registry.NewEventBus()
+	rec := &nodetest.Recorder{}
+	rt := registry.NewNodeRuntime(registry.RuntimeOptions{FlowID: "flow-1", NodeID: "complete-1", NodeType: "complete", Events: bus})
+	nodetest.Start(t, n, rt, rec)
+	return bus, rec
+}
 
-		var mu sync.Mutex
-		var got map[string]interface{}
-		done := make(chan struct{})
-		go func() {
-			_ = n.Start(rtCtx, func(payload map[string]interface{}) {
-				mu.Lock()
-				got = payload
-				mu.Unlock()
-				close(done)
-			})
-		}()
+func TestNode_SendsACopyOfTheCompletedMessage(t *testing.T) {
+	bus, rec := start(t, &Node{})
+	original := registry.Msg{"payload": "done", "topic": "t", "nested": map[string]any{"a": 1}}
+	bus.PublishComplete(registry.NodeCompleteEvent{NodeID: "worker", NodeType: "function", Msg: original})
 
-		time.Sleep(20 * time.Millisecond)
-		original := map[string]interface{}{"payload": "done"}
-		bus.PublishComplete(registry.NodeCompleteEvent{NodeID: "worker", NodeType: "function", Payload: original})
+	require.Equal(t, 1, rec.Len())
+	got := rec.Last()
+	assert.Equal(t, "done", got["payload"])
+	assert.Equal(t, "t", got["topic"], "the whole message is sent, not only the payload")
 
-		select {
-		case <-done:
-		case <-time.After(time.Second):
-			t.Fatal("emit was never called")
-		}
+	// Mutating the sent copy must not affect the original event message.
+	got["payload"] = "mutated"
+	got["nested"].(map[string]any)["a"] = 2
+	assert.Equal(t, "done", original["payload"])
+	assert.Equal(t, 1, original["nested"].(map[string]any)["a"])
+}
 
-		mu.Lock()
-		defer mu.Unlock()
-		assert.Equal(t, "done", got["payload"])
+func TestNode_CompletionWithoutAMessage(t *testing.T) {
+	bus, rec := start(t, &Node{})
+	bus.PublishComplete(registry.NodeCompleteEvent{NodeID: "worker"})
+	require.Equal(t, 1, rec.Len())
+	assert.Equal(t, registry.Msg{}, rec.Last())
+}
 
-		// Mutating the emitted copy must not affect the original event
-		// payload - clonePayload should have made an independent map.
-		got["payload"] = "mutated"
-		assert.Equal(t, "done", original["payload"])
-	})
+func TestNode_IgnoresOutOfScopeAndOwnCompletions(t *testing.T) {
+	bus, rec := start(t, &Node{Scope: []string{"only-this-one"}})
+	bus.PublishComplete(registry.NodeCompleteEvent{NodeID: "someone-else", Msg: registry.Msg{}})
+	bus.PublishComplete(registry.NodeCompleteEvent{NodeID: "complete-1", Msg: registry.Msg{}})
+	assert.Zero(t, rec.Len())
+}
 
-	t.Run("does not emit for an out-of-scope completion", func(t *testing.T) {
-		n := &Node{Scope: []string{"only-this-one"}}
-		bus := registry.NewEventBus()
-		rt := registry.NewNodeRuntime("flow-1", "complete-1", "complete", nil, nil, bus, nil, nil)
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		rtCtx := registry.WithRuntime(ctx, rt)
-
-		called := false
-		go func() {
-			_ = n.Start(rtCtx, func(payload map[string]interface{}) { called = true })
-		}()
-
-		time.Sleep(20 * time.Millisecond)
-		bus.PublishComplete(registry.NodeCompleteEvent{NodeID: "someone-else", Payload: map[string]interface{}{}})
-		time.Sleep(20 * time.Millisecond)
-
-		assert.False(t, called)
-	})
+func TestNode_StartWithoutRuntimeReturnsOnCancel(t *testing.T) {
+	stop := nodetest.Start(t, &Node{}, nil, &nodetest.Recorder{})
+	stop()
 }

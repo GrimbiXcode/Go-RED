@@ -9,13 +9,12 @@
 // parts.index corrected to match the new order (so a Join downstream still
 // works). Like Join, there is no timeout to flush an incomplete group.
 //
-// Since one completed group becomes N re-ordered output messages on the
-// same port - the same fan-out shape internal/nodes/split has - only the
-// first is returned as ExecuteMulti's normal result; the rest go through
-// registry.NodeRuntime.SubmitToNode(rt.NodeID, ...).
+// One completed group becomes N re-ordered output messages, each sent on
+// port 0 in order - the same fan-out shape internal/nodes/split has.
 package sortnode
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"sync"
@@ -41,17 +40,16 @@ type Node struct {
 	groups map[string]*group
 }
 
-// ExecuteMulti buffers input into its msg.parts group; once complete, all N
-// messages are re-emitted in sorted order (first via the normal return,
-// the rest via SubmitToNode).
-func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[string]map[string]interface{}, error) {
+// Receive buffers input into its msg.parts group; once the group is
+// complete, all N messages are sent on port 0 in sorted order.
+func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Output) error {
 	info, ok := input["parts"].(map[string]interface{})
 	if !ok {
-		return nil, fmt.Errorf("sort: message has no \"parts\" metadata (msg.parts) - not part of a Split sequence")
+		return fmt.Errorf("sort: message has no \"parts\" metadata (msg.parts) - not part of a Split sequence")
 	}
 	id, _ := info["id"].(string)
 	if id == "" {
-		return nil, fmt.Errorf("sort: parts.id is required")
+		return fmt.Errorf("sort: parts.id is required")
 	}
 	index, _ := base.ToInt(info["index"])
 	count, _ := base.ToInt(info["count"])
@@ -65,7 +63,7 @@ func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[
 		g = &group{count: count, items: make(map[int]map[string]interface{})}
 		n.groups[id] = g
 	}
-	g.items[index] = base.CloneMap(input)
+	g.items[index] = input
 
 	var ordered []map[string]interface{}
 	if g.count > 0 && len(g.items) >= g.count {
@@ -78,32 +76,20 @@ func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[
 	n.mu.Unlock()
 
 	if ordered == nil {
-		return map[string]map[string]interface{}{}, nil
+		return nil
 	}
 
-	flowCtx, globalCtx := contexts(ctx)
-	n.sortMessages(ordered, flowCtx, globalCtx)
+	n.sortMessages(ctx, ordered)
 	for i, msg := range ordered {
 		updatePartsIndex(msg, i)
+		out.Send(0, msg)
 	}
-
-	if rt, ok := base.Runtime(ctx); ok {
-		for _, msg := range ordered[1:] {
-			rt.SubmitToNode(rt.NodeID, msg)
-		}
-	}
-	return map[string]map[string]interface{}{"output": ordered[0]}, nil
+	return nil
 }
 
-func (n *Node) sortMessages(msgs []map[string]interface{}, flowCtx, globalCtx *registry.ContextStore) {
+func (n *Node) sortMessages(ctx context.Context, msgs []map[string]interface{}) {
 	valueOf := func(msg map[string]interface{}) interface{} {
-		r := typedvalue.PropertyResolver{Message: msg}
-		if flowCtx != nil {
-			r.FlowContext = flowCtx
-		}
-		if globalCtx != nil {
-			r.GlobalContext = globalCtx
-		}
+		_, r := base.Resolvers(ctx, msg)
 		v, _ := n.Property.Get(r)
 		return v
 	}
@@ -160,45 +146,18 @@ func compare(a, b interface{}) int {
 	}
 }
 
-func contexts(ctx interface{}) (*registry.ContextStore, *registry.ContextStore) {
-	rt, ok := base.Runtime(ctx)
-	if !ok {
-		return nil, nil
-	}
-	return rt.FlowContext, rt.GlobalContext
-}
-
-// Execute exists only to satisfy registry.NodeExecutor (embedded in
-// registry.MultiOutputExecutor) - the engine always calls ExecuteMulti for
-// a node implementing it, never this.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	outputs, err := n.ExecuteMulti(ctx, input)
-	if err != nil {
-		return nil, err
-	}
-	return outputs["output"], nil
-}
-
-func (n *Node) Validate() error { return nil }
-
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"property":   base.PropertyRefToConfig(n.Property),
-		"descending": n.Descending,
-	}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Property = base.ParsePropertyRef(config["property"], typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"})
 	if d, ok := config["descending"].(bool); ok {
 		n.Descending = d
 	}
-	return n.Validate()
+	return nil
 }
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("sort", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("sort", func() registry.Node {
 		return &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}}
 	}, registry.NodeMetadata{
 		ID:          "sort",

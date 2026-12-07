@@ -119,3 +119,29 @@ func TestSchemaValidateAgainstNodeDefaults(t *testing.T) {
 		}
 	}
 }
+
+// TestEveryNodeImplementsWhatItsPortsPromise checks the node interfaces
+// against the metadata: a node with an input port receives messages, a
+// source (outputs but no input) runs as a Starter, and config nodes do
+// neither.
+func TestEveryNodeImplementsWhatItsPortsPromise(t *testing.T) {
+	reg := registry.GetGlobalRegistry()
+	for _, meta := range reg.GetAllNodes() {
+		t.Run(meta.Type, func(t *testing.T) {
+			typ, ok := reg.Lookup(meta.Type)
+			require.True(t, ok)
+			node := typ.Factory()
+			_, isInput := node.(registry.InputNode)
+			_, isStarter := node.(registry.Starter)
+			switch {
+			case meta.Category == "config":
+				assert.False(t, isInput, "config node must not receive messages")
+				assert.False(t, isStarter, "config node must not run Start")
+			case len(meta.Inputs) > 0:
+				assert.True(t, isInput, "node with an input port must implement registry.InputNode")
+			case len(meta.Outputs) > 0 || meta.OutputsFrom != nil:
+				assert.True(t, isStarter || isInput, "source node must implement registry.Starter (or receive via Deliver)")
+			}
+		})
+	}
+}

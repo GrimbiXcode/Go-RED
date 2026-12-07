@@ -55,32 +55,41 @@ read-only queries (`docs/PROTOCOL.md`).
 
 ## Data Flow
 
-Every deployed flow has its own message queue and one dispatcher goroutine:
+Every deployed flow is a runtime (`internal/engine/runtime.go`) with its own
+node instances, wiring, message queue and one dispatcher goroutine:
 
-1. A message enters the queue: injected by the editor (`InjectMessage`),
-   emitted by a source node (`EmittingNode.Start`, e.g. inject, tcp in) or
-   produced by a node execution.
-2. The dispatcher takes it off the queue, finds the nodes wired to the port
-   it left through, and runs each target in a goroutine of its own. The
-   number of executions running at once is bounded per flow (a semaphore
-   sized by the flow's `maxConcurrency`, default `-max-inflight`); when
-   every slot is busy the dispatcher waits, the queue fills, and further
-   producers drop their messages (counted in `gored_messages_dropped_total`)
-   rather than block.
-3. Each execution gets a context with the node timeout, derived from the
-   flow's context, so undeploy cancels it; a message never inherits the
-   context of the node that produced it.
-4. A node's output is queued again, until nothing is wired to it.
+1. Deploy builds the runtime from a snapshot of the definition: one instance
+   per enabled node (`SetConfig`), and per instance and output port the list
+   of instances its wires lead to. Routing never looks at the definition
+   again; nested instances (subflows) and cross-flow targets plug into this
+   graph construction (`plan`) and the one ID lookup (`deliver`).
+2. A node sends with `out.Send(port, msg)` (`registry.Output`), from
+   `Receive`, from `Start` (sources such as inject, tcp in) or later from a
+   timer or callback. Send puts one delivery per wired target on the queue:
+   the first target gets the message, every further target a deep copy, so
+   concurrently running nodes never share mutable values. The editor's
+   inject button (`InjectMessage`) and Link Out (`NodeRuntime.Deliver`) hand
+   a message to a node's input the same way.
+3. The dispatcher takes deliveries off the queue and runs each `Receive` in
+   a goroutine of its own. The number running at once is bounded per flow
+   (a semaphore sized by the flow's `maxConcurrency`, default
+   `-max-inflight`); when every slot is busy the dispatcher waits, the queue
+   fills, and further sends drop their messages (counted in
+   `gored_messages_dropped_total`) rather than block.
+4. Each `Receive` gets a context with the execution timeout, derived from
+   the flow's context, so undeploy cancels it. Returning reports the message
+   as handled or failed (Complete and Catch nodes); a node that finishes
+   later uses `registry.Defer` and holds no slot meanwhile.
 
 ```mermaid
 flowchart LR
     Inject["InjectMessage<br/>(editor, REST/WS)"] --> Q
-    Emit["EmittingNode.Start<br/>(inject, tcp in, http in, ...)"] --> Q
-    Out["node output"] --> Q
+    Emit["Starter.Start<br/>(inject, tcp in, http in, ...)"] --> Q
+    Out["out.Send(port, msg)<br/>one delivery per wire"] --> Q
     Q[["flow queue<br/>-max-messages"]] --> D["dispatcher<br/>(one goroutine per flow)"]
-    D -- "targets wired to the<br/>port the message left on" --> S{{"execution slots<br/>maxConcurrency"}}
-    S --> E1["goroutine: node.Execute(ctx)"]
-    S --> E2["goroutine: node.Execute(ctx)"]
+    D --> S{{"execution slots<br/>maxConcurrency"}}
+    S --> E1["goroutine: node.Receive(ctx, msg, out)"]
+    S --> E2["goroutine: node.Receive(ctx, msg, out)"]
     E1 --> Out
     E2 --> Out
     Q -. "full: drop + count" .-> X["gored_messages_dropped_total"]
@@ -211,7 +220,7 @@ late client needs to catch up: the last 200 debug entries per flow, the
 latest status per node and the counters since deploy; the WebSocket handler
 turns that into the `flow:snapshot` answer to `subscribe` and forwards live
 events only to subscribed clients. Nodes report status through
-`NodeRuntime.ReportStatus` (Node-RED style `fill/shape/text`) and the Debug
+`NodeRuntime.Status` (Node-RED style `fill/shape/text`) and the Debug
 node writes to the sidebar through `NodeRuntime.Debug` instead of stderr;
 node execution errors become error entries in the same feed. In the UI the
 canvas shows the status under the node, the Info tab shows status and
@@ -220,7 +229,7 @@ filter and clear.
 
 ```mermaid
 sequenceDiagram
-    participant N as Node (Execute)
+    participant N as Node (Receive/Start)
     participant E as Engine (events.go)
     participant H as WebSocket hub
     participant C as Editor (runtimeStore)
@@ -228,7 +237,7 @@ sequenceDiagram
     C->>H: subscribe {flowId}
     H->>E: GetDebugLog, GetNodeStatuses, GetMetrics
     H-->>C: flow:snapshot (history, statuses, counters)
-    N->>E: NodeRuntime.ReportStatus / Debug / error
+    N->>E: NodeRuntime.Status / Debug / Warn / Error
     E->>E: remember (ring buffer, latest status, counters)
     E-)H: event (non-blocking queue, own dispatcher goroutine)
     H-->>C: node:status / debug:message

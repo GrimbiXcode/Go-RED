@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
 	"github.com/stretchr/testify/assert"
@@ -30,8 +31,6 @@ func TestNode_ConfigRoundTrip(t *testing.T) {
 	assert.Equal(t, "eq", n.Rules[0].Operator)
 	assert.Equal(t, typedvalue.Value{Type: typedvalue.TypeString, Value: "a"}, n.Rules[0].Value)
 
-	cfg := n.GetConfig()
-	assert.Equal(t, false, cfg["checkAll"])
 }
 
 func TestNode_SetConfig_Defaults(t *testing.T) {
@@ -42,7 +41,7 @@ func TestNode_SetConfig_Defaults(t *testing.T) {
 	assert.Empty(t, n.Rules)
 }
 
-func TestNode_ExecuteMulti_BasicRouting(t *testing.T) {
+func TestNode_Receive_BasicRouting(t *testing.T) {
 	t.Run("routes to the port matching the single matching rule", func(t *testing.T) {
 		n := &Node{
 			Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"},
@@ -53,7 +52,7 @@ func TestNode_ExecuteMulti_BasicRouting(t *testing.T) {
 			},
 		}
 
-		outputs, err := n.ExecuteMulti(context.Background(), map[string]interface{}{"payload": float64(2)})
+		outputs, err := nodetest.Ports(context.Background(), n, map[string]interface{}{"payload": float64(2)})
 		require.NoError(t, err)
 		assert.NotContains(t, outputs, "0")
 		require.Contains(t, outputs, "1")
@@ -70,7 +69,7 @@ func TestNode_ExecuteMulti_BasicRouting(t *testing.T) {
 			},
 		}
 
-		outputs, err := n.ExecuteMulti(context.Background(), map[string]interface{}{"payload": float64(5)})
+		outputs, err := nodetest.Ports(context.Background(), n, map[string]interface{}{"payload": float64(5)})
 		require.NoError(t, err)
 		assert.Len(t, outputs, 2)
 	})
@@ -85,7 +84,7 @@ func TestNode_ExecuteMulti_BasicRouting(t *testing.T) {
 			},
 		}
 
-		outputs, err := n.ExecuteMulti(context.Background(), map[string]interface{}{"payload": float64(5)})
+		outputs, err := nodetest.Ports(context.Background(), n, map[string]interface{}{"payload": float64(5)})
 		require.NoError(t, err)
 		assert.Len(t, outputs, 1)
 		assert.Contains(t, outputs, "0")
@@ -93,7 +92,7 @@ func TestNode_ExecuteMulti_BasicRouting(t *testing.T) {
 
 	t.Run("no matching rule sends on no port", func(t *testing.T) {
 		n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}, Rules: []Rule{numRule("eq", "1")}}
-		outputs, err := n.ExecuteMulti(context.Background(), map[string]interface{}{"payload": float64(2)})
+		outputs, err := nodetest.Ports(context.Background(), n, map[string]interface{}{"payload": float64(2)})
 		require.NoError(t, err)
 		assert.Empty(t, outputs)
 	})
@@ -107,7 +106,7 @@ func TestNode_ExecuteMulti_BasicRouting(t *testing.T) {
 				{Operator: "nnull"},
 			},
 		}
-		outputs, err := n.ExecuteMulti(context.Background(), map[string]interface{}{"payload": "x"})
+		outputs, err := nodetest.Ports(context.Background(), n, map[string]interface{}{"payload": "x"})
 		require.NoError(t, err)
 		outputs["0"]["payload"] = "mutated"
 		assert.Equal(t, "x", outputs["1"]["payload"])
@@ -183,11 +182,11 @@ func TestEvaluateRule_Operators(t *testing.T) {
 	})
 }
 
-func TestNode_ExecuteMulti_FlowContext(t *testing.T) {
+func TestNode_Receive_FlowContext(t *testing.T) {
 	t.Run("resolves a rule value from flow context", func(t *testing.T) {
-		flowCtx := registry.NewContextStore()
+		flowCtx := registry.NewMemoryContext()
 		flowCtx.Set("threshold", float64(10))
-		rt := registry.NewNodeRuntime("f1", "n1", "switch", flowCtx, nil, nil, nil, nil)
+		rt := registry.NewNodeRuntime(registry.RuntimeOptions{FlowContext: flowCtx})
 		ctx := registry.WithRuntime(context.Background(), rt)
 
 		n := &Node{
@@ -195,15 +194,18 @@ func TestNode_ExecuteMulti_FlowContext(t *testing.T) {
 			Rules:    []Rule{{Operator: "gt", Value: typedvalue.Value{Type: typedvalue.TypeFlow, Value: "threshold"}}},
 		}
 
-		outputs, err := n.ExecuteMulti(ctx, map[string]interface{}{"payload": float64(15)})
+		outputs, err := nodetest.Ports(ctx, n, map[string]interface{}{"payload": float64(15)})
 		require.NoError(t, err)
 		assert.Contains(t, outputs, "0")
 	})
 }
 
-func TestNode_Execute_DelegatesToExecuteMulti(t *testing.T) {
-	n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}, Rules: []Rule{numRule("eq", "1")}}
-	output, err := n.Execute(context.Background(), map[string]interface{}{"payload": float64(1)})
+func TestNode_MultipleMatchesGetSeparateCopies(t *testing.T) {
+	n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload.n"}, CheckAll: true,
+		Rules: []Rule{numRule("gt", "0"), numRule("gt", "1")}}
+	outputs, err := nodetest.Ports(context.Background(), n, registry.Msg{"payload": map[string]any{"n": 5.0}})
 	require.NoError(t, err)
-	assert.Equal(t, float64(1), output["payload"])
+	require.Len(t, outputs, 2)
+	outputs["0"]["payload"].(map[string]any)["n"] = 0.0
+	assert.Equal(t, 5.0, outputs["1"]["payload"].(map[string]any)["n"], "ports must not share nested values")
 }

@@ -8,10 +8,9 @@
 // The underlying mqtt.Client is created and told to Connect (with
 // SetConnectRetry/SetAutoReconnect, so it keeps retrying in the background
 // rather than failing Deploy if the broker isn't up yet) inside SetConfig,
-// not inside an EmittingNode.Start. The engine launches every
-// registry.EmittingNode's Start in its own goroutine with no ordering
-// guarantee relative to each other (internal/engine/engine.go's
-// startEmittingNodes) - if this node deferred connecting to Start, an
+// not inside a registry.Starter's Start. The engine launches every
+// Starter's Start in its own goroutine with no ordering guarantee
+// relative to each other - if this node deferred connecting to Start, an
 // mqtt-in node's own Start could run concurrently and find no client yet.
 // SetConfig, by contrast, runs synchronously inside Deploy's single-node-
 // at-a-time initialization loop, which always finishes for every node
@@ -156,13 +155,7 @@ func (n *Node) Close() error {
 	return nil
 }
 
-// Execute exists only to satisfy registry.NodeExecutor - a config node has
-// no message inputs/outputs of its own and is never wired into a flow's
-// message path.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	return nil, fmt.Errorf("mqtt-broker: config nodes have no message input")
-}
-
+// Validate checks the configuration; SetConfig calls it.
 func (n *Node) Validate() error {
 	if n.URL == "" {
 		return fmt.Errorf("mqtt-broker: url is required")
@@ -170,20 +163,9 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"url":                n.URL,
-		"clientId":           n.ClientID,
-		"username":           n.Username,
-		"password":           n.Password,
-		"cleanSession":       n.CleanSession,
-		"keepAliveSec":       n.KeepAliveSec,
-		"useTLS":             n.UseTLS,
-		"insecureSkipVerify": n.InsecureSkipVerify,
-	}
-}
-
-func (n *Node) SetConfig(config map[string]interface{}) error {
+// SetConfig implements registry.Node: it decodes and validates the
+// configuration and starts connecting in the background.
+func (n *Node) SetConfig(config map[string]any) error {
 	if v, ok := config["url"].(string); ok {
 		n.URL = v
 	}
@@ -218,7 +200,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("mqtt-broker", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("mqtt-broker", func() registry.Node {
 		return &Node{ClientID: fmt.Sprintf("go-red-%d", time.Now().UnixNano())}
 	}, registry.NodeMetadata{
 		ID:          "mqtt-broker",

@@ -1,135 +1,177 @@
 # Node Development Guide
 
-## Overview
-
-This guide explains how to develop custom nodes for Go—RED.
-
----
-
-## Node Types
-
-- **Input Nodes** - Receive data from external sources
-- **Output Nodes** - Send data to external destinations
-- **Function Nodes** - Transform or process data
-- **Flow Control Nodes** - Control flow execution
-- **Storage Nodes** - Store/retrieve data
+How to write a node for Go-RED. Nodes are Go packages under
+`internal/nodes/<package>`, compiled into the binary and registered from
+`init()`; there is no plugin loader (see `docs/NODE_RED_PARITY_PLAN.md`,
+phase 7, for the planned extension model). The package rules and the list of
+built-in nodes are in `internal/nodes/AGENTS.md`.
 
 ---
 
-## Node Interface
+## The node API (`internal/registry`)
 
-All nodes must implement the NodeExecutor interface:
+The model follows Node-RED's: a node receives messages and sends any number
+of messages on any of its output ports, now or later; it reports status,
+warnings and errors; it reads context and environment.
 
 ```go
-type NodeExecutor interface {
-    Execute(ctx context.Context, input map[string]interface{}) (map[string]interface{}, error)
-    Validate() error
-    GetConfig() map[string]interface{}
-    SetConfig(config map[string]interface{}) error
+type Msg = map[string]any                                  // the Node-RED msg object
+
+type Node interface {                                      // every node
+    SetConfig(config map[string]any) error                 // decode + validate the editor config
 }
+type Output interface { Send(port int, msg Msg) }          // zero-based port index
+
+type InputNode interface {                                 // a node with an input port
+    Node
+    Receive(ctx context.Context, msg Msg, out Output) error
+}
+type Starter interface {                                   // runs while deployed
+    Node
+    Start(ctx context.Context, out Output) error
+}
+type Closeable interface { Close() error }                 // release resources on undeploy
+type EagerlyReadyNode interface { Starter; EagerlyReady() } // Deploy waits for SignalReady
+
+func Defer(ctx context.Context) func(error)                // finish the current message later
+func CloneMsg(Msg) Msg                                     // deep copy
 ```
+
+Which interfaces a node implements follows from its ports, and
+`internal/nodes/schema_test.go` checks it: a node with an input port is an
+`InputNode`; a source (outputs, no input) is a `Starter`; a config node
+(`Category: "config"`) is neither.
+
+### Lifecycle
+
+1. Deploy creates one instance per node with the registered factory and calls
+   `SetConfig` once. An error fails the deploy (the flow gets status
+   `error`, the editor shows the message). `SetConfig` must validate; nothing
+   else does.
+2. The engine starts every `Starter` in its own goroutine. `Start` blocks
+   until its context is cancelled (undeploy, redeploy, shutdown); it may
+   return earlier when it has nothing to run.
+3. `Receive` is called for every message wired to the node, concurrently
+   (bounded per flow). Keep shared state behind a mutex.
+4. Undeploy cancels the flow context, waits for `Start` to return and (up to
+   the execution timeout) for running `Receive` calls, then calls `Close`
+   once on every `Closeable` node. A failed deploy closes the instances it
+   already created.
+
+### Sending
+
+- `out.Send(port, msg)` routes `msg` along the wires of output port `port`.
+  The index follows `NodeMetadata.Outputs`, or the element index for a node
+  whose ports come from `OutputsFrom` (`registry.OutputPortIDs` maps indexes
+  to the port IDs connections use).
+- Send never blocks and is safe from any goroutine, during `Receive` and
+  after it returned (timers, callbacks, listeners), for as long as the node
+  is deployed; afterwards messages are dropped.
+- The node hands the message over: do not read or change `msg` after
+  sending it. When one input produces several messages, every one but the
+  last must be its own copy (`registry.CloneMsg`); see `switchnode`, `split`.
+- `Receive` owns the message it gets (the engine copies on fan-out), so it
+  may change and send it directly. No defensive copy is needed.
+- The engine adds `_msgid` to a message that has none.
+
+### Completing a message
+
+Returning `nil` from `Receive` reports the message as handled (Complete
+nodes fire), returning an error reports it as failed (debug sidebar, error
+counter, Catch nodes get the message as it arrived). A node that holds the
+message and finishes later calls `done := registry.Defer(ctx)` in `Receive`
+and `done(err)` when it is finished; `delay` is the reference. A deferred
+message holds no execution slot and is not bound by the execution timeout.
+
+### The runtime (`*registry.NodeRuntime`)
+
+The engine builds one runtime per deployed node. It is the `out` that
+`Receive` and `Start` get, and `base.Runtime(ctx)` returns it from their
+context. Outside the engine (unit tests) there is none and every method is a
+no-op.
+
+| Field / method | Node-RED | Use |
+|---|---|---|
+| `FlowID`, `NodeID`, `NodeType`, `NodeName` | `node.id`, ... | identity |
+| `Send(port, msg)` | `node.send` | same as `out.Send` |
+| `Status(registry.Status{Fill, Shape, Text})` | `node.status` | editor indicator; Status nodes see it |
+| `Warn(text)` | `node.warn` | debug sidebar, level warn |
+| `Error(err, msg)` | `node.error` | failed message without returning (Catch nodes) |
+| `Debug(registry.DebugOutput)` | – | debug sidebar entry (the debug node) |
+| `NodeContext`, `FlowContext`, `GlobalContext` | `context`, `flow`, `global` | `registry.ContextStore` (Get/Set/Delete/Keys) |
+| `Env(name)` | `env.get` | flow environment first, then the process |
+| `Deliver(nodeID, msg)` | – | hand a message to another node's input (link out) |
+| `GetNode(id)` | `RED.nodes.getNode` | a config node's live instance |
+| `OnError`, `OnStatus`, `OnComplete` | – | flow-wide events (catch, status, complete) |
+
+Resolve config nodes with `GetNode` lazily in `Receive` or `Start`, never in
+`SetConfig`: deploy configures nodes in no particular order.
 
 ---
 
-## Developing Go Nodes
-
-### Step 1: Create Node Structure
-
-Create a new directory under internal/nodes/ or plugins/go/your-plugin/nodes/
-
-### Step 2: Implement the Node
+## A complete node
 
 ```go
 package mynode
 
-import "github.com/GrimbiXcode/Go-RED/internal/registry"
+import (
+    "context"
+    "errors"
 
-type MyNode struct {
-    config MyNodeConfig
+    "github.com/GrimbiXcode/Go-RED/internal/nodes/base"
+    "github.com/GrimbiXcode/Go-RED/internal/registry"
+)
+
+// Node prefixes msg.payload with a greeting.
+type Node struct {
+    Greeting string
 }
 
-type MyNodeConfig struct {
-    Greeting string `json:"greeting"`
-    Count   int    `json:"count"`
-}
-
-func NewMyNode() *MyNode {
-    return &MyNode{config: MyNodeConfig{Greeting: "Hello", Count: 1}}
-}
-
-func (n *MyNode) Execute(ctx context.Context, input map[string]interface{}) (map[string]interface{}, error) {
-    // Process input and return output
-    return input, nil
-}
-
-func (n *MyNode) Validate() error {
-    if n.config.Greeting == "" {
-        return errors.New("greeting cannot be empty")
+// SetConfig implements registry.Node.
+func (n *Node) SetConfig(config map[string]any) error {
+    n.Greeting = base.Config(config).String("greeting", "Hello")
+    if n.Greeting == "" {
+        return errors.New("my-node: greeting cannot be empty")
     }
     return nil
 }
 
-func (n *MyNode) GetConfig() map[string]interface{} {
-    return map[string]interface{}{"greeting": n.config.Greeting, "count": n.config.Count}
+// Receive implements registry.InputNode.
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+    msg["payload"] = n.Greeting + " " + base.ToString(msg["payload"])
+    out.Send(0, msg)
+    return nil
 }
 
-func (n *MyNode) SetConfig(config map[string]interface{}) error {
-    if greeting, ok := config["greeting"].(string); ok {
-        n.config.Greeting = greeting
-    }
-    if count, ok := config["count"].(float64); ok {
-        n.config.Count = int(count)
-    }
-    return n.Validate()
-}
-```
-
-### Step 3: Register the Node
-
-```go
 func init() {
-    reg := registry.GetGlobalRegistry()
-    reg.RegisterFactory("my-node", func() registry.NodeExecutor {
-        return NewMyNode()
-    }, registry.NodeMetadata{
-        ID: "my-node",
-        Type: "my-node",
-        Name: "My Custom Node",
-        Description: "A custom node",
-        Category: "function",
-        Inputs: []registry.Port{{ID: "input", Name: "Input", Required: true}},
-        Outputs: []registry.Port{{ID: "output", Name: "Output", Required: true}},
-        ConfigSchema: registry.Schema{
-            Properties: map[string]registry.Property{
-                "url": {
-                    Type: "string", Label: "URL", Order: 1, Widget: registry.WidgetText,
-                    Placeholder: "https://example.org", Description: "Where to send the request",
-                },
-                "timeoutMs": {
-                    Type: "number", Label: "Timeout", Order: 2, Widget: registry.WidgetDuration, Unit: "ms",
-                    Default: float64(30000), Group: "Connection",
-                },
-                "mode": {
-                    Type: "string", Label: "Mode", Order: 3, Widget: registry.WidgetSelect, Default: "simple",
-                    Options: []registry.Option{{Value: "simple", Label: "Simple"}, {Value: "batch", Label: "Batch"}},
-                },
-                "batchSize": {
-                    Type: "number", Label: "Batch size", Order: 4, Widget: registry.WidgetNumber,
-                    VisibleWhen: &registry.Condition{Property: "mode", Values: []string{"batch"}},
-                },
-            },
-            Required: []string{"url"},
-        },
-        Help: "**Sends requests** to a URL. Supports a batch mode.",
-        Icon: "globe", // a Lucide icon name, see internal/nodes/AGENTS.md
-    })
+    err := registry.GetGlobalRegistry().RegisterFactory("my-node",
+        func() registry.Node { return &Node{} },
+        registry.NodeMetadata{
+            ID: "my-node", Type: "my-node", Name: "My Node",
+            Description: "Prefixes the payload with a greeting",
+            Category:    "function",
+            Inputs:      []registry.Port{{ID: "input", Name: "Input", Required: true}},
+            Outputs:     []registry.Port{{ID: "output", Name: "Output", Required: true}},
+            ConfigSchema: registry.Schema{Properties: map[string]registry.Property{
+                "greeting": {Type: "string", Label: "Greeting", Order: 1,
+                    Widget: registry.WidgetText, Default: "Hello"},
+            }},
+            Help: "**Greets** every message.",
+            Icon: "message-square", // a Lucide name from web/src/components/icons.ts
+        })
+    if err != nil {
+        panic(err)
+    }
 }
 ```
+
+Blank-import the package in `cmd/go-red/main.go` and in
+`internal/nodes/schema_test.go`, otherwise it is neither served nor checked.
 
 ### Configuration schema
 
-`ConfigSchema` is what the edit tray renders and validates (the full field
-reference is in `docs/PROTOCOL.md`, section "Node schemas"). Rules of thumb:
+`ConfigSchema` is what the edit tray renders and validates (field reference:
+`docs/PROTOCOL.md`, "Node schemas"). Rules of thumb:
 
 - Give every property a `Label`, an `Order` and a `Widget` (constants in
   `internal/registry/schema.go`); `Description` is the help text under the
@@ -152,99 +194,57 @@ missing property fails the build.
 
 ---
 
-## Developing JavaScript Nodes
-
-### Step 1: Create Node Directory
-
-plugins/js/my-js-node/
-├── node.js
-└── manifest.json
-
-### Step 2: Implement Node in JavaScript
-
-```javascript
-function process(input) {
-    return { payload: input.payload.toUpperCase() };
-}
-```
-
-### Step 3: Create Manifest
-
-```json
-{
-  "id": "my-js-node",
-  "type": "my-js-node",
-  "name": "My JS Node",
-  "description": "A JavaScript node",
-  "category": "function",
-  "inputs": [{"id": "input", "name": "Input", "required": true}],
-  "outputs": [{"id": "output", "name": "Output", "required": true}],
-  "configSchema": {
-    "properties": {
-      "transform": {"type": "string", "description": "Transformation", "default": "toUpperCase"}
-    }
-  }
-}
-```
-
----
-
 ## Shared helpers: `internal/nodes/base`
 
-Do not copy config parsing and value conversion into a new node; the
-`base` package has them, tested once:
+Do not copy config parsing and value conversion into a new node:
 
 ```go
-import "github.com/GrimbiXcode/Go-RED/internal/nodes/base"
-
-func (n *Node) SetConfig(config map[string]interface{}) error {
-    c := base.Config(config)
-    n.Host = c.String("host", "localhost")
-    n.Port = c.Int("port", 1883)            // float64, int, json.Number, "1883"
-    n.Timeout = c.Duration("timeoutMs", 5*time.Second) // numbers are ms, strings via time.ParseDuration
-    n.Retain = c.Bool("retain", false)
-    n.Property = base.ParsePropertyRef(config["property"], typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"})
-    return n.Validate()
-}
+c := base.Config(config)
+n.Host = c.String("host", "localhost")
+n.Port = c.Int("port", 1883)                        // float64, int, json.Number, "1883"
+n.Timeout = c.Duration("timeoutMs", 5*time.Second)  // numbers are ms, strings via time.ParseDuration
+n.Property = base.ParsePropertyRef(config["property"], typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"})
 ```
 
-or, for a node with many fields, decode the whole map into a struct with
-`json` tags: `base.Decode(config, &settings)`. `base.ToFloat`, `base.ToInt`,
-`base.ToString`, `base.ToBytes` and `base.ToBool` convert message values the
-way the built-in nodes do; `base.ParseValue`/`base.ValueToConfig` and
-`base.ParsePropertyRef`/`base.PropertyRefToConfig` round-trip typed inputs;
-`base.Context(ctx)` turns the `interface{}` the engine passes into a
-`context.Context`, `base.Runtime(ctx)` returns the `NodeRuntime` the engine
-attached (status, errors, debug, flow/global context) and
-`base.Resolvers(ctx, msg)` builds the typed-value resolvers over the
-message and both contexts.
+or decode the whole map into a tagged struct with `base.Decode(config, &s)`.
+`base.ToFloat`, `ToInt`, `ToString`, `ToBytes`, `ToBool` convert message
+values the way the built-in nodes do; `base.ParseValue` reads a typed value;
+`base.Runtime(ctx)` returns the runtime and `base.Resolvers(ctx, msg)` builds
+the typed-value resolvers over the message, flow and global context and the
+node's environment.
 
 ## Context cancellation
 
-The engine cancels a node's context when the flow is undeployed or
-redeployed and when the per-message timeout expires, then waits for the
-execution to return before it closes the node's resources. A node that
-ignores its context holds that wait up (bounded by the timeout) and can
-leak a goroutine, timer or connection. So:
+`Receive`'s context is cancelled when the flow stops and when the execution
+timeout expires; `Start`'s when the flow stops. The engine waits for both
+before it closes the node, so a node that ignores its context holds undeploy
+up and can leak a goroutine, timer or connection:
 
 - dial with a context (`(&net.Dialer{}).DialContext(ctx, ...)`,
   `websocket.Dialer.DialContext`, `http.NewRequestWithContext`);
-- derive deadlines from it: `if d, ok := ctx.Deadline(); ok { conn.SetDeadline(d) }`,
-  and close a blocking connection when it ends (`context.AfterFunc(ctx, func() { conn.Close() })`);
-- never `time.Sleep`; select on a stopped timer and `ctx.Done()`;
-- in `Start(ctx, emit)`, return when `ctx` is done and close listeners so
-  accept and read loops return; drop emits after that;
-- release queued work in `Close()` (delay, batch and join do);
+- derive deadlines from it (`if d, ok := ctx.Deadline(); ok { conn.SetDeadline(d) }`)
+  and close a blocking connection when it ends (`context.AfterFunc`);
+- never `time.Sleep`; select on a timer and `ctx.Done()`;
+- in `Start`, return when `ctx` is done and close listeners so accept and
+  read loops return;
+- work that outlives `Receive` (timers, queues) must not use `Receive`'s
+  context; stop it in `Close()` (delay, trigger, batch, join do);
 - wrap the context error so callers can `errors.Is(err, context.Canceled)`.
 
-Every network node has a `ctx_test.go` proving that a cancelled context
-makes `Execute` return promptly and that `Start` returns after cancel; add
-one for a new node.
+Every network or timing node has a `ctx_test.go` proving that a cancelled
+context makes `Receive` return promptly and that `Start` returns after
+cancel; add one for a new node.
 
-## Best Practices
+## Testing a node (`internal/nodes/nodetest`)
 
-- Keep nodes stateless
-- Use context for timeout/cancellation (see above)
-- Validate configuration
-- Handle errors gracefully
-- Add descriptive metadata
+```go
+out, err := nodetest.Single(t, nil, node, registry.Msg{"payload": 1.0}) // the one message on port 0
+ports, err := nodetest.Ports(ctx, node, msg)                             // map["0"|"1"...]Msg
+rec, err := nodetest.Run(ctx, node, msg)                                 // every send: rec.All(), rec.Port(i), rec.WaitFor(t, n, d)
+stop := nodetest.Start(t, node, rt, rec)                                 // Start in a goroutine, waits for SignalReady
+rt := registry.NewNodeRuntime(registry.RuntimeOptions{Events: bus, GetNode: ..., Debug: ...})
+```
+
+Construct the node directly, call `SetConfig`, then drive it with these
+helpers. End-to-end behaviour through the engine lives in
+`internal/engine/phaseN_*_test.go`.

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,7 +18,7 @@ import (
 // Cancelling the per-message context while the server is still stalling
 // must abort the request promptly (well before TimeoutMs) with an error
 // wrapping context.Canceled.
-func TestNode_Execute_CancelledContext_ReturnsPromptly(t *testing.T) {
+func TestNode_Receive_CancelledContext_ReturnsPromptly(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -37,7 +39,7 @@ func TestNode_Execute_CancelledContext_ReturnsPromptly(t *testing.T) {
 	}()
 
 	start := time.Now()
-	_, err := n.Execute(ctx, map[string]interface{}{})
+	_, err := nodetest.Single(t, ctx, n, registry.Msg{})
 	elapsed := time.Since(start)
 
 	require.Error(t, err)

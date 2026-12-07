@@ -1,11 +1,13 @@
 // Package mqttin provides the "mqtt in" node implementation - subscribes
 // to a topic on a shared mqtt-broker config node (internal/nodes/mqttbroker)
-// and emits one message per received publish.
+// and sends one message per received publish. It is a source node
+// (registry.Starter only) without an input port.
 package mqttin
 
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -40,11 +42,11 @@ type Node struct {
 
 // Start resolves Broker via registry.NodeRuntime.GetNode, then registers a
 // subscription (through mqttbroker.Broker.OnConnect, so it is (re)applied
-// on every connect) that emits one message per received publish, until ctx
+// on every connect) that sends one message per received publish, until ctx
 // is cancelled - at which point the subscription is removed again and no
-// further message is emitted, even if the shared broker connection stays
-// up for other flows.
-func (n *Node) Start(ctx context.Context, emit func(payload map[string]interface{})) error {
+// further message is sent, even if the shared broker connection stays up
+// for other flows. It implements registry.Starter.
+func (n *Node) Start(ctx context.Context, out registry.Output) error {
 	rt, ok := registry.RuntimeFromContext(ctx)
 	if !ok {
 		return fmt.Errorf("mqtt in: no runtime available")
@@ -58,17 +60,17 @@ func (n *Node) Start(ctx context.Context, emit func(payload map[string]interface
 		return fmt.Errorf("mqtt in: node %q is not an mqtt-broker", n.Broker)
 	}
 
-	rt.ReportStatus("connecting", "")
+	rt.Status(registry.Status{Fill: "yellow", Shape: "dot", Text: "connecting"})
 	broker.OnConnect(func(client mqtt.Client) {
 		if ctx.Err() != nil {
 			return // flow already undeployed; a late reconnect must not resubscribe
 		}
-		rt.ReportStatus("connected", n.Topic)
+		rt.Status(registry.Status{Fill: "green", Shape: "dot", Text: strings.TrimSpace("connected " + n.Topic)})
 		token := client.Subscribe(n.Topic, n.QoS, func(_ mqtt.Client, msg mqtt.Message) {
 			if ctx.Err() != nil {
 				return
 			}
-			emit(map[string]interface{}{
+			out.Send(0, registry.Msg{
 				"topic":   msg.Topic(),
 				"payload": string(msg.Payload()),
 				"qos":     float64(msg.Qos()),
@@ -79,7 +81,7 @@ func (n *Node) Start(ctx context.Context, emit func(payload map[string]interface
 		n.client = client
 		n.mu.Unlock()
 		if err := awaitToken(ctx, token, subscribeTimeout); err != nil && ctx.Err() == nil {
-			rt.ReportError(fmt.Errorf("mqtt in: subscribe to %q: %w", n.Topic, err))
+			rt.Error(fmt.Errorf("mqtt in: subscribe to %q: %w", n.Topic, err), nil)
 		}
 	})
 
@@ -113,13 +115,7 @@ func awaitToken(ctx context.Context, token mqtt.Token, timeout time.Duration) er
 	}
 }
 
-// Execute exists only to satisfy registry.NodeExecutor (embedded in
-// registry.EmittingNode) - MQTT in has no input port; the engine never
-// calls it for a node with no wired input.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	return nil, fmt.Errorf("mqtt in: has no input port")
-}
-
+// Validate checks the configuration; SetConfig calls it.
 func (n *Node) Validate() error {
 	if n.Broker == "" {
 		return fmt.Errorf("mqtt in: broker is required")
@@ -133,15 +129,8 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"broker": n.Broker,
-		"topic":  n.Topic,
-		"qos":    float64(n.QoS),
-	}
-}
-
-func (n *Node) SetConfig(config map[string]interface{}) error {
+// SetConfig implements registry.Node.
+func (n *Node) SetConfig(config map[string]any) error {
 	if v, ok := config["broker"].(string); ok {
 		n.Broker = v
 	}
@@ -156,7 +145,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("mqtt in", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("mqtt in", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
 		ID:          "mqtt in",

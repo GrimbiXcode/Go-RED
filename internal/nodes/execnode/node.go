@@ -48,7 +48,7 @@ const enableEnvVar = "GORED_ENABLE_EXEC"
 // maxOutputBytes caps how much of stdout/stderr is captured per run.
 const maxOutputBytes = 1 << 20 // 1 MiB
 
-// waitDelay bounds how long Execute waits for the command's output pipes to
+// waitDelay bounds how long Receive waits for the command's output pipes to
 // close after the process itself has been killed (exec.Cmd.WaitDelay).
 const waitDelay = 5 * time.Second
 
@@ -67,10 +67,21 @@ type Node struct {
 	TimeoutMs int64
 }
 
-// Execute runs Command with Args (+ msg.payload if AppendPayload), and
-// returns a copy of input with payload set to captured stdout, "stderr" set
-// to captured stderr, and "exitCode" set to the process's exit code.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
+// Receive implements registry.InputNode: it runs Command with Args (+
+// msg.payload if AppendPayload) and sends msg on port 0 with payload set to
+// captured stdout, "stderr" set to captured stderr, and "exitCode" set to
+// the process's exit code. Cancelling ctx kills the command.
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	output, err := n.run(ctx, msg)
+	if err != nil {
+		return err
+	}
+	out.Send(0, output)
+	return nil
+}
+
+// run executes the command for msg and returns msg with the results.
+func (n *Node) run(parent context.Context, msg registry.Msg) (registry.Msg, error) {
 	if os.Getenv(enableEnvVar) == "" {
 		return nil, fmt.Errorf("exec: disabled - set %s=1 on the Go-RED process to allow the exec node to run commands", enableEnvVar)
 	}
@@ -80,7 +91,7 @@ func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[strin
 
 	args := append([]string(nil), n.Args...)
 	if n.AppendPayload {
-		extra, err := payloadArgs(input["payload"])
+		extra, err := payloadArgs(msg["payload"])
 		if err != nil {
 			return nil, fmt.Errorf("exec: %w", err)
 		}
@@ -90,10 +101,6 @@ func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[strin
 	timeout := time.Duration(n.TimeoutMs) * time.Millisecond
 	if timeout <= 0 {
 		timeout = 30 * time.Second
-	}
-	parent, ok := ctx.(context.Context)
-	if !ok {
-		parent = context.Background()
 	}
 	execCtx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
@@ -134,11 +141,13 @@ func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[strin
 		}
 	}
 
-	output := base.CloneMap(input)
-	output["payload"] = stdout.String()
-	output["stderr"] = stderr.String()
-	output["exitCode"] = float64(exitCode)
-	return output, nil
+	if msg == nil {
+		msg = registry.Msg{}
+	}
+	msg["payload"] = stdout.String()
+	msg["stderr"] = stderr.String()
+	msg["exitCode"] = float64(exitCode)
+	return msg, nil
 }
 
 // payloadArgs converts msg.payload into extra argv entries: a bare string
@@ -190,6 +199,7 @@ func (w *limitedBuffer) Write(p []byte) (int, error) {
 
 func (w *limitedBuffer) String() string { return w.buf.String() }
 
+// Validate checks the configuration.
 func (n *Node) Validate() error {
 	if n.Command == "" {
 		return fmt.Errorf("exec: command is required")
@@ -200,19 +210,7 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	args := make([]interface{}, len(n.Args))
-	for i, a := range n.Args {
-		args[i] = a
-	}
-	return map[string]interface{}{
-		"command":       n.Command,
-		"args":          args,
-		"appendPayload": n.AppendPayload,
-		"timeoutMs":     n.TimeoutMs,
-	}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	if c, ok := config["command"].(string); ok {
 		n.Command = c
@@ -237,7 +235,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("exec", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("exec", func() registry.Node {
 		return &Node{TimeoutMs: 30000}
 	}, registry.NodeMetadata{
 		ID:          "exec",

@@ -1,58 +1,38 @@
 package linkout
 
 import (
-	"context"
 	"testing"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestNode_ConfigRoundTrip(t *testing.T) {
+func TestNode_SetConfig(t *testing.T) {
 	n := &Node{}
-	require.NoError(t, n.SetConfig(map[string]interface{}{"links": []interface{}{"link-in-1", "link-in-2"}}))
-	assert.Equal(t, []string{"link-in-1", "link-in-2"}, n.Links)
-	assert.Equal(t, map[string]interface{}{"links": []interface{}{"link-in-1", "link-in-2"}}, n.GetConfig())
+	require.NoError(t, n.SetConfig(map[string]any{"links": []any{"link-in-1", 2.0, "link-in-2"}}))
+	assert.Equal(t, []string{"link-in-1", "link-in-2"}, n.Links, "non-string entries are ignored")
 }
 
-func TestNode_ExecuteMulti(t *testing.T) {
-	t.Run("sends on no output port", func(t *testing.T) {
-		n := &Node{Links: []string{"target"}}
-		outputs, err := n.ExecuteMulti(context.Background(), map[string]interface{}{"payload": 1})
-		require.NoError(t, err)
-		assert.Empty(t, outputs)
-	})
+func TestNode_DeliversToEveryTarget(t *testing.T) {
+	n := &Node{Links: []string{"a", "b"}}
+	got := map[string]registry.Msg{}
+	rt := registry.NewNodeRuntime(registry.RuntimeOptions{Deliver: func(id string, msg registry.Msg) bool {
+		got[id] = msg
+		return true
+	}})
 
-	t.Run("delivers to every configured target via NodeRuntime.SubmitToNode", func(t *testing.T) {
-		n := &Node{Links: []string{"target-a", "target-b"}}
-
-		var delivered []string
-		rt := registry.NewNodeRuntime("flow-1", "link-out-1", "link out", nil, nil, nil, func(nodeID string, payload map[string]interface{}) {
-			delivered = append(delivered, nodeID)
-			assert.Equal(t, "hello", payload["payload"])
-		}, nil)
-		ctx := registry.WithRuntime(context.Background(), rt)
-
-		_, err := n.ExecuteMulti(ctx, map[string]interface{}{"payload": "hello"})
-		require.NoError(t, err)
-
-		assert.ElementsMatch(t, []string{"target-a", "target-b"}, delivered)
-	})
-
-	t.Run("is a no-op when no NodeRuntime is available", func(t *testing.T) {
-		n := &Node{Links: []string{"target"}}
-		outputs, err := n.ExecuteMulti(context.Background(), map[string]interface{}{})
-		require.NoError(t, err)
-		assert.Empty(t, outputs)
-	})
+	rec, err := nodetest.Run(nodetest.Context(rt), n, registry.Msg{"payload": map[string]any{"v": 1.0}})
+	require.NoError(t, err)
+	assert.Zero(t, rec.Len(), "link out has no output port")
+	require.Len(t, got, 2)
+	got["a"]["payload"].(map[string]any)["v"] = 2.0
+	assert.Equal(t, 1.0, got["b"]["payload"].(map[string]any)["v"], "targets get separate copies")
 }
 
-func TestNode_Execute(t *testing.T) {
-	t.Run("delegates to ExecuteMulti and returns an empty payload", func(t *testing.T) {
-		n := &Node{}
-		output, err := n.Execute(context.Background(), map[string]interface{}{})
-		require.NoError(t, err)
-		assert.Empty(t, output)
-	})
+func TestNode_WithoutRuntimeDoesNothing(t *testing.T) {
+	rec, err := nodetest.Run(nil, &Node{Links: []string{"a"}}, registry.Msg{})
+	require.NoError(t, err)
+	assert.Zero(t, rec.Len())
 }

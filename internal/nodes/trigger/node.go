@@ -2,17 +2,16 @@
 //
 // Trigger sends FirstPayload immediately, and - if SecondPayload is
 // configured (its Type is non-empty) - schedules a second send of
-// SecondPayload after DelayMs, delivered back to this node's own output via
-// registry.NodeRuntime.SubmitToNode(rt.NodeID, ...) so it goes out the same
-// wires as a normal Execute result would.
+// SecondPayload after DelayMs on the same output, through the Output that
+// Receive was given (safe to call after Receive returned).
 //
 // Scope cut vs. Node-RED (see docs/NODE_PALETTE_PLAN.md): there is no
 // "reset" support - an incoming message never cancels another message's
 // already-scheduled second send. Every triggering message gets its own,
 // independent timer. registry.Closeable stops any timers still pending on
-// Undeploy (or a failed Deploy); they are not tied to the per-Execute
-// context, which is cancelled the moment Execute returns and so cannot be
-// used to schedule anything that must outlive it.
+// Undeploy (or a failed Deploy); they are not tied to Receive's context,
+// which is cancelled the moment Receive returns and so cannot be used to
+// schedule anything that must outlive it.
 package trigger
 
 import (
@@ -43,44 +42,52 @@ type Node struct {
 	timers []*time.Timer
 }
 
-// Execute sends FirstPayload immediately and, if configured, schedules
-// SecondPayload for DelayMs later. A per-message context that has already
-// ended is honored: nothing is sent or scheduled and its error is
+// Receive sends FirstPayload immediately on port 0 and, if configured,
+// schedules SecondPayload for DelayMs later. A per-message context that has
+// already ended is honored: nothing is sent or scheduled and its error is
 // returned.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	if c, ok := ctx.(context.Context); ok {
-		if err := c.Err(); err != nil {
-			return nil, fmt.Errorf("trigger: %w", err)
-		}
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("trigger: %w", err)
 	}
-	valueResolver := base.Resolver(ctx, input)
+	if msg == nil {
+		msg = registry.Msg{}
+	}
+	valueResolver := base.Resolver(ctx, msg)
 
-	first := base.CloneMap(input)
+	// Resolve both payloads against the incoming message before it is
+	// modified into the first message.
+	var firstVal, secondVal any
 	if n.FirstPayload.Type != "" {
 		val, err := n.FirstPayload.Resolve(valueResolver)
 		if err != nil {
-			return nil, fmt.Errorf("trigger: first payload: %w", err)
+			return fmt.Errorf("trigger: first payload: %w", err)
 		}
-		first["payload"] = val
+		firstVal = val
 	}
-
+	var second registry.Msg
 	if n.SecondPayload.Type != "" {
-		if rt, ok := base.Runtime(ctx); ok {
-			val, err := n.SecondPayload.Resolve(valueResolver)
-			if err != nil {
-				return nil, fmt.Errorf("trigger: second payload: %w", err)
-			}
-			second := base.CloneMap(input)
-			second["payload"] = val
-			n.scheduleSecond(rt, second)
+		val, err := n.SecondPayload.Resolve(valueResolver)
+		if err != nil {
+			return fmt.Errorf("trigger: second payload: %w", err)
 		}
+		secondVal = val
+		second = registry.CloneMsg(msg)
 	}
 
-	return first, nil
+	if n.FirstPayload.Type != "" {
+		msg["payload"] = firstVal
+	}
+	out.Send(0, msg)
+	if second != nil {
+		second["payload"] = secondVal
+		n.scheduleSecond(out, second)
+	}
+	return nil
 }
 
-// scheduleSecond arranges for payload to be delivered to this node's own
-// output after DelayMs, unless Close has already run (flow undeployed).
+// scheduleSecond arranges for msg to be sent on out's port 0 after DelayMs,
+// unless Close has already run (flow undeployed).
 //
 // Fired timers are intentionally not pruned from n.timers before Close runs
 // (an earlier version tried to remove a timer from within its own callback,
@@ -90,7 +97,7 @@ func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[strin
 // deploy; Stop on an already-fired timer is a safe no-op. For a flow with
 // very high trigger volume over a very long deployment this is unbounded
 // growth, not a leak in any dangerous sense - acceptable for now.
-func (n *Node) scheduleSecond(rt *registry.NodeRuntime, payload map[string]interface{}) {
+func (n *Node) scheduleSecond(out registry.Output, msg registry.Msg) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.closed {
@@ -99,15 +106,15 @@ func (n *Node) scheduleSecond(rt *registry.NodeRuntime, payload map[string]inter
 
 	timer := time.AfterFunc(time.Duration(n.DelayMs)*time.Millisecond, func() {
 		// A timer whose callback had already started when Close called
-		// Stop still runs to here; re-check so nothing is submitted to
-		// a flow that is being undeployed.
+		// Stop still runs to here; re-check so nothing is sent from a
+		// flow that is being undeployed.
 		n.mu.Lock()
 		closed := n.closed
 		n.mu.Unlock()
 		if closed {
 			return
 		}
-		rt.SubmitToNode(rt.NodeID, payload)
+		out.Send(0, msg)
 	})
 	n.timers = append(n.timers, timer)
 }
@@ -125,6 +132,7 @@ func (n *Node) Close() error {
 	return nil
 }
 
+// Validate checks the configuration.
 func (n *Node) Validate() error {
 	if n.DelayMs < 0 {
 		return fmt.Errorf("trigger: delayMs cannot be negative")
@@ -132,14 +140,7 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"firstPayload":  base.ValueToConfig(n.FirstPayload),
-		"secondPayload": base.ValueToConfig(n.SecondPayload),
-		"delayMs":       n.DelayMs,
-	}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.FirstPayload = base.ParseValue(config["firstPayload"])
 	if n.FirstPayload.Type == "" {
@@ -156,7 +157,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("trigger", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("trigger", func() registry.Node {
 		return &Node{
 			FirstPayload: typedvalue.Value{Type: typedvalue.TypeMsg, Value: "payload"},
 			DelayMs:      250,

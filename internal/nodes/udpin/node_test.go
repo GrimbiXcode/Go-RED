@@ -6,9 +6,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// chanOutput is a registry.Output that forwards every message to a channel.
+type chanOutput chan registry.Msg
+
+func (c chanOutput) Send(_ int, msg registry.Msg) { c <- msg }
 
 func freePort(t *testing.T) int {
 	t.Helper()
@@ -25,27 +31,22 @@ func TestNode_Validate(t *testing.T) {
 	assert.Error(t, (&Node{Port: 1234, Datatype: "bogus"}).Validate())
 }
 
-func TestNode_ConfigRoundTrip(t *testing.T) {
+func TestNode_SetConfig(t *testing.T) {
 	n := &Node{}
 	require.NoError(t, n.SetConfig(map[string]interface{}{"port": float64(1234), "datatype": "utf8"}))
 	assert.Equal(t, 1234, n.Port)
 	assert.Equal(t, "utf8", n.Datatype)
 }
 
-func TestNode_Execute_NotSupported(t *testing.T) {
-	_, err := (&Node{}).Execute(nil, map[string]interface{}{})
-	assert.Error(t, err)
-}
-
-func TestNode_Start_EmitsOnDatagram(t *testing.T) {
+func TestNode_Start_SendsOnDatagram(t *testing.T) {
 	port := freePort(t)
 	n := &Node{Port: port, Datatype: "utf8"}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	received := make(chan map[string]interface{}, 1)
+	received := make(chanOutput, 1)
 	go func() {
-		_ = n.Start(ctx, func(payload map[string]interface{}) { received <- payload })
+		_ = n.Start(ctx, received)
 	}()
 
 	raddr := &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: port}
@@ -79,6 +80,6 @@ func TestNode_Start_EmitsOnDatagram(t *testing.T) {
 		assert.Equal(t, "hello", msg["payload"])
 		assert.NotEmpty(t, msg["ip"])
 	case <-time.After(2 * time.Second):
-		t.Fatal("udp in never emitted a message")
+		t.Fatal("udp in never sent a message")
 	}
 }

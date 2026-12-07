@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/GrimbiXcode/Go-RED/internal/nodes/change"
-	"github.com/GrimbiXcode/Go-RED/internal/nodes/switchnode"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/change"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/switchnode"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,14 +19,14 @@ import (
 
 func TestPhase2_SwitchAndChangeEndToEnd(t *testing.T) {
 	reg := registry.NewNodeRegistry()
-	require.NoError(t, reg.RegisterFactory("up", func() registry.NodeExecutor { return passthroughNode{} }, registry.NodeMetadata{Type: "up"}))
-	require.NoError(t, reg.RegisterFactory("switch", func() registry.NodeExecutor { return &switchnode.Node{} }, registry.NodeMetadata{Type: "switch"}))
-	require.NoError(t, reg.RegisterFactory("change", func() registry.NodeExecutor { return &change.Node{} }, registry.NodeMetadata{Type: "change"}))
+	require.NoError(t, reg.RegisterFactory("up", passthrough, registry.NodeMetadata{Type: "up"}))
+	registerReal(t, reg, "switch")
+	registerReal(t, reg, "change")
 
 	lowSink := &captureSinkNode{}
 	highSink := &captureSinkNode{}
-	require.NoError(t, reg.RegisterFactory("low-sink", func() registry.NodeExecutor { return lowSink }, registry.NodeMetadata{Type: "low-sink"}))
-	require.NoError(t, reg.RegisterFactory("high-sink", func() registry.NodeExecutor { return highSink }, registry.NodeMetadata{Type: "high-sink"}))
+	require.NoError(t, reg.RegisterFactory("low-sink", func() registry.Node { return lowSink }, registry.NodeMetadata{Type: "low-sink"}))
+	require.NoError(t, reg.RegisterFactory("high-sink", func() registry.Node { return highSink }, registry.NodeMetadata{Type: "high-sink"}))
 
 	e := newTestEngine(reg)
 	defer e.Stop()
@@ -80,9 +80,7 @@ func TestPhase2_SwitchAndChangeEndToEnd(t *testing.T) {
 	assert.Equal(t, 0, lowSink.receivedCount(), "switch should route only to the matching port")
 	assert.Equal(t, float64(1), highSink.last()["payload"])
 
-	flowCtx, _, err := e.GetFlowContext(flow.ID)
-	require.NoError(t, err)
-	visits, ok := flowCtx.Get("visits")
+	visits, ok := runtimeOf(e, flow.ID).flowContext.Get("visits")
 	require.True(t, ok)
 	assert.Equal(t, float64(1), visits, "change wrote to real flow context, readable outside the node too")
 }

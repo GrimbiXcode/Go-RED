@@ -286,25 +286,19 @@ func TestFlowEngineCreateDeployLifecycle(t *testing.T) {
 	// A flow created through the engine can be deployed by ID ...
 	require.NoError(t, engine.DeployFlow("lifecycle"))
 	assert.True(t, engine.IsDeployed("lifecycle"))
-	status, err := engine.GetFlowStatus("lifecycle")
-	require.NoError(t, err)
-	assert.Equal(t, FlowStatusActive, status)
+	assert.Equal(t, FlowStatusActive, flowStatus(t, engine, "lifecycle"))
 
 	// ... edited while running without affecting the runtime ...
 	_, err = engine.UpdateFlow("lifecycle", func(f *Flow) error {
 		return f.AddNode(&Node{ID: "node-2", Type: "debug"})
 	})
 	require.NoError(t, err)
-	engine.mu.RLock()
-	runtimeNodes := len(engine.active["lifecycle"].Flow.Nodes)
-	engine.mu.RUnlock()
+	runtimeNodes := len(runtimeOf(engine, "lifecycle").nodes)
 	assert.Equal(t, 1, runtimeNodes, "runtime keeps the deploy-time snapshot")
 
 	// ... redeployed to pick up the edit ...
 	require.NoError(t, engine.DeployFlow("lifecycle"))
-	engine.mu.RLock()
-	runtimeNodes = len(engine.active["lifecycle"].Flow.Nodes)
-	engine.mu.RUnlock()
+	runtimeNodes = len(runtimeOf(engine, "lifecycle").nodes)
 	assert.Equal(t, 2, runtimeNodes)
 
 	// ... undeployed without panicking, and deleted.
@@ -384,8 +378,7 @@ func TestFlowEngineLoadAllFlows(t *testing.T) {
 		assert.False(t, engine.IsDeployed("was-idle"))
 		assert.False(t, engine.IsDeployed("was-broken"))
 
-		status, _ := engine.GetFlowStatus("was-broken")
-		assert.Equal(t, FlowStatusError, status)
+		assert.Equal(t, FlowStatusError, flowStatus(t, engine, "was-broken"))
 
 		// Status changes are persisted so the next start restores them.
 		require.NoError(t, engine.Undeploy("was-running"))

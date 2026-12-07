@@ -18,10 +18,10 @@
 package htmlnode
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
-	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"golang.org/x/net/html"
 )
@@ -37,18 +37,18 @@ type Node struct {
 	Attr string
 }
 
-// Execute parses input["payload"] as HTML and extracts every element
-// matching Selector. A single match is written as a bare value; multiple
-// matches (or zero) are written as an array.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	payload, ok := input["payload"].(string)
+// Receive parses msg.payload as HTML and extracts every element matching
+// Selector. A single match is written as a bare value; multiple matches (or
+// zero) are written as an array.
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	payload, ok := msg["payload"].(string)
 	if !ok {
-		return nil, fmt.Errorf("html: payload must be a string, got %T", input["payload"])
+		return fmt.Errorf("html: payload must be a string, got %T", msg["payload"])
 	}
 
 	doc, err := html.Parse(strings.NewReader(payload))
 	if err != nil {
-		return nil, fmt.Errorf("html: %w", err)
+		return fmt.Errorf("html: %w", err)
 	}
 
 	matches := selectAll(doc, parseSelector(n.Selector))
@@ -65,13 +65,13 @@ func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[strin
 		}
 	}
 
-	output := base.CloneMap(input)
 	if len(results) == 1 {
-		output["payload"] = results[0]
+		msg["payload"] = results[0]
 	} else {
-		output["payload"] = results
+		msg["payload"] = results
 	}
-	return output, nil
+	out.Send(0, msg)
+	return nil
 }
 
 // simpleSelector is one whitespace-separated part of Selector: an optional
@@ -221,6 +221,7 @@ func renderHTML(n *html.Node) string {
 	return b.String()
 }
 
+// Validate checks Ret.
 func (n *Node) Validate() error {
 	switch n.Ret {
 	case "", "html", "text", "attr":
@@ -230,15 +231,8 @@ func (n *Node) Validate() error {
 	}
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"selector": n.Selector,
-		"ret":      n.Ret,
-		"attr":     n.Attr,
-	}
-}
-
-func (n *Node) SetConfig(config map[string]interface{}) error {
+// SetConfig implements registry.Node; it returns Validate's error.
+func (n *Node) SetConfig(config map[string]any) error {
 	if s, ok := config["selector"].(string); ok {
 		n.Selector = s
 	}
@@ -254,7 +248,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("html", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("html", func() registry.Node {
 		return &Node{Ret: "html"}
 	}, registry.NodeMetadata{
 		ID:          "html",

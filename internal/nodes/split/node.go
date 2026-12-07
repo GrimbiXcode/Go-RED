@@ -9,17 +9,11 @@
 // docs/NODE_PALETTE_PLAN.md, Phase 4): a Join node downstream reads the
 // same "parts" key back out.
 //
-// Since one input message becomes N output messages all on the *same*
-// output port - a different fan-out shape than registry.MultiOutputExecutor
-// was designed for (at most one message per port) - only the first part is
-// returned as ExecuteMulti's normal result; the rest are delivered via
-// registry.NodeRuntime.SubmitToNode(rt.NodeID, ...), which re-enters this
-// node's own outgoing wires exactly as if each had been ExecuteMulti's
-// result (the same technique internal/nodes/trigger uses for its delayed
-// second send).
+// Each part is sent as its own message on the single output port.
 package split
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -41,20 +35,19 @@ type Node struct {
 	Separator string
 }
 
-// ExecuteMulti splits Property and returns the first resulting message on
-// the "output" port, dispatching any remaining ones via SubmitToNode.
-func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[string]map[string]interface{}, error) {
+// Receive splits Property and sends one message per part.
+func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Output) error {
 	_, propResolver := base.Resolvers(ctx, input)
 	val, exists := n.Property.Get(propResolver)
 	if !exists {
-		return nil, fmt.Errorf("split: property not found")
+		return fmt.Errorf("split: property not found")
 	}
 
 	mode := n.Mode
 	if mode == "" {
 		mode = detectMode(val)
 		if mode == "" {
-			return nil, fmt.Errorf("split: cannot auto-detect a split mode for %T; configure Mode explicitly", val)
+			return fmt.Errorf("split: cannot auto-detect a split mode for %T; configure Mode explicitly", val)
 		}
 	}
 
@@ -63,35 +56,29 @@ func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[
 	case "array":
 		arr, ok := val.([]interface{})
 		if !ok {
-			return nil, fmt.Errorf("split: property is not an array, got %T", val)
+			return fmt.Errorf("split: property is not an array, got %T", val)
 		}
 		parts = n.splitArray(arr, input)
 	case "string":
 		str, ok := val.(string)
 		if !ok {
-			return nil, fmt.Errorf("split: property is not a string, got %T", val)
+			return fmt.Errorf("split: property is not a string, got %T", val)
 		}
 		parts = n.splitString(str, input)
 	case "object":
 		obj, ok := val.(map[string]interface{})
 		if !ok {
-			return nil, fmt.Errorf("split: property is not an object, got %T", val)
+			return fmt.Errorf("split: property is not an object, got %T", val)
 		}
 		parts = n.splitObject(obj, input)
 	default:
-		return nil, fmt.Errorf("split: unsupported mode %q", mode)
+		return fmt.Errorf("split: unsupported mode %q", mode)
 	}
 
-	if len(parts) == 0 {
-		return map[string]map[string]interface{}{}, nil
+	for _, p := range parts {
+		out.Send(0, p)
 	}
-
-	if rt, ok := base.Runtime(ctx); ok {
-		for _, p := range parts[1:] {
-			rt.SubmitToNode(rt.NodeID, p)
-		}
-	}
-	return map[string]map[string]interface{}{"output": parts[0]}, nil
+	return nil
 }
 
 func detectMode(val interface{}) string {
@@ -111,7 +98,7 @@ func (n *Node) splitArray(arr []interface{}, input map[string]interface{}) []map
 	groupID := uuid.New().String()
 	result := make([]map[string]interface{}, len(arr))
 	for i, item := range arr {
-		msg := base.CloneMap(input)
+		msg := registry.CloneMsg(input)
 		msg["payload"] = item
 		msg["parts"] = map[string]interface{}{
 			"id": groupID, "index": float64(i), "count": float64(len(arr)), "type": "array",
@@ -130,7 +117,7 @@ func (n *Node) splitString(s string, input map[string]interface{}) []map[string]
 	groupID := uuid.New().String()
 	result := make([]map[string]interface{}, len(pieces))
 	for i, p := range pieces {
-		msg := base.CloneMap(input)
+		msg := registry.CloneMsg(input)
 		msg["payload"] = p
 		msg["parts"] = map[string]interface{}{
 			"id": groupID, "index": float64(i), "count": float64(len(pieces)), "type": "string", "ch": sep,
@@ -150,7 +137,7 @@ func (n *Node) splitObject(obj map[string]interface{}, input map[string]interfac
 	groupID := uuid.New().String()
 	result := make([]map[string]interface{}, len(keys))
 	for i, k := range keys {
-		msg := base.CloneMap(input)
+		msg := registry.CloneMsg(input)
 		msg["payload"] = obj[k]
 		msg["topic"] = k
 		msg["parts"] = map[string]interface{}{
@@ -159,17 +146,6 @@ func (n *Node) splitObject(obj map[string]interface{}, input map[string]interfac
 		result[i] = msg
 	}
 	return result
-}
-
-// Execute exists only to satisfy registry.NodeExecutor (embedded in
-// registry.MultiOutputExecutor) - the engine always calls ExecuteMulti for
-// a node implementing it, never this.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	outputs, err := n.ExecuteMulti(ctx, input)
-	if err != nil {
-		return nil, err
-	}
-	return outputs["output"], nil
 }
 
 func (n *Node) Validate() error {
@@ -181,14 +157,7 @@ func (n *Node) Validate() error {
 	}
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"property":  base.PropertyRefToConfig(n.Property),
-		"mode":      n.Mode,
-		"separator": n.Separator,
-	}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Property = base.ParsePropertyRef(config["property"], typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"})
 	if m, ok := config["mode"].(string); ok {
@@ -202,7 +171,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("split", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("split", func() registry.Node {
 		return &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}}
 	}, registry.NodeMetadata{
 		ID:          "split",
