@@ -1,0 +1,161 @@
+# Go-RED: Plan zur Node-RED-Parität
+
+Stand: 2026-12-07, Basis `c0a0e91` (nach Abschluss von `NEXT_LEVEL_PLAN.md`, Phasen 0–7).
+
+Ziel: Go-RED soll eine bestehende Node-RED-Installation ersetzen können. Das heißt konkret:
+ein typischer `flows.json` aus der Praxis (mit Subflows, Function-Nodes mit mehreren
+Ausgängen, JSONata, Cron-Injects, Credentials) lässt sich importieren, deployen und läuft
+ohne Handarbeit; Werkzeuge, die die Node-RED-Admin-API sprechen, funktionieren weiter.
+
+Die Liste unten beschreibt Lücken gegenüber dem Code, nicht gegenüber Prosa. Jede Phase endet
+mit Tests, aktualisierter `docs/PROTOCOL.md` und den betroffenen `AGENTS.md` (siehe Regeln im
+Root-`AGENTS.md`).
+
+---
+
+## 1. Ist-Analyse: was fehlt
+
+### 1.1 Blockiert die Migration bestehender Flows
+
+| # | Lücke | Fundstelle |
+|---|---|---|
+| L1 | **Subflows** (`subflow`, `subflow:<id>`) werden beim Import übersprungen; Engine und Editor kennen kein Subflow-Konzept | `internal/nodered/nodered.go` (Import), kein Engine-Modell |
+| L2 | **Gruppen** (`group`) werden übersprungen | `internal/nodered/nodered.go` |
+| L3 | **Function-Node** nur teilkompatibel: ein Ausgang, kein `node.send/done/status/warn/error`, kein `context`, kein `env`, kein asynchrones Senden (`setTimeout`, Promises), keine *On Start*/*On Stop*-Tabs, keine `libs`; eine VM hinter einem Mutex | `internal/nodes/function/node.go` |
+| L4 | **JSONata** bewusst nicht unterstützt; Change/Switch/Inject/Join-Ausdrücke aus Node-RED sind nicht übertragbar | `internal/typedvalue/typedvalue.go:9` |
+| L5 | **Unbekannte Node-Typen** verhindern das Deploy; kein Erweiterungsmechanismus für Contrib-Nodes | `internal/registry` |
+
+### 1.2 Gängige Funktionen, die fehlen
+
+| # | Lücke |
+|---|---|
+| L6 | Inject: nur *einmal beim Deploy* und festes Intervall; kein Cron, keine Uhrzeit/Wochentage, kein *Intervall zwischen Zeiten* |
+| L7 | Kontext nur im Speicher (`internal/registry/context_store.go`); kein persistenter Store (`contextStorage`), kein Node-Kontext |
+| L8 | Keine getrennte, verschlüsselte Credential-Ablage; Passwörter stehen in der Flow-Datei |
+| L9 | Link Out nur innerhalb eines Flows, kein `link call` mit Rückgabe |
+| L10 | `env` liest nur `os.Getenv`; keine Umgebungsvariablen pro Flow/Gruppe/Subflow |
+| L11 | Typed Values ohne `date`, `bin`, `re`, `jsonata` |
+| L12 | Deploy nur pro Flow; kein *Full* / *Modified Flows* / *Modified Nodes*, keine Konflikterkennung bei geändertem Serverstand |
+| L13 | Fehlende Nodes: `link call`, `filter`-Modi prüfen, E-Mail, Serial, SQLite, Feed; Dashboard als eigenes Thema |
+
+### 1.3 Betrieb und Ökosystem
+
+| # | Lücke |
+|---|---|
+| L14 | Keine Node-RED-kompatible Admin-API (`/flows`, `/flow/:id`, `/nodes`, `/context/...`) |
+| L15 | Nur ein Bearer-Token; kein `adminAuth` mit Benutzern, Rollen (read/full), OAuth |
+| L16 | Keine *Projects* (Git-Versionierung der Flows, Diff) |
+| L17 | Kein Kontext-Sidebar-Tab im Editor |
+| L18 | Editor: keine Gruppen, keine flowübergreifende Suche, kein Diff vor Deploy, keine Bibliothek, keine Config-Node-Verwaltung |
+
+---
+
+## 2. Phasen
+
+### Phase 0 — Bereinigung und stabile Basis (eigene Session, vor allem anderen)
+
+Das Repository enthält Altlasten früherer Agent-Durchläufe. Bevor neue Konzepte (Subflows,
+Credentials, persistenter Kontext) in Engine und Registry einziehen, braucht es eine Basis,
+auf der diese sauber andocken können. Die Bereinigung läuft in einer eigenen Session auf
+eigenem Branch und darf große Umbauten oder Neubauten vorschlagen und umsetzen, wo der Befund
+es rechtfertigt.
+
+Schwerpunkte:
+
+- **Inventur**: toter Code, doppelte Hilfsfunktionen, veraltete Pläne (`IMPLEMENTATION_PLAN.md`,
+  `FRONTEND_NODE_RED_REDESIGN.md`, `NODE_PALETTE_PLAN.md` gegen den Code prüfen), Dateien ohne
+  Zweck, inkonsistente Benennung.
+- **Node-Modell**: `NodeExecutor`/`ExecuteMulti`/`NodeRuntime` so schneiden, dass ein Node
+  Nachrichten asynchron und auf mehrere Ausgänge senden, Status melden und `done` signalisieren
+  kann (Voraussetzung für L3, L9, Subflows). Einheitliche Konfig-Dekodierung in `base/`.
+- **Engine**: Grenzen zwischen Definition, Snapshot und Laufzeitinstanz prüfen; Platz für
+  verschachtelte Instanzen (Subflows) und flowübergreifendes Routing (L9) schaffen.
+- **Persistenz**: `internal/state` so schneiden, dass Credentials und Kontext eigene Stores
+  bekommen können.
+- **Frontend**: Store-Schnitt, doppelte Komponenten, Typen aus `generated.ts` statt Handarbeit.
+- **Qualität**: Testlücken, flakige Tests, `make check` grün.
+
+Ergebnis: ein Bericht (`docs/CLEANUP_REPORT.md`) mit Befunden und Entscheidungen, die Umbauten
+selbst, alle Checks grün. Die folgenden Phasen bauen auf diesem Stand auf.
+
+### Phase 1 — Node-API und Function-Node (L3)
+
+- Node-API: `send(msgs, port)`, `done(err)`, `status`, `warn/error`, Node-Kontext, `env`.
+- Function-Node: `outputs: n`, Rückgabe als Array (auch verschachtelt), `node.send` synchron
+  und asynchron, `setTimeout`/`setInterval`/Promises mit Abbruch bei Undeploy, `context` /
+  `flow` / `global`, `env.get`, Tabs *On Start* / *On Stop*, VM-Pool statt eines Mutex.
+- Import: `outputs`, `initialize`, `finalize`, `libs` (mit Warnung, solange `require` fehlt).
+- Abnahme: Node-RED-Beispiel-Functions (mehrere Ausgänge, async, Kontext) als Tests.
+
+### Phase 2 — Subflows und Gruppen (L1, L2, L10)
+
+- Modell: Subflow-Definition (Ein-/Ausgänge, Eigenschaften, `env`), Instanz-Node
+  `subflow:<id>`; Persistenz mit `schemaVersion`-Migration.
+- Engine: Instanziierung beim Deploy (ID-Präfixe, eigener Kontext, Status-Node des Subflows).
+- Gruppen: Rahmen, Name, Farbe, `env` pro Gruppe; Import und Export.
+- Env-Auflösung: Node → Gruppe → Subflow → Flow → Prozess.
+- Editor: Subflow anlegen aus Auswahl, Subflow bearbeiten, Gruppen zeichnen.
+
+### Phase 3 — Zeitsteuerung, Kontext, Credentials (L6, L7, L8)
+
+- Inject: Cron-Ausdrücke, Uhrzeit an Wochentagen, Intervall zwischen Zeiten; Import der
+  Node-RED-Felder `crontab`, `repeat`.
+- Kontext: Store-Schnittstelle mit `memory` und `localfilesystem` (verzögertes Schreiben,
+  Flush beim Stopp), Node-Kontext, mehrere benannte Stores (`flow.get(key, store)`).
+- Credentials: eigene Datei, AES verschlüsselt mit `credentialSecret`; Schema markiert
+  geheime Felder; API liefert sie nie im Klartext zurück; Import/Export ohne Geheimnisse.
+
+### Phase 4 — Ausdrücke und Typed Values (L4, L11)
+
+- Entscheidung JSONata: Go-Port prüfen (Abdeckung, Lizenz, Performance) gegen die
+  Referenzimplementierung in goja. Benchmark beider Wege vor der Wahl.
+- Typed Values `jsonata`, `date`, `bin`, `re`; Change/Switch/Inject/Join nutzen sie.
+
+### Phase 5 — Routing und Deploy (L9, L12)
+
+- Link Out über Flows hinweg, `link call` mit Rückgabe und Timeout.
+- Deploy-Modi *Full*, *Modified Flows*, *Modified Nodes*; Revision und Konflikterkennung.
+
+### Phase 6 — Kompatible Admin-API und Benutzer (L14, L15)
+
+- Node-RED-Admin-API v2 (`/flows` mit `rev`, `/flow/:id`, `/nodes`, `/context`) neben der
+  eigenen API, gleiche Middleware.
+- `adminAuth`: Benutzer mit bcrypt-Passwörtern, Rollen `read`/`*`, Tokens; optional OIDC.
+
+### Phase 7 — Erweiterbarkeit und Nodes (L5, L13)
+
+- Entscheidung Erweiterungsmodell: Go-Plugins (eingeschränkt), externe Prozesse über ein
+  Protokoll, oder JS-Nodes in goja für einfache Contrib-Nodes. Prototyp vor Entscheidung.
+- Nodes: `link call` (Phase 5), E-Mail, Serial, SQLite, Feed; Dashboard als eigener Plan.
+- Unbekannte Typen: als Platzhalter deploybar machen (Nachrichten verwerfen, Warnung).
+
+### Phase 8 — Editor-Parität (L16–L18)
+
+- Kontext-Tab, flowübergreifende Suche, Diff vor Deploy, Bibliothek, Config-Node-Verwaltung.
+- Projects (Git) als letzter Schritt.
+
+---
+
+## 3. Reihenfolge und Abhängigkeiten
+
+| Phase | Inhalt | Hängt ab von |
+|---|---|---|
+| 0 | Bereinigung, stabile Basis | – |
+| 1 | Node-API, Function-Node | 0 |
+| 2 | Subflows, Gruppen, Env | 0, 1 |
+| 3 | Cron, Kontext-Stores, Credentials | 0 |
+| 4 | JSONata, Typed Values | 0 |
+| 5 | Link über Flows, Deploy-Modi | 1, 2 |
+| 6 | Admin-API, Benutzer | 3, 5 |
+| 7 | Erweiterbarkeit, Nodes | 1 |
+| 8 | Editor-Parität | 2, 3 |
+
+Phasen 3 und 4 können nach Phase 0 parallel zu 1 und 2 laufen.
+
+## 4. Definition of Done
+
+- Ein Referenz-Set echter `flows.json` (in `internal/nodered/testdata/`, mit Subflows, Gruppen,
+  Function mit mehreren Ausgängen, JSONata, Cron-Inject, MQTT mit Credentials) importiert ohne
+  Warnung, deployt und verhält sich in Ende-zu-Ende-Tests wie in Node-RED.
+- Ein Skript gegen die Node-RED-Admin-API (`GET/POST /flows`) läuft unverändert.
+- `make check` grün; `docs/PROTOCOL.md` und die README-Feature-Matrix beschreiben den Stand.
