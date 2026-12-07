@@ -11,20 +11,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestNewFileStateManager(t *testing.T) {
+func TestNewFlowStore(t *testing.T) {
 	t.Run("should create file state manager with default directory", func(t *testing.T) {
 		// Create a temporary directory
 		tmpDir, err := os.MkdirTemp("", "go-red-test")
 		require.NoError(t, err)
 		defer os.RemoveAll(tmpDir)
 
-		manager, err := NewFileStateManager(tmpDir)
+		manager, err := NewFlowStore(tmpDir)
 		require.NoError(t, err)
 		assert.NotNil(t, manager)
 	})
 
 	t.Run("should fail when the base path is blocked by a file", func(t *testing.T) {
-		// NewFileStateManager auto-creates its base directory (and the
+		// NewFlowStore auto-creates its base directory (and the
 		// "flows" subdirectory) via os.MkdirAll, so a merely-missing path
 		// is not itself an error case - the default "data" dir
 		// (cmd/go-red/main.go's -data-dir flag) relies on exactly that
@@ -40,18 +40,18 @@ func TestNewFileStateManager(t *testing.T) {
 		blockingFile := filepath.Join(tmpDir, "blocker")
 		require.NoError(t, os.WriteFile(blockingFile, []byte("not a directory"), 0644))
 
-		_, err = NewFileStateManager(filepath.Join(blockingFile, "subdir"))
+		_, err = NewFlowStore(filepath.Join(blockingFile, "subdir"))
 		assert.Error(t, err)
 	})
 }
 
-func TestFileStateManagerSaveAndLoadFlow(t *testing.T) {
+func TestFlowStoreSaveAndLoadFlow(t *testing.T) {
 	// Create a temporary directory
 	tmpDir, err := os.MkdirTemp("", "go-red-test")
 	require.NoError(t, err)
 	defer os.RemoveAll(tmpDir)
 
-	manager, err := NewFileStateManager(tmpDir)
+	manager, err := NewFlowStore(tmpDir)
 	require.NoError(t, err)
 
 	t.Run("should save and load flow", func(t *testing.T) {
@@ -140,13 +140,13 @@ func TestFileStateManagerSaveAndLoadFlow(t *testing.T) {
 	})
 }
 
-func TestFileStateManagerDeleteFlow(t *testing.T) {
+func TestFlowStoreDeleteFlow(t *testing.T) {
 	// Create a temporary directory
 	tmpDir, err := os.MkdirTemp("", "go-red-test")
 	require.NoError(t, err)
 	defer os.RemoveAll(tmpDir)
 
-	manager, err := NewFileStateManager(tmpDir)
+	manager, err := NewFlowStore(tmpDir)
 	require.NoError(t, err)
 
 	t.Run("should delete flow", func(t *testing.T) {
@@ -176,13 +176,13 @@ func TestFileStateManagerDeleteFlow(t *testing.T) {
 	})
 }
 
-func TestFileStateManagerLoadAllFlows(t *testing.T) {
+func TestFlowStoreLoadAllFlows(t *testing.T) {
 	// Create a temporary directory
 	tmpDir, err := os.MkdirTemp("", "go-red-test")
 	require.NoError(t, err)
 	defer os.RemoveAll(tmpDir)
 
-	manager, err := NewFileStateManager(tmpDir)
+	manager, err := NewFlowStore(tmpDir)
 	require.NoError(t, err)
 
 	t.Run("should load all flows", func(t *testing.T) {
@@ -215,7 +215,7 @@ func TestFileStateManagerLoadAllFlows(t *testing.T) {
 		require.NoError(t, err)
 		defer os.RemoveAll(emptyDir)
 
-		emptyManager, err := NewFileStateManager(emptyDir)
+		emptyManager, err := NewFlowStore(emptyDir)
 		require.NoError(t, err)
 
 		flows, err := emptyManager.LoadAllFlows()
@@ -224,13 +224,13 @@ func TestFileStateManagerLoadAllFlows(t *testing.T) {
 	})
 }
 
-func TestFileStateManagerDirectoryStructure(t *testing.T) {
+func TestFlowStoreDirectoryStructure(t *testing.T) {
 	// Create a temporary directory
 	tmpDir, err := os.MkdirTemp("", "go-red-test")
 	require.NoError(t, err)
 	defer os.RemoveAll(tmpDir)
 
-	manager, err := NewFileStateManager(tmpDir)
+	manager, err := NewFlowStore(tmpDir)
 	require.NoError(t, err)
 
 	t.Run("should create directory structure on save", func(t *testing.T) {
@@ -254,7 +254,7 @@ func TestFileStateManagerDirectoryStructure(t *testing.T) {
 	t.Run("should create base path if not exists", func(t *testing.T) {
 		// Use a new temporary directory
 		newDir := filepath.Join(tmpDir, "new", "nested", "path")
-		manager, err := NewFileStateManager(newDir)
+		manager, err := NewFlowStore(newDir)
 		require.NoError(t, err)
 		assert.NotNil(t, manager)
 
@@ -269,13 +269,13 @@ func TestFileStateManagerDirectoryStructure(t *testing.T) {
 	})
 }
 
-func TestFileStateManagerConcurrentOperations(t *testing.T) {
+func TestFlowStoreConcurrentOperations(t *testing.T) {
 	t.Run("should handle concurrent flow operations", func(t *testing.T) {
 		tmpDir, err := os.MkdirTemp("", "go-red-concurrent-test")
 		require.NoError(t, err)
 		defer os.RemoveAll(tmpDir)
 
-		manager, err := NewFileStateManager(tmpDir)
+		manager, err := NewFlowStore(tmpDir)
 		require.NoError(t, err)
 
 		// Create flows concurrently
@@ -301,13 +301,13 @@ func TestFileStateManagerConcurrentOperations(t *testing.T) {
 	})
 }
 
-func TestFileStateManagerFlowPath(t *testing.T) {
+func TestFlowStoreFlowPath(t *testing.T) {
 	t.Run("should use correct flow file path", func(t *testing.T) {
 		tmpDir, err := os.MkdirTemp("", "go-red-path-test")
 		require.NoError(t, err)
 		defer os.RemoveAll(tmpDir)
 
-		manager, err := NewFileStateManager(tmpDir)
+		manager, err := NewFlowStore(tmpDir)
 		require.NoError(t, err)
 
 		// Save a flow
@@ -324,10 +324,10 @@ func TestFileStateManagerFlowPath(t *testing.T) {
 	})
 }
 
-func TestFileStateManagerQuarantine(t *testing.T) {
-	newManager := func(t *testing.T) *FileStateManager {
+func TestFlowStoreQuarantine(t *testing.T) {
+	newManager := func(t *testing.T) *FlowStore {
 		t.Helper()
-		manager, err := NewFileStateManager(t.TempDir())
+		manager, err := NewFlowStore(t.TempDir())
 		require.NoError(t, err)
 		manager.now = func() time.Time { return time.Date(2026, 9, 20, 10, 15, 0, 0, time.UTC) }
 		return manager
@@ -337,9 +337,9 @@ func TestFileStateManagerQuarantine(t *testing.T) {
 		manager := newManager(t)
 		require.NoError(t, manager.SaveFlow(engine.NewFlow("good", "Good")))
 		badContent := `{"id": "bad", "name": "Broken`
-		badPath := writeRawFlowFile(t, manager.basePath, "bad", badContent)
-		arrayPath := writeRawFlowFile(t, manager.basePath, "array", `[1, 2, 3]`)
-		nullPath := writeRawFlowFile(t, manager.basePath, "null", `null`)
+		badPath := writeRawFlowFile(t, manager.dir.Base(), "bad", badContent)
+		arrayPath := writeRawFlowFile(t, manager.dir.Base(), "array", `[1, 2, 3]`)
+		nullPath := writeRawFlowFile(t, manager.dir.Base(), "null", `null`)
 
 		flows, err := manager.LoadAllFlows()
 		require.NoError(t, err)
@@ -351,7 +351,7 @@ func TestFileStateManagerQuarantine(t *testing.T) {
 			assert.True(t, os.IsNotExist(err), "%s should have been moved", path)
 		}
 
-		quarantineDir := filepath.Join(manager.basePath, "quarantine")
+		quarantineDir := filepath.Join(manager.dir.Base(), "quarantine")
 		quarantined, err := os.ReadFile(filepath.Join(quarantineDir, "bad.20260920T101500Z.json"))
 		require.NoError(t, err)
 		assert.Equal(t, badContent, string(quarantined), "the file is moved verbatim, not rewritten")
@@ -371,7 +371,7 @@ func TestFileStateManagerQuarantine(t *testing.T) {
 
 	t.Run("LoadFlow should report a corrupt file and leave it in place", func(t *testing.T) {
 		manager := newManager(t)
-		path := writeRawFlowFile(t, manager.basePath, "bad", `{not json`)
+		path := writeRawFlowFile(t, manager.dir.Base(), "bad", `{not json`)
 
 		_, err := manager.LoadFlow("bad")
 		require.Error(t, err)
@@ -379,13 +379,13 @@ func TestFileStateManagerQuarantine(t *testing.T) {
 
 		_, err = os.Stat(path)
 		assert.NoError(t, err, "LoadFlow must not move the file")
-		_, err = os.Stat(filepath.Join(manager.basePath, "quarantine"))
+		_, err = os.Stat(filepath.Join(manager.dir.Base(), "quarantine"))
 		assert.True(t, os.IsNotExist(err), "LoadFlow must not create the quarantine directory")
 	})
 
 	t.Run("LoadAllFlows should skip but not quarantine an object that does not fit the flow shape", func(t *testing.T) {
 		manager := newManager(t)
-		path := writeRawFlowFile(t, manager.basePath, "shape", `{"id": "shape", "nodes": 5}`)
+		path := writeRawFlowFile(t, manager.dir.Base(), "shape", `{"id": "shape", "nodes": 5}`)
 
 		_, err := manager.LoadFlow("shape")
 		require.Error(t, err)
@@ -396,18 +396,18 @@ func TestFileStateManagerQuarantine(t *testing.T) {
 		assert.Empty(t, flows)
 		_, err = os.Stat(path)
 		assert.NoError(t, err, "a syntactically valid object is not corrupt and stays put")
-		_, err = os.Stat(filepath.Join(manager.basePath, "quarantine"))
+		_, err = os.Stat(filepath.Join(manager.dir.Base(), "quarantine"))
 		assert.True(t, os.IsNotExist(err))
 	})
 
 	t.Run("LoadAllFlows should treat trailing garbage as corrupt", func(t *testing.T) {
 		manager := newManager(t)
-		writeRawFlowFile(t, manager.basePath, "trailing", `{"id": "trailing"} extra`)
+		writeRawFlowFile(t, manager.dir.Base(), "trailing", `{"id": "trailing"} extra`)
 
 		flows, err := manager.LoadAllFlows()
 		require.NoError(t, err)
 		assert.Empty(t, flows)
-		_, err = os.Stat(filepath.Join(manager.basePath, "quarantine", "trailing.20260920T101500Z.json"))
+		_, err = os.Stat(filepath.Join(manager.dir.Base(), "quarantine", "trailing.20260920T101500Z.json"))
 		assert.NoError(t, err)
 	})
 }

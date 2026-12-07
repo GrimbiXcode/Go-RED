@@ -100,9 +100,9 @@ func main() {
 	nodeRegistry := registry.GetGlobalRegistry()
 	slog.Info("node registry initialized", "nodeTypes", len(nodeRegistry.GetAllNodes()))
 
-	stateManager, err := state.NewFileStateManagerWithOptions(config.DataDir, state.Options{BackupKeep: config.BackupKeep, BackupMinInterval: config.BackupInterval})
+	flowStore, err := state.NewFlowStoreWithOptions(config.DataDir, state.Options{BackupKeep: config.BackupKeep, BackupMinInterval: config.BackupInterval})
 	if err != nil {
-		slog.Error("failed to create state manager", "err", err)
+		slog.Error("failed to open the flow store", "err", err)
 		os.Exit(1)
 	}
 
@@ -111,7 +111,7 @@ func main() {
 		MaxInflightPerFlow: config.MaxInflight,
 		DefaultTimeout:     30 * time.Second,
 	}, nodeRegistry)
-	flowEngine.SetStateManager(stateManager)
+	flowEngine.SetFlowStore(flowStore)
 
 	if err := flowEngine.Start(); err != nil {
 		slog.Error("failed to start flow engine", "err", err)

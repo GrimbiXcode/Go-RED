@@ -9,7 +9,7 @@ only in `_test.go` files).
 
 | File | Contents |
 |---|---|
-| `engine.go` | `EngineConfig`, `StateManager`, `FlowEngine`, sentinel errors, `ValidateFlowID`, definition API, deploy/undeploy, `InjectMessage` |
+| `engine.go` | `EngineConfig`, `FlowStore`, `FlowEngine`, sentinel errors, `ValidateFlowID`, definition API, deploy/undeploy, `InjectMessage` |
 | `runtime.go` | `flowRuntime`, `nodeInstance`, `plan`, wiring, `send`/`deliver`/`enqueue`, dispatcher, `execute`/`completion`, `stop`, `ContextScope`, `newContext` |
 | `flow.go` | `Flow`, `Node`, `NodeConnection`, `FlowConfig`, `FlowStatus`, `NewFlow`, `AddNode`/`RemoveNode`/`AddConnection`/`RemoveConnection`, `Validate`, `Clone` |
 | `events.go` | `Event` types, the event hub, debug log, node status, counters, `/metrics` helpers |
@@ -34,7 +34,7 @@ of the pointer; callers must not mutate it afterwards.
 ## Public API (all on `*FlowEngine`)
 
 - Construction: `NewFlowEngine(config, registry)`, `DefaultEngineConfig()`,
-  `SetStateManager`, `Start` (event dispatcher + metrics loop), `Stop`
+  `SetFlowStore`, `Start` (event dispatcher + metrics loop), `Stop`
   (stops every flow, idempotent).
 - Definitions: `CreateFlow`, `AddFlow`, `UpdateFlow(id, func(*Flow) error)`,
   `DeleteFlow`, `GetFlow`, `GetAllFlows` (sorted by `Order`, `CreatedAt`,
@@ -63,7 +63,7 @@ echoed to clients. `ValidateFlowID` enforces
 
 - `e.mu` (RWMutex) protects `flows` and `active`. Functions with the
   `Locked` suffix require it held; everything else takes it.
-- `persistLocked` calls the state manager under `e.mu`, so nothing mutates
+- `persistLocked` calls the flow store under `e.mu`, so nothing mutates
   the flow while it is serialized.
 - `debugMu`, `statusMu` and `stopMu` are independent and never nested with
   `e.mu` inside a node execution. A runtime is immutable after deploy except
@@ -131,8 +131,8 @@ kept per flow in a ring of `debugLogSize` = 200; statuses until undeploy.
   `registerSink` (the metadata decides the ports), copy real types with
   `registerReal`. Register the same sink pointer you inspect later.
 - `createTestEngine()` (`engine_test.go`) uses the global registry with the
-  real inject/function/debug nodes; `memoryStateManager` is the in-memory
-  `StateManager`.
+  real inject/function/debug nodes; `memoryFlowStore` is the in-memory
+  `FlowStore`.
 - `runtime_test.go` covers routing, copies, async sends, deferred
   completion, errors, lifecycle and runtime services; `dispatch_test.go` the
   slot bound, undeploy waiting for executions, full-queue drops and

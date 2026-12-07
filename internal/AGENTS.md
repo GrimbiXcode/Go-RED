@@ -13,7 +13,7 @@ internal/
 ├── nodered/     Node-RED flows.json import/export (engine.Flow <-> Node-RED arrays)
 ├── nodes/       one package per built-in node type, plus nodes/base helpers
 ├── registry/    the node API (Node, InputNode, Starter, Output), NodeMetadata/schema, NodeRuntime
-├── state/       FileStateManager: flow files, backups, quarantine, schema migrations
+├── state/       persistence: DataDir layout, FlowStore (flow files, backups, quarantine, migrations)
 ├── typedvalue/  Node-RED style typed inputs ({type, value} / {type, path}) and resolvers
 └── webui/       the built editor embedded with go:embed (Dist()); dist/ is written by npm run build
 ```
@@ -25,7 +25,7 @@ registry     imports no other internal package
 typedvalue   imports no other internal package
 webui        imports no other internal package
 engine       -> registry
-state        -> engine        (implements engine.StateManager)
+state        -> engine        (implements engine.FlowStore)
 nodered      -> engine
 dto          -> engine
 nodes/base   -> registry, typedvalue

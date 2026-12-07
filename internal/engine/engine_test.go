@@ -311,21 +311,21 @@ func TestFlowEngineCreateDeployLifecycle(t *testing.T) {
 	assert.ErrorIs(t, engine.DeployFlow("missing"), ErrFlowNotFound)
 }
 
-// memoryStateManager is an in-memory StateManager for engine tests.
-type memoryStateManager struct {
+// memoryFlowStore is an in-memory StateManager for engine tests.
+type memoryFlowStore struct {
 	flows map[string]*Flow
 }
 
-func newMemoryStateManager() *memoryStateManager {
-	return &memoryStateManager{flows: make(map[string]*Flow)}
+func newMemoryFlowStore() *memoryFlowStore {
+	return &memoryFlowStore{flows: make(map[string]*Flow)}
 }
 
-func (m *memoryStateManager) SaveFlow(flow *Flow) error {
+func (m *memoryFlowStore) SaveFlow(flow *Flow) error {
 	m.flows[flow.ID] = flow.Clone()
 	return nil
 }
 
-func (m *memoryStateManager) LoadFlow(flowID string) (*Flow, error) {
+func (m *memoryFlowStore) LoadFlow(flowID string) (*Flow, error) {
 	flow, ok := m.flows[flowID]
 	if !ok {
 		return nil, ErrFlowNotFound
@@ -333,7 +333,7 @@ func (m *memoryStateManager) LoadFlow(flowID string) (*Flow, error) {
 	return flow.Clone(), nil
 }
 
-func (m *memoryStateManager) LoadAllFlows() ([]*Flow, error) {
+func (m *memoryFlowStore) LoadAllFlows() ([]*Flow, error) {
 	flows := make([]*Flow, 0, len(m.flows))
 	for _, flow := range m.flows {
 		flows = append(flows, flow.Clone())
@@ -341,7 +341,7 @@ func (m *memoryStateManager) LoadAllFlows() ([]*Flow, error) {
 	return flows, nil
 }
 
-func (m *memoryStateManager) DeleteFlow(flowID string) error {
+func (m *memoryFlowStore) DeleteFlow(flowID string) error {
 	if _, ok := m.flows[flowID]; !ok {
 		return ErrFlowNotFound
 	}
@@ -351,7 +351,7 @@ func (m *memoryStateManager) DeleteFlow(flowID string) error {
 
 func TestFlowEngineLoadAllFlows(t *testing.T) {
 	t.Run("should load every flow and deploy only those that were running", func(t *testing.T) {
-		sm := newMemoryStateManager()
+		sm := newMemoryFlowStore()
 
 		running := NewFlow("was-running", "Was Running")
 		running.Nodes["node-1"] = &Node{ID: "node-1", Type: "debug"}
@@ -367,7 +367,7 @@ func TestFlowEngineLoadAllFlows(t *testing.T) {
 		sm.SaveFlow(broken)
 
 		engine := createTestEngine()
-		engine.SetStateManager(sm)
+		engine.SetFlowStore(sm)
 		engine.Start()
 		defer engine.Stop()
 

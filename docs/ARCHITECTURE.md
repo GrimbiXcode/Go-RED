@@ -48,7 +48,7 @@ read-only queries (`docs/PROTOCOL.md`).
 1. **Flow Engine** (`internal/engine`) - flow lifecycle, message routing, runtime events
 2. **Node Registry** (`internal/registry`) - node types, their schemas and the `NodeRuntime` nodes talk to
 3. **Nodes** (`internal/nodes/*`, shared helpers in `internal/nodes/base`) - the built-in node implementations
-4. **State Manager** (`internal/state`) - persists flows (versioned files, backups, quarantine)
+4. **Persistence** (`internal/state`) - the data directory layout and the flow store (versioned files, backups, quarantine); credentials and context stores go next to it
 5. **HTTP layer** (`cmd/go-red`) - REST, WebSocket hub, configuration, security, metrics
 
 ---
@@ -106,7 +106,7 @@ tests keep it that way.
 
 ### Flow lifecycle
 
-A flow definition (what the editor edits and the state manager persists)
+A flow definition (what the editor edits and the flow store persists)
 and a running instance (a snapshot taken at deploy time) are separate
 objects; editing never touches what runs until the next deploy.
 

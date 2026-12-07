@@ -9,10 +9,10 @@ import (
 )
 
 func TestMigrateV2_DropsUnusedFields(t *testing.T) {
-	manager, err := NewFileStateManager(t.TempDir())
+	manager, err := NewFlowStore(t.TempDir())
 	require.NoError(t, err)
 
-	writeRawFlowFile(t, manager.basePath, "a", `{"schemaVersion":2,"id":"a","name":"A","version":"1.0",
+	writeRawFlowFile(t, manager.dir.Base(), "a", `{"schemaVersion":2,"id":"a","name":"A","version":"1.0",
 		"config":{"timeout":30000000000,"maxConcurrency":4,"retryPolicy":{"maxRetries":3},"environment":{"HOST":"x"}}}`)
 
 	flow, err := manager.LoadFlow("a")
@@ -21,7 +21,7 @@ func TestMigrateV2_DropsUnusedFields(t *testing.T) {
 	assert.Equal(t, map[string]string{"HOST": "x"}, flow.Config.Environment)
 
 	require.NoError(t, manager.SaveFlow(flow))
-	raw := readRawFlowFile(t, filepath.Join(manager.basePath, "flows", "a.json"))
+	raw := readRawFlowFile(t, filepath.Join(manager.dir.Base(), "flows", "a.json"))
 	assert.Equal(t, float64(3), raw[schemaVersionKey])
 	assert.NotContains(t, raw, "version")
 	config := raw["config"].(map[string]any)

@@ -23,21 +23,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// memoryStateManager is an in-memory engine.StateManager for handler tests.
-type memoryStateManager struct {
+// memoryFlowStore is an in-memory engine.FlowStore for handler tests.
+type memoryFlowStore struct {
 	flows map[string]*engine.Flow
 }
 
-func newMemoryStateManager() *memoryStateManager {
-	return &memoryStateManager{flows: make(map[string]*engine.Flow)}
+func newMemoryFlowStore() *memoryFlowStore {
+	return &memoryFlowStore{flows: make(map[string]*engine.Flow)}
 }
 
-func (m *memoryStateManager) SaveFlow(flow *engine.Flow) error {
+func (m *memoryFlowStore) SaveFlow(flow *engine.Flow) error {
 	m.flows[flow.ID] = flow.Clone()
 	return nil
 }
 
-func (m *memoryStateManager) LoadFlow(flowID string) (*engine.Flow, error) {
+func (m *memoryFlowStore) LoadFlow(flowID string) (*engine.Flow, error) {
 	flow, ok := m.flows[flowID]
 	if !ok {
 		return nil, engine.ErrFlowNotFound
@@ -45,7 +45,7 @@ func (m *memoryStateManager) LoadFlow(flowID string) (*engine.Flow, error) {
 	return flow.Clone(), nil
 }
 
-func (m *memoryStateManager) LoadAllFlows() ([]*engine.Flow, error) {
+func (m *memoryFlowStore) LoadAllFlows() ([]*engine.Flow, error) {
 	flows := make([]*engine.Flow, 0, len(m.flows))
 	for _, flow := range m.flows {
 		flows = append(flows, flow.Clone())
@@ -53,7 +53,7 @@ func (m *memoryStateManager) LoadAllFlows() ([]*engine.Flow, error) {
 	return flows, nil
 }
 
-func (m *memoryStateManager) DeleteFlow(flowID string) error {
+func (m *memoryFlowStore) DeleteFlow(flowID string) error {
 	if _, ok := m.flows[flowID]; !ok {
 		return engine.ErrFlowNotFound
 	}
@@ -61,7 +61,7 @@ func (m *memoryStateManager) DeleteFlow(flowID string) error {
 	return nil
 }
 
-var _ engine.StateManager = (*memoryStateManager)(nil)
+var _ engine.FlowStore = (*memoryFlowStore)(nil)
 
 // newTestServer returns a started engine and the real router (without the
 // WebSocket endpoint) so tests exercise exactly the routes main wires up.
@@ -79,7 +79,7 @@ func newTestServerWith(t *testing.T, opts routerOptions) (*engine.FlowEngine, ht
 		MessageBufferSize: 100,
 		DefaultTimeout:    5 * time.Second,
 	}, reg)
-	e.SetStateManager(newMemoryStateManager())
+	e.SetFlowStore(newMemoryFlowStore())
 	require.NoError(t, e.Start())
 	t.Cleanup(func() { e.Stop() })
 	if opts.WebDir == "" {

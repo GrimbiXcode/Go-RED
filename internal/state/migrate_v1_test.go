@@ -9,7 +9,7 @@ import (
 )
 
 func TestMigrateV1_MaxConcurrencyPlaceholder(t *testing.T) {
-	manager, err := NewFileStateManager(t.TempDir())
+	manager, err := NewFlowStore(t.TempDir())
 	require.NoError(t, err)
 
 	cases := map[string]struct {
@@ -23,14 +23,14 @@ func TestMigrateV1_MaxConcurrencyPlaceholder(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			writeRawFlowFile(t, manager.basePath, "a", tc.content)
+			writeRawFlowFile(t, manager.dir.Base(), "a", tc.content)
 			flow, err := manager.LoadFlow("a")
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, flow.Config.MaxConcurrency)
 
 			// Saving rewrites the file at the current version.
 			require.NoError(t, manager.SaveFlow(flow))
-			raw := readRawFlowFile(t, filepath.Join(manager.basePath, "flows", "a.json"))
+			raw := readRawFlowFile(t, filepath.Join(manager.dir.Base(), "flows", "a.json"))
 			assert.Equal(t, float64(currentSchemaVersion), raw[schemaVersionKey])
 		})
 	}

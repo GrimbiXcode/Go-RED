@@ -90,9 +90,11 @@ func DefaultEngineConfig() EngineConfig {
 	}
 }
 
-// StateManager persists flow definitions. internal/state implements it on
-// the file system; tests use an in-memory one.
-type StateManager interface {
+// FlowStore persists flow definitions. internal/state implements it on the
+// file system; tests use an in-memory one. Other persistent state
+// (credentials, context) gets stores of its own next to it, not methods
+// here.
+type FlowStore interface {
 	SaveFlow(flow *Flow) error
 	LoadFlow(flowID string) (*Flow, error)
 	LoadAllFlows() ([]*Flow, error)
@@ -115,9 +117,9 @@ type FlowEngine struct {
 	flows  map[string]*Flow
 	active map[string]*flowRuntime
 
-	registry     *registry.NodeRegistry
-	stateManager StateManager
-	config       EngineConfig
+	registry *registry.NodeRegistry
+	store    FlowStore
+	config   EngineConfig
 
 	// globalContext is the "global" context scope shared by every flow.
 	globalContext registry.ContextStore
@@ -181,9 +183,10 @@ func (e *FlowEngine) GlobalContext() registry.ContextStore {
 	return e.globalContext
 }
 
-// SetStateManager sets the state manager for the engine.
-func (e *FlowEngine) SetStateManager(sm StateManager) {
-	e.stateManager = sm
+// SetFlowStore sets where flow definitions are persisted. Without one the
+// engine keeps flows in memory only.
+func (e *FlowEngine) SetFlowStore(store FlowStore) {
+	e.store = store
 }
 
 // Start starts the runtime event dispatcher and the metrics loop. Message
@@ -337,14 +340,14 @@ func (e *FlowEngine) stopRuntimeLocked(fr *flowRuntime) {
 	delete(e.active, fr.def.ID)
 }
 
-// persistLocked saves def through the state manager, if one is configured.
+// persistLocked saves def through the flow store, if one is configured.
 // Must be called with e.mu held so nothing mutates def while it is
 // serialized. Failures are logged and returned.
 func (e *FlowEngine) persistLocked(def *Flow) error {
-	if e.stateManager == nil {
+	if e.store == nil {
 		return nil
 	}
-	if err := e.stateManager.SaveFlow(def); err != nil {
+	if err := e.store.SaveFlow(def); err != nil {
 		slog.Error("failed to persist flow", "flow", def.ID, "err", err)
 		return fmt.Errorf("%w: %v", ErrPersist, err)
 	}
@@ -563,8 +566,8 @@ func (e *FlowEngine) DeleteFlow(flowID string) error {
 	e.clearNodeStatus(flowID)
 	e.ClearDebugLog(flowID)
 
-	if e.stateManager != nil {
-		if err := e.stateManager.DeleteFlow(flowID); err != nil && !errors.Is(err, ErrFlowNotFound) {
+	if e.store != nil {
+		if err := e.store.DeleteFlow(flowID); err != nil && !errors.Is(err, ErrFlowNotFound) {
 			slog.Error("failed to delete persisted flow", "flow", flowID, "err", err)
 			return fmt.Errorf("%w: %v", ErrPersist, err)
 		}
@@ -578,11 +581,11 @@ func (e *FlowEngine) DeleteFlow(flowID string) error {
 // deploys those that were running when they were last saved. A flow that
 // fails to deploy is kept as a known flow with status FlowStatusError.
 func (e *FlowEngine) LoadAllFlows() error {
-	if e.stateManager == nil {
-		return errors.New("no state manager configured")
+	if e.store == nil {
+		return errors.New("no flow store configured")
 	}
 
-	flows, err := e.stateManager.LoadAllFlows()
+	flows, err := e.store.LoadAllFlows()
 	if err != nil {
 		return fmt.Errorf("failed to load flows: %w", err)
 	}

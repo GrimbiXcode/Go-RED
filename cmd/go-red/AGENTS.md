@@ -1,6 +1,6 @@
 # cmd/go-red
 
-The HTTP server: flow engine, node registry, file state manager, REST API,
+The HTTP server: flow engine, node registry, flow store, REST API,
 WebSocket hub and the built editor in one binary. The wire contract (every
 route, payload and WebSocket message) is in `docs/PROTOCOL.md`.
 
@@ -8,7 +8,7 @@ route, payload and WebSocket message) is in `docs/PROTOCOL.md`.
 
 | File | Holds |
 |---|---|
-| `main.go` | `main` (config → logging → registry → state manager → engine → hub → `http.Server`; SIGINT/SIGTERM shutdown with a 30 s deadline), `newRouter`, the REST handlers, `webHandler`/`spaHandler`/`editorNotBuiltHandler`, `sanitizeString`, `writeJSON`/`writeError`/`writeEngineError`/`statusForError`, `decodeJSON` |
+| `main.go` | `main` (config → logging → registry → flow store → engine → hub → `http.Server`; SIGINT/SIGTERM shutdown with a 30 s deadline), `newRouter`, the REST handlers, `webHandler`/`spaHandler`/`editorNotBuiltHandler`, `sanitizeString`, `writeJSON`/`writeError`/`writeEngineError`/`statusForError`, `decodeJSON` |
 | `config.go` | `Config`, `defaultConfig`, `loadConfig`, `applyEnv`, `loadConfigFile`, `validate` |
 | `auth.go` | `validateToken`, `tokenFromRequest`, `isProtectedPath`, `requireAuth`, `originAllowed`, `corsMiddleware`, `rateLimiter` |
 | `ops.go` | `handleVersion` (`GET /api/version`), `handleMetrics` (`GET /metrics`, Prometheus text format written by hand) |
@@ -159,7 +159,7 @@ constant because `cmd/gentypes` enumerates it by reflection):
 ## Tests
 
 - `newTestServer(t)` / `newTestServerWith(t, routerOptions{...})`
-  (`main_test.go`): a started engine with an in-memory `StateManager` and
+  (`main_test.go`): a started engine with an in-memory `FlowStore` and
   the real `newRouter` without a WebSocket handler, so tests hit exactly the
   routes `main` wires. An empty `WebDir` becomes a temp dir. Use
   `newTestServerWith` for auth, origin and rate-limit cases.

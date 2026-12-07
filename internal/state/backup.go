@@ -13,8 +13,8 @@ import (
 )
 
 // backupsDir is where SaveFlow keeps earlier versions of flow files.
-func (sm *FileStateManager) backupsDir() string {
-	return filepath.Join(sm.basePath, "backups")
+func (sm *FlowStore) backupsDir() string {
+	return sm.dir.Backups()
 }
 
 // backupName builds <flowID>.<UTC stamp>.json.
@@ -41,7 +41,7 @@ func parseBackupName(name, flowID string) (time.Time, bool) {
 // Backups returns the paths of the flow's backup files, oldest first. A flow
 // without backups (or a data directory without a backups folder) yields an
 // empty list, not an error.
-func (sm *FileStateManager) Backups(flowID string) ([]string, error) {
+func (sm *FlowStore) Backups(flowID string) ([]string, error) {
 	if err := engine.ValidateFlowID(flowID); err != nil {
 		return nil, err
 	}
@@ -52,7 +52,7 @@ func (sm *FileStateManager) Backups(flowID string) ([]string, error) {
 
 // listBackupsLocked lists the flow's backups sorted oldest first. The stamps
 // are fixed width, so sorting by name is sorting by time.
-func (sm *FileStateManager) listBackupsLocked(flowID string) ([]string, error) {
+func (sm *FlowStore) listBackupsLocked(flowID string) ([]string, error) {
 	dir := sm.backupsDir()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -81,7 +81,7 @@ func (sm *FileStateManager) listBackupsLocked(flowID string) ([]string, error) {
 // yet, backups are disabled, or the newest backup is younger than
 // Options.BackupMinInterval. Afterwards it prunes the oldest backups so at
 // most Options.BackupKeep remain. The caller holds the write lock.
-func (sm *FileStateManager) backupLocked(flowID, path string) error {
+func (sm *FlowStore) backupLocked(flowID, path string) error {
 	if sm.opts.BackupKeep <= 0 {
 		return nil
 	}
@@ -113,7 +113,7 @@ func (sm *FileStateManager) backupLocked(flowID, path string) error {
 		return fmt.Errorf("failed to create backups directory: %w", err)
 	}
 	target := filepath.Join(dir, backupName(flowID, stamp))
-	if err := writeFileAtomic(target, "."+flowID+".*.tmp", data); err != nil {
+	if err := WriteFileAtomic(target, data, 0o644); err != nil {
 		return fmt.Errorf("failed to write backup: %w", err)
 	}
 

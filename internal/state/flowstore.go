@@ -33,7 +33,7 @@ var (
 // file names. It is fixed width, so names sort chronologically.
 const fileTimeLayout = "20060102T150405Z"
 
-// Options tunes the FileStateManager's backup rotation.
+// Options tunes the FlowStore's backup rotation.
 type Options struct {
 	// BackupKeep is how many backups SaveFlow keeps per flow; beyond that the
 	// oldest are pruned. 0 disables backups.
@@ -47,7 +47,7 @@ type Options struct {
 	BackupMinInterval time.Duration
 }
 
-// DefaultOptions returns the options NewFileStateManager uses: five backups
+// DefaultOptions returns the options NewFlowStore uses: five backups
 // per flow, at most one every ten minutes.
 func DefaultOptions() Options {
 	return Options{
@@ -56,37 +56,35 @@ func DefaultOptions() Options {
 	}
 }
 
-// FileStateManager persists one JSON file per flow under <basePath>/flows.
+// FlowStore persists one JSON file per flow in the flows, backups and
+// quarantine directories of a DataDir. It implements engine.FlowStore.
 //
 // Every file is the flow's own JSON object plus a top-level "schemaVersion"
-// key (see migrate.go), so the engine's wire format is untouched and old
-// files can be upgraded on load. The layout under basePath is:
-//
-//	flows/<flowID>.json                      the live flows
-//	backups/<flowID>.<UTC stamp>.json        earlier versions, rotated by SaveFlow
-//	quarantine/<flowID>.<UTC stamp>.json     files LoadAllFlows could not parse
-type FileStateManager struct {
-	basePath string
-	opts     Options
+// key (see migrate.go), so the engine's representation is untouched and old
+// files can be upgraded on load.
+type FlowStore struct {
+	dir  DataDir
+	opts Options
 	// now supplies the timestamps in backup and quarantine file names; tests
 	// inject a clock here instead of sleeping.
 	now func() time.Time
 	mu  sync.RWMutex
 }
 
-// NewFileStateManager creates the data directories if needed and uses
+// NewFlowStore opens the flow store in the data directory basePath with
 // DefaultOptions for backups.
-func NewFileStateManager(basePath string) (*FileStateManager, error) {
-	return NewFileStateManagerWithOptions(basePath, DefaultOptions())
+func NewFlowStore(basePath string) (*FlowStore, error) {
+	return NewFlowStoreWithOptions(basePath, DefaultOptions())
 }
 
-// NewFileStateManagerWithOptions creates the data directories if needed.
+// NewFlowStoreWithOptions creates the data and flows directories if needed.
 // Negative option values count as 0.
-func NewFileStateManagerWithOptions(basePath string, opts Options) (*FileStateManager, error) {
-	if err := os.MkdirAll(basePath, 0o755); err != nil {
+func NewFlowStoreWithOptions(basePath string, opts Options) (*FlowStore, error) {
+	dir, err := OpenDataDir(basePath)
+	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Join(basePath, "flows"), 0o755); err != nil {
+	if err := os.MkdirAll(dir.Flows(), 0o755); err != nil {
 		return nil, err
 	}
 	if opts.BackupKeep < 0 {
@@ -95,16 +93,16 @@ func NewFileStateManagerWithOptions(basePath string, opts Options) (*FileStateMa
 	if opts.BackupMinInterval < 0 {
 		opts.BackupMinInterval = 0
 	}
-	return &FileStateManager{basePath: basePath, opts: opts, now: time.Now}, nil
+	return &FlowStore{dir: dir, opts: opts, now: time.Now}, nil
 }
 
 // flowPath returns the file for flowID, refusing any ID that could escape
 // the flows directory (see engine.ValidateFlowID).
-func (sm *FileStateManager) flowPath(flowID string) (string, error) {
+func (sm *FlowStore) flowPath(flowID string) (string, error) {
 	if err := engine.ValidateFlowID(flowID); err != nil {
 		return "", err
 	}
-	return filepath.Join(sm.basePath, "flows", flowID+".json"), nil
+	return filepath.Join(sm.dir.Flows(), flowID+".json"), nil
 }
 
 // flowFile is the on-disk shape of a flow: the flow's own fields, flattened
@@ -122,7 +120,7 @@ type flowFile struct {
 // the backups directory, rate-limited and pruned as Options describes. A
 // failed backup is logged and does not stop the save: losing a safety copy
 // is better than losing the edit.
-func (sm *FileStateManager) SaveFlow(flow *engine.Flow) error {
+func (sm *FlowStore) SaveFlow(flow *engine.Flow) error {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 
@@ -140,43 +138,7 @@ func (sm *FileStateManager) SaveFlow(flow *engine.Flow) error {
 		slog.Error("flow backup failed, saving anyway", "flow", flow.ID, "file", path, "err", err)
 	}
 
-	return writeFileAtomic(path, "."+flow.ID+".*.tmp", data)
-}
-
-// writeFileAtomic writes data to path via a temporary file (created next to
-// path with tmpPattern) that is fsynced, given mode 0644 and renamed over
-// the target, so readers see either the old file or the complete new one.
-func writeFileAtomic(path, tmpPattern string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), tmpPattern)
-	if err != nil {
-		return fmt.Errorf("failed to create temp flow file: %w", err)
-	}
-	tmpName := tmp.Name()
-	cleanup := func() { _ = os.Remove(tmpName) }
-
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		cleanup()
-		return fmt.Errorf("failed to write flow file: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		cleanup()
-		return fmt.Errorf("failed to sync flow file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		cleanup()
-		return fmt.Errorf("failed to close flow file: %w", err)
-	}
-	if err := os.Chmod(tmpName, 0o644); err != nil {
-		cleanup()
-		return fmt.Errorf("failed to set flow file mode: %w", err)
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		cleanup()
-		return fmt.Errorf("failed to replace flow file: %w", err)
-	}
-	return nil
+	return WriteFileAtomic(path, data, 0o644)
 }
 
 // LoadFlow reads a single flow. A missing file yields engine.ErrFlowNotFound,
@@ -184,13 +146,13 @@ func writeFileAtomic(path, tmpPattern string, data []byte) error {
 // from a newer Go-RED ErrSchemaVersionTooNew. Files from older schema
 // versions are migrated in memory; the file itself is rewritten on the next
 // SaveFlow.
-func (sm *FileStateManager) LoadFlow(flowID string) (*engine.Flow, error) {
+func (sm *FlowStore) LoadFlow(flowID string) (*engine.Flow, error) {
 	sm.mu.RLock()
 	defer sm.mu.RUnlock()
 	return sm.loadFlowLocked(flowID)
 }
 
-func (sm *FileStateManager) loadFlowLocked(flowID string) (*engine.Flow, error) {
+func (sm *FlowStore) loadFlowLocked(flowID string) (*engine.Flow, error) {
 	path, err := sm.flowPath(flowID)
 	if err != nil {
 		return nil, err
@@ -256,14 +218,14 @@ func decodeRawObject(data []byte) (map[string]any, error) {
 
 // LoadAllFlows reads every *.json file in the flows directory. One bad file
 // never takes the other flows down with it: a file that is not a JSON
-// object is moved to <basePath>/quarantine and logged; a file written by a
+// object is moved to the quarantine directory and logged; a file written by a
 // newer schema version is logged and left in place; anything else that
 // fails to load is logged and skipped.
-func (sm *FileStateManager) LoadAllFlows() ([]*engine.Flow, error) {
+func (sm *FlowStore) LoadAllFlows() ([]*engine.Flow, error) {
 	sm.mu.RLock()
 	defer sm.mu.RUnlock()
 
-	flowsPath := filepath.Join(sm.basePath, "flows")
+	flowsPath := sm.dir.Flows()
 	entries, err := os.ReadDir(flowsPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read flows directory: %w", err)
@@ -298,9 +260,9 @@ func (sm *FileStateManager) LoadAllFlows() ([]*engine.Flow, error) {
 }
 
 // quarantine moves the flow file at path to
-// <basePath>/quarantine/<flowID>.<UTC stamp>.json and returns that path.
-func (sm *FileStateManager) quarantine(flowID, path string) (string, error) {
-	dir := filepath.Join(sm.basePath, "quarantine")
+// the quarantine directory/<flowID>.<UTC stamp>.json and returns that path.
+func (sm *FlowStore) quarantine(flowID, path string) (string, error) {
+	dir := sm.dir.Quarantine()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("failed to create quarantine directory: %w", err)
 	}
@@ -313,7 +275,7 @@ func (sm *FileStateManager) quarantine(flowID, path string) (string, error) {
 
 // DeleteFlow removes a flow file. A missing file yields engine.ErrFlowNotFound.
 // Backups of the flow are kept, so a deletion can still be undone by hand.
-func (sm *FileStateManager) DeleteFlow(flowID string) error {
+func (sm *FlowStore) DeleteFlow(flowID string) error {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 
@@ -331,4 +293,4 @@ func (sm *FileStateManager) DeleteFlow(flowID string) error {
 	return nil
 }
 
-var _ engine.StateManager = (*FileStateManager)(nil)
+var _ engine.FlowStore = (*FlowStore)(nil)

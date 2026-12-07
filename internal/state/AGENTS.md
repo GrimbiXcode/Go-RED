@@ -1,12 +1,13 @@
-# internal/state — flow persistence
+# internal/state — persistence
 
-`state` implements `engine.StateManager` (defined in `internal/engine/engine.go`) on
-the file system. It imports `internal/engine` for `engine.Flow`, `engine.ErrFlowNotFound`
-and `engine.ValidateFlowID`; nothing in `engine` imports it back. `FileStateManager` is
-the only implementation; the engine's tests use their own in-memory one.
+`state` owns everything the server keeps on disk. Today that is one store,
+`FlowStore`, which implements `engine.FlowStore` (defined in
+`internal/engine/engine.go`). It imports `internal/engine` for `engine.Flow`,
+`engine.ErrFlowNotFound` and `engine.ValidateFlowID`; nothing in `engine`
+imports it back. The engine's tests use their own in-memory store.
 
 ```go
-type StateManager interface {          // engine package
+type FlowStore interface {             // engine package
     SaveFlow(flow *Flow) error
     LoadFlow(flowID string) (*Flow, error)
     LoadAllFlows() ([]*Flow, error)
@@ -14,14 +15,21 @@ type StateManager interface {          // engine package
 }
 ```
 
+Further stores (encrypted credentials, persistent context; parity plan phase
+3) are separate types in this package next to `FlowStore`, each with its own
+interface on the consumer side (the engine's `EngineConfig.NewContext` for
+context), its own entry in `DataDir` and writes through `WriteFileAtomic`.
+They do not grow `engine.FlowStore`.
+
 ## Files
 
 | File | Contents |
 |---|---|
-| `manager.go` | `Options`, `DefaultOptions`, `FileStateManager`, constructors, `SaveFlow`, `LoadFlow`, `LoadAllFlows`, `DeleteFlow`, quarantine, `writeFileAtomic`, `ErrCorruptFlowFile`, `ErrSchemaVersionTooNew` |
+| `datadir.go` | `DataDir` (layout of the data directory: `Flows`, `Backups`, `Quarantine`; reserved names for later stores), `OpenDataDir`, `WriteFileAtomic` |
+| `flowstore.go` | `Options`, `DefaultOptions`, `FlowStore`, `NewFlowStore`, `NewFlowStoreWithOptions`, `SaveFlow`, `LoadFlow`, `LoadAllFlows`, `DeleteFlow`, quarantine, `ErrCorruptFlowFile`, `ErrSchemaVersionTooNew` |
 | `backup.go` | `Backups(flowID)`, backup naming, rotation and pruning |
 | `migrate.go` | `schemaVersionKey`, `currentSchemaVersion`, `migrations`, `migrateV1`, `migrateV2`, `migrate` |
-| `manager_test.go`, `backup_test.go`, `migrate_test.go`, `migrate_v1_test.go`, `migrate_v2_test.go` | tests |
+| `datadir_test.go`, `flowstore_test.go`, `backup_test.go`, `migrate_test.go`, `migrate_v1_test.go`, `migrate_v2_test.go` | tests |
 
 ## Layout on disk
 
@@ -32,7 +40,7 @@ type StateManager interface {          // engine package
 └── quarantine/<flowID>.<UTC stamp>.json   files LoadAllFlows could not parse
 ```
 
-`basePath` is `cmd/go-red`'s `DataDir` (`-data-dir`, `GORED_DATA_DIR`, default `data`).
+`<basePath>` is `cmd/go-red`'s `DataDir` (`-data-dir`, `GORED_DATA_DIR`, default `data`).
 `fileTimeLayout` (`20060102T150405Z`) is fixed width, so names sort chronologically.
 Flow IDs pass `engine.ValidateFlowID` in `flowPath`, so an ID can never escape the
 directory and never contains a dot (which makes `<flowID>.` an unambiguous backup
@@ -45,19 +53,19 @@ engine enum. Do not hand-describe or hand-edit it as if it were the REST shape.
 
 ## Constructors and options
 
-- `NewFileStateManager(basePath)` = `NewFileStateManagerWithOptions(basePath,
-  DefaultOptions())`. Both create `basePath` and `basePath/flows` with `MkdirAll`; a
-  missing directory is not an error, a path blocked by a file is.
+- `NewFlowStore(basePath)` = `NewFlowStoreWithOptions(basePath, DefaultOptions())`.
+  Both open the `DataDir` and create `flows/` with `MkdirAll`; a missing directory is
+  not an error, a path blocked by a file is.
 - `Options{BackupKeep int, BackupMinInterval time.Duration}`; defaults 5 and 10 min.
   `BackupKeep` 0 disables backups; negative values count as 0. `cmd/go-red` fills them
   from `-backup-keep`/`-backup-interval` (`GORED_BACKUP_KEEP`, `GORED_BACKUP_INTERVAL`).
-- `FileStateManager.now` is the clock for backup and quarantine names; tests replace it.
+- `FlowStore.now` is the clock for backup and quarantine names; tests replace it.
 
 ## Behaviour
 
 **SaveFlow** (write lock): marshal `flowFile{SchemaVersion: currentSchemaVersion,
 Flow}` with indentation, back up the existing file (`backupLocked`), then
-`writeFileAtomic`: temp file in the same directory, `Sync`, chmod 0644, `Rename` over
+`WriteFileAtomic(path, data, 0o644)`: temp file in the same directory, `Sync`, chmod, `Rename` over
 the target. A crash mid-write never leaves a truncated flow. A failed backup is logged
 and does not stop the save.
 
@@ -115,6 +123,6 @@ is stable during serialization.
   of sleeping through `BackupMinInterval`.
 - `migrate_test.go` writes raw JSON files by hand (old versions, future versions,
   invalid `schemaVersion` values) and checks what `LoadFlow`/`LoadAllFlows` do with
-  them; `TestFileStateManagerQuarantine` covers the move to `quarantine/`.
-- `TestFileStateManagerConcurrentOperations` hammers save/load from goroutines; run
+  them; `TestFlowStoreQuarantine` covers the move to `quarantine/`.
+- `TestFlowStoreConcurrentOperations` hammers save/load from goroutines; run
   with `go test -race ./internal/state/...`.

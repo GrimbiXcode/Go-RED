@@ -23,9 +23,9 @@ func (c *fakeClock) Advance(d time.Duration) { c.current = c.current.Add(d) }
 
 // newBackupTestManager returns a manager with the given options whose clock
 // starts at a fixed instant, plus that clock.
-func newBackupTestManager(t *testing.T, opts Options) (*FileStateManager, *fakeClock) {
+func newBackupTestManager(t *testing.T, opts Options) (*FlowStore, *fakeClock) {
 	t.Helper()
-	manager, err := NewFileStateManagerWithOptions(t.TempDir(), opts)
+	manager, err := NewFlowStoreWithOptions(t.TempDir(), opts)
 	require.NoError(t, err)
 	clock := &fakeClock{current: time.Date(2026, 9, 20, 10, 15, 0, 0, time.UTC)}
 	manager.now = clock.Now
@@ -33,7 +33,7 @@ func newBackupTestManager(t *testing.T, opts Options) (*FileStateManager, *fakeC
 }
 
 // saveNamed saves a flow with the given name so tests can tell versions apart.
-func saveNamed(t *testing.T, manager *FileStateManager, flowID, name string) {
+func saveNamed(t *testing.T, manager *FlowStore, flowID, name string) {
 	t.Helper()
 	flow := engine.NewFlow(flowID, name)
 	flow.AddNode(&engine.Node{ID: "node-1", Type: "function", X: 1, Y: 2})
@@ -45,8 +45,8 @@ func TestDefaultOptions(t *testing.T) {
 	assert.Equal(t, 5, opts.BackupKeep)
 	assert.Equal(t, 10*time.Minute, opts.BackupMinInterval)
 
-	t.Run("NewFileStateManager uses the defaults and a real clock", func(t *testing.T) {
-		manager, err := NewFileStateManager(t.TempDir())
+	t.Run("NewFlowStore uses the defaults and a real clock", func(t *testing.T) {
+		manager, err := NewFlowStore(t.TempDir())
 		require.NoError(t, err)
 		assert.Equal(t, DefaultOptions(), manager.opts)
 		assert.NotNil(t, manager.now)
@@ -54,7 +54,7 @@ func TestDefaultOptions(t *testing.T) {
 	})
 
 	t.Run("negative options are clamped to zero", func(t *testing.T) {
-		manager, err := NewFileStateManagerWithOptions(t.TempDir(), Options{BackupKeep: -1, BackupMinInterval: -time.Second})
+		manager, err := NewFlowStoreWithOptions(t.TempDir(), Options{BackupKeep: -1, BackupMinInterval: -time.Second})
 		require.NoError(t, err)
 		assert.Equal(t, Options{}, manager.opts)
 	})
@@ -68,10 +68,10 @@ func TestFileTimeLayout(t *testing.T) {
 	assert.True(t, parsed.Equal(at))
 }
 
-func TestFileStateManagerBackups(t *testing.T) {
+func TestFlowStoreBackups(t *testing.T) {
 	t.Run("should rotate backups on overwrite, throttled by the interval", func(t *testing.T) {
 		manager, clock := newBackupTestManager(t, DefaultOptions())
-		backupsDir := filepath.Join(manager.basePath, "backups")
+		backupsDir := filepath.Join(manager.dir.Base(), "backups")
 
 		// First save: nothing to back up.
 		saveNamed(t, manager, "rot", "v1")
@@ -163,7 +163,7 @@ func TestFileStateManagerBackups(t *testing.T) {
 		assert.Len(t, fromBackup.Nodes, 1)
 
 		// And a hand restore (copy the backup over the live file) works.
-		require.NoError(t, os.WriteFile(filepath.Join(manager.basePath, "flows", "restore.json"), data, 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(manager.dir.Base(), "flows", "restore.json"), data, 0o644))
 		restored, err := manager.LoadFlow("restore")
 		require.NoError(t, err)
 		assert.Equal(t, "before", restored.Name)

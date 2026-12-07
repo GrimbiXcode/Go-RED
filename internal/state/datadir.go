@@ -1,0 +1,78 @@
+package state
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+// DataDir is the layout of the server's data directory (-data-dir). Every
+// store in this package keeps its files in its own part of it:
+//
+//	flows/<flowID>.json                  FlowStore: the live flows
+//	backups/<flowID>.<UTC stamp>.json    FlowStore: earlier versions
+//	quarantine/<flowID>.<UTC stamp>.json FlowStore: files that did not parse
+//
+// Stores still to come get their own entry here rather than a path of their
+// own choosing: encrypted credentials (credentials.json, mode 0600) and
+// persistent context (context/<scope>.json), see docs/NODE_RED_PARITY_PLAN.md
+// phase 3.
+type DataDir struct {
+	base string
+}
+
+// OpenDataDir creates the directory if needed. A missing directory is not
+// an error, a path blocked by a file is.
+func OpenDataDir(base string) (DataDir, error) {
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		return DataDir{}, fmt.Errorf("data directory: %w", err)
+	}
+	return DataDir{base: base}, nil
+}
+
+// Base is the data directory itself.
+func (d DataDir) Base() string { return d.base }
+
+// Flows is the directory of the live flow files.
+func (d DataDir) Flows() string { return filepath.Join(d.base, "flows") }
+
+// Backups is the directory of flow backups.
+func (d DataDir) Backups() string { return filepath.Join(d.base, "backups") }
+
+// Quarantine is the directory unparseable flow files are moved to.
+func (d DataDir) Quarantine() string { return filepath.Join(d.base, "quarantine") }
+
+// WriteFileAtomic writes data to path through a temporary file next to it
+// that is fsynced, given perm and renamed over the target, so readers see
+// either the old file or the complete new one and a crash never leaves a
+// truncated file. Every store writes through it.
+func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp file: %w", err)
+	}
+	tmpName := tmp.Name()
+	fail := func(step string, err error) error {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("%s %s: %w", step, filepath.Base(path), err)
+	}
+
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return fail("write", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return fail("sync", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fail("close", err)
+	}
+	if err := os.Chmod(tmpName, perm); err != nil {
+		return fail("chmod", err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return fail("replace", err)
+	}
+	return nil
+}
