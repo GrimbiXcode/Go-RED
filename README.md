@@ -82,7 +82,7 @@ Prometheus endpoint at `GET /metrics`; configuration by flag, environment
 variable or YAML file.
 
 **Performance.** On 4 vCPUs a chain through a JavaScript function node
-handles about 115 000 messages per second. The figures and how they were
+handles about 90 000 – 100 000 messages per second. The figures and how they were
 measured are in [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
 
 ## Go-RED and Node-RED
@@ -92,7 +92,7 @@ measured are in [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
 | Runtime | one Go binary | Node.js |
 | Editor | React, embedded in the binary | bundled with the runtime |
 | Built-in nodes | 47, close to the Node-RED core palette | core palette |
-| Function node | JavaScript (goja): `msg`, `flow`/`global` context; one output, no npm modules | JavaScript (V8), several outputs, npm modules |
+| Function node | JavaScript (goja): `msg`, several outputs, `node.send`/`done`/`status`, context, `env`, timers, `await`, On Start/On Stop; no npm modules | JavaScript (V8), the same API, npm modules |
 | Additional nodes | Go packages compiled in | npm packages installed at run time |
 | Subflows, groups | not yet; skipped on import with a warning | yes |
 | JSONata | no | yes |

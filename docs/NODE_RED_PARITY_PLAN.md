@@ -105,6 +105,43 @@ selbst, alle Checks grün. Die folgenden Phasen bauen auf diesem Stand auf.
 - Import: `outputs`, `initialize`, `finalize`, `libs` (mit Warnung, solange `require` fehlt).
 - Abnahme: Node-RED-Beispiel-Functions (mehrere Ausgänge, async, Kontext) als Tests.
 
+**Status: umgesetzt** (2026-12-07). Die Node-API kam aus Phase 0 (`out.Send(port, msg)`,
+`registry.Defer`, `NodeRuntime` mit Status, Warn, Error, Kontext, `Env`). Der Function-Node
+(`internal/nodes/function`) ist neu gebaut:
+
+- `msg` als Parameter, Rückgabe nach Node-RED-Regeln (Nachricht, Array pro Ausgang, inneres
+  Array für mehrere Nachrichten, `null`/`undefined` sendet nichts, andere Typen sind ein Fehler);
+  `outputs` 0–64 über `OutputsFrom` auf einer Zahl (neu im Registry und in `ports.ts`).
+- `node.send` (auch aus Timern), `node.done` (Code, der es benutzt, schließt die Nachricht
+  selbst ab, wie in Node-RED an der Zeichenkette erkannt), `node.status/warn/error/log`,
+  `node.id/name/outputCount`; `context`/`flow`/`global` mit `get/set/keys`, Pfaden
+  (`a.b[0]`), Arrays von Schlüsseln und Callback-Form; `env.get`; `RED.util.cloneMessage`;
+  `setTimeout`/`setInterval`/`clear*`; `await` (der Wrapper wird dann `async`) und
+  zurückgegebene Promises.
+- *On Start* (darf ein Promise liefern, Nachrichten warten darauf) und *On Stop* (beim
+  `Close`, begrenzt durch `timeout` oder 10 s); `timeout` pro Ausführung; Abbruch des
+  Kontexts unterbricht laufenden Code (`vm.Interrupt`), `Close` stoppt alle Timer
+  (`ctx_test.go`).
+- Import/Export Node-RED: `outputs`, `initialize`, `finalize`, `timeout`; `libs` mit Warnung.
+- Schema-Version 4: Ports `"0"`, `"1"`, … statt `"output"`, `useMsg` standardmäßig `true`
+  (Migration schreibt `false`, wo es fehlte, der Legacy-Modus mit `input` bleibt). Go-RED-
+  Exporte tragen `schemaVersion` und laufen beim Import durch dieselben Migrationen.
+
+Abweichungen vom Plan:
+
+- **Kein VM-Pool.** Eine Laufzeit pro Node, Ausführungen nacheinander (über
+  `x/sync/semaphore`, damit wartende Nachrichten den Kontext beachten). So verhält sich
+  Node-RED (ein JavaScript-Kontext pro Node): Closures aus *On Start*, Timer und Promises
+  gehören zu genau einer Laufzeit, und Kontextzugriffe brauchen keine Sperren. Ein Pool hätte
+  diese Semantik gebrochen. Verschiedene Function-Nodes laufen weiterhin parallel.
+- Kontextwerte werden beim Lesen und Schreiben kopiert; Node-REDs Memory-Store gibt Referenzen
+  zurück (`flow.get('arr').push(x)` ohne `set` wirkt dort, hier nicht). Benannte Stores werden
+  angenommen und ignoriert, bis Phase 3 sie einführt.
+- Durchsatz `BenchmarkFunctionChain` 92–103 k msg/s gegen 100–105 k vorher auf derselben
+  Maschine (`docs/PERFORMANCE.md`): Nachricht in native Objekte und zurück, Interrupt für
+  Abbruch und Timeout, Promise-Prüfung.
+- Nicht enthalten: `require`/`libs`, `node.on('close')`, `Buffer`, `msg._msgid`.
+
 ### Phase 2 — Subflows und Gruppen (L1, L2, L10)
 
 - Modell: Subflow-Definition (Ein-/Ausgänge, Eigenschaften, `env`), Instanz-Node

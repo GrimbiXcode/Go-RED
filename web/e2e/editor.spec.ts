@@ -17,7 +17,7 @@ const demoNodes: Record<string, SeedNode> = {
 };
 const demoConnections: SeedConnection[] = [
   { id: 'c1', sourceNode: 'n1', sourcePort: 'output', targetNode: 'n2', targetPort: 'input' },
-  { id: 'c2', sourceNode: 'n2', sourcePort: 'output', targetNode: 'n3', targetPort: 'input' },
+  { id: 'c2', sourceNode: 'n2', sourcePort: '0', targetNode: 'n3', targetPort: 'input' },
 ];
 
 async function seedFlow(request: APIRequestContext, nodes: Record<string, SeedNode>, connections: SeedConnection[]) {
@@ -255,7 +255,7 @@ test.describe('flow editor', () => {
       request,
       {
         h1: { id: 'h1', type: 'http in', name: 'Hook', position: { x: 80, y: 120 }, config: { method: 'POST', path: '' }, disabled: false },
-        fn: { id: 'fn', type: 'function', name: 'Transform', position: { x: 320, y: 120 }, config: { code: 'return input;' }, disabled: false },
+        fn: { id: 'fn', type: 'function', name: 'Transform', position: { x: 320, y: 120 }, config: { code: 'return input;', useMsg: false }, disabled: false },
       },
       [{ id: 'c1', sourceNode: 'h1', sourcePort: 'output', targetNode: 'fn', targetPort: 'input' }]
     );
@@ -272,7 +272,7 @@ test.describe('flow editor', () => {
     expect((await flowFromServer(request)).nodes.h1.config.path).toBe('/e2e-hook');
 
     await page.locator('.react-flow__node[data-id="fn"]').dblclick();
-    const editor = page.getByTestId('node-config').locator('.cm-content');
+    const editor = page.getByTestId('node-config').getByRole('textbox', { name: 'On Message' });
     await expect(editor).toContainText('return input;');
     await editor.click();
     await page.keyboard.press('Control+a');

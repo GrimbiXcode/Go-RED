@@ -22,7 +22,7 @@ func TestMigrateV2_DropsUnusedFields(t *testing.T) {
 
 	require.NoError(t, manager.SaveFlow(flow))
 	raw := readRawFlowFile(t, filepath.Join(manager.dir.Base(), "flows", "a.json"))
-	assert.Equal(t, float64(3), raw[schemaVersionKey])
+	assert.Equal(t, float64(currentSchemaVersion), raw[schemaVersionKey])
 	assert.NotContains(t, raw, "version")
 	config := raw["config"].(map[string]any)
 	assert.NotContains(t, config, "timeout")

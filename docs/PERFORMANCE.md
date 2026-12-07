@@ -11,23 +11,38 @@ go test ./internal/engine -run '^$' -bench . -benchtime 20000x -count 3
 
 ## Results
 
-Machine: 4 vCPU Intel Xeon @ 2.30 GHz, Linux amd64, Go 1.25, race detector
-off, `-benchtime 20000x -count 3` (2026-12-07, phase 0: message-passing node
-API and precomputed wiring).
+Machine: 4 vCPU Intel Xeon @ 2.10 GHz, Linux amd64, Go 1.25, race detector
+off, `-benchtime 20000x -count 3` (2026-12-07, after parity phase 1: the
+rebuilt Function node).
 
 | Benchmark | Flow | Result (per input message) |
 |---|---|---|
-| `BenchmarkFunctionChain` | source → function (JavaScript, `msg.count++`) → sink | 114 000 – 121 000 msg/s, ≈ 8.5 µs |
-| `BenchmarkInjectFunctionDebug` | source → function → debug (debug sidebar ring buffer and events) | 111 000 – 123 000 msg/s, ≈ 8.5 µs |
-| `BenchmarkSwitchFanout` | source → switch with three matching rules → three sinks | 101 000 – 104 000 msg/s in, i.e. ≈ 300 000 deliveries/s |
-| `BenchmarkSplitJoin` | source → split (10 elements) → join → sink | 24 000 – 28 700 arrays/s, i.e. ≈ 260 000 part messages/s |
+| `BenchmarkFunctionChain` | source → function (JavaScript, `msg.count++`) → sink | 92 000 – 103 000 msg/s, ≈ 10 µs |
+| `BenchmarkInjectFunctionDebug` | source → function → debug (debug sidebar ring buffer and events) | 86 000 – 91 000 msg/s, ≈ 11 µs |
+| `BenchmarkSwitchFanout` | source → switch with three matching rules → three sinks | 91 000 – 113 000 msg/s in, i.e. ≈ 300 000 deliveries/s |
+| `BenchmarkSplitJoin` | source → split (10 elements) → join → sink | 25 000 – 27 000 arrays/s, i.e. ≈ 260 000 part messages/s |
 
-The previous run (2026-09-20, 4 vCPU Xeon @ 2.80 GHz, path-based routing)
-measured 87 000 – 93 000, 78 000 – 82 000, 60 000 – 62 000 and 22 500 –
-23 500. Routing over precomputed wires instead of scanning every connection
-per message, and no longer copying a growing `path` per hop, account for
-most of the gain; the fan-out case gains most because each extra target is
-one queue operation.
+The same machine class varies by about ±10 % between runs (the switch
+benchmark, whose code did not change, spans 91 000 – 113 000 here and
+measured 101 000 – 104 000 in the phase 0 run). Run back to back on one
+machine, the phase 0 Function node did 100 000 – 105 000 msg/s in
+`BenchmarkFunctionChain`, the rebuilt one 92 000 – 103 000. The difference
+is what the new node does per message: it copies the message into native
+JavaScript objects and back (so the code may mutate it freely and arrays
+grow), registers an interrupt for cancellation and the timeout (the old node
+could not stop an endless loop), and checks the result for a promise. A
+first version that serialized runs through a channel instead of
+`x/sync/semaphore` measured 62 000 – 81 000 under the benchmark's 1 024
+concurrent executions.
+
+Phase 0 (2026-12-07, 4 vCPU Xeon @ 2.30 GHz, message-passing node API and
+precomputed wiring) measured 114 000 – 121 000, 111 000 – 123 000, 101 000 – 104 000 and
+24 000 – 28 700. The run before it (2026-09-20, 4 vCPU Xeon @ 2.80 GHz,
+path-based routing) measured 87 000 – 93 000, 78 000 – 82 000, 60 000 –
+62 000 and 22 500 – 23 500. Routing over precomputed wires instead of
+scanning every connection per message, and no longer copying a growing
+`path` per hop, account for most of that gain; the fan-out case gains most
+because each extra target is one queue operation.
 
 The JavaScript function node (goja) accounts for most of the cost wherever
 it appears; a flow of plain Go nodes moves several hundred thousand

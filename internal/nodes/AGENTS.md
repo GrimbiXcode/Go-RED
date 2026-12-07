@@ -25,7 +25,7 @@ Registered type, package and interfaces (`I` = `InputNode`, `S` = `Starter`,
 |---|---|
 | `input` | `inject` (I S C) |
 | `output` | `debug` (I) |
-| `function` | `function` (I, goja), `change` (I), `range` → `rangenode` (I), `rbe` (I), `template` (I), `delay` (I S C), `trigger` (I C), `exec` → `execnode` (I) |
+| `function` | `function` (I S C, goja), `change` (I), `range` → `rangenode` (I), `rbe` (I), `template` (I), `delay` (I S C), `trigger` (I C), `exec` → `execnode` (I) |
 | `parser` | `json` → `jsonnode`, `yaml` → `yamlnode`, `csv` → `csvnode`, `xml` → `xmlnode`, `html` → `htmlnode` (all I) |
 | `flow-control` | `junction` (I), `comment` (–), `catch` (S R), `status` (S R), `complete` (S R), `link in` → `linkin` (I, via Deliver), `link out` → `linkout` (I), `switch` → `switchnode` (I), `split` (I), `join` (I C), `sort` → `sortnode` (I), `batch` (I S C) |
 | `storage` | `file` (I), `file in` → `filein` (I), `watch` (S) |

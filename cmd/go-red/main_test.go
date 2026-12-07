@@ -18,6 +18,7 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/function"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/inject"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
+	"github.com/GrimbiXcode/Go-RED/internal/state"
 	"github.com/GrimbiXcode/Go-RED/internal/webui"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -325,6 +326,45 @@ func TestImportFlow(t *testing.T) {
 	t.Run("name is required", func(t *testing.T) {
 		w := do(t, h, http.MethodPost, "/api/flows/import", dto.Flow{ID: "x"})
 		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("an export carries the schema version and imports again", func(t *testing.T) {
+		w := do(t, h, http.MethodGet, "/api/flows/"+newID+"/export", nil)
+		require.Equal(t, http.StatusOK, w.Code)
+		var exported map[string]interface{}
+		decodeBody(t, w, &exported)
+		assert.Equal(t, float64(state.CurrentSchemaVersion()), exported["schemaVersion"])
+		assert.Equal(t, "Imported", exported["name"])
+
+		w = do(t, h, http.MethodPost, "/api/flows/import", exported)
+		assert.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	})
+
+	t.Run("an old export is migrated", func(t *testing.T) {
+		// Before schema version 4 a Function node had one port "output"
+		// and a missing useMsg meant the legacy mode.
+		w := do(t, h, http.MethodPost, "/api/flows/import", map[string]interface{}{
+			"name": "Old",
+			"nodes": map[string]interface{}{
+				"fn":  map[string]interface{}{"id": "fn", "type": "function", "config": map[string]interface{}{"code": "return input;"}},
+				"dbg": map[string]interface{}{"id": "dbg", "type": "debug", "config": map[string]interface{}{}},
+			},
+			"connections": []interface{}{map[string]interface{}{"id": "c1", "sourceNode": "fn", "sourcePort": "output", "targetNode": "dbg", "targetPort": "input"}},
+		})
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		var resp map[string]interface{}
+		decodeBody(t, w, &resp)
+		w = do(t, h, http.MethodGet, "/api/flows/"+resp["flowId"].(string), nil)
+		var flow dto.Flow
+		decodeBody(t, w, &flow)
+		assert.Equal(t, "0", flow.Connections[0].SourcePort)
+		assert.Equal(t, false, flow.Nodes["fn"].Config["useMsg"])
+	})
+
+	t.Run("an export from a newer build is refused", func(t *testing.T) {
+		w := do(t, h, http.MethodPost, "/api/flows/import", map[string]interface{}{"name": "Future", "schemaVersion": 9999})
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+		assert.Contains(t, w.Body.String(), "newer Go-RED")
 	})
 }
 

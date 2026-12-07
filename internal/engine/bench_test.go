@@ -154,7 +154,7 @@ func BenchmarkFunctionChain(b *testing.B) {
 	flow.Nodes["src"] = node("src", "bench-source", nil)
 	flow.Nodes["fn"] = node("fn", "function", map[string]interface{}{"code": "msg.count = (msg.count || 0) + 1; return msg;", "useMsg": true})
 	flow.Nodes["sink"] = node("sink", "bench-sink", nil)
-	flow.Connections = []NodeConnection{wire("src", "output", "fn"), wire("fn", "output", "sink")}
+	flow.Connections = []NodeConnection{wire("src", "output", "fn"), wire("fn", "0", "sink")}
 
 	runBench(b, e, flow, sink, 1, func(i int) map[string]interface{} { return map[string]interface{}{"payload": i} })
 }
@@ -171,7 +171,7 @@ func BenchmarkInjectFunctionDebug(b *testing.B) {
 	flow.Nodes["src"] = node("src", "bench-source", nil)
 	flow.Nodes["fn"] = node("fn", "function", map[string]interface{}{"code": "msg.count = (msg.count || 0) + 1; return msg;", "useMsg": true})
 	flow.Nodes["dbg"] = node("dbg", "debug", nil)
-	flow.Connections = []NodeConnection{wire("src", "output", "fn"), wire("fn", "output", "dbg")}
+	flow.Connections = []NodeConnection{wire("src", "output", "fn"), wire("fn", "0", "dbg")}
 	if err := e.Deploy(flow); err != nil {
 		b.Fatal(err)
 	}

@@ -543,8 +543,13 @@ func (s *server) handleExportFlow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The export carries the schema version so an import by a later build
+	// can run the same migrations as a flow file.
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=flow-%s.json", flowID))
-	writeJSON(w, http.StatusOK, dto.ToWire(flow))
+	writeJSON(w, http.StatusOK, struct {
+		SchemaVersion int `json:"schemaVersion"`
+		dto.Flow
+	}{state.CurrentSchemaVersion(), dto.ToWire(flow)})
 }
 
 func (s *server) handleImportFlow(w http.ResponseWriter, r *http.Request) {
@@ -562,7 +567,11 @@ func (s *server) handleImportFlow(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var importData dto.Flow
-	if err := json.Unmarshal(body, &importData); err != nil {
+	if err := decodeGoREDExport(body, &importData); err != nil {
+		if errors.Is(err, state.ErrSchemaVersionTooNew) {
+			writeError(w, http.StatusBadRequest, "the flow was exported by a newer Go-RED")
+			return
+		}
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -597,6 +606,25 @@ func (s *server) handleImportFlow(w http.ResponseWriter, r *http.Request) {
 		"warnings":   []string{},
 		"message":    "Flow imported successfully",
 	})
+}
+
+// decodeGoREDExport decodes a Go-RED export into out after upgrading it to
+// the current schema version (state.Migrate); exports without a
+// schemaVersion predate it and run the whole chain.
+func decodeGoREDExport(body []byte, out *dto.Flow) error {
+	var raw map[string]any
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return err
+	}
+	if err := state.Migrate(raw); err != nil {
+		return err
+	}
+	delete(raw, "schemaVersion")
+	upgraded, err := json.Marshal(raw)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(upgraded, out)
 }
 
 // importNodeRED imports every tab of a Node-RED export as its own flow.

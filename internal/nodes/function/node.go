@@ -1,6 +1,12 @@
-// Package function provides the Function node implementation: a goja
-// JavaScript runtime that runs the configured code for every message
-// received and sends the result on its single output.
+// Package function provides the Function node: JavaScript (goja) that runs
+// for every message, with Node-RED's function node API: msg, node.send,
+// node.done, node.status, node.warn/error, context/flow/global, env,
+// timers, several outputs and On Start / On Stop code.
+//
+// Each instance owns one JavaScript runtime. Like a Node-RED function node
+// it runs one piece of code at a time (a message, a timer callback, On Start
+// or On Stop), so state kept in closures and context needs no locking;
+// different Function nodes run in parallel.
 package function
 
 import (
@@ -8,242 +14,639 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"reflect"
+	"regexp"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/dop251/goja"
+	"golang.org/x/sync/semaphore"
 )
 
-type FunctionNode struct {
-	config       FunctionConfig
-	vm           *goja.Runtime
-	mu           sync.Mutex
-	compiledFunc goja.Callable
-	hasError     bool
-	errorMessage string
+// finalizeTimeout bounds the On Stop code when no timeout is configured,
+// so a stuck finalizer cannot block an undeploy.
+const finalizeTimeout = 10 * time.Second
+
+// maxOutputs caps the outputs setting.
+const maxOutputs = 64
+
+var (
+	awaitPattern = regexp.MustCompile(`\bawait\b`)
+	promiseType  = reflect.TypeOf((*goja.Promise)(nil))
+)
+
+// Config is the Function node's configuration, Node-RED's func, outputs,
+// initialize, finalize and timeout.
+type Config struct {
+	// Code runs for every message (Node-RED's func).
+	Code string
+	// Outputs is the number of output ports.
+	Outputs int
+	// Initialize runs once when the node starts (On Start).
+	Initialize string
+	// Finalize runs once when the node stops (On Stop).
+	Finalize string
+	// Timeout bounds every run of the code; 0 means only the engine's
+	// per-execution timeout applies.
+	Timeout time.Duration
+	// UseMsg selects Node-RED semantics (true, the default). False is the
+	// legacy Go-RED mode in which the code receives the message as input
+	// and its return value becomes the message (see Receive).
+	UseMsg bool
 }
 
-type FunctionConfig struct {
-	Code   string `json:"code"`
-	UseMsg bool   `json:"useMsg"`
+// Node is a configured Function node.
+type Node struct {
+	cfg      Config
+	usesDone bool
+
+	vm         *goja.Runtime
+	onMessage  goja.Callable
+	onStart    goja.Callable
+	onStop     goja.Callable
+	nodeObject *goja.Object
+
+	// sem serializes every use of vm; a waiting Receive gives up when its
+	// context ends.
+	sem *semaphore.Weighted
+
+	// interruptMu guards interruptActive, so an interrupt (cancellation,
+	// timeout) can only hit the run it was meant for.
+	interruptMu     sync.Mutex
+	interruptActive bool
+
+	// runCtx lives from SetConfig to Close; timer callbacks and On Start
+	// run under it.
+	runCtx    context.Context
+	cancelRun context.CancelFunc
+
+	startOnce sync.Once
+	ready     chan struct{} // closed once On Start has finished
+	initErr   error         // On Start's error, read after ready
+	started   bool          // On Start ran (guarded by sem)
+	rt        *registry.NodeRuntime
+	out       registry.Output // for node.send outside a message
+
+	timers    timers
+	closeOnce sync.Once
+	closing   chan struct{}
 }
 
-func NewFunctionNode() *FunctionNode {
-	return &FunctionNode{
-		config:       FunctionConfig{Code: "return input;", UseMsg: false},
-		vm:           nil,
-		compiledFunc: nil,
-		hasError:     false,
-		errorMessage: "",
+// New returns an unconfigured Function node.
+func New() *Node { return &Node{} }
+
+var errCancelled = errors.New("cancelled")
+
+type timeoutError struct{ d time.Duration }
+
+func (e timeoutError) Error() string { return fmt.Sprintf("timed out after %s", e.d) }
+
+// SetConfig implements registry.Node: it decodes the configuration and
+// compiles the code, so a syntax error fails the deploy.
+func (n *Node) SetConfig(config map[string]any) error {
+	cfg := Config{Outputs: 1, UseMsg: true}
+	cfg.Code, _ = config["code"].(string)
+	cfg.Initialize, _ = config["initialize"].(string)
+	cfg.Finalize, _ = config["finalize"].(string)
+	if v, ok := config["useMsg"].(bool); ok {
+		cfg.UseMsg = v
 	}
-}
-
-// Receive implements registry.InputNode: it runs the code with the message
-// and sends the result on port 0.
-func (n *FunctionNode) Receive(_ context.Context, msg registry.Msg, out registry.Output) error {
-	result, err := n.run(msg)
-	if err != nil {
-		return err
-	}
-	out.Send(0, result)
-	return nil
-}
-
-// run executes the compiled code for input and returns the outgoing message:
-// the returned object, {"payload": value} for any other return value, or
-// input itself when the code returns undefined.
-func (n *FunctionNode) run(input registry.Msg) (registry.Msg, error) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-
-	if n.hasError {
-		return nil, errors.New("JavaScript compilation error: " + n.errorMessage)
-	}
-
-	if n.config.UseMsg {
-		msgObj := n.vm.NewObject()
-		setObjectProperty(n.vm, msgObj, "payload", input["payload"])
-		setObjectProperty(n.vm, msgObj, "topic", input["topic"])
-		for k, v := range input {
-			if k != "payload" && k != "topic" {
-				setObjectProperty(n.vm, msgObj, k, v)
-			}
+	if v, ok := number(config["outputs"]); ok {
+		if v < 0 || v > maxOutputs || v != float64(int(v)) {
+			return fmt.Errorf("outputs must be a whole number between 0 and %d", maxOutputs)
 		}
-		n.vm.Set("msg", msgObj)
-	} else {
-		n.vm.Set("input", input)
+		cfg.Outputs = int(v)
 	}
-
-	val, err := n.compiledFunc(n.vm.GlobalObject(), n.vm.ToValue(input))
-	if err != nil {
-		return nil, errors.New("JavaScript execution error: " + err.Error())
-	}
-
-	if val == nil || goja.IsUndefined(val) {
-		return input, nil
-	}
-
-	export := val.Export()
-	if result, ok := export.(map[string]interface{}); ok {
-		return result, nil
-	}
-
-	return map[string]interface{}{"payload": export}, nil
-}
-
-func (n *FunctionNode) compileCode() error {
-	n.vm = goja.New()
-	n.setupSafeGlobals(n.vm)
-
-	fullCode := "function process() {" + n.config.Code + "}"
-	program, err := goja.Compile("", fullCode, false)
-	if err != nil {
-		n.hasError = true
-		n.errorMessage = err.Error()
-		return err
-	}
-
-	_, err = n.vm.RunProgram(program)
-	if err != nil {
-		n.hasError = true
-		n.errorMessage = err.Error()
-		return err
-	}
-
-	processFunc := n.vm.Get("process")
-	if processFunc == nil || goja.IsUndefined(processFunc) {
-		n.hasError = true
-		n.errorMessage = "process function not found"
-		return errors.New("process function not found in JavaScript code")
-	}
-
-	if callable, ok := goja.AssertFunction(processFunc); ok {
-		n.compiledFunc = callable
-	} else {
-		n.hasError = true
-		n.errorMessage = "process is not a function"
-		return errors.New("process is not a function")
-	}
-	n.hasError = false
-	n.errorMessage = ""
-	return nil
-}
-
-func (n *FunctionNode) setupSafeGlobals(vm *goja.Runtime) {
-	math := vm.NewObject()
-	math.Set("abs", vm.ToValue(func(x float64) float64 { return abs(x) }))
-	math.Set("ceil", vm.ToValue(func(x float64) float64 { return ceil(x) }))
-	math.Set("floor", vm.ToValue(func(x float64) float64 { return floor(x) }))
-	math.Set("round", vm.ToValue(func(x float64) float64 { return round(x) }))
-	math.Set("max", vm.ToValue(func(args ...float64) float64 {
-		max := args[0]
-		for _, v := range args[1:] {
-			if v > max {
-				max = v
-			}
+	if v, ok := number(config["timeout"]); ok {
+		if v < 0 {
+			return errors.New("timeout cannot be negative")
 		}
-		return max
-	}))
-	math.Set("min", vm.ToValue(func(args ...float64) float64 {
-		min := args[0]
-		for _, v := range args[1:] {
-			if v < min {
-				min = v
-			}
-		}
-		return min
-	}))
-	vm.Set("Math", math)
-
-	console := vm.NewObject()
-	console.Set("log", vm.ToValue(func(args ...interface{}) { log.Println(fmt.Sprint(args...)) }))
-	console.Set("error", vm.ToValue(func(args ...interface{}) { log.Println("ERROR: " + fmt.Sprint(args...)) }))
-	vm.Set("console", console)
-}
-
-func abs(x float64) float64 {
-	if x < 0 {
-		return -x
+		cfg.Timeout = time.Duration(v * float64(time.Second))
 	}
-	return x
-}
-func ceil(x float64) float64  { return float64(int64(x + 0.5)) }
-func floor(x float64) float64 { return float64(int64(x)) }
-func round(x float64) float64 { return float64(int64(x + 0.5)) }
-
-func setObjectProperty(vm *goja.Runtime, obj *goja.Object, key string, value interface{}) error {
-	val := vm.ToValue(value)
-	return obj.Set(key, val)
-}
-
-// Validate checks the code and compiles it.
-func (n *FunctionNode) Validate() error {
-	if n.config.Code == "" {
+	if strings.TrimSpace(cfg.Code) == "" {
 		return errors.New("code cannot be empty")
 	}
-	return n.compileCode()
+
+	n.cfg = cfg
+	n.usesDone = strings.Contains(cfg.Code, "node.done")
+	n.vm = goja.New()
+	n.sem = semaphore.NewWeighted(1)
+	n.ready = make(chan struct{})
+	n.closing = make(chan struct{})
+	n.runCtx, n.cancelRun = context.WithCancel(context.Background())
+	n.timers = timers{byID: map[int64]*timer{}}
+	n.installGlobals()
+
+	param := "msg"
+	if !cfg.UseMsg {
+		param = "input"
+	}
+	var err error
+	if n.onMessage, err = n.compile("On Message", cfg.Code, param+", node"); err != nil {
+		return err
+	}
+	if n.onStart, err = n.compile("On Start", cfg.Initialize, "node"); err != nil {
+		return err
+	}
+	if n.onStop, err = n.compile("On Stop", cfg.Finalize, "node"); err != nil {
+		return err
+	}
+	return nil
 }
 
-// SetConfig implements registry.Node.
-func (n *FunctionNode) SetConfig(config map[string]interface{}) error {
-	if code, ok := config["code"].(string); ok {
-		n.config.Code = code
-		n.mu.Lock()
-		n.hasError = false
-		n.errorMessage = ""
-		n.mu.Unlock()
+func number(v any) (float64, bool) {
+	switch t := v.(type) {
+	case float64:
+		return t, true
+	case int:
+		return float64(t), true
 	}
-	if useMsg, ok := config["useMsg"].(bool); ok {
-		n.config.UseMsg = useMsg
-	}
-	return n.Validate()
+	return 0, false
 }
 
-func (n *FunctionNode) GetError() (bool, string) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	return n.hasError, n.errorMessage
+// compile wraps code in a function with the given parameters, async when it
+// uses await. The wrapper starts on the code's first line, so line numbers
+// in errors match the editor. Empty code yields a nil Callable.
+func (n *Node) compile(what, code, params string) (goja.Callable, error) {
+	if strings.TrimSpace(code) == "" {
+		return nil, nil
+	}
+	fn := "function"
+	if awaitPattern.MatchString(code) {
+		fn = "async function"
+	}
+	src := "(" + fn + "(" + params + ") {" + code + "\n})"
+	prog, err := goja.Compile(what, src, false)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	v, err := n.vm.RunProgram(prog)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	call, ok := goja.AssertFunction(v)
+	if !ok {
+		return nil, fmt.Errorf("%s: code does not compile to a function", what)
+	}
+	return call, nil
+}
+
+// Start implements registry.Starter: it runs On Start and then holds until
+// the flow stops. Close runs On Stop.
+func (n *Node) Start(ctx context.Context, out registry.Output) error {
+	n.start(ctx, out)
+	<-ctx.Done()
+	return nil
+}
+
+// start runs On Start once, from Start or from the first Receive, whichever
+// comes first. An On Start that returns a promise is ready once the promise
+// settles; messages wait for it.
+func (n *Node) start(ctx context.Context, out registry.Output) {
+	n.startOnce.Do(func() {
+		if rt, ok := registry.RuntimeFromContext(ctx); ok {
+			n.rt = rt
+		}
+		n.out = out
+		if n.onStart == nil {
+			n.markStarted()
+			close(n.ready)
+			return
+		}
+		if !n.acquire(n.runCtx) {
+			n.initErr = errCancelled
+			close(n.ready)
+			return
+		}
+		defer n.release()
+		n.started = true
+		v, err := n.guard(n.runCtx, func() (goja.Value, error) {
+			return n.onStart(goja.Undefined(), n.nodeObject)
+		})
+		finish := func(err error) {
+			if err != nil {
+				n.initErr = fmt.Errorf("On Start: %s", errorText(err))
+				n.rt.Error(n.initErr, nil)
+			}
+			close(n.ready)
+		}
+		if err != nil {
+			finish(err)
+			return
+		}
+		if !n.whenSettled(v, func(goja.Value) { finish(nil) }, finish) {
+			finish(nil)
+		}
+	})
+}
+
+func (n *Node) markStarted() {
+	_ = n.sem.Acquire(context.Background(), 1)
+	n.started = true
+	n.sem.Release(1)
+}
+
+// Receive implements registry.InputNode. It runs the code with the message
+// and sends what the code returns: a message on output 1, an array with
+// one entry per output (null for none, an array for several messages), or
+// nothing for null and undefined. Code that calls node.done completes the
+// message when it calls it; code that returns a promise completes when the
+// promise settles and sends its value.
+//
+// In legacy mode (useMsg false) the code receives the message as input; a
+// returned object is sent as the message, undefined sends the (possibly
+// modified) input, and any other value is sent as {payload: value}.
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	n.start(ctx, out)
+	select {
+	case <-n.ready:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if n.initErr != nil {
+		return n.initErr
+	}
+	if !n.acquire(ctx) {
+		return ctx.Err()
+	}
+	defer n.release()
+
+	var done func(error)
+	nodeArg := n.nodeObject
+	if n.usesDone {
+		done = registry.Defer(ctx)
+		nodeArg = n.messageNode(done)
+	}
+
+	input := toJS(n.vm, msg)
+	v, err := n.guard(ctx, func() (goja.Value, error) {
+		return n.onMessage(goja.Undefined(), input, nodeArg)
+	})
+	if err != nil {
+		return errors.New(errorText(err))
+	}
+
+	if !n.cfg.UseMsg {
+		return n.sendLegacy(out, v, input)
+	}
+
+	async := n.whenSettled(v,
+		func(result goja.Value) {
+			err := n.sendResult(out, result)
+			switch {
+			case done == nil:
+				registry.Defer(ctx)(err)
+			case err != nil:
+				n.rt.Error(err, msg)
+			}
+		},
+		func(err error) {
+			err = errors.New(errorText(err))
+			if done != nil {
+				done(err)
+				return
+			}
+			registry.Defer(ctx)(err)
+		})
+	if async {
+		// Defer must be called while Receive runs; the callbacks above
+		// call the same (idempotent) completion later.
+		registry.Defer(ctx)
+		return nil
+	}
+	return n.sendResult(out, v)
+}
+
+// whenSettled handles a promise: if v is one it calls onValue or onError
+// when it settles (immediately when it already has) and reports true.
+// The callbacks run inside the VM, holding the semaphore.
+func (n *Node) whenSettled(v goja.Value, onValue func(goja.Value), onError func(error)) bool {
+	// Check the export type first: exporting an ordinary result (the
+	// message) just to test its type would copy it.
+	obj, ok := v.(*goja.Object)
+	if !ok || obj.ExportType() != promiseType {
+		return false
+	}
+	p, ok := obj.Export().(*goja.Promise)
+	if !ok {
+		return false
+	}
+	switch p.State() {
+	case goja.PromiseStateFulfilled:
+		onValue(p.Result())
+		return true
+	case goja.PromiseStateRejected:
+		onError(rejection(p.Result()))
+		return true
+	}
+	then, _ := goja.AssertFunction(v.ToObject(n.vm).Get("then"))
+	_, err := then(v,
+		n.vm.ToValue(func(call goja.FunctionCall) goja.Value { onValue(call.Argument(0)); return goja.Undefined() }),
+		n.vm.ToValue(func(call goja.FunctionCall) goja.Value { onError(rejection(call.Argument(0))); return goja.Undefined() }),
+	)
+	if err != nil {
+		onError(err)
+	}
+	return true
+}
+
+func rejection(v goja.Value) error {
+	if v == nil || goja.IsUndefined(v) {
+		return errors.New("promise rejected")
+	}
+	if obj, ok := v.(*goja.Object); ok {
+		if m := obj.Get("message"); m != nil && !goja.IsUndefined(m) {
+			return errors.New(m.String())
+		}
+	}
+	return errors.New(v.String())
+}
+
+// sendResult sends a return value or node.send argument the Node-RED way.
+// Every message after the first is a deep copy: goja exports one JavaScript
+// object once, so [msg, msg] would otherwise send the same map twice.
+func (n *Node) sendResult(out registry.Output, v goja.Value) error {
+	sent := 0
+	send := func(port int, m registry.Msg) {
+		if sent > 0 {
+			m = registry.CloneMsg(m)
+		}
+		sent++
+		out.Send(port, m)
+	}
+	switch t := fromJS(v).(type) {
+	case nil:
+		return nil
+	case map[string]any:
+		if n.cfg.Outputs > 0 {
+			send(0, t)
+		}
+		return nil
+	case []any:
+		for port, entry := range t {
+			if port >= n.cfg.Outputs {
+				break
+			}
+			switch e := entry.(type) {
+			case nil:
+			case map[string]any:
+				send(port, e)
+			case []any:
+				for _, m := range e {
+					switch mm := m.(type) {
+					case nil:
+					case map[string]any:
+						send(port, mm)
+					default:
+						return fmt.Errorf("function tried to send a message of type %s", jsType(m))
+					}
+				}
+			default:
+				return fmt.Errorf("function tried to send a message of type %s", jsType(e))
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("function tried to send a message of type %s", jsType(t))
+	}
+}
+
+// sendLegacy implements the useMsg=false semantics.
+func (n *Node) sendLegacy(out registry.Output, v, input goja.Value) error {
+	if n.cfg.Outputs == 0 {
+		return nil
+	}
+	if v == nil || goja.IsUndefined(v) {
+		v = input
+	}
+	result := fromJS(v)
+	if m, ok := result.(map[string]any); ok {
+		out.Send(0, m)
+		return nil
+	}
+	out.Send(0, registry.Msg{"payload": result})
+	return nil
+}
+
+func jsType(v any) string {
+	switch v.(type) {
+	case string:
+		return "string"
+	case float64:
+		return "number"
+	case bool:
+		return "boolean"
+	default:
+		return fmt.Sprintf("%T", v)
+	}
+}
+
+// acquire takes the VM, giving up when ctx ends or the node closes.
+// Timer callbacks pass runCtx, which Close cancels.
+func (n *Node) acquire(ctx context.Context) bool {
+	if n.sem.Acquire(ctx, 1) != nil {
+		return false
+	}
+	select {
+	case <-n.closing:
+		n.sem.Release(1)
+		return false
+	default:
+		return true
+	}
+}
+
+func (n *Node) release() { n.sem.Release(1) }
+
+// guard runs f (which uses the VM) and interrupts it when ctx ends or the
+// configured timeout passes. It must be called holding the semaphore.
+func (n *Node) guard(ctx context.Context, f func() (goja.Value, error)) (goja.Value, error) {
+	interrupt := func(reason any) {
+		n.interruptMu.Lock()
+		defer n.interruptMu.Unlock()
+		if n.interruptActive {
+			n.vm.Interrupt(reason)
+		}
+	}
+	n.interruptMu.Lock()
+	n.interruptActive = true
+	n.interruptMu.Unlock()
+
+	stopCtx := context.AfterFunc(ctx, func() { interrupt(errCancelled) })
+	var timer *time.Timer
+	if n.cfg.Timeout > 0 {
+		d := n.cfg.Timeout
+		timer = time.AfterFunc(d, func() { interrupt(timeoutError{d}) })
+	}
+
+	v, err := f()
+
+	stopCtx()
+	if timer != nil {
+		timer.Stop()
+	}
+	n.interruptMu.Lock()
+	n.interruptActive = false
+	n.interruptMu.Unlock()
+	n.vm.ClearInterrupt()
+	return v, err
+}
+
+// errorText turns a goja error into the message shown in the editor.
+func errorText(err error) string {
+	var interrupted *goja.InterruptedError
+	if errors.As(err, &interrupted) {
+		switch reason := interrupted.Value().(type) {
+		case timeoutError:
+			return "function " + reason.Error()
+		case error:
+			if errors.Is(reason, errCancelled) {
+				return "function cancelled"
+			}
+			return reason.Error()
+		}
+		return "function interrupted"
+	}
+	var exc *goja.Exception
+	if errors.As(err, &exc) {
+		return exc.Error()
+	}
+	return err.Error()
+}
+
+// Close implements registry.Closeable: it stops the timers, runs On Stop
+// if On Start ran, and releases the runtime.
+func (n *Node) Close() error {
+	if n.closing == nil {
+		return nil
+	}
+	n.closeOnce.Do(func() {
+		close(n.closing)
+		n.cancelRun()
+		n.timers.stopAll()
+		if n.onStop == nil {
+			return
+		}
+		// Running Receive calls and timer callbacks have ended (the engine
+		// waits for them; callbacks are interrupted by cancelRun), so this
+		// does not wait long.
+		_ = n.sem.Acquire(context.Background(), 1)
+		defer n.release()
+		if !n.started {
+			return
+		}
+		d := n.cfg.Timeout
+		if d == 0 {
+			d = finalizeTimeout
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), d)
+		defer cancel()
+		v, err := n.guard(ctx, func() (goja.Value, error) {
+			return n.onStop(goja.Undefined(), n.nodeObject)
+		})
+		if err == nil {
+			_ = n.whenSettled(v, func(goja.Value) {}, func(e error) { err = e })
+		}
+		if err != nil {
+			log.Printf("function %s: On Stop: %s", n.nodeID(), errorText(err))
+		}
+	})
+	return nil
+}
+
+func (n *Node) nodeID() string {
+	if n.rt != nil {
+		return n.rt.NodeID
+	}
+	return ""
 }
 
 func init() {
-	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("function", func() registry.Node {
-		return NewFunctionNode()
+	err := registry.GetGlobalRegistry().RegisterFactory("function", func() registry.Node {
+		return New()
 	}, registry.NodeMetadata{
 		ID:          "function",
 		Type:        "function",
 		Name:        "Function",
-		Description: "Executes JavaScript code to process messages",
+		Description: "Runs JavaScript for every message",
 		Category:    "function",
 		Inputs: []registry.Port{
 			{ID: "input", Name: "Input", Description: "Input message", Required: true},
 		},
-		Outputs: []registry.Port{
-			{ID: "output", Name: "Output", Description: "Output message", Required: true},
-		},
+		OutputsFrom: &registry.OutputsFrom{Property: "outputs", Min: 1},
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
 				"code": {
 					Type:        "string",
-					Description: "JavaScript code to execute",
-					Default:     "return input;",
-					Label:       "Function",
+					Description: "JavaScript that runs for every message",
+					Default:     "return msg;",
+					Label:       "On Message",
 					Order:       1,
-					Widget:      "code",
+					Widget:      registry.WidgetCode,
 					Language:    "javascript",
+				},
+				"outputs": {
+					Type:        "number",
+					Description: "Number of outputs; return an array with one entry per output",
+					Default:     1,
+					Label:       "Outputs",
+					Order:       2,
+					Widget:      registry.WidgetNumber,
+					Min:         floatPtr(0),
+					Max:         floatPtr(maxOutputs),
+				},
+				"initialize": {
+					Type:        "string",
+					Description: "JavaScript that runs once when the flow starts",
+					Default:     "",
+					Label:       "On Start",
+					Group:       "Lifecycle",
+					Order:       3,
+					Widget:      registry.WidgetCode,
+					Language:    "javascript",
+				},
+				"finalize": {
+					Type:        "string",
+					Description: "JavaScript that runs once when the flow stops",
+					Default:     "",
+					Label:       "On Stop",
+					Group:       "Lifecycle",
+					Order:       4,
+					Widget:      registry.WidgetCode,
+					Language:    "javascript",
+				},
+				"timeout": {
+					Type:        "number",
+					Description: "Seconds a single run may take; 0 for no limit of its own",
+					Default:     0,
+					Label:       "Timeout (s)",
+					Order:       5,
+					Widget:      registry.WidgetNumber,
+					Min:         floatPtr(0),
 				},
 				"useMsg": {
 					Type:        "boolean",
-					Description: "Use msg object instead of input",
-					Default:     false,
-					Label:       "Expose the message as msg",
-					Order:       2,
-					Widget:      "boolean",
+					Description: "Off selects the legacy mode: the code receives the message as input and returns the new message or payload",
+					Default:     true,
+					Label:       "Node-RED semantics (msg)",
+					Group:       "Compatibility",
+					Order:       6,
+					Widget:      registry.WidgetBoolean,
 				},
 			},
 			Required: []string{"code"},
 		},
-		Help: "**Runs JavaScript** for every message.\n\nWith *Expose the message as msg* on, the code sees the whole message as `msg` and returns it (`msg.payload = 1; return msg;`). Otherwise it receives the payload as `input` and returns the new payload. Return `null` to drop the message. `flow.get/set` and `global.get/set` reach the context stores.",
+		Help: "**Runs JavaScript** for every message, like Node-RED's function node.\n\n" +
+			"The code receives the message as `msg` and returns what to send: a message for output 1, an array with one entry per output (`[msg, null]`; an inner array sends several messages on that output), or `null` to send nothing.\n\n" +
+			"- `node.send(msg)` sends at any time, also from timers; `node.done()` completes the message when the code calls it.\n" +
+			"- `node.status({fill, shape, text})`, `node.warn(text)`, `node.error(err, msg)`, `node.log(text)`.\n" +
+			"- `context`, `flow` and `global` with `get(key)`, `set(key, value)` and `keys()`; keys may be paths (`a.b[0]`).\n" +
+			"- `env.get(name)` reads the flow's environment, then the process environment.\n" +
+			"- `setTimeout`, `setInterval` and their `clear` functions; timers stop when the flow stops.\n" +
+			"- `await` and returned promises: the result is sent when the promise settles.\n\n" +
+			"*On Start* runs once before the first message (it may return a promise), *On Stop* when the flow stops. Values are copied in and out of `context`; change an object and `set` it again.",
 		Icon: "code",
 		Tags: []string{"function", "javascript", "script", "process"},
 	})
@@ -251,3 +654,5 @@ func init() {
 		panic(err)
 	}
 }
+
+func floatPtr(v float64) *float64 { return &v }

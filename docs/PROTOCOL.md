@@ -38,7 +38,7 @@ the server log).
 | `DELETE /api/flows/{id}` | – | `{status: "deleted", flowId}` | stops the flow first |
 | `POST /api/flows/{id}/deploy` | – | `DeployResponse {flowId, status, updatedAt?, deployedAt?, message?}` | runs a snapshot of the draft; `422` with the reason when it cannot run; rate limited (`429`) |
 | `POST /api/flows/{id}/undeploy` | – | `DeployResponse` | the definition stays, status becomes `draft` |
-| `GET /api/flows/{id}/export` | – | `Flow` as a download | `?format=node-red` returns the flow as a Node-RED `flows.json` array instead |
+| `GET /api/flows/{id}/export` | – | `Flow` plus `schemaVersion` as a download | the import runs the flow-file migrations on it (an export without `schemaVersion` counts as version 1, a newer one is refused with `400`); `?format=node-red` returns the flow as a Node-RED `flows.json` array instead |
 | `GET /api/nodes` | – | `NodeMetadata[]` | palette and config schemas |
 | `GET /api/nodes/{type}` | – | `NodeMetadata` | |
 
@@ -114,8 +114,11 @@ unknown keys are an error), `GORED_*` environment variables
 names (`go-red -help`).
 
 Flows are persisted one file per flow under `<dataDir>/flows/<id>.json`:
-the flow's JSON object plus a top-level `schemaVersion` (currently 3; files
-without it count as version 1 and are migrated on load). Before a file is
+the flow's JSON object plus a top-level `schemaVersion` (currently 4; files
+without it count as version 1 and are migrated on load). Version 4 gave
+the Function node numbered output ports (`"0"`, `"1"`, …, formerly one
+port `"output"`) and made `useMsg` default to `true`; the migration moves
+the wires and writes `useMsg: false` where it was missing. Before a file is
 overwritten a copy goes to `<dataDir>/backups/<id>.<UTC stamp>.json`, at
 most one per `-backup-interval` (default 10 min) and `-backup-keep` (default
 5) per flow; a file the server cannot parse at startup is moved to

@@ -23,7 +23,9 @@ const schemaVersionKey = "schemaVersion"
 //	   of 100 was never enforced and now becomes 0 (see migrateV1)
 //	3  the never-read fields version, config.timeout and config.retryPolicy
 //	   are gone (see migrateV2)
-var currentSchemaVersion = 3
+//	4  Function nodes have numbered output ports ("0", "1", ...) and default
+//	   to Node-RED semantics (see migrateV3)
+var currentSchemaVersion = 4
 
 // migrations maps a schema version v to the function that upgrades a raw
 // flow object (the decoded JSON, mutated in place) from v to v+1. Loading a
@@ -33,6 +35,7 @@ var currentSchemaVersion = 3
 var migrations = map[int]func(map[string]any) error{
 	1: migrateV1,
 	2: migrateV2,
+	3: migrateV3,
 }
 
 // migrateV1 upgrades a version 1 flow to version 2. Version 1 files carry
@@ -62,6 +65,59 @@ func migrateV2(raw map[string]any) error {
 		delete(config, "retryPolicy")
 	}
 	return nil
+}
+
+// migrateV3 upgrades a version 3 flow to version 4 for the rebuilt Function
+// node. Its outputs now follow config.outputs with port IDs "0", "1", ...,
+// so wires from its former single port "output" move to "0". A missing
+// useMsg used to mean the legacy mode (input instead of msg) and now means
+// Node-RED semantics, so it is written out as false to keep such nodes
+// behaving as before.
+func migrateV3(raw map[string]any) error {
+	nodes, _ := raw["nodes"].(map[string]any)
+	functions := map[string]bool{}
+	for id, value := range nodes {
+		node, ok := value.(map[string]any)
+		if !ok || node["type"] != "function" {
+			continue
+		}
+		functions[id] = true
+		config, ok := node["config"].(map[string]any)
+		if !ok {
+			config = map[string]any{}
+			node["config"] = config
+		}
+		if _, ok := config["useMsg"]; !ok {
+			config["useMsg"] = false
+		}
+	}
+	connections, _ := raw["connections"].([]any)
+	for _, value := range connections {
+		conn, ok := value.(map[string]any)
+		if !ok {
+			continue
+		}
+		source, _ := conn["sourceNode"].(string)
+		if port, _ := conn["sourcePort"].(string); functions[source] && (port == "output" || port == "") {
+			conn["sourcePort"] = "0"
+		}
+	}
+	return nil
+}
+
+// CurrentSchemaVersion is the schema version this build writes into flow
+// files and Go-RED exports.
+func CurrentSchemaVersion() int { return currentSchemaVersion }
+
+// Migrate upgrades a decoded flow object in place to the current schema
+// version, the same chain LoadFlow runs. It also serves Go-RED exports
+// (GET /api/flows/{id}/export), which share the flow file's keys for
+// everything a migration touches (nodes with type and config, connections,
+// config); migrations must keep it that way. A missing schemaVersion counts
+// as 1. A newer version yields ErrSchemaVersionTooNew.
+func Migrate(raw map[string]any) error {
+	_, err := migrate(raw)
+	return err
 }
 
 // numberEquals reports whether a decoded JSON number equals n.

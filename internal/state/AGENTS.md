@@ -28,7 +28,7 @@ They do not grow `engine.FlowStore`.
 | `datadir.go` | `DataDir` (layout of the data directory: `Flows`, `Backups`, `Quarantine`; reserved names for later stores), `OpenDataDir`, `WriteFileAtomic` |
 | `flowstore.go` | `Options`, `DefaultOptions`, `FlowStore`, `NewFlowStore`, `NewFlowStoreWithOptions`, `SaveFlow`, `LoadFlow`, `LoadAllFlows`, `DeleteFlow`, quarantine, `ErrCorruptFlowFile`, `ErrSchemaVersionTooNew` |
 | `backup.go` | `Backups(flowID)`, backup naming, rotation and pruning |
-| `migrate.go` | `schemaVersionKey`, `currentSchemaVersion`, `migrations`, `migrateV1`, `migrateV2`, `migrate` |
+| `migrate.go` | `schemaVersionKey`, `currentSchemaVersion`, `CurrentSchemaVersion`, `migrations`, `migrateV1`–`migrateV3`, `migrate`, `Migrate` |
 | `datadir_test.go`, `flowstore_test.go`, `backup_test.go`, `migrate_test.go`, `migrate_v1_test.go`, `migrate_v2_test.go` | tests |
 
 ## Layout on disk
@@ -93,7 +93,7 @@ All errors from this package are wrapped with `%w`, so callers use `errors.Is`.
 
 ## Schema versions and migrations
 
-- `currentSchemaVersion` is 3. Files without the key (or with 0) count as version 1.
+- `currentSchemaVersion` is 4. Files without the key (or with 0) count as version 1.
 - `migrations` maps version `v` to the function that upgrades a raw
   `map[string]any` in place from `v` to `v+1`; `migrate` runs the chain from the file's
   version to the current one and stamps the new version.
@@ -101,6 +101,13 @@ All errors from this package are wrapped with `%w`, so callers use `errors.Is`.
   `config.maxConcurrency: 100`; it becomes 0 ("engine default"). Any other value stays.
 - `migrateV2`: drops the never-read `version`, `config.timeout` and
   `config.retryPolicy`.
+- `migrateV3`: Function nodes get numbered ports: wires from their port `output`
+  (or an empty port) move to `"0"`; a missing `config.useMsg` is written as `false`
+  (it used to mean the legacy mode, now `true` is the default).
+- `Migrate(raw)` runs the same chain for a Go-RED export at import
+  (`cmd/go-red`, `decodeGoREDExport`); `CurrentSchemaVersion()` is stamped into
+  exports. Migrations may only touch keys the flow file and the export share
+  (`nodes[].type/config`, `connections[]`, `config`).
 - To change the on-disk shape: bump `currentSchemaVersion`, add `migrations[old]`,
   add a test in the style of `migrate_v1_test.go`, and update the history comment in
   `migrate.go` and `docs/PROTOCOL.md` if the wire shape changes too.
