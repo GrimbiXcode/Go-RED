@@ -203,7 +203,7 @@ docker-build: ## Build the Docker image
 
 docker-run: ## Run the Docker image on http://localhost:8080
 	@echo "Running Docker container..."
-	docker run --rm -p $(PORT):8080 -v $(PWD)/data:/app/data -v $(PWD)/plugins:/app/plugins ghcr.io/grimbixcode/go-red:latest
+	docker run --rm -p $(PORT):8080 -v $(PWD)/data:/app/data ghcr.io/grimbixcode/go-red:latest
 
 docker-clean: ## Prune unused Docker data (affects ALL of Docker, not just Go—RED)
 	@echo "Cleaning Docker..."
