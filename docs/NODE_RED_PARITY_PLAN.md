@@ -65,7 +65,7 @@ Schwerpunkte:
 - **Inventur**: toter Code, doppelte Hilfsfunktionen, veraltete Pläne (`IMPLEMENTATION_PLAN.md`,
   `FRONTEND_NODE_RED_REDESIGN.md`, `NODE_PALETTE_PLAN.md` gegen den Code prüfen), Dateien ohne
   Zweck, inkonsistente Benennung.
-- **Node-Modell**: `NodeExecutor`/`ExecuteMulti`/`NodeRuntime` so schneiden, dass ein Node
+- **Node-Modell**: das damalige `NodeExecutor`/`ExecuteMulti`/`NodeRuntime` so schneiden, dass ein Node
   Nachrichten asynchron und auf mehrere Ausgänge senden, Status melden und `done` signalisieren
   kann (Voraussetzung für L3, L9, Subflows). Einheitliche Konfig-Dekodierung in `base/`.
 - **Engine**: Grenzen zwischen Definition, Snapshot und Laufzeitinstanz prüfen; Platz für
@@ -77,6 +77,24 @@ Schwerpunkte:
 
 Ergebnis: ein Bericht (`docs/CLEANUP_REPORT.md`) mit Befunden und Entscheidungen, die Umbauten
 selbst, alle Checks grün. Die folgenden Phasen bauen auf diesem Stand auf.
+
+**Status: abgeschlossen (2026-12-07, Branch `claude/cleanup-stable-base`).** Details in
+`docs/CLEANUP_REPORT.md`. Für die folgenden Phasen wichtig:
+
+- Node-API neu: `registry.InputNode.Receive(ctx, msg, out)`, `Starter.Start(ctx, out)`,
+  `Output.Send(port, msg)` aus jeder Goroutine, `registry.Defer` für asynchrones `done`,
+  `NodeRuntime` mit `Status`/`Warn`/`Error`/`Env`/Node-, Flow-, Global-Kontext/`Deliver`.
+  `NodeExecutor`, `ExecuteMulti`, `EmittingNode`, `SubmitToNode` gibt es nicht mehr.
+  Phase 1 baut den Function-Node darauf (er ist nur portiert, nicht neu gebaut).
+- Engine: Laufzeit aus Instanzen mit vorberechneter Verdrahtung (`internal/engine/runtime.go`).
+  Subflows docken in `plan()` an (Phase 2), flowübergreifendes Routing in
+  `flowRuntime.deliver()` (Phase 5), persistenter Kontext über `EngineConfig.NewContext`
+  (Phase 3).
+- Persistenz: `state.FlowStore` auf `state.DataDir`; Credential- und Kontext-Stores kommen als
+  eigene Typen daneben und schreiben über `state.WriteFileAtomic` (Phase 3).
+- Wire-Änderungen: `GET /api/messages` und `-message-log` entfernt; `version`,
+  `config.timeout`, `config.retryPolicy` und die Status `deploying`/`undeploying` entfernt
+  (Schema-Version 3); `message:send` übergibt an den Eingang des Nodes.
 
 ### Phase 1 — Node-API und Function-Node (L3)
 
