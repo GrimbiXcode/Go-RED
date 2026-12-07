@@ -1,6 +1,6 @@
 # Phase 0: Bereinigung und stabile Basis – Bericht
 
-Stand: 2026-12-07, Branch `claude/cleanup-stable-base`, Basis `a05a448`.
+Stand: 2026-12-07, abgeschlossen. Branch `claude/cleanup-stable-base`, Basis `a05a448`.
 Zugehöriger Plan: `docs/NODE_RED_PARITY_PLAN.md`, Phase 0.
 
 Ausgangslage: `make check` war vor Beginn grün. Die Befunde sind also keine
@@ -17,6 +17,8 @@ Kurzfassung der Entscheidungen:
    atomares Schreiben, Platz für weitere Stores).
 4. **Tote Felder, toter Code und veraltete Pläne entfernt**, Schema-Migration v3.
 5. **Frontend**: Store-Schnitt und Bereinigung (siehe 2.5).
+6. **README** gegen den Code neu geschrieben (Status, Lücken zu Node-RED, korrekte
+   Vergleichstabelle; kein Schnellstart über noch nicht existierende Releases).
 
 ---
 
@@ -154,9 +156,24 @@ Verhaltensänderungen durch die Migration:
 - `base`: `Context(interface{})` entfällt (Kontext ist typisiert), `Resolvers` reicht
   `Env` durch; tote `*ToConfig`-/`CloneMap`-Helfer entfernt.
 
-### 2.5 Frontend
+### 2.5 Frontend (Store-Schnitt und Bereinigung)
 
-(wird nach Abschluss des Frontend-Umbaus ergänzt)
+- `flowStore.ts` (656 → 519 Zeilen) aufgeteilt: `store/nodeTypesStore.ts` (Katalog,
+  nur lesend), `lib/flowDocument.ts` (Edit-Operationen als reine Funktionen, ohne Store
+  testbar), `store/autosave.ts` (Debounce und laufende Speicherung); `flowStore` behält
+  Liste, offenen Flow, Historie, Deploy und Selektoren (F2).
+- Neue Store-Aktionen `deployAll` und `importFlow`; FlowEditor und ImportModal rufen die
+  API nicht mehr am Store vorbei. Der Kopie-Suffix kommt aus i18n (F4).
+- Je eine Quelle für Fehlertext (`utils/errors.ts`), IDs (`utils/id.ts`, `crypto`-basiert
+  mit Fallback für http im LAN) und „seit Deploy geändert“ (F3).
+- Entfernt: Barrel-Dateien, ungenutzte handgeschriebene Typen, `sleep`/`generateId`/
+  `getNode`, der breite `useWebSocket`-Hook (jetzt `useConnectionState`), doppelte
+  Default-Exporte, neun i18n-Schlüssel, drei nie importierte Abhängigkeiten (F1).
+  `applyFlowStatus` nutzt den generierten `FlowStatusEvent`.
+- Tests: Echtzeit-Sleep-Test entfernt, Fake-Timer zurückgesetzt, Mock-WebSocket
+  deterministisch, neue Tests für die reinen Module und Aktionen (89 → 108) (F5).
+- Bewusst nicht: `ImportResult` bleibt handgeschrieben, weil `POST /api/flows/import` eine
+  untypisierte Map liefert; dafür braucht es zuerst ein DTO in `internal/dto` (offener Punkt).
 
 ---
 
@@ -188,9 +205,22 @@ Verhaltensänderungen durch die Migration:
   Link über Flows).
 - `httpin`-Tests warten 50 ms auf die Registrierung der Route; ein Bereitschaftssignal
   für Listener-Nodes würde das ersetzen.
+- `POST /api/flows/import` mit einem DTO in `internal/dto` typisieren, dann `ImportResult`
+  im Frontend aus `generated.ts` beziehen.
+- Playwright: Das gepinnte `@playwright/test` 1.56.1 erwartet Chromium-Build 1194; in
+  Umgebungen mit anderem Browser-Build `npx playwright install chromium` ausführen oder
+  `executablePath` setzen.
+- Bundle über 500 kB (Vite-Warnung); Code-Splitting wäre ein eigener Schritt.
 - `nodered`-Import: Debug-Nodes hatten früher einen Ausgang; importierte Verbindungen
   von einem Debug-Node werden beim Deploy mit Warnung ignoriert.
 
 ## 5. Ergebnis der Checks
 
-(wird am Ende ergänzt)
+Stand nach dem letzten Commit:
+
+- `make check`: grün (gofmt, `go vet`, `go test -race` über alle 57 Pakete, generierte
+  Typen unverändert, Web-Typecheck, ESLint ohne Warnungen, Vitest 108/108, Build).
+- `go test -race -count=3 ./...`: dreimal grün, keine flakigen Tests gefunden.
+- Playwright: 15/15 grün gegen den echten Server (mit dem vorinstallierten Chromium über
+  `executablePath`, siehe offene Punkte).
+- Benchmarks neu gemessen, siehe `docs/PERFORMANCE.md`.
