@@ -158,7 +158,7 @@ Node types describe their configuration in `NodeMetadata.configSchema`
 - `validate.ts`: `validateConfig(schema, config, t)` returning
   `{ key: message }`; `isEmptyValue`.
 - `ports.ts`: `outputPortsFor`/`outputPortIds` (dynamic outputs from
-  `outputsFrom`, labels via `renderPortLabel`), `connectionsOnMissingPorts`
+  `outputsFrom`, an array or a number property, labels via `renderPortLabel`), `connectionsOnMissingPorts`
   (wires to prune after a config change).
 
 `components/NodeEditTray.tsx` and `components/config/` render from this;

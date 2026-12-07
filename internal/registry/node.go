@@ -90,17 +90,20 @@ type EagerlyReadyNode interface {
 // connection. It mirrors outputPortIds in web/src/schema/ports.ts:
 //
 //   - a type with OutputsFrom has one port per element of that config array
-//     (at least OutputsFrom.Min), with IDs "0", "1", ...;
+//     (at least OutputsFrom.Min), or as many as that number property says
+//     (OutputsFrom.Min while it is missing), with IDs "0", "1", ...;
 //   - otherwise the declared Outputs in order;
 //   - a type that declares neither inputs nor outputs gets one "output" port.
 func OutputPortIDs(meta NodeMetadata, config map[string]any) []string {
 	if from := meta.OutputsFrom; from != nil {
-		n := 0
-		if items, ok := config[from.Property].([]any); ok {
-			n = len(items)
-		}
-		if n < from.Min {
-			n = from.Min
+		n := from.Min
+		switch v := config[from.Property].(type) {
+		case []any:
+			n = max(len(v), from.Min)
+		case float64:
+			n = max(int(v), 0)
+		case int:
+			n = max(v, 0)
 		}
 		ids := make([]string, n)
 		for i := range ids {

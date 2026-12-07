@@ -251,10 +251,12 @@ unknown names. Inline `<svg>` markup is accepted for third-party nodes and
 sanitized.
 
 Metadata-level fields: `outputsFrom {property, label?, min?}` makes the
-number of output ports follow an array property (one port per Switch
-rule; port IDs are the element indexes, `label` is a template such as
+number of output ports follow a config property: one port per element of
+an array (one per Switch rule, at least `min`) or as many as a number says
+(the Function node's `outputs`; `min` while it is missing). Port IDs are
+the indexes `"0"`, `"1"`, …; `label` is a template such as
 `{{operator}} {{value.value}}` in which a select property renders its
-option label), `color` overrides the category color on the canvas, `help`
+option label (a number property's ports are labelled 1, 2, …), `color` overrides the category color on the canvas, `help`
 is the node's documentation in Markdown and `defaultName` the canvas label
 of an unnamed node.
 

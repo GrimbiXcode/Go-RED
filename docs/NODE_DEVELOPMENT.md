@@ -181,7 +181,9 @@ Blank-import the package in `cmd/go-red/main.go` and in
   `registry.ValueTypes` for a value (`{type, value}`, resolved with
   `typedvalue.Value`).
 - Use `WidgetList` with `Items` for an ordered list of objects (rules), and
-  `OutputsFrom` on the metadata when each element should own an output port.
+  `OutputsFrom` on the metadata when each element should own an output port;
+  `OutputsFrom` on a number property gives that many ports (Function's
+  `outputs`).
 - Use `WidgetNodeSelect` with `NodeTypes` to reference a config node of the
   same flow (`mqtt-broker`, `tls-config`, ...), `WidgetDuration` with `Unit`
   for times, `WidgetCode` with `Language` for code and templates.

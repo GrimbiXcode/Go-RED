@@ -169,6 +169,14 @@ describe('dynamic ports', () => {
     expect(outputPortsFor({ ...switchMeta, outputsFrom: undefined }, {})).toEqual(switchMeta.outputs);
   });
 
+  it('takes the port count from a number property, min while it is missing', () => {
+    const meta = { ...switchMeta, outputsFrom: { property: 'outputs', min: 1 } };
+    expect(outputPortIds(meta, { outputs: 3 })).toEqual(['0', '1', '2']);
+    expect(outputPortIds(meta, {})).toEqual(['0']);
+    expect(outputPortIds(meta, { outputs: 0 })).toEqual([]);
+    expect(outputPortsFor(meta, { outputs: 2 }).map((p) => p.name)).toEqual(['1', '2']);
+  });
+
   it('renders label templates with nested paths and falls back to the index', () => {
     expect(renderPortLabel('{{a.b}}', { a: { b: 'x' } }, 0)).toBe('x');
     expect(renderPortLabel('{{missing}}', {}, 4)).toBe('5');

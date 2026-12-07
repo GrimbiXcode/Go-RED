@@ -33,14 +33,20 @@ export function renderPortLabel(template: string | undefined, item: unknown, ind
   return text || fallback;
 }
 
-/** Output ports of a node: fixed from the metadata, or one per element of the outputsFrom property. */
+/**
+ * Output ports of a node: fixed from the metadata, or derived from the
+ * outputsFrom property, one per array element (at least `min`) or as many
+ * as a number says (`min` while it is missing). Mirrors
+ * registry.OutputPortIDs.
+ */
 export function outputPortsFor(metadata: NodeMetadata | null | undefined, config: Record<string, unknown> | undefined): Port[] {
   if (!metadata) return [];
   const from = metadata.outputsFrom;
   if (!from) return metadata.outputs || [];
   const raw = config?.[from.property];
   const items = Array.isArray(raw) ? raw : [];
-  const count = Math.max(items.length, from.min || 0);
+  const count =
+    typeof raw === 'number' && Number.isFinite(raw) ? Math.max(Math.trunc(raw), 0) : Math.max(items.length, from.min || 0);
   const itemSchema = metadata.configSchema?.properties?.[from.property]?.items;
   return Array.from({ length: count }, (_, index) => ({
     id: String(index),

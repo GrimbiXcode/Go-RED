@@ -83,14 +83,18 @@ type Condition struct {
 	Values   []string `json:"values"`
 }
 
-// OutputsFrom derives a node's output ports from an array-typed config
-// property. Label is a template for each port's label with {{field}}
-// placeholders referring to the element (dotted paths allowed); the
-// element index plus one is used when it is empty or yields nothing.
+// OutputsFrom derives a node's output ports from a config property: one
+// port per element of an array property (Switch rules), or as many ports as
+// a number property says (the Function node's outputs). Label is a template
+// for each port's label with {{field}} placeholders referring to the array
+// element (dotted paths allowed); the port index plus one is used when it
+// is empty or yields nothing, and always for a number property.
 type OutputsFrom struct {
 	Property string `json:"property"`
 	Label    string `json:"label,omitempty"`
-	// Min is the number of ports shown while the array is shorter.
+	// Min is the number of ports shown while the array is shorter. For a
+	// number property it is the count used while the property is missing;
+	// a value that is set wins, even when it is below Min.
 	Min int `json:"min,omitempty"`
 }
 
@@ -164,7 +168,7 @@ func (p Property) check(parent Schema) error {
 }
 
 // Check extends Schema.Check with the metadata-level rules: OutputsFrom
-// must name an array property.
+// must name an array, number or integer property.
 func (m NodeMetadata) Check() error {
 	if err := m.ConfigSchema.Check(); err != nil {
 		return err
@@ -174,8 +178,10 @@ func (m NodeMetadata) Check() error {
 		if !ok {
 			return fmt.Errorf("outputsFrom refers to unknown property %q", m.OutputsFrom.Property)
 		}
-		if prop.Type != "array" {
-			return fmt.Errorf("outputsFrom property %q must be an array, is %q", m.OutputsFrom.Property, prop.Type)
+		switch prop.Type {
+		case "array", "number", "integer":
+		default:
+			return fmt.Errorf("outputsFrom property %q must be an array or a number, is %q", m.OutputsFrom.Property, prop.Type)
 		}
 	}
 	return nil

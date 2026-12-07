@@ -27,6 +27,21 @@ func TestOutputPortIDs(t *testing.T) {
 			map[string]any{"rules": []any{"a", "b", "c"}},
 			[]string{"0", "1", "2"},
 		},
+		"outputsFrom number": {
+			NodeMetadata{Inputs: in, OutputsFrom: &OutputsFrom{Property: "outputs", Min: 1}},
+			map[string]any{"outputs": float64(3)},
+			[]string{"0", "1", "2"},
+		},
+		"outputsFrom number missing uses min": {
+			NodeMetadata{Inputs: in, OutputsFrom: &OutputsFrom{Property: "outputs", Min: 1}},
+			map[string]any{},
+			[]string{"0"},
+		},
+		"outputsFrom number zero wins over min": {
+			NodeMetadata{Inputs: in, OutputsFrom: &OutputsFrom{Property: "outputs", Min: 1}},
+			map[string]any{"outputs": float64(0)},
+			[]string{},
+		},
 		"outputsFrom below min": {
 			NodeMetadata{Inputs: in, OutputsFrom: &OutputsFrom{Property: "rules", Min: 2}},
 			map[string]any{},
