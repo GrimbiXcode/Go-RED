@@ -2,12 +2,10 @@ import type { ReactNode } from 'react';
 import { Bug, Info } from 'lucide-react';
 
 /**
- * Right-hand sidebar shell with a Node-RED-style vertical icon tab strip
- * (Phase 4 of docs/FRONTEND_NODE_RED_REDESIGN.md): a narrow strip of tab
- * icons sits fixed at the far right edge, with the active tab's content
- * shown in a panel to its left. Clicking the active tab's icon again
- * collapses the panel. Replaces the old always-visible Sidebar column plus
- * the separately toggled message log overlay (now the DebugPanel tab).
+ * Right-hand sidebar shell with a Node-RED-style vertical icon tab strip:
+ * a narrow strip of tab icons sits fixed at the far right edge, with the
+ * active tab's content shown in a panel to its left. Clicking the active
+ * tab's icon again collapses the panel.
  */
 
 export interface SidebarTabDef {
