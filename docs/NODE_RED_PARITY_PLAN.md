@@ -151,6 +151,51 @@ Abweichungen vom Plan:
 - Env-Auflösung: Node → Gruppe → Subflow → Flow → Prozess.
 - Editor: Subflow anlegen aus Auswahl, Subflow bearbeiten, Gruppen zeichnen.
 
+**Status: umgesetzt** (2026-12-08, Branch `claude/fervent-davinci-repg5i`).
+
+- Modell und Persistenz: `engine.Subflow` (Knoten, Verbindungen, ein Eingang, n Ausgänge
+  mit Position und Label, `env`, Kategorie, Farbe, Icon, Gruppen) und `engine.Group`
+  (Mitglieder, Rahmen, Node-RED-`style`, `env`, verschachtelbar). Subflows liegen global in
+  `data/subflows/` über einen generischen Dokument-Store; Flows tragen `groups`.
+  Schema-Version 5. Der Eingang ist der Pseudo-Node `$in`, Ausgang k eine Verbindung nach
+  `$out` mit `targetPort: "<k>"`.
+- Engine (`internal/engine/scope.go`, `subflows.go`): Beim Deploy kopiert die Engine die
+  benutzten Subflows (auch verschachtelte) in den Snapshot und expandiert jede Instanz in
+  einen eigenen Scope. Volle IDs `instanz/innen`, eigener Event-Bus (Catch, Status,
+  Complete sehen nur ihren Scope), eigener Flow-Kontext pro Instanz; nicht gefangene Fehler
+  steigen als Fehler des Instanz-Nodes in den umgebenden Scope auf. Env-Kette: `NR_*`
+  (`NR_NODE_ID`, `NR_FLOW_ID`, `NR_GROUP_ID`, …) → Gruppen (innen nach außen) →
+  Instanz-Werte über Subflow-Vorgaben → umgebender Scope → Flow → Prozess; `${NAME}` und
+  `env`-Typed-Values lösen darüber auf. Zyklen (ein Subflow, der sich selbst enthält) werden
+  beim Speichern abgelehnt; Löschen eines benutzten Subflows ergibt 409. Ändert sich ein
+  Subflow, gelten die Flows, die ihn benutzen, als geändert; laufende Flows behalten den
+  Stand ihres Deploys.
+- REST und WebSocket: `/api/subflows` (GET, POST) und `/api/subflows/{id}` (GET, PUT als
+  vollständiges Ersetzen, DELETE), Broadcast `subflow:list`, `state:sync` mit `subflows`.
+- Node-RED-Import und -Export: `subflow`-Definitionen mit `in`/`out`-Verdrahtung,
+  `subflow:<id>`-Instanzen mit `env`, Gruppen mit Mitgliedern, Stil und `env` (`g` beim
+  Export). Importierte Subflows bekommen neue IDs (`sf-<uuid>`); Go-RED-Exporte tragen die
+  benutzten Subflows mit.
+- Editor: Subflows werden unter `/subflow/:id` auf derselben Leinwand bearbeitet (Leiste für
+  Name, Eingang, Ausgänge; Tray für Beschreibung, Kategorie, Farbe, `env`-Vorgaben). Die
+  Palette führt jeden Subflow als Node-Typ (neu, bearbeiten, löschen); das Kontextmenü
+  macht aus einer Auswahl einen Subflow mit Instanz an ihrer Stelle, Instanzen öffnen ihre
+  Definition. Gruppen: aus der Auswahl erzeugen, Rahmen ziehen (samt Inhalt), Name und
+  `env` im Tray, auflösen. Alles rückgängig machbar, autosaved; E2E in
+  `web/e2e/subflows.spec.ts`.
+
+Abweichungen vom Plan:
+
+- **Kein Status-Ausgang des Subflows.** Node-REDs `status`-Port wird beim Import mit Warnung
+  verworfen. Status-Meldungen innerer Nodes kommen unter ihrer vollen ID im Editor an, die
+  Instanz auf der Leinwand zeigt sie aber nicht.
+- Höchstens ein Eingang (wie Node-RED); weitere werden beim Import verworfen.
+- Gruppenfarbe und -rahmen werden aus Node-RED übernommen und dargestellt, im Editor aber
+  noch nicht bearbeitet (nur Name und `env`). Löschen eines Gruppenrahmens löst die Gruppe
+  auf, statt wie Node-RED auch den Inhalt zu löschen.
+- Eigenschaften-UI für Instanzen ist eine `env`-Liste, keine typisierte Formularansicht pro
+  Variable wie in Node-REDs Subflow-Modul-Editor.
+
 ### Phase 3 — Zeitsteuerung, Kontext, Credentials (L6, L7, L8)
 
 - Inject: Cron-Ausdrücke, Uhrzeit an Wochentagen, Intervall zwischen Zeiten; Import der

@@ -13,9 +13,8 @@ Node-RED `flows.json` exports can be imported.
   </tr>
 </table>
 
-> **Status:** usable, not yet a drop-in replacement for Node-RED. Subflows,
-> groups, JSONata, cron injects, credentials and persistent context are
-> missing; the plan to close those gaps is
+> **Status:** usable, not yet a drop-in replacement for Node-RED. JSONata,
+> cron injects, credentials and persistent context are missing; the plan to close those gaps is
 > [`docs/NODE_RED_PARITY_PLAN.md`](docs/NODE_RED_PARITY_PLAN.md).
 
 ## Getting started
@@ -94,7 +93,7 @@ measured are in [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
 | Built-in nodes | 47, close to the Node-RED core palette | core palette |
 | Function node | JavaScript (goja): `msg`, several outputs, `node.send`/`done`/`status`, context, `env`, timers, `await`, On Start/On Stop; no npm modules | JavaScript (V8), the same API, npm modules |
 | Additional nodes | Go packages compiled in | npm packages installed at run time |
-| Subflows, groups | not yet; skipped on import with a warning | yes |
+| Subflows, groups | yes: nested subflows with instance env, groups with env; edited on the canvas, imported and exported (no subflow status output) | yes |
 | JSONata | no | yes |
 | Context | node, flow and global, in memory | memory and persistent stores |
 | Credentials | stored in the flow file | separate, encrypted |
