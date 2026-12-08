@@ -15,7 +15,7 @@ way round. Everything a node needs from the engine reaches it through
 | `registry.go` | `Port`, `Property`, `Schema`, `NodeMetadata`, `NodeType`, `NodeRegistry` |
 | `schema.go` | schema v2: `Widget*`/`Typed*` constants, `Option`, `TypedInputOptions`, `Condition`, `OutputsFrom`, `Schema.Check`, `NodeMetadata.Check`, `Schema.Validate` |
 | `eventbus.go` | `EventBus` (copy-on-write handler lists) with `NodeErrorEvent`, `NodeStatusEvent`, `NodeCompleteEvent` |
-| `context_store.go` | `ContextStore` interface, `MemoryContext` |
+| `context_store.go` | `ContextStore`, `ContextScope`, `ContextStorage`, `MemoryStorage`, `MemoryContext` |
 | `ready.go` | `WithReady`, `SignalReady` for `EagerlyReadyNode` |
 
 ## The node API
@@ -57,7 +57,8 @@ their context. Every option is optional and every method nil-safe, so a node
 unit-tested without an engine gets no-ops.
 
 - Fields: `FlowID`, `NodeID`, `NodeType`, `NodeName`, `NodeContext`,
-  `FlowContext`, `GlobalContext` (`ContextStore`, may be nil).
+  `FlowContext`, `GlobalContext` (`ContextStore` of the default store, may be
+  nil); `Context(scope, store)` for a named store.
 - `Send(port, msg)`, `Deliver(nodeID, msg) bool` (to another node's input;
   link out), `GetNode(id) (Node, bool)` (config nodes; resolve lazily).
 - `Status(Status{Fill, Shape, Text})` publishes a `NodeStatusEvent`; the
@@ -74,10 +75,22 @@ unit-tested without an engine gets no-ops.
 
 An interface (`Get`, `Set`, `Delete`, `Keys`) without errors: persistent
 stores keep their working set in memory and write in the background, as
-Node-RED's `localfilesystem` does. `MemoryContext` is the only
-implementation; the engine chooses the store per scope
-(`EngineConfig.NewContext`). `typedvalue` reads it through its own
-`ContextGetter`/`ContextAccessor` interfaces.
+Node-RED's `localfilesystem` does. `MemoryContext` is the in-memory one.
+`typedvalue` reads it through its own `ContextGetter`/`ContextAccessor`
+interfaces.
+
+`ContextStorage` is one *named* store (an entry of Node-RED's
+`contextStorage`): `Open(scope, id)` hands out the `ContextStore` of a scope
+instance (`ContextScopeGlobal` with id `""`, `ContextScopeFlow` with the flow
+ID, `ContextScopeNode` with `"<flowID>/<nodeID>"`) and returns the same store
+until `Delete`, which is how context outlives a redeploy; `Flush` and `Close`
+are for persistent stores. `MemoryStorage` is the `memory` module;
+`state.FileContextStorage` is `localfilesystem`. The engine holds the
+configured storages (`EngineConfig.ContextStores`) and fills
+`NodeRuntime.NodeContext/FlowContext/GlobalContext` from the default one;
+`NodeRuntime.Context(scope, store)` picks a named one (empty or unknown name:
+the default). `CloneValue` deep-copies a value for stores that must not
+share it.
 
 ## EventBus
 

@@ -19,8 +19,73 @@ type ContextStore interface {
 	Keys() []string
 }
 
-// MemoryContext is the in-memory ContextStore, the only implementation so
-// far. Values are stored as given, not copied.
+// ContextScope names a context scope: a node's own context, a flow's or the
+// global one.
+type ContextScope string
+
+// Context scopes.
+const (
+	ContextScopeNode   ContextScope = "node"
+	ContextScopeFlow   ContextScope = "flow"
+	ContextScopeGlobal ContextScope = "global"
+)
+
+// ContextStorage is one named context store, an entry of Node-RED's
+// contextStorage setting ("memory", "localfilesystem", ...). It hands out
+// the ContextStore of every scope instance: the global context (id ""), a
+// flow's (the flow ID) and a node's ("<flowID>/<nodeID>").
+//
+// Open returns the same store for the same scope and id until Delete
+// removes it, so context outlives a redeploy as in Node-RED. Flush writes
+// pending changes of a persistent storage now; Close flushes and releases
+// it. Implementations must be safe for concurrent use.
+type ContextStorage interface {
+	Open(scope ContextScope, id string) ContextStore
+	Delete(scope ContextScope, id string)
+	Flush() error
+	Close() error
+}
+
+// MemoryStorage is the "memory" ContextStorage: every scope instance is a
+// MemoryContext, kept until Delete. Nothing survives a restart.
+type MemoryStorage struct {
+	mu     sync.Mutex
+	stores map[string]*MemoryContext
+}
+
+// NewMemoryStorage returns an empty memory storage.
+func NewMemoryStorage() *MemoryStorage {
+	return &MemoryStorage{stores: make(map[string]*MemoryContext)}
+}
+
+// Open implements ContextStorage.
+func (m *MemoryStorage) Open(scope ContextScope, id string) ContextStore {
+	key := string(scope) + "/" + id
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.stores[key]
+	if !ok {
+		s = NewMemoryContext()
+		m.stores[key] = s
+	}
+	return s
+}
+
+// Delete implements ContextStorage.
+func (m *MemoryStorage) Delete(scope ContextScope, id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.stores, string(scope)+"/"+id)
+}
+
+// Flush implements ContextStorage; there is nothing to write.
+func (m *MemoryStorage) Flush() error { return nil }
+
+// Close implements ContextStorage.
+func (m *MemoryStorage) Close() error { return nil }
+
+// MemoryContext is the in-memory ContextStore. Values are stored as given,
+// not copied.
 type MemoryContext struct {
 	mu   sync.RWMutex
 	data map[string]any

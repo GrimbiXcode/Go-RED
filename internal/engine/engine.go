@@ -75,10 +75,17 @@ type EngineConfig struct {
 	// asynchronously (registry.Defer) is not bound by it.
 	DefaultTimeout time.Duration
 
-	// NewContext returns the store backing one context scope (node, flow,
-	// global). Nil, or a nil result, means an in-memory store. This is where
-	// persistent context stores plug in.
-	NewContext func(scope ContextScope, id string) registry.ContextStore
+	// ContextStores are the named context stores (Node-RED's
+	// contextStorage), e.g. "default" in memory and "file" on disk. Nodes
+	// pick one per access (flow.get(key, "file"), "#:(file)::key"); a name
+	// that is not here falls back to the default store. Nil means a single
+	// memory store. The engine owns them: Undeploy flushes, Stop closes them.
+	ContextStores map[string]registry.ContextStorage
+
+	// DefaultContextStore names the store behind NodeRuntime.NodeContext,
+	// FlowContext and GlobalContext and behind keys without a store name.
+	// Empty means "default", or the only store when there is just one.
+	DefaultContextStore string
 }
 
 // DefaultEngineConfig returns a default EngineConfig.
@@ -121,8 +128,13 @@ type FlowEngine struct {
 	store    FlowStore
 	config   EngineConfig
 
-	// globalContext is the "global" context scope shared by every flow.
-	globalContext registry.ContextStore
+	// contexts are the named context stores, defaultContext the one used
+	// without a name; globalContext is its global scope.
+	contexts       map[string]registry.ContextStorage
+	defaultContext registry.ContextStorage
+	globalContext  registry.ContextStore
+	// warnedStores remembers unknown store names already logged.
+	warnedStores sync.Map
 
 	// ctx is the parent of every flow context; cancelled by Stop.
 	ctx    context.Context
@@ -174,7 +186,7 @@ func NewFlowEngine(config EngineConfig, nodeRegistry *registry.NodeRegistry) *Fl
 		debugLogs:  make(map[string][]DebugEvent),
 		nodeStatus: make(map[string]map[string]NodeStatus),
 	}
-	e.globalContext = e.newContext(ContextScopeGlobal, "")
+	e.initContexts()
 	return e
 }
 
@@ -221,6 +233,7 @@ func (e *FlowEngine) Stop() error {
 	}
 	e.mu.Unlock()
 	e.wg.Wait()
+	e.closeContexts()
 
 	slog.Info("flow engine stopped")
 	return nil
@@ -289,6 +302,13 @@ func (e *FlowEngine) deployLocked(def *Flow) error {
 	if old, running := e.active[def.ID]; running {
 		slog.Info("redeploying flow", "flow", def.ID)
 		e.stopRuntimeLocked(old)
+		// Context lives on across a redeploy, except that of nodes that are
+		// gone, as Node-RED cleans it.
+		for id := range old.def.Nodes {
+			if _, still := def.Nodes[id]; !still {
+				e.deleteContexts(ContextScopeNode, nodeContextID(def.ID, id))
+			}
+		}
 	}
 	// A fresh runtime starts without statuses from the previous one.
 	e.clearNodeStatus(def.ID)
@@ -370,6 +390,7 @@ func (e *FlowEngine) Undeploy(flowID string) error {
 	if running {
 		e.stopRuntimeLocked(fr)
 		e.clearNodeStatus(flowID)
+		e.flushContexts()
 		slog.Info("flow undeployed", "flow", flowID)
 	}
 	if known {
@@ -553,7 +574,7 @@ func (e *FlowEngine) DeleteFlow(flowID string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	_, known := e.flows[flowID]
+	def, known := e.flows[flowID]
 	fr, running := e.active[flowID]
 	if !known && !running {
 		return fmt.Errorf("%w: %s", ErrFlowNotFound, flowID)
@@ -561,6 +582,17 @@ func (e *FlowEngine) DeleteFlow(flowID string) error {
 
 	if running {
 		e.stopRuntimeLocked(fr)
+	}
+	e.deleteContexts(ContextScopeFlow, flowID)
+	if known {
+		for id := range def.Nodes {
+			e.deleteContexts(ContextScopeNode, nodeContextID(flowID, id))
+		}
+	}
+	if running {
+		for id := range fr.def.Nodes {
+			e.deleteContexts(ContextScopeNode, nodeContextID(flowID, id))
+		}
 	}
 	delete(e.flows, flowID)
 	e.clearNodeStatus(flowID)

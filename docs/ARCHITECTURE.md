@@ -172,6 +172,16 @@ of small functions on load; the previous version of a file is kept in
 `backups/` (rate limited and pruned) and files that cannot be parsed are
 moved to `quarantine/` at startup.
 
+**Context.** Node, flow and global context live in named context stores
+(`EngineConfig.ContextStores`, configured like Node-RED's `contextStorage`):
+`memory` (`registry.MemoryStorage`) or `localfilesystem`
+(`state.FileContextStorage`, JSON files under `context/<store>/`, written in
+the background every `flushInterval` and on undeploy and shutdown). A store
+hands out the same context per scope instance, so context survives a
+redeploy; deleting a flow, or removing a node and redeploying, deletes it.
+Nodes pick a store per access: `flow.get(key, "file")` in the Function node,
+`#:(file)::key` in typed values (Change, Switch, ...).
+
 ---
 
 ## Frontend Architecture (Web UI)
