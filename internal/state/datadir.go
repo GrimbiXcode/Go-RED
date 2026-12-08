@@ -12,6 +12,8 @@ import (
 //	flows/<flowID>.json                  FlowStore: the live flows
 //	backups/<flowID>.<UTC stamp>.json    FlowStore: earlier versions
 //	quarantine/<flowID>.<UTC stamp>.json FlowStore: files that did not parse
+//	subflows/<subflowID>.json            SubflowStore: subflow definitions
+//	backups/subflows/, quarantine/subflows/  SubflowStore's backups and quarantine
 //
 // Stores still to come get their own entry here rather than a path of their
 // own choosing: encrypted credentials (credentials.json, mode 0600) and
@@ -41,6 +43,15 @@ func (d DataDir) Backups() string { return filepath.Join(d.base, "backups") }
 
 // Quarantine is the directory unparseable flow files are moved to.
 func (d DataDir) Quarantine() string { return filepath.Join(d.base, "quarantine") }
+
+// Subflows is the directory of the subflow definition files.
+func (d DataDir) Subflows() string { return filepath.Join(d.base, "subflows") }
+
+// SubflowBackups is the directory of subflow backups.
+func (d DataDir) SubflowBackups() string { return filepath.Join(d.Backups(), "subflows") }
+
+// SubflowQuarantine is the directory unparseable subflow files are moved to.
+func (d DataDir) SubflowQuarantine() string { return filepath.Join(d.Quarantine(), "subflows") }
 
 // WriteFileAtomic writes data to path through a temporary file next to it
 // that is fsynced, given perm and renamed over the target, so readers see

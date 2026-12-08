@@ -35,7 +35,7 @@ func TestMigrateV3_FunctionNodes(t *testing.T) {
 
 	require.NoError(t, manager.SaveFlow(flow))
 	raw := readRawFlowFile(t, filepath.Join(manager.dir.Base(), "flows", "a.json"))
-	assert.Equal(t, float64(4), raw[schemaVersionKey])
+	assert.Equal(t, float64(currentSchemaVersion), raw[schemaVersionKey])
 }
 
 func TestMigrateV3_WithoutNodes(t *testing.T) {

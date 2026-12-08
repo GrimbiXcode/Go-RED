@@ -114,8 +114,10 @@ unknown keys are an error), `GORED_*` environment variables
 names (`go-red -help`).
 
 Flows are persisted one file per flow under `<dataDir>/flows/<id>.json`:
-the flow's JSON object plus a top-level `schemaVersion` (currently 4; files
-without it count as version 1 and are migrated on load). Version 4 gave
+the flow's JSON object plus a top-level `schemaVersion` (currently 5; files
+without it count as version 1 and are migrated on load). Version 5 added
+`groups` to flows and the subflow files below; its migration changes
+nothing in older files. Version 4 gave
 the Function node numbered output ports (`"0"`, `"1"`, …, formerly one
 port `"output"`) and made `useMsg` default to `true`; the migration moves
 the wires and writes `useMsg: false` where it was missing. Before a file is
@@ -124,6 +126,11 @@ most one per `-backup-interval` (default 10 min) and `-backup-keep` (default
 5) per flow; a file the server cannot parse at startup is moved to
 `<dataDir>/quarantine/` and logged, so one bad file never keeps the others
 from loading.
+
+Subflows are persisted the same way, one file per subflow under
+`<dataDir>/subflows/<id>.json` (the subflow's JSON object plus
+`schemaVersion`), with backups in `<dataDir>/backups/subflows/` and
+quarantined files in `<dataDir>/quarantine/subflows/`.
 
 ## Node-RED import and export
 

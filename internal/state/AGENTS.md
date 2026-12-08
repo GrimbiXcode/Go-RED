@@ -1,9 +1,12 @@
 # internal/state — persistence
 
-`state` owns everything the server keeps on disk. Today that is one store,
-`FlowStore`, which implements `engine.FlowStore` (defined in
-`internal/engine/engine.go`). It imports `internal/engine` for `engine.Flow`,
-`engine.ErrFlowNotFound` and `engine.ValidateFlowID`; nothing in `engine`
+`state` owns everything the server keeps on disk. Today that is two stores,
+`FlowStore` (implements `engine.FlowStore`) and `SubflowStore` (implements
+`engine.SubflowStore`), both defined in `internal/engine/engine.go` and both
+thin wrappers around the generic `docStore[T]` in `docstore.go`, which holds
+saving, loading, migration, backups and quarantine once for every kind of
+document. It imports `internal/engine` for `engine.Flow`, `engine.Subflow`,
+the not-found sentinels and `engine.ValidateFlowID`; nothing in `engine`
 imports it back. The engine's tests use their own in-memory store.
 
 ```go
@@ -12,6 +15,12 @@ type FlowStore interface {             // engine package
     LoadFlow(flowID string) (*Flow, error)
     LoadAllFlows() ([]*Flow, error)
     DeleteFlow(flowID string) error
+}
+
+type SubflowStore interface {          // engine package
+    SaveSubflow(sf *Subflow) error
+    LoadAllSubflows() ([]*Subflow, error)
+    DeleteSubflow(id string) error
 }
 ```
 
@@ -25,19 +34,23 @@ They do not grow `engine.FlowStore`.
 
 | File | Contents |
 |---|---|
-| `datadir.go` | `DataDir` (layout of the data directory: `Flows`, `Backups`, `Quarantine`; reserved names for later stores), `OpenDataDir`, `WriteFileAtomic` |
-| `flowstore.go` | `Options`, `DefaultOptions`, `FlowStore`, `NewFlowStore`, `NewFlowStoreWithOptions`, `SaveFlow`, `LoadFlow`, `LoadAllFlows`, `DeleteFlow`, quarantine, `ErrCorruptFlowFile`, `ErrSchemaVersionTooNew` |
-| `backup.go` | `Backups(flowID)`, backup naming, rotation and pruning |
-| `migrate.go` | `schemaVersionKey`, `currentSchemaVersion`, `CurrentSchemaVersion`, `migrations`, `migrateV1`–`migrateV3`, `migrate`, `Migrate` |
-| `datadir_test.go`, `flowstore_test.go`, `backup_test.go`, `migrate_test.go`, `migrate_v1_test.go`, `migrate_v2_test.go` | tests |
+| `datadir.go` | `DataDir` (layout of the data directory: `Flows`, `Backups`, `Quarantine`, `Subflows`, `SubflowBackups`, `SubflowQuarantine`; reserved names for later stores), `OpenDataDir`, `WriteFileAtomic` |
+| `docstore.go` | `docStore[T]`: path check, `save`, `load`, `decode` (migrate + fill), `loadAll` with quarantine, `remove`, backup naming, rotation and pruning |
+| `flowstore.go` | `Options`, `DefaultOptions`, `FlowStore`, `NewFlowStore`, `NewFlowStoreWithOptions`, `SaveFlow`, `LoadFlow`, `LoadAllFlows`, `DeleteFlow`, `Backups`, `ErrCorruptFlowFile`, `ErrSchemaVersionTooNew` |
+| `subflowstore.go` | `SubflowStore`, `NewSubflowStore`, `SaveSubflow`, `LoadAllSubflows`, `DeleteSubflow` |
+| `migrate.go` | `schemaVersionKey`, `currentSchemaVersion`, `CurrentSchemaVersion`, `migrations`, `migrateV1`–`migrateV4`, `migrate`, `Migrate` |
+| `*_test.go` | tests (`backup_test.go` covers the docStore backups through `FlowStore`) |
 
 ## Layout on disk
 
 ```
 <basePath>/
 ├── flows/<flowID>.json                    live flows
+├── subflows/<id>.json                      live subflows
 ├── backups/<flowID>.<UTC stamp>.json      earlier versions, rotated by SaveFlow
-└── quarantine/<flowID>.<UTC stamp>.json   files LoadAllFlows could not parse
+├── backups/subflows/<id>.<UTC stamp>.json earlier subflow versions
+├── quarantine/<flowID>.<UTC stamp>.json   files LoadAllFlows could not parse
+└── quarantine/subflows/<id>.<UTC stamp>.json
 ```
 
 `<basePath>` is `cmd/go-red`'s `DataDir` (`-data-dir`, `GORED_DATA_DIR`, default `data`).
@@ -45,6 +58,10 @@ They do not grow `engine.FlowStore`.
 Flow IDs pass `engine.ValidateFlowID` in `flowPath`, so an ID can never escape the
 directory and never contains a dot (which makes `<flowID>.` an unambiguous backup
 prefix).
+
+Subflow IDs follow the same rule. A subflow file is the `engine.Subflow`
+JSON object plus `schemaVersion` (`subflowFile`); it shares the version
+number and the migration chain with flow files.
 
 A flow file is the `engine.Flow` JSON object with one extra top-level key,
 `schemaVersion` (`flowFile` struct). It is the internal representation, not the wire
@@ -69,7 +86,7 @@ Flow}` with indentation, back up the existing file (`backupLocked`), then
 the target. A crash mid-write never leaves a truncated flow. A failed backup is logged
 and does not stop the save.
 
-**Backups** (`backup.go`): skipped when there is no previous file, when `BackupKeep <= 0`,
+**Backups** (`docstore.go`): skipped when there is no previous file, when `BackupKeep <= 0`,
 or when the newest backup is younger than `BackupMinInterval` (SaveFlow runs on every
 autosave, so without the interval a burst of keystrokes would rotate every useful backup
 out). After writing, the oldest backups beyond `BackupKeep` are removed.
@@ -93,7 +110,7 @@ All errors from this package are wrapped with `%w`, so callers use `errors.Is`.
 
 ## Schema versions and migrations
 
-- `currentSchemaVersion` is 4. Files without the key (or with 0) count as version 1.
+- `currentSchemaVersion` is 5. Files without the key (or with 0) count as version 1.
 - `migrations` maps version `v` to the function that upgrades a raw
   `map[string]any` in place from `v` to `v+1`; `migrate` runs the chain from the file's
   version to the current one and stamps the new version.
@@ -104,6 +121,8 @@ All errors from this package are wrapped with `%w`, so callers use `errors.Is`.
 - `migrateV3`: Function nodes get numbered ports: wires from their port `output`
   (or an empty port) move to `"0"`; a missing `config.useMsg` is written as `false`
   (it used to mean the legacy mode, now `true` is the default).
+- `migrateV4`: no-op. Version 5 adds `groups` to flows and the subflow
+  files; older files simply have neither.
 - `Migrate(raw)` runs the same chain for a Go-RED export at import
   (`cmd/go-red`, `decodeGoREDExport`); `CurrentSchemaVersion()` is stamped into
   exports. Migrations may only touch keys the flow file and the export share
@@ -116,9 +135,9 @@ All errors from this package are wrapped with `%w`, so callers use `errors.Is`.
 
 ## Locking
 
-One `sync.RWMutex` per manager: `SaveFlow`/`DeleteFlow` take the write lock,
-`LoadFlow`/`LoadAllFlows`/`Backups` the read lock. `*Locked` helpers
-(`loadFlowLocked`, `backupLocked`, `listBackupsLocked`) assume the caller holds it.
+One `sync.RWMutex` per store (in `docStore`): save and remove take the write
+lock, load, loadAll and backupList the read lock. `*Locked` helpers
+(`loadLocked`, `backupLocked`, `listBackupsLocked`) assume the caller holds it.
 The engine additionally calls `SaveFlow` under its own `e.mu`, so the flow it hands in
 is stable during serialization.
 

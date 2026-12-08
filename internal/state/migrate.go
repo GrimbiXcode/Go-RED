@@ -25,7 +25,10 @@ const schemaVersionKey = "schemaVersion"
 //	   are gone (see migrateV2)
 //	4  Function nodes have numbered output ports ("0", "1", ...) and default
 //	   to Node-RED semantics (see migrateV3)
-var currentSchemaVersion = 4
+//	5  flows may hold groups and subflow instances, and subflow files exist
+//	   (subflows/<id>.json, same versioning); the step is empty, the bump
+//	   keeps older builds from loading and rewriting such files without them
+var currentSchemaVersion = 5
 
 // migrations maps a schema version v to the function that upgrades a raw
 // flow object (the decoded JSON, mutated in place) from v to v+1. Loading a
@@ -36,6 +39,7 @@ var migrations = map[int]func(map[string]any) error{
 	1: migrateV1,
 	2: migrateV2,
 	3: migrateV3,
+	4: migrateV4,
 }
 
 // migrateV1 upgrades a version 1 flow to version 2. Version 1 files carry
@@ -104,6 +108,11 @@ func migrateV3(raw map[string]any) error {
 	}
 	return nil
 }
+
+// migrateV4 upgrades a version 4 flow to version 5. Version 5 only adds
+// what version 4 files cannot contain (groups, subflow instances, subflow
+// files), so there is nothing to convert.
+func migrateV4(map[string]any) error { return nil }
 
 // CurrentSchemaVersion is the schema version this build writes into flow
 // files and Go-RED exports.

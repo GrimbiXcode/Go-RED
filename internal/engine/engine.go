@@ -43,6 +43,16 @@ var (
 	// Unlike the other errors it may wrap file system details, so handlers
 	// must not echo it to clients verbatim.
 	ErrPersist = errors.New("failed to persist flow")
+	// ErrSubflowNotFound means no subflow with that ID is known.
+	ErrSubflowNotFound = errors.New("subflow not found")
+	// ErrSubflowExists means a subflow with that ID already exists.
+	ErrSubflowExists = errors.New("subflow already exists")
+	// ErrSubflowInUse means the subflow is still placed in a flow or in
+	// another subflow and cannot be deleted.
+	ErrSubflowInUse = errors.New("subflow is in use")
+	// ErrInvalidSubflow means the subflow definition failed validation,
+	// including instances that would nest it in itself.
+	ErrInvalidSubflow = errors.New("invalid subflow")
 )
 
 // flowIDPattern is the only shape a flow ID may have. IDs end up in file
@@ -99,6 +109,13 @@ type FlowStore interface {
 	LoadFlow(flowID string) (*Flow, error)
 	LoadAllFlows() ([]*Flow, error)
 	DeleteFlow(flowID string) error
+}
+
+// SubflowStore persists subflow definitions (internal/state.SubflowStore).
+type SubflowStore interface {
+	SaveSubflow(sf *Subflow) error
+	LoadAllSubflows() ([]*Subflow, error)
+	DeleteSubflow(id string) error
 }
 
 // FlowEngine is the core component that orchestrates flow execution.

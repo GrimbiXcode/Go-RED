@@ -94,6 +94,10 @@ type Flow struct {
 	// Connections contains all connections between nodes.
 	Connections []NodeConnection `json:"connections"`
 
+	// Groups frames nodes on the canvas and gives them environment
+	// variables, keyed by group ID.
+	Groups map[string]*Group `json:"groups,omitempty"`
+
 	// Config contains flow-level configuration.
 	Config FlowConfig `json:"config"`
 
@@ -224,7 +228,7 @@ func (f *Flow) Validate() error {
 		}
 	}
 
-	return nil
+	return validateGroups(f.Groups, f.Nodes)
 }
 
 // Clone creates a deep copy of the flow.
@@ -234,8 +238,9 @@ func (f *Flow) Clone() *Flow {
 		Name:        f.Name,
 		Description: f.Description,
 		Order:       f.Order,
-		Nodes:       make(map[string]*Node),
-		Connections: make([]NodeConnection, len(f.Connections)),
+		Nodes:       cloneNodes(f.Nodes),
+		Connections: append(make([]NodeConnection, 0, len(f.Connections)), f.Connections...),
+		Groups:      cloneGroups(f.Groups),
 		Config:      f.Config,
 		Status:      f.Status,
 		CreatedAt:   f.CreatedAt,
@@ -243,32 +248,6 @@ func (f *Flow) Clone() *Flow {
 		DeployedAt:  f.DeployedAt,
 	}
 
-	// Clone nodes
-	for k, v := range f.Nodes {
-		clone.Nodes[k] = &Node{
-			ID:          v.ID,
-			Type:        v.Type,
-			Name:        v.Name,
-			Description: v.Description,
-			Config:      cloneMap(v.Config),
-			X:           v.X,
-			Y:           v.Y,
-			Disabled:    v.Disabled,
-		}
-	}
-
-	// Clone connections
-	for i, conn := range f.Connections {
-		clone.Connections[i] = NodeConnection{
-			ID:         conn.ID,
-			SourceNode: conn.SourceNode,
-			SourcePort: conn.SourcePort,
-			TargetNode: conn.TargetNode,
-			TargetPort: conn.TargetPort,
-		}
-	}
-
-	// Clone config
 	clone.Config.Environment = cloneStringMap(f.Config.Environment)
 
 	return clone

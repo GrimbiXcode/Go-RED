@@ -9,9 +9,10 @@ only in `_test.go` files).
 
 | File | Contents |
 |---|---|
-| `engine.go` | `EngineConfig`, `FlowStore`, `FlowEngine`, sentinel errors, `ValidateFlowID`, definition API, deploy/undeploy, `InjectMessage` |
+| `engine.go` | `EngineConfig`, `FlowStore`, `SubflowStore`, `FlowEngine`, sentinel errors (incl. `ErrSubflow*`), `ValidateFlowID`, definition API, deploy/undeploy, `InjectMessage` |
 | `runtime.go` | `flowRuntime`, `nodeInstance`, `plan`, wiring, `send`/`deliver`/`enqueue`, dispatcher, `execute`/`completion`, `stop`, `ContextScope`, `newContext` |
-| `flow.go` | `Flow`, `Node`, `NodeConnection`, `FlowConfig`, `FlowStatus`, `NewFlow`, `AddNode`/`RemoveNode`/`AddConnection`/`RemoveConnection`, `Validate`, `Clone` |
+| `flow.go` | `Flow`, `Node`, `NodeConnection`, `FlowConfig`, `FlowStatus`, `NewFlow`, `AddNode`/`RemoveNode`/`AddConnection`/`RemoveConnection`, `Validate` (incl. groups), `Clone`, `Groups` |
+| `subflow.go` | `Subflow`, `Group`, `EnvVar`, `SubflowPort`, `SubflowTypePrefix`, `$in`/`$out` pseudo nodes, `SubflowID`, `NewSubflow`, `Validate`, `Clone`, `validateGroups` |
 | `events.go` | `Event` types, the event hub, debug log, node status, counters, `/metrics` helpers |
 | `mocks_test.go` | test helpers: `funcNode`, `passthrough`, `captureSinkNode`, `register`, `registerReal`, `newFlow`, `wire`, `runtimeOf` |
 | `runtime_test.go`, `dispatch_test.go`, `eagerly_ready_test.go`, `engine_test.go`, `events_test.go`, `flow_test.go`, `order_test.go` | unit tests |
