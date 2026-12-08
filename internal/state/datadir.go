@@ -12,11 +12,12 @@ import (
 //	flows/<flowID>.json                  FlowStore: the live flows
 //	backups/<flowID>.<UTC stamp>.json    FlowStore: earlier versions
 //	quarantine/<flowID>.<UTC stamp>.json FlowStore: files that did not parse
+//	context/<store>/...                  FileContextStorage: persistent context
+//	credentials.json                     CredentialStore: encrypted secrets (0600)
+//	.credential-secret                   CredentialStore: generated key without credentialSecret (0600)
 //
-// Stores still to come get their own entry here rather than a path of their
-// own choosing: encrypted credentials (credentials.json, mode 0600) and
-// persistent context (context/<scope>.json), see docs/NODE_RED_PARITY_PLAN.md
-// phase 3.
+// A new store gets its own entry here rather than a path of its own
+// choosing.
 type DataDir struct {
 	base string
 }
@@ -41,6 +42,9 @@ func (d DataDir) Backups() string { return filepath.Join(d.base, "backups") }
 
 // Quarantine is the directory unparseable flow files are moved to.
 func (d DataDir) Quarantine() string { return filepath.Join(d.base, "quarantine") }
+
+// Context is the directory of the localfilesystem context stores.
+func (d DataDir) Context() string { return filepath.Join(d.base, "context") }
 
 // WriteFileAtomic writes data to path through a temporary file next to it
 // that is fsynced, given perm and renamed over the target, so readers see

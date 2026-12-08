@@ -15,17 +15,19 @@ type FlowStore interface {             // engine package
 }
 ```
 
-Further stores (encrypted credentials, persistent context; parity plan phase
-3) are separate types in this package next to `FlowStore`, each with its own
-interface on the consumer side (the engine's `EngineConfig.NewContext` for
-context), its own entry in `DataDir` and writes through `WriteFileAtomic`.
-They do not grow `engine.FlowStore`.
+Further stores are separate types in this package next to `FlowStore`, each
+with its own interface on the consumer side, its own entry in `DataDir` and
+writes through `WriteFileAtomic`. They do not grow `engine.FlowStore`:
+
+- `FileContextStorage` (`context.go`) implements `registry.ContextStorage`
+  (the `localfilesystem` context module).
 
 ## Files
 
 | File | Contents |
 |---|---|
-| `datadir.go` | `DataDir` (layout of the data directory: `Flows`, `Backups`, `Quarantine`; reserved names for later stores), `OpenDataDir`, `WriteFileAtomic` |
+| `datadir.go` | `DataDir` (layout of the data directory: `Flows`, `Backups`, `Quarantine`, `Context`), `OpenDataDir`, `WriteFileAtomic` |
+| `context.go` | `FileContextStorage`, `NewFileContextStorage`, `DefaultContextFlushInterval` |
 | `flowstore.go` | `Options`, `DefaultOptions`, `FlowStore`, `NewFlowStore`, `NewFlowStoreWithOptions`, `SaveFlow`, `LoadFlow`, `LoadAllFlows`, `DeleteFlow`, quarantine, `ErrCorruptFlowFile`, `ErrSchemaVersionTooNew` |
 | `backup.go` | `Backups(flowID)`, backup naming, rotation and pruning |
 | `migrate.go` | `schemaVersionKey`, `currentSchemaVersion`, `CurrentSchemaVersion`, `migrations`, `migrateV1`–`migrateV3`, `migrate`, `Migrate` |
@@ -37,7 +39,11 @@ They do not grow `engine.FlowStore`.
 <basePath>/
 ├── flows/<flowID>.json                    live flows
 ├── backups/<flowID>.<UTC stamp>.json      earlier versions, rotated by SaveFlow
-└── quarantine/<flowID>.<UTC stamp>.json   files LoadAllFlows could not parse
+├── quarantine/<flowID>.<UTC stamp>.json   files LoadAllFlows could not parse
+└── context/<store>/                        FileContextStorage (dirs 0700, files 0600)
+    ├── global.json
+    ├── flow/<flowID>.json
+    └── node/<flowID>/<nodeID>.json        IDs outside the flow ID alphabet: "~" + hex
 ```
 
 `<basePath>` is `cmd/go-red`'s `DataDir` (`-data-dir`, `GORED_DATA_DIR`, default `data`).
@@ -113,6 +119,19 @@ All errors from this package are wrapped with `%w`, so callers use `errors.Is`.
   `migrate.go` and `docs/PROTOCOL.md` if the wire shape changes too.
 - `currentSchemaVersion` and `migrations` are variables only so `migrate_test.go` can
   swap in a longer chain; production code never assigns them.
+
+## Context files (`FileContextStorage`)
+
+`NewFileContextStorage(dataDir, name, flushInterval)` (name: flow ID
+alphabet; interval <= 0 means `DefaultContextFlushInterval`, 30 s). `Open`
+loads a scope instance's file once and keeps it in memory; `Set`/`Get` deep-
+copy values (`registry.CloneValue`), `Set`/`Delete` mark the instance dirty.
+A ticker goroutine flushes dirty instances; `Flush` does it now, `Close`
+stops the ticker and flushes (idempotent). One flush per instance at a time
+(`writeMu`); a failed write marks it dirty again. An empty instance removes
+its file, `Delete(scope, id)` removes values and file. Values JSON cannot
+encode stay in memory only (warning); a broken file is logged and the
+instance starts empty.
 
 ## Locking
 
