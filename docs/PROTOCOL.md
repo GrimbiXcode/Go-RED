@@ -105,13 +105,24 @@ over the limit the answer is `429` with `Retry-After: 1`.
 Server configuration comes from, in rising precedence, the defaults, a YAML
 file (`-config go-red.yaml` or `GORED_CONFIG`; keys `port`, `dataDir`,
 `webDir`, `maxInflight`, `maxMessages`, `logLevel`,
-`authToken`, `allowedOrigins`, `rateLimit`, `backupKeep`, `backupInterval`;
-unknown keys are an error), `GORED_*` environment variables
+`authToken`, `allowedOrigins`, `rateLimit`, `backupKeep`, `backupInterval`,
+`contextStorage`, `contextFlushInterval`; unknown keys are an error), `GORED_*` environment variables
 (`GORED_PORT`, `GORED_DATA_DIR`, `GORED_WEB_DIR`, `GORED_MAX_INFLIGHT`,
 `GORED_MAX_MESSAGES`, `GORED_LOG_LEVEL`,
 `GORED_AUTH_TOKEN`, `GORED_ALLOWED_ORIGINS`, `GORED_RATE_LIMIT`,
-`GORED_BACKUP_KEEP`, `GORED_BACKUP_INTERVAL`) and the flags of the same
+`GORED_BACKUP_KEEP`, `GORED_BACKUP_INTERVAL`, `GORED_CONTEXT_STORAGE`,
+`GORED_CONTEXT_FLUSH_INTERVAL`) and the flags of the same
 names (`go-red -help`).
+
+`contextStorage` maps store names to `{module: memory | localfilesystem,
+flushInterval}`; the entry `default` may instead name another store
+(`default: file`). Without it there is one memory store. As flag and
+variable it is written `default=memory,file=localfilesystem`. Context
+(node, flow, global) survives a redeploy; `localfilesystem` keeps it in
+`<dataDir>/context/<store>/global.json`, `flow/<flowID>.json` and
+`node/<flowID>/<nodeID>.json` (mode 0600; IDs outside `[A-Za-z0-9_-]` are
+written as `~` plus hex), written every flush interval, on undeploy and on
+shutdown.
 
 Flows are persisted one file per flow under `<dataDir>/flows/<id>.json`:
 the flow's JSON object plus a top-level `schemaVersion` (currently 4; files

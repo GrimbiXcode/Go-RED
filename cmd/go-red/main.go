@@ -106,11 +106,20 @@ func main() {
 		os.Exit(1)
 	}
 
+	contextStores, defaultContextStore, err := openContextStores(config)
+	if err != nil {
+		slog.Error("failed to open the context stores", "err", err)
+		os.Exit(1)
+	}
+
 	flowEngine := engine.NewFlowEngine(engine.EngineConfig{
-		MessageBufferSize:  config.MaxMessages,
-		MaxInflightPerFlow: config.MaxInflight,
-		DefaultTimeout:     30 * time.Second,
+		MessageBufferSize:   config.MaxMessages,
+		MaxInflightPerFlow:  config.MaxInflight,
+		DefaultTimeout:      30 * time.Second,
+		ContextStores:       contextStores,
+		DefaultContextStore: defaultContextStore,
 	}, nodeRegistry)
+	slog.Info("context stores", "stores", flowEngine.ContextStoreNames(), "default", defaultContextStore)
 	flowEngine.SetFlowStore(flowStore)
 
 	if err := flowEngine.Start(); err != nil {
