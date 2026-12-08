@@ -94,6 +94,7 @@ func ToWire(f *engine.Flow) Flow {
 		Order:       f.Order,
 		Nodes:       nodes,
 		Connections: connections,
+		Groups:      GroupsToWire(f.Groups),
 		Status:      FlowStatusFromEngine(f.Status),
 		Config: FlowConfig{
 			MaxConcurrency: f.Config.MaxConcurrency,
@@ -141,7 +142,7 @@ func (req *FlowUpdateRequest) ApplyTo(f *engine.Flow) {
 	if req.Order != nil {
 		f.Order = *req.Order
 	}
-	if req.Name == nil && req.Description == nil && req.Nodes == nil && req.Connections == nil && req.Config == nil {
+	if req.Name == nil && req.Description == nil && req.Nodes == nil && req.Connections == nil && req.Groups == nil && req.Config == nil {
 		// Moving a tab is not an edit of the flow.
 		return
 	}
@@ -164,6 +165,9 @@ func (req *FlowUpdateRequest) ApplyTo(f *engine.Flow) {
 			conns[i] = ConnectionFromWire(c)
 		}
 		f.Connections = conns
+	}
+	if req.Groups != nil {
+		f.Groups = GroupsFromWire(req.Groups)
 	}
 	if req.Config != nil {
 		f.Config.MaxConcurrency = req.Config.MaxConcurrency
@@ -193,6 +197,7 @@ func PopulateFromWire(f *engine.Flow, wire Flow) {
 	for i, c := range wire.Connections {
 		f.Connections[i] = ConnectionFromWire(c)
 	}
+	f.Groups = GroupsFromWire(wire.Groups)
 
 	f.Config.MaxConcurrency = wire.Config.MaxConcurrency
 	if wire.Config.Environment != nil {

@@ -80,3 +80,30 @@ func TestPopulateFromWire(t *testing.T) {
 	assert.Len(t, flow.Connections, 1)
 	assert.Equal(t, 7, flow.Config.MaxConcurrency)
 }
+
+func TestSubflowAndGroupsRoundTrip(t *testing.T) {
+	sf := engine.NewSubflow("sf", "Sub")
+	sf.Nodes["n"] = &engine.Node{ID: "n", Type: "change", Config: map[string]any{"a": 1.0}}
+	sf.Connections = []engine.NodeConnection{{ID: "c", SourceNode: engine.SubflowInputNode, TargetNode: "n"}}
+	sf.Groups = map[string]*engine.Group{"g": {ID: "g", Name: "G", Nodes: []string{"n"}, Style: map[string]any{"fill": "#fff"}, Env: []engine.EnvVar{{Name: "A", Value: "1"}}, W: 10, H: 5}}
+	sf.Env = []engine.EnvVar{{Name: "X", Type: "num", Value: "2"}}
+
+	back := SubflowFromWire(SubflowToWire(sf))
+	assert.Equal(t, sf.Nodes, back.Nodes)
+	assert.Equal(t, sf.Connections, back.Connections)
+	assert.Equal(t, sf.Groups, back.Groups)
+	assert.Equal(t, sf.Env, back.Env)
+	assert.Equal(t, sf.Inputs, back.Inputs)
+	assert.Equal(t, sf.Outputs, back.Outputs)
+
+	flow := engine.NewFlow("f", "F")
+	req := FlowUpdateRequest{Groups: map[string]Group{"g": {Nodes: nil}}}
+	req.ApplyTo(flow)
+	require.Contains(t, flow.Groups, "g")
+	assert.Equal(t, "g", flow.Groups["g"].ID, "the map key is the ID")
+	assert.Equal(t, []string{}, flow.Groups["g"].Nodes)
+
+	req = FlowUpdateRequest{Groups: map[string]Group{}}
+	req.ApplyTo(flow)
+	assert.Nil(t, flow.Groups, "an empty map removes every group")
+}

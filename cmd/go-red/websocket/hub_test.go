@@ -122,6 +122,7 @@ func TestMessageType(t *testing.T) {
 			MessageTypeFlowGet,
 			MessageTypeFlowDelete,
 			MessageTypeFlowStatus,
+			MessageTypeSubflowList,
 			MessageTypeSubscribe,
 			MessageTypeUnsubscribe,
 			MessageTypeFlowSnapshot,

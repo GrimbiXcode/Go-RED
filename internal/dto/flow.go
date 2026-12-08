@@ -82,11 +82,13 @@ type Flow struct {
 	Order       int             `json:"order,omitempty"`
 	Nodes       map[string]Node `json:"nodes"`
 	Connections []Connection    `json:"connections"`
-	Status      FlowStatus      `json:"status"`
-	Config      FlowConfig      `json:"config"`
-	CreatedAt   string          `json:"createdAt"`
-	UpdatedAt   string          `json:"updatedAt"`
-	DeployedAt  string          `json:"deployedAt,omitempty"`
+	// Groups frame nodes on the canvas and give their members variables.
+	Groups     map[string]Group `json:"groups,omitempty"`
+	Status     FlowStatus       `json:"status"`
+	Config     FlowConfig       `json:"config"`
+	CreatedAt  string           `json:"createdAt"`
+	UpdatedAt  string           `json:"updatedAt"`
+	DeployedAt string           `json:"deployedAt,omitempty"`
 }
 
 // FlowSummary is the canonical wire representation of a flow listing entry,
@@ -121,7 +123,9 @@ type FlowUpdateRequest struct {
 	Order       *int            `json:"order,omitempty"`
 	Nodes       map[string]Node `json:"nodes,omitempty"`
 	Connections []Connection    `json:"connections,omitempty"`
-	Config      *FlowConfig     `json:"config,omitempty"`
+	// Groups replaces the flow's groups when present; {} removes them all.
+	Groups map[string]Group `json:"groups,omitempty"`
+	Config *FlowConfig      `json:"config,omitempty"`
 }
 
 // DeployResponse is the response body of POST /api/flows/{id}/deploy and

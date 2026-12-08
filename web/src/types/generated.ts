@@ -2,7 +2,7 @@
 // cmd/go-red/websocket. DO NOT EDIT — run `go generate ./internal/dto/...`
 // (or `make generate-types`) to regenerate after changing those packages.
 
-export type MessageType = 'flow:list' | 'flow:get' | 'flow:delete' | 'flow:status' | 'subscribe' | 'unsubscribe' | 'flow:snapshot' | 'node:status' | 'debug:message' | 'flow:metrics' | 'message:send' | 'error' | 'info' | 'ping' | 'pong' | 'state:sync' | '*';
+export type MessageType = 'flow:list' | 'flow:get' | 'flow:delete' | 'flow:status' | 'subflow:list' | 'subscribe' | 'unsubscribe' | 'flow:snapshot' | 'node:status' | 'debug:message' | 'flow:metrics' | 'message:send' | 'error' | 'info' | 'ping' | 'pong' | 'state:sync' | '*';
 
 export type FlowStatus = 'draft' | 'running' | 'error';
 
@@ -29,6 +29,24 @@ export interface Connection {
   targetPort?: string;
 }
 
+export interface EnvVar {
+  name: string;
+  type?: string;
+  value: string;
+}
+
+export interface Group {
+  id: string;
+  name?: string;
+  nodes: string[];
+  style?: Record<string, any>;
+  env?: EnvVar[];
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface FlowConfig {
   maxConcurrency: number;
   environment: Record<string, string>;
@@ -41,6 +59,7 @@ export interface Flow {
   order?: number;
   nodes: Record<string, Node>;
   connections: Connection[];
+  groups?: Record<string, Group>;
   status: FlowStatus;
   config: FlowConfig;
   createdAt: string;
@@ -72,7 +91,31 @@ export interface FlowUpdateRequest {
   order?: number;
   nodes?: Record<string, Node>;
   connections?: Connection[];
+  groups?: Record<string, Group>;
   config?: FlowConfig;
+}
+
+export interface SubflowPort {
+  x: number;
+  y: number;
+  label?: string;
+}
+
+export interface Subflow {
+  id: string;
+  name: string;
+  description?: string;
+  category?: string;
+  color?: string;
+  icon?: string;
+  nodes: Record<string, Node>;
+  connections: Connection[];
+  groups?: Record<string, Group>;
+  inputs: SubflowPort[];
+  outputs: SubflowPort[];
+  env?: EnvVar[];
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface DeployResponse {

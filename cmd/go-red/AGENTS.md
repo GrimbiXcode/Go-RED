@@ -38,6 +38,11 @@ DELETE /api/flows/{id}
 POST   /api/flows/{id}/deploy     rate limited → dto.DeployResponse
 POST   /api/flows/{id}/undeploy   → dto.DeployResponse
 GET    /api/flows/{id}/export     ?format=node-red for a Node-RED export
+GET    /api/subflows              []dto.Subflow                (subflows.go)
+POST   /api/subflows              dto.Subflow → 201 dto.Subflow
+GET    /api/subflows/{id}         dto.Subflow
+PUT    /api/subflows/{id}         dto.Subflow (full replace) → dto.Subflow
+DELETE /api/subflows/{id}         409 while placed anywhere
 GET    /api/nodes                 []registry.NodeMetadata
 GET    /api/nodes/{type}
 GET    /ws                        only when a WebSocketHandler was passed
@@ -46,12 +51,15 @@ GET    /ws                        only when a WebSocketHandler was passed
 
 The REST API is the only write path. After a successful create, update,
 delete or import the handler calls `Notifier.FlowChanged`/`FlowDeleted`
+(subflow changes: `Notifier.SubflowsChanged`, which broadcasts
+`subflow:list` and `flow:list`)
 (the `WebSocketHandler`, or `noopNotifier` when the router is built without
 one). Deploy and undeploy do not notify; their result reaches clients as the
 engine's `flow:status` event.
 
 Wire types live in `internal/dto` (`ToWire`, `ToWireSummary`,
-`FlowUpdateRequest.ApplyTo`, `PopulateFromWire`); handlers never expose
+`FlowUpdateRequest.ApplyTo`, `PopulateFromWire`, `SubflowToWire`,
+`SubflowFromWire`, `GroupsToWire`/`GroupsFromWire`); handlers never expose
 `engine.Flow` directly. `go generate ./internal/dto/...` turns those types
 plus `AllMessageTypes` into `web/src/types/generated.ts`.
 

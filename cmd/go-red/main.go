@@ -112,10 +112,20 @@ func main() {
 		DefaultTimeout:     30 * time.Second,
 	}, nodeRegistry)
 	flowEngine.SetFlowStore(flowStore)
+	subflowStore, err := state.NewSubflowStore(config.DataDir, state.Options{BackupKeep: config.BackupKeep, BackupMinInterval: config.BackupInterval})
+	if err != nil {
+		slog.Error("failed to open the subflow store", "err", err)
+		os.Exit(1)
+	}
+	flowEngine.SetSubflowStore(subflowStore)
 
 	if err := flowEngine.Start(); err != nil {
 		slog.Error("failed to start flow engine", "err", err)
 		os.Exit(1)
+	}
+	// Subflows first: deploying a loaded flow needs the subflows it uses.
+	if err := flowEngine.LoadAllSubflows(); err != nil {
+		slog.Warn("failed to load existing subflows", "err", err)
 	}
 	if err := flowEngine.LoadAllFlows(); err != nil {
 		slog.Warn("failed to load existing flows", "err", err)
@@ -184,12 +194,14 @@ func setupLogging(level string) {
 type Notifier interface {
 	FlowChanged(flowID string)
 	FlowDeleted(flowID string)
+	SubflowsChanged()
 }
 
 type noopNotifier struct{}
 
 func (noopNotifier) FlowChanged(string) {}
 func (noopNotifier) FlowDeleted(string) {}
+func (noopNotifier) SubflowsChanged()   {}
 
 // server bundles the dependencies the REST handlers need.
 type server struct {
@@ -232,6 +244,11 @@ func newRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.W
 	mux.HandleFunc("POST /api/flows/{id}/deploy", limiter.limit(s.handleDeployFlow))
 	mux.HandleFunc("POST /api/flows/{id}/undeploy", s.handleUndeployFlow)
 	mux.HandleFunc("GET /api/flows/{id}/export", s.handleExportFlow)
+	mux.HandleFunc("GET /api/subflows", s.handleGetSubflows)
+	mux.HandleFunc("POST /api/subflows", s.handleCreateSubflow)
+	mux.HandleFunc("GET /api/subflows/{id}", s.handleGetSubflow)
+	mux.HandleFunc("PUT /api/subflows/{id}", s.handleUpdateSubflow)
+	mux.HandleFunc("DELETE /api/subflows/{id}", s.handleDeleteSubflow)
 	mux.HandleFunc("GET /api/nodes", s.handleGetNodes)
 	mux.HandleFunc("GET /api/nodes/{type}", s.handleGetNode)
 	if ws != nil {
@@ -349,15 +366,17 @@ func writeError(w http.ResponseWriter, status int, message string) {
 // statusForError maps engine errors to HTTP status codes.
 func statusForError(err error) int {
 	switch {
-	case errors.Is(err, engine.ErrFlowNotFound):
+	case errors.Is(err, engine.ErrFlowNotFound), errors.Is(err, engine.ErrSubflowNotFound):
 		return http.StatusNotFound
-	case errors.Is(err, engine.ErrFlowExists):
+	case errors.Is(err, engine.ErrFlowExists), errors.Is(err, engine.ErrSubflowExists),
+		errors.Is(err, engine.ErrSubflowInUse):
 		return http.StatusConflict
 	case errors.Is(err, engine.ErrFlowNotDeployed):
 		return http.StatusConflict
 	case errors.Is(err, engine.ErrInvalidFlowID):
 		return http.StatusBadRequest
-	case errors.Is(err, engine.ErrInvalidFlow), errors.Is(err, engine.ErrNodeInit):
+	case errors.Is(err, engine.ErrInvalidFlow), errors.Is(err, engine.ErrNodeInit),
+		errors.Is(err, engine.ErrInvalidSubflow):
 		return http.StatusUnprocessableEntity
 	default:
 		return http.StatusInternalServerError
@@ -460,6 +479,10 @@ func (s *server) handleUpdateFlow(w http.ResponseWriter, r *http.Request) {
 		node.Name = sanitizeString(node.Name)
 		node.Description = sanitizeString(node.Description)
 		request.Nodes[id] = node
+	}
+	for id, g := range request.Groups {
+		g.Name = sanitizeString(g.Name)
+		request.Groups[id] = g
 	}
 
 	flow, err := s.engine.UpdateFlow(r.PathValue("id"), func(f *engine.Flow) error {

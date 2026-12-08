@@ -34,11 +34,16 @@ the server log).
 | `POST /api/flows` | `FlowCreateRequest {id?, name, description?}` | `201 Flow` | `id` is optional; it must be a safe file name |
 | `POST /api/flows/import` | `Flow` (a Go-RED export) **or** a Node-RED `flows.json` array | `201 {status: "imported", format, flowId, originalId, name, flows: [{flowId, originalId, name}], warnings: string[], message}` | `format` is `go-red` or `node-red`; every imported flow gets a fresh id, `originalId` echoes the file's; a Node-RED array yields one flow per tab (`flows`, first one in `flowId`) and `warnings` lists what could not be mapped (see *Node-RED import and export*). Rate limited (`429`, see *Authentication and origins*) |
 | `GET /api/flows/{id}` | – | `Flow` | the **draft definition**, including `deployedAt` |
-| `PUT /api/flows/{id}` | `FlowUpdateRequest {name?, description?, nodes?, connections?, config?, order?}` | `Flow` | saves the draft only; a running instance is untouched until the next deploy. A body with only `order` moves the tab and does not count as an edit (`updatedAt` stays) |
+| `PUT /api/flows/{id}` | `FlowUpdateRequest {name?, description?, nodes?, connections?, groups?, config?, order?}` | `Flow` | saves the draft only; a running instance is untouched until the next deploy. A body with only `order` moves the tab and does not count as an edit (`updatedAt` stays) |
 | `DELETE /api/flows/{id}` | – | `{status: "deleted", flowId}` | stops the flow first |
 | `POST /api/flows/{id}/deploy` | – | `DeployResponse {flowId, status, updatedAt?, deployedAt?, message?}` | runs a snapshot of the draft; `422` with the reason when it cannot run; rate limited (`429`) |
 | `POST /api/flows/{id}/undeploy` | – | `DeployResponse` | the definition stays, status becomes `draft` |
 | `GET /api/flows/{id}/export` | – | `Flow` plus `schemaVersion` as a download | the import runs the flow-file migrations on it (an export without `schemaVersion` counts as version 1, a newer one is refused with `400`); `?format=node-red` returns the flow as a Node-RED `flows.json` array instead |
+| `GET /api/subflows` | – | `Subflow[]` | every subflow definition, sorted by name |
+| `POST /api/subflows` | `Subflow` (`id` optional) | `201 Subflow` | a body without nodes, inputs and outputs gets one input and one output; `409` if the id exists, `422` if it is invalid (no name, more than one input, a connection to a missing node or output, a group listing missing members, an instance of itself, directly or through other subflows) |
+| `GET /api/subflows/{id}` | – | `Subflow` | |
+| `PUT /api/subflows/{id}` | `Subflow` | `Subflow` | replaces the definition (the editor's working copy); validated like `POST`. Flows using the subflow, directly or nested, get a new `updatedAt` (they now differ from what runs); running flows keep the version they were deployed with |
+| `DELETE /api/subflows/{id}` | – | `{status: "deleted", subflowId}` | `409` while a flow or another subflow places it |
 | `GET /api/nodes` | – | `NodeMetadata[]` | palette and config schemas |
 | `GET /api/nodes/{type}` | – | `NodeMetadata` | |
 
@@ -54,6 +59,33 @@ node instance (Markdown); a node with `disabled: true` stays in the
 definition but is neither started on deploy nor routed to, and cannot be
 injected into. A draft differs from what is running when
 `updatedAt > deployedAt`; the editor's Deploy button uses exactly that.
+
+`Flow.groups` (and `Subflow.groups`) maps group IDs to `Group {id, name?,
+nodes, style?, env?, x, y, w, h}`: `nodes` lists member node IDs and nested
+group IDs (a member belongs to at most one group), `style` is kept as
+Node-RED writes it, `env` is a list of `EnvVar {name, type?, value}` every
+member sees. Groups are checked on deploy.
+
+A `Subflow` is `{id, name, description?, category?, color?, icon?, nodes,
+connections, groups?, inputs, outputs, env?, createdAt, updatedAt}`.
+`inputs` (at most one) and `outputs` are `SubflowPort {x, y, label?}`.
+Inside a subflow, a connection from the pseudo node `$in` starts at the
+input, one to `$out` with `targetPort: "<k>"` ends at output `k`. A node of
+type `subflow:<id>` in a flow (or in another subflow) places an instance;
+its output ports are `"0"`, `"1"`, …, and its `config.env` (a list of
+`EnvVar`) overrides the subflow's `env` defaults. Deploying a flow runs a
+snapshot of every subflow it uses; nodes inside an instance get the IDs
+`<instance>/<inner>` in debug messages, node statuses and metrics.
+
+Environment variables a node reads (`env` typed values, `env.get` in a
+Function node) are looked up in this order: the built-ins `NR_NODE_ID`,
+`NR_NODE_NAME`, `NR_NODE_PATH`, `NR_GROUP_ID`, `NR_GROUP_NAME`,
+`NR_FLOW_ID`, `NR_FLOW_NAME`, `NR_SUBFLOW_ID`, `NR_SUBFLOW_NAME`,
+`NR_SUBFLOW_PATH`; the node's groups, innermost first; inside a subflow the
+instance's overrides and the subflow's defaults, then everything that
+applies to the instance node itself; the flow's `config.environment`; the
+process environment. An `EnvVar` of type `env` names a variable that is
+looked up one level further out.
 
 ## Authentication and origins
 
@@ -173,7 +205,8 @@ message, never silently dropped.
 | `unsubscribe` | `SubscribeRequest {flowId}` | none |
 | `flow:list` | – | `flow:list` |
 | `flow:get` | `{flowId}` | `flow:get` with a `Flow`, or `error` |
-| `state:sync` | – | `state:sync {flows: Flow[], nodeTypes: NodeMetadata[]}` |
+| `state:sync` | – | `state:sync {flows: Flow[], subflows: Subflow[], nodeTypes: NodeMetadata[]}` |
+| `subflow:list` | – | `subflow:list {subflows: Subflow[]}` |
 | `message:send` | `{flowId, nodeId, payload}` | hands `payload` (a message object) to the input of the node of a running flow, like a wire would; an inject node answers by sending its message. Answers `message:send {status: "sent", flowId, nodeId}` or `error` |
 | `ping` | – | `pong {message: "pong"}` |
 
@@ -189,6 +222,7 @@ was away.
 | `flow:status` | `FlowStatusEvent {flowId, status, updatedAt?, deployedAt?, error?}` | after every REST mutation of the flow and every runtime change: deploy, undeploy, a deploy that failed (`status: "error"` with the reason in `error`), a flow that failed to restore at start-up |
 | `flow:list` | `{flows: FlowSummary[]}` | together with every `flow:status`, after create, import and delete |
 | `flow:delete` | `{flowId}` | after `DELETE /api/flows/{id}` |
+| `subflow:list` | `{subflows: Subflow[]}` | after every create, update and delete of a subflow, followed by `flow:list` |
 
 ### Server to subscribed clients
 
@@ -209,7 +243,7 @@ clears it or the flow is deleted. Undeploy therefore sends no per-node
 | `type` | `data` | When |
 |---|---|---|
 | `error` | `{error, message, ...context}` | `error` is a short stable code (`invalid payload`, `unknown message type`, `flow not found`, `failed to inject message`), `message` is readable, the context names what failed (`type`, `flowId`, `nodeId`) |
-| `pong`, `flow:get`, `flow:list`, `state:sync`, `message:send`, `flow:snapshot` | see above | answers to the client's own requests |
+| `pong`, `flow:get`, `flow:list`, `subflow:list`, `state:sync`, `message:send`, `flow:snapshot` | see above | answers to the client's own requests |
 
 `info` is reserved and not sent today.
 
