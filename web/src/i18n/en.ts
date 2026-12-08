@@ -211,6 +211,7 @@ const en = {
     noNodes: 'No matching nodes in this flow',
     show: 'Show',
     hide: 'Hide',
+    secretStored: 'Stored - type to replace',
     unit: 'Unit',
     units: { ms: 'ms', s: 's', min: 'min', h: 'h' },
     typedType: 'Value type',

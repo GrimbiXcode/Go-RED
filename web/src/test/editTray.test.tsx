@@ -203,3 +203,47 @@ describe('NodeEditTray', () => {
     expect(screen.getByTestId('node-type-help').innerHTML).toContain('<strong>Routes messages</strong>');
   });
 });
+
+describe('NodeEditTray credentials', () => {
+  const brokerType: NodeMetadata = {
+    id: 'mqtt-broker',
+    type: 'mqtt-broker',
+    name: 'MQTT Broker',
+    description: '',
+    category: 'config',
+    inputs: [],
+    outputs: [],
+    configSchema: {
+      properties: {
+        username: prop({ label: 'Username', order: 1, widget: 'text' }),
+        password: prop({ label: 'Password', order: 2, widget: 'credential' }),
+      },
+      required: [],
+    },
+    icon: '',
+    tags: [],
+  };
+  const broker: FlowNode = { id: 'b9', type: 'mqtt-broker', position: { x: 0, y: 0 }, config: { username: 'u', password: '__PWRD__' }, disabled: false };
+
+  beforeEach(() => {
+    useFlowStore.setState({ flow: { ...flow, nodes: { ...flow.nodes, b9: broker } } });
+    useNodeTypesStore.setState({ nodeTypes: [brokerType] });
+  });
+
+  it('shows a stored secret as stored, never as the marker, and sends the marker back unchanged', () => {
+    const { onSave } = renderTray(broker);
+    const input = within(screen.getByTestId('field-password')).getByPlaceholderText('Stored - type to replace');
+    expect(input).toHaveValue('');
+    fireEvent.click(screen.getByTestId('config-done'));
+    expect(onSave.mock.calls[0][0].config.password).toBe('__PWRD__');
+  });
+
+  it('replaces the secret when something is typed', () => {
+    const { onSave } = renderTray(broker);
+    const input = within(screen.getByTestId('field-password')).getByPlaceholderText('Stored - type to replace');
+    fireEvent.change(input, { target: { value: 'new-secret' } });
+    expect(input).toHaveValue('new-secret');
+    fireEvent.click(screen.getByTestId('config-done'));
+    expect(onSave.mock.calls[0][0].config.password).toBe('new-secret');
+  });
+});

@@ -68,18 +68,24 @@ function SelectWidget({ id, property, value, onChange, error }: WidgetProps) {
   );
 }
 
+/** The server returns a stored secret as this marker and keeps the secret when it comes back unchanged. */
+export const SECRET_PLACEHOLDER = '__PWRD__';
+
 function CredentialWidget({ id, property, value, onChange, error }: WidgetProps) {
   const { t } = useTranslation();
   const [show, setShow] = useState(false);
+  // A stored secret is never sent to the editor: the field stays empty and
+  // says so; typing replaces the secret, clearing the field removes it.
+  const stored = value === SECRET_PLACEHOLDER;
   return (
     <div className="flex gap-1">
       <input
         id={id}
         type={show ? 'text' : 'password'}
         className={fieldClass(error)}
-        value={value === undefined || value === null ? '' : String(value)}
+        value={stored || value === undefined || value === null ? '' : String(value)}
         onChange={(event) => onChange(event.target.value)}
-        placeholder={property.placeholder || ''}
+        placeholder={stored ? t('widgets.secretStored') : property.placeholder || ''}
         autoComplete="off"
       />
       <button type="button" className={smallButtonClass} onClick={() => setShow((s) => !s)} aria-label={show ? t('widgets.hide') : t('widgets.show')}>
