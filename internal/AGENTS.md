@@ -25,7 +25,7 @@ registry     imports no other internal package
 typedvalue   imports no other internal package
 webui        imports no other internal package
 engine       -> registry
-state        -> engine        (implements engine.FlowStore)
+state        -> engine, registry (implements engine.FlowStore, registry.ContextStorage)
 nodered      -> engine
 dto          -> engine
 nodes/base   -> registry, typedvalue

@@ -29,9 +29,9 @@ Root-`AGENTS.md`).
 
 | # | Lücke |
 |---|---|
-| L6 | Inject: nur *einmal beim Deploy* und festes Intervall; kein Cron, keine Uhrzeit/Wochentage, kein *Intervall zwischen Zeiten* |
-| L7 | Kontext nur im Speicher (`internal/registry/context_store.go`); kein persistenter Store (`contextStorage`), kein Node-Kontext |
-| L8 | Keine getrennte, verschlüsselte Credential-Ablage; Passwörter stehen in der Flow-Datei |
+| L6 | Inject: nur *einmal beim Deploy* und festes Intervall; kein Cron, keine Uhrzeit/Wochentage, kein *Intervall zwischen Zeiten* (Phase 3: erledigt) |
+| L7 | Kontext nur im Speicher (`internal/registry/context_store.go`); kein persistenter Store (`contextStorage`), kein Node-Kontext (Phase 3: erledigt) |
+| L8 | Keine getrennte, verschlüsselte Credential-Ablage; Passwörter stehen in der Flow-Datei (Phase 3: erledigt) |
 | L9 | Link Out nur innerhalb eines Flows, kein `link call` mit Rückgabe |
 | L10 | `env` liest nur `os.Getenv`; keine Umgebungsvariablen pro Flow/Gruppe/Subflow |
 | L11 | Typed Values ohne `date`, `bin`, `re`, `jsonata` |
@@ -159,6 +159,98 @@ Abweichungen vom Plan:
   Flush beim Stopp), Node-Kontext, mehrere benannte Stores (`flow.get(key, store)`).
 - Credentials: eigene Datei, AES verschlüsselt mit `credentialSecret`; Schema markiert
   geheime Felder; API liefert sie nie im Klartext zurück; Import/Export ohne Geheimnisse.
+
+**Status: umgesetzt** (2026-12-08, Branch `claude/parity-phase3`, Basis `9325ce5`).
+
+- **Inject (L6):** `repeat` mit den Modi `none`, `interval`, `time` (*zu einer Uhrzeit* `at`
+  an Wochentagen `days`), `between` (*Intervall zwischen Zeiten*: alle `betweenEvery` Minuten
+  von `betweenStart` bis `betweenEnd`, Ende exklusiv, über Mitternacht möglich) und `cron`
+  (`crontab`, 5 Felder oder 6 mit Sekunden); `onceDelay` für *einmal nach dem Deploy*. Die
+  Modi `time`/`between`/`cron` laufen über einen eigenen kleinen Cron-Parser
+  (`internal/nodes/inject/cron.go`: Listen, Bereiche, Schritte, Namen, `?`, Wochentag 7,
+  Vixie-Regel für Tag/Wochentag, `Next` mit Sommerzeit-Behandlung). Alle Wartezeiten laufen
+  über eine injizierbare `Clock`; `schedule_test.go` treibt eine Fake-Uhr, `ctx_test.go`
+  prüft den Abbruch in jedem Modus. Node-RED-Import/-Export: `repeat`, `crontab`, `once`,
+  `onceDelay`; die beiden Crontab-Formen des Node-RED-Editors werden zu `time`/`between`,
+  alles andere zu `cron`, der Export schreibt dieselben Formen (Wochentag-Bereiche als Liste,
+  die der Node-RED-Editor lesen kann).
+- **Kontext (L7):** `registry.ContextStorage` ist ein benannter Store (`Open(scope, id)`,
+  `Delete`, `Flush`, `Close`); `registry.MemoryStorage` (`memory`) und
+  `state.FileContextStorage` (`localfilesystem`: JSON unter `context/<store>/`, 0600, über
+  `WriteFileAtomic`, verzögertes Schreiben alle `flushInterval`, Flush bei Undeploy, Close
+  beim Shutdown). `EngineConfig.ContextStores`/`DefaultContextStore` ersetzen `NewContext`.
+  Ein Store gibt pro Scope-Instanz immer denselben Kontext zurück: **Flow- und Node-Kontext
+  überleben jetzt Redeploy und Undeploy**; entfernte Nodes (beim Redeploy) und gelöschte
+  Flows verlieren ihren. Auswahl pro Zugriff: `NodeRuntime.Context(scope, store)`, im
+  Function-Node `get(key, store)`, `set(key, value, store)`, `keys(store)` und das Präfix
+  `#:(store)::key`, in Typed Values und Property-Refs (Change, Switch, Template, HTTP
+  Request, …) `#:(store)::key`; unbekannte Stores fallen mit einer Warnung auf den Default
+  zurück (wie Node-RED). Typed Values lesen und schreiben verschachtelte Kontext-Schlüssel
+  (`flow` `a.b` ist Eigenschaft `b` des Werts unter `a`, geschrieben als Kopie).
+  Konfiguration `contextStorage` (YAML wie Node-RED, `default` darf einen anderen Store
+  nennen), `-context-storage`/`GORED_CONTEXT_STORAGE` (`default=memory,file=localfilesystem`),
+  `-context-flush-interval`/`GORED_CONTEXT_FLUSH_INTERVAL`.
+- **Credentials (L8):** Geheime Felder sind Schema-Properties mit `WidgetCredential`
+  (`NodeMetadata.SecretFields`). Die Engine behält sie in den Definitionen (Deploy braucht
+  sie), gibt sie aber nur als Platzhalter `"__PWRD__"` heraus (`GetFlow`, `GetAllFlows`, also
+  REST und WebSocket); ein Schreiben mit Platzhalter behält den Wert, ein anderer Wert
+  ersetzt ihn, `""` löscht ihn; `ExportFlow` lässt sie weg (Go-RED- und Node-RED-Export).
+  `state.CredentialFlowStore` ist der Flow-Store des Servers: Geheimnisse gehen beim
+  Speichern in `credentials.json` (0600, AES-256-GCM, Schlüssel SHA-256 von
+  `credentialSecret`), Flow-Dateien und Backups enthalten keine mehr. Ohne `credentialSecret`
+  (`-credential-secret`, `GORED_CREDENTIAL_SECRET`, YAML) wird einmalig ein Zufallsschlüssel
+  in `.credential-secret` (0600) erzeugt und beim Start gewarnt; wird später ein Secret
+  gesetzt, wird neu verschlüsselt. Ein falsches Secret verhindert den Start, statt die
+  Geheimnisse zu verwerfen. Node-RED-Import übernimmt `credentials` von `mqtt-broker` und
+  `http proxy`. Der Editor zeigt ein gespeichertes Passwort als „Gespeichert – tippen zum
+  Ersetzen“.
+- **Ohne Migration der Flow-Dateien:** `currentSchemaVersion` bleibt 4. Flow-Dateien mit
+  Klartext-Geheimnissen werden beim Laden in den Credential-Store übernommen und sofort ohne
+  sie neu geschrieben (ohne Backup des alten Inhalts).
+
+Abweichungen von Node-RED und vom Plan:
+
+- **Eigene Cron-Implementierung statt Bibliothek.** Gebraucht wird nur `Next(t)`. Die
+  verbreiteten Go-Bibliotheken bringen einen eigenen Scheduler mit Goroutinen und Uhr mit
+  (mit einer injizierten Uhr nicht testbar), die bekannteste (`robfig/cron`) wird seit Jahren
+  nicht mehr gepflegt. ~200 Zeilen mit Tabellentests. Nicht unterstützt: `L`, `W`, `#`,
+  Jahresfeld. Eine wegen Sommerzeit nicht existierende Uhrzeit wird übersprungen.
+- Wochentage sind im Editor ein Textfeld mit Cron-Liste (`*`, `1-5`, `0,6`), keine
+  Checkboxen; Node-REDs Editor-Felder für das Intervall zwischen Zeiten sind Stunden, hier
+  ebenso (`betweenStart`/`betweenEnd`).
+- Eine Inject-Konfiguration ohne `repeat` gilt als `interval` (0 = nie), damit bestehende
+  Flows unverändert laufen; der Default im Editor ist deshalb `interval` mit 0.
+- Der Inject-Node merkt sich weiterhin die zuletzt manuell injizierte Nutzlast (Phase 0,
+  *bewusst unverändert*); der Editor schickt ohnehin immer die konfigurierte.
+- `localfilesystem` kopiert Werte beim Schreiben und Lesen (wie der Function-Node schon in
+  Phase 1); Werte, die JSON nicht kodieren kann, bleiben nur im Speicher (Warnung). Node-IDs
+  außerhalb `[A-Za-z0-9_-]` stehen hex-kodiert im Dateinamen. Die Dateien sind nicht mit
+  Node-REDs `context/`-Verzeichnis kompatibel.
+- Nur Passwort-artige Felder (`WidgetCredential`) sind Geheimnisse; Benutzernamen bleiben in
+  der Flow-Konfiguration (Node-RED führt `user` als Credential vom Typ `text`). Der Export
+  nach Node-RED schreibt den Benutzernamen als `credentials.user`.
+- `credentials.json` nutzt AES-256-GCM (authentifiziert) statt Node-REDs AES-256-CTR und ist
+  nicht mit `flows_cred.json` kompatibel. Ein kopierter Node verliert sein Passwort (wie in
+  Node-RED).
+- `EngineConfig.NewContext` gibt es nicht mehr (Breaking Change der Engine-API).
+
+Offene Punkte:
+
+- Backups, die vor der Umstellung angelegt wurden, enthalten Klartext-Geheimnisse weiter
+  (in `docs/PROTOCOL.md` dokumentiert; von Hand löschen).
+- Node-Kontext von Nodes, die gelöscht wurden, ohne dass der Flow danach neu deployt wurde,
+  bleibt bis zum Löschen des Flows liegen (im `localfilesystem` als Datei).
+- Import von Node-REDs `flows_cred.json` (mit dessen `credentialSecret`), weitere Nodes mit
+  Geheimnissen (Basic Auth im HTTP Request, Passphrase im TLS-Config), Löschen alter
+  Backup-Geheimnisse.
+- Editor: Wochentags-Checkboxen und Vorschau der nächsten Ausführung für Cron; Kontext-Tab
+  und Admin-API `/context` (Phasen 6 und 8).
+- Für Phase 2 (Subflows): Kontext-IDs entstehen in `newNodeRuntime` aus Flow- und Node-ID
+  (`nodeContextID`); Instanzen mit präfixierten IDs bekommen damit eigenen Node-Kontext.
+  Geheimnisse liegen in den Definitionen, `plan()` reicht sie mit der Node-Konfiguration
+  weiter. Erwartbare Merge-Stellen: `engine.go` (`Deploy`, `deployLocked`, `UpdateFlow`,
+  `DeleteFlow`, `GetFlow`), `runtime.go` (`newNodeRuntime`, `Context`-Option),
+  `nodered/mapping.go`.
 
 ### Phase 4 — Ausdrücke und Typed Values (L4, L11)
 
