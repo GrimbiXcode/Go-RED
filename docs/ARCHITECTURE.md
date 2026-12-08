@@ -48,7 +48,7 @@ read-only queries (`docs/PROTOCOL.md`).
 1. **Flow Engine** (`internal/engine`) - flow lifecycle, message routing, runtime events
 2. **Node Registry** (`internal/registry`) - node types, their schemas and the `NodeRuntime` nodes talk to
 3. **Nodes** (`internal/nodes/*`, shared helpers in `internal/nodes/base`) - the built-in node implementations
-4. **Persistence** (`internal/state`) - the data directory layout and the flow store (versioned files, backups, quarantine); credentials and context stores go next to it
+4. **Persistence** (`internal/state`) - the data directory layout, the flow store (versioned files, backups, quarantine), the encrypted credential store and the `localfilesystem` context store
 5. **HTTP layer** (`cmd/go-red`) - REST, WebSocket hub, configuration, security, metrics
 
 ---
@@ -171,6 +171,13 @@ rename), stamps a `schemaVersion` and migrates older files through a chain
 of small functions on load; the previous version of a file is kept in
 `backups/` (rate limited and pruned) and files that cannot be parsed are
 moved to `quarantine/` at startup.
+
+**Credentials.** Secret properties (schema widget `credential`) stay in the
+engine's definitions for deploy, but leave the engine only masked
+(`"__PWRD__"`) or not at all (exports). `state.CredentialFlowStore`, the
+engine's flow store, moves them out of every flow it saves into the
+AES-256-GCM encrypted `credentials.json` and back in on load; flow files
+that still hold secrets in the clear are cleaned on load.
 
 **Context.** Node, flow and global context live in named context stores
 (`EngineConfig.ContextStores`, configured like Node-RED's `contextStorage`):

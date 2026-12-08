@@ -55,6 +55,17 @@ definition but is neither started on deploy nor routed to, and cannot be
 injected into. A draft differs from what is running when
 `updatedAt > deployedAt`; the editor's Deploy button uses exactly that.
 
+**Secrets.** Config properties whose schema widget is `credential` (the
+MQTT broker and HTTP proxy passwords) are secrets. Every response that
+carries a flow (`GET /api/flows/{id}`, the `PUT` response, `flow:get`,
+`state:sync`) returns a secret that is set as the placeholder `"__PWRD__"`
+and an unset one as missing or `""`. A `PUT` that sends `"__PWRD__"` back
+keeps the stored value, any other string replaces it, `""` clears it.
+Exports (`/export`, also `?format=node-red`) contain no secrets at all; an
+imported placeholder counts as no value. On disk secrets live only in the
+encrypted `<dataDir>/credentials.json` (see *Operations*), never in flow
+files.
+
 ## Authentication and origins
 
 Without configuration the server accepts unauthenticated requests from its
@@ -106,13 +117,28 @@ Server configuration comes from, in rising precedence, the defaults, a YAML
 file (`-config go-red.yaml` or `GORED_CONFIG`; keys `port`, `dataDir`,
 `webDir`, `maxInflight`, `maxMessages`, `logLevel`,
 `authToken`, `allowedOrigins`, `rateLimit`, `backupKeep`, `backupInterval`,
-`contextStorage`, `contextFlushInterval`; unknown keys are an error), `GORED_*` environment variables
+`credentialSecret`, `contextStorage`, `contextFlushInterval`; unknown keys are an error), `GORED_*` environment variables
 (`GORED_PORT`, `GORED_DATA_DIR`, `GORED_WEB_DIR`, `GORED_MAX_INFLIGHT`,
 `GORED_MAX_MESSAGES`, `GORED_LOG_LEVEL`,
 `GORED_AUTH_TOKEN`, `GORED_ALLOWED_ORIGINS`, `GORED_RATE_LIMIT`,
-`GORED_BACKUP_KEEP`, `GORED_BACKUP_INTERVAL`, `GORED_CONTEXT_STORAGE`,
+`GORED_BACKUP_KEEP`, `GORED_BACKUP_INTERVAL`, `GORED_CREDENTIAL_SECRET`,
+`GORED_CONTEXT_STORAGE`,
 `GORED_CONTEXT_FLUSH_INTERVAL`) and the flags of the same
 names (`go-red -help`).
+
+Node secrets are kept in `<dataDir>/credentials.json` (mode 0600):
+`{version: 1, cipher: "aes-256-gcm", data}` where `data` is the base64 of a
+random nonce followed by the AES-256-GCM ciphertext of
+`{flowId: {nodeId: {property: value}}}`; the key is SHA-256 of
+`credentialSecret`. Without `credentialSecret` a random key is generated
+once into `<dataDir>/.credential-secret` (0600) and the server warns at
+startup. Setting `credentialSecret` later re-encrypts the file with it and
+removes the generated key; a `credentialSecret` that cannot decrypt the
+file stops the server instead of discarding the secrets. Flow files
+written before this store existed may hold secrets in the clear: loading
+moves them into `credentials.json` and rewrites the flow file without them
+(no backup of the old content is made; earlier backups keep theirs, delete
+them by hand if that matters). This needs no schema version.
 
 `contextStorage` maps store names to `{module: memory | localfilesystem,
 flushInterval}`; the entry `default` may instead name another store
@@ -151,6 +177,7 @@ directions. The import is detected by the body's first byte (`[`).
 | config nodes (`mqtt-broker`, `tls-config`, `websocket-listener`, `websocket-client`, `http proxy`, anything without `wires`) | copied into every flow whose nodes reference them (`broker`, `server`, `tls`, `proxy`); exported without `z` |
 | `subflow`, `subflow:*`, `group` | skipped, with a warning |
 | known types (inject, debug, function, switch, change, template, delay, trigger, exec, range, rbe, batch, split, join, link in/out, catch, status, complete, comment, sort, csv, html, json, xml, yaml, file, file in, watch, http in/request/response, mqtt in/out, tcp in/out/request, udp in/out, websocket in/out, junction) | properties are mapped field by field (`mapping.go`), e.g. `payload`/`payloadType` → typed `payload`, inject `repeat`/`crontab`/`once`/`onceDelay` → `repeat` (`interval`, `time` for the *at a specific time* crontab `MM HH * * days`, `between` for `*/N H1-H2 * * days`, `cron` for anything else) with `interval`/`at`/`days`/`betweenEvery`/`betweenStart`/`betweenEnd`/`crontab`/`injectOnce`/`onceDelay` (export writes the same crontab shapes, weekday ranges expanded to lists), function `func`/`outputs`/`initialize`/`finalize`/`timeout` → `code`/`outputs`/`initialize`/`finalize`/`timeout` (`libs` is dropped with a warning), switch `rules[].t/v/vt` → `operator/value{type,value}`; an unsupported switch operator stays in place so the ports keep lining up, with a warning |
+| `credentials` on a node (an export made with credentials) | `mqtt-broker` `user`/`password` and `http proxy` `username`/`password` → `username`/`password` (the password goes to the credential store); other credentials are dropped with a warning. The export writes the user name back as `credentials.user` (`username` for `http proxy`), never a password |
 | unknown types | kept with their raw properties (minus `id`, `type`, `z`, `x`, `y`, `wires`) and reported in `warnings`; the flow cannot deploy until they are replaced |
 
 Warnings are de-duplicated with a count and returned by the import; the

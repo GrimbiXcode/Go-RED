@@ -100,7 +100,7 @@ func main() {
 	nodeRegistry := registry.GetGlobalRegistry()
 	slog.Info("node registry initialized", "nodeTypes", len(nodeRegistry.GetAllNodes()))
 
-	flowStore, err := state.NewFlowStoreWithOptions(config.DataDir, state.Options{BackupKeep: config.BackupKeep, BackupMinInterval: config.BackupInterval})
+	flowStore, err := openFlowStore(config, nodeRegistry)
 	if err != nil {
 		slog.Error("failed to open the flow store", "err", err)
 		os.Exit(1)
@@ -167,6 +167,28 @@ func main() {
 	}
 	flowEngine.Stop()
 	slog.Info("shutdown complete")
+}
+
+// openFlowStore opens the flow files and the encrypted credential store and
+// combines them, so secrets never land in a flow file.
+func openFlowStore(config Config, reg *registry.NodeRegistry) (*state.CredentialFlowStore, error) {
+	flows, err := state.NewFlowStoreWithOptions(config.DataDir, state.Options{BackupKeep: config.BackupKeep, BackupMinInterval: config.BackupInterval})
+	if err != nil {
+		return nil, err
+	}
+	data, err := state.OpenDataDir(config.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	creds, generated, err := state.OpenCredentialStore(data, state.CredentialOptions{Secret: config.CredentialSecret})
+	if err != nil {
+		return nil, err
+	}
+	if generated {
+		slog.Warn("credentials are encrypted with a generated key stored in the data directory; " +
+			"set credentialSecret (-credential-secret, GORED_CREDENTIAL_SECRET) to keep the key elsewhere")
+	}
+	return state.NewCredentialFlowStore(flows, creds, reg.SecretFields), nil
 }
 
 // setupLogging installs a leveled slog handler as the process-wide default.
@@ -540,7 +562,8 @@ func (s *server) handleGetNode(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleExportFlow(w http.ResponseWriter, r *http.Request) {
 	flowID := r.PathValue("id")
-	flow, err := s.engine.GetFlow(flowID)
+	// Exports never carry secrets (Node-RED's do not either).
+	flow, err := s.engine.ExportFlow(flowID)
 	if err != nil {
 		writeEngineError(w, err)
 		return
