@@ -41,9 +41,7 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 			c["topic"] = topic
 		}
 		c["payload"] = msg
-		if repeat := num(raw["repeat"]); repeat > 0 {
-			c["interval"] = repeat * 1000
-		}
+		importInjectSchedule(raw, c)
 		c["injectOnce"] = boolean(raw["once"])
 	case "debug":
 		complete := str(raw["complete"])
@@ -374,13 +372,8 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 			out["payload"], out["payloadType"] = str(v), "str"
 		}
 		out["topic"] = str(c["topic"])
-		if interval := num(c["interval"]); interval > 0 {
-			out["repeat"] = str(interval / 1000)
-		} else {
-			out["repeat"] = ""
-		}
+		exportInjectSchedule(c, out)
 		out["once"] = boolean(c["injectOnce"])
-		out["crontab"] = ""
 	case "debug":
 		if str(c["output"]) == "full" {
 			out["complete"] = "true"
