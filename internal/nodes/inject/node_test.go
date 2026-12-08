@@ -63,18 +63,18 @@ func TestInjectNode_Validate(t *testing.T) {
 		node := NewInjectNode()
 
 		// Test valid configuration
-		err := node.Validate()
+		err := node.compile()
 		assert.NoError(t, err, "Valid configuration should not produce error")
 
 		// Test negative interval
 		node.config.Interval = -1
-		err = node.Validate()
+		err = node.compile()
 		assert.Error(t, err, "Negative interval should produce error")
 		assert.Contains(t, err.Error(), "interval cannot be negative")
 
 		// Reset interval
 		node.config.Interval = 0
-		err = node.Validate()
+		err = node.compile()
 		assert.NoError(t, err, "Zero interval should be valid")
 
 		log.Printf("[DEBUG] InjectNode validation test passed")
@@ -247,7 +247,7 @@ func TestInjectNode_IntervalInjection(t *testing.T) {
 	t.Run("should emit on every interval tick after Start", func(t *testing.T) {
 		node := NewInjectNode()
 		node.config.Payload = map[string]interface{}{"intervalTest": true}
-		node.config.Interval = 20
+		assert.NoError(t, node.SetConfig(map[string]interface{}{"interval": float64(20)}))
 
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -265,11 +265,8 @@ func TestInjectNode_IntervalInjection(t *testing.T) {
 				t.Fatalf("expected at least 3 interval emissions, got %d", received)
 			}
 		}
-		assert.NotNil(t, node.Ticker(), "ticker runs while Start is running")
-
 		cancel()
 		wait()
-		assert.Nil(t, node.Ticker(), "ticker is released when Start returns")
 	})
 
 	t.Run("should emit exactly once when InjectOnce is set and no interval", func(t *testing.T) {
@@ -314,7 +311,7 @@ func TestInjectNode_IntervalInjection(t *testing.T) {
 	t.Run("should stop interval injection when Stop is called", func(t *testing.T) {
 		node := NewInjectNode()
 		node.config.Payload = map[string]interface{}{"stopTest": true}
-		node.config.Interval = 20
+		assert.NoError(t, node.SetConfig(map[string]interface{}{"interval": float64(20)}))
 
 		emitted, wait := startNode(t, node, context.Background())
 
@@ -326,7 +323,6 @@ func TestInjectNode_IntervalInjection(t *testing.T) {
 
 		node.Stop()
 		wait()
-		assert.Nil(t, node.Ticker(), "Ticker should be nil after Stop")
 
 		// Stop is idempotent and Close delegates to it.
 		node.Stop()

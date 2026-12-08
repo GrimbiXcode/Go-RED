@@ -113,6 +113,16 @@ interface exported by the config package: `mqttbroker.Broker`, `tlsconfig.Provid
 `SetConfig`: `mqttbroker` connects, `websocketclient` dials and `websocketlistener`
 mounts its handler there, and they implement `Closeable`, not `Starter`.
 
+## Inject schedules
+
+`inject` compiles its `repeat` mode into a `schedule` (`Next(time)`): `interval`
+(every `interval` ms; 0 = never, also what a config without `repeat` means),
+`time`, `between` and `cron`, the last three as a `Cron` (`cron.go`, a small
+5/6-field parser with `Next`, no dependency). `InjectConfig.CronExpression`
+turns `time`/`between` into the crontab shapes Node-RED writes. All waiting
+goes through the node's `Clock` (`Now`, `After`); `schedule_test.go` drives a
+fake clock instead of sleeping.
+
 ## Shared process-wide services
 
 - `httpin` owns one `*http.Server` for all `http in` and `websocket-listener` nodes,
