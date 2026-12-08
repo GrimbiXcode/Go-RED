@@ -13,6 +13,8 @@ only in `_test.go` files).
 | `runtime.go` | `flowRuntime`, `nodeInstance`, `plan`, wiring, `send`/`deliver`/`enqueue`, dispatcher, `execute`/`completion`, `stop`, `ContextScope`, `newContext` |
 | `flow.go` | `Flow`, `Node`, `NodeConnection`, `FlowConfig`, `FlowStatus`, `NewFlow`, `AddNode`/`RemoveNode`/`AddConnection`/`RemoveConnection`, `Validate` (incl. groups), `Clone`, `Groups` |
 | `subflow.go` | `Subflow`, `Group`, `EnvVar`, `SubflowPort`, `SubflowTypePrefix`, `$in`/`$out` pseudo nodes, `SubflowID`, `NewSubflow`, `Validate`, `Clone`, `validateGroups` |
+| `scope.go` | scopes (event bus, flow context, env chain, NR_* built-ins, error escalation), `plan`/`planner` with subflow expansion, `collectSubflowsLocked` |
+| `subflows.go` | subflow registry: `SetSubflowStore`, `GetSubflow`, `GetAllSubflows`, `CreateSubflow`, `UpdateSubflow`, `DeleteSubflow`, `LoadAllSubflows`, cycle check |
 | `events.go` | `Event` types, the event hub, debug log, node status, counters, `/metrics` helpers |
 | `mocks_test.go` | test helpers: `funcNode`, `passthrough`, `captureSinkNode`, `register`, `registerReal`, `newFlow`, `wire`, `runtimeOf` |
 | `runtime_test.go`, `dispatch_test.go`, `eagerly_ready_test.go`, `engine_test.go`, `events_test.go`, `flow_test.go`, `order_test.go` | unit tests |
@@ -37,6 +39,11 @@ of the pointer; callers must not mutate it afterwards.
 - Construction: `NewFlowEngine(config, registry)`, `DefaultEngineConfig()`,
   `SetFlowStore`, `Start` (event dispatcher + metrics loop), `Stop`
   (stops every flow, idempotent).
+- Subflows: `SetSubflowStore`, `LoadAllSubflows` (call before
+  `LoadAllFlows`), `CreateSubflow`, `UpdateSubflow` (validates on a copy,
+  refuses self-nesting, touches `UpdatedAt` of every flow using it),
+  `DeleteSubflow` (`ErrSubflowInUse` while placed anywhere), `GetSubflow`,
+  `GetAllSubflows`.
 - Definitions: `CreateFlow`, `AddFlow`, `UpdateFlow(id, func(*Flow) error)`,
   `DeleteFlow`, `GetFlow`, `GetAllFlows` (sorted by `Order`, `CreatedAt`,
   ID), `LoadAllFlows` (redeploys flows that were `FlowStatusActive` when
@@ -54,7 +61,9 @@ of the pointer; callers must not mutate it afterwards.
 hook for persistent context).
 
 Sentinel errors: `ErrFlowNotFound`, `ErrFlowExists`, `ErrFlowNotDeployed`,
-`ErrInvalidFlowID`, `ErrInvalidFlow`, `ErrNodeInit`, `ErrPersist`. Return them
+`ErrInvalidFlowID`, `ErrInvalidFlow`, `ErrNodeInit`, `ErrPersist`,
+`ErrSubflowNotFound`, `ErrSubflowExists`, `ErrSubflowInUse`,
+`ErrInvalidSubflow`. Return them
 wrapped (`fmt.Errorf("%w: %s", ErrFlowNotFound, id)`); `cmd/go-red` maps them
 to status codes. `ErrPersist` may wrap file-system details and is never
 echoed to clients. `ValidateFlowID` enforces
@@ -62,7 +71,7 @@ echoed to clients. `ValidateFlowID` enforces
 
 ## Locking
 
-- `e.mu` (RWMutex) protects `flows` and `active`. Functions with the
+- `e.mu` (RWMutex) protects `flows`, `active` and `subflows`. Functions with the
   `Locked` suffix require it held; everything else takes it.
 - `persistLocked` calls the flow store under `e.mu`, so nothing mutates
   the flow while it is serialized.
@@ -73,13 +82,16 @@ echoed to clients. `ValidateFlowID` enforces
 
 ## Runtime (`runtime.go`)
 
-Deploy: `plan(def)` turns the snapshot into a flat list of node specs and
-wires (disabled nodes and wires touching them are dropped). That function is
-the extension point for nested instances (subflows): expand them into specs
-with prefixed IDs before instantiation. `newFlowRuntime` creates and
-configures one `nodeInstance` per spec (`registry.InitializeNode`), builds
-its `NodeRuntime` (node/flow/global context, flow environment over the
-process environment, event bus, send, deliver, get node, debug, error) and
+Deploy: `plan(def, subflows)` (`scope.go`) turns the snapshot into scopes,
+a flat list of node specs and wires (disabled nodes and wires touching them
+are dropped; subflow instances are expanded into their nodes with full IDs
+`instance/inner`, see `docs/ARCHITECTURE.md`). A missing subflow, a subflow
+containing itself or nesting beyond `maxSubflowDepth` fails the deploy with
+`ErrNodeInit` naming the instance. `newFlowRuntime` initialises the scopes,
+creates and configures one `nodeInstance` per spec
+(`registry.InitializeNode`), builds its `NodeRuntime` (local node ID, node
+context keyed by full ID, the scope's flow context, event bus and env chain,
+send, scope-relative deliver and get node, debug, error) and
 then the wiring: per instance and output port the target instances, port
 index from `registry.OutputPortIDs` (empty `SourcePort` = port 0; unknown
 ports and targets without input are dropped with a warning). The first

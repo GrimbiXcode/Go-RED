@@ -129,14 +129,16 @@ type SubflowStore interface {
 //     runtime is built from a snapshot taken at deploy time, so editing a
 //     definition never affects the running flow until it is redeployed.
 type FlowEngine struct {
-	// mu protects flows and active.
-	mu     sync.RWMutex
-	flows  map[string]*Flow
-	active map[string]*flowRuntime
+	// mu protects flows, active and subflows.
+	mu       sync.RWMutex
+	flows    map[string]*Flow
+	active   map[string]*flowRuntime
+	subflows map[string]*Subflow
 
-	registry *registry.NodeRegistry
-	store    FlowStore
-	config   EngineConfig
+	registry     *registry.NodeRegistry
+	store        FlowStore
+	subflowStore SubflowStore
+	config       EngineConfig
 
 	// globalContext is the "global" context scope shared by every flow.
 	globalContext registry.ContextStore
@@ -183,6 +185,7 @@ func NewFlowEngine(config EngineConfig, nodeRegistry *registry.NodeRegistry) *Fl
 	e := &FlowEngine{
 		flows:      make(map[string]*Flow),
 		active:     make(map[string]*flowRuntime),
+		subflows:   make(map[string]*Subflow),
 		registry:   nodeRegistry,
 		config:     config,
 		ctx:        ctx,
@@ -311,7 +314,7 @@ func (e *FlowEngine) deployLocked(def *Flow) error {
 	e.clearNodeStatus(def.ID)
 
 	snapshot := def.Clone()
-	fr, failedNode, err := e.newFlowRuntime(snapshot)
+	fr, failedNode, err := e.newFlowRuntime(snapshot, e.collectSubflowsLocked(snapshot.Nodes))
 	if err != nil {
 		def.Status = FlowStatusError
 		e.persistLocked(def)
@@ -333,9 +336,6 @@ func (e *FlowEngine) deployLocked(def *Flow) error {
 		return deployErr
 	}
 
-	// Statuses nodes report become editor events (and are remembered for
-	// clients that connect later).
-	fr.events.OnStatus(fr.onStatus)
 	fr.start()
 
 	e.active[def.ID] = fr

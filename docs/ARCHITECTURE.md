@@ -61,8 +61,9 @@ node instances, wiring, message queue and one dispatcher goroutine:
 1. Deploy builds the runtime from a snapshot of the definition: one instance
    per enabled node (`SetConfig`), and per instance and output port the list
    of instances its wires lead to. Routing never looks at the definition
-   again; nested instances (subflows) and cross-flow targets plug into this
-   graph construction (`plan`) and the one ID lookup (`deliver`).
+   again; cross-flow targets will plug into the one ID lookup (`deliver`).
+   Subflow instances are expanded here (`plan`, `scope.go`): see
+   "Subflows and scopes" below.
 2. A node sends with `out.Send(port, msg)` (`registry.Output`), from
    `Receive`, from `Start` (sources such as inject, tcp in) or later from a
    timer or callback. Send puts one delivery per wired target on the queue:
@@ -103,6 +104,31 @@ network and timing nodes honor cancellation (dial with context, deadlines
 from the context, `ctx.Done()` in every wait), so a stop never leaves a
 goroutine, timer or connection behind; `go test -race` and goroutine-leak
 tests keep it that way.
+
+### Subflows and scopes
+
+Subflows (`engine.Subflow`) are global definitions; a node of type
+`subflow:<id>` places one. Deploy copies every subflow a flow uses
+(transitively) into its snapshot, so editing a subflow changes nothing
+that runs until the flows using it are deployed again (they are marked as
+changed). `plan` expands each instance into its inner nodes, with full IDs
+`<instance>/<inner>` (nested: `a/b/c`). The instance itself, its input
+and each of its outputs become virtual nodes that are collapsed before the
+wiring is built, so a message goes straight from one real node to the
+next at no extra cost.
+
+Every instance opens a scope below the scope it sits in (the flow is the
+root scope). A scope has its own event bus (Catch, Status and Complete see
+only their scope; nodes see local IDs), its own flow context, and an
+environment: the instance's property overrides over the subflow's
+defaults, then the environment of the instance in its parent scope. A
+node's lookup is NR_* built-ins (`NR_NODE_ID`, `NR_FLOW_NAME`,
+`NR_SUBFLOW_PATH`, ...), then its groups' variables (innermost first), then
+its scope, ending in the flow's environment and the process. An error no
+Catch node in a subflow handles is passed to the parent scope as an error
+of the instance node. `Deliver` resolves IDs within the scope, `GetNode`
+in the scope and then outwards, so config nodes of the flow work inside
+subflows.
 
 ### Flow lifecycle
 

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
-	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,13 +20,15 @@ import (
 // Routing does not look at the flow definition per message: every instance
 // knows, per output port, the instances its wires lead to (wires), so a
 // send is a slice walk plus one queue operation per target. The graph is
-// built from a flat list of node specs and wires (plan), which is where
-// nested instances (subflows) and other expansions plug in later.
+// built from a flat list of node specs and wires (plan, scope.go), in which
+// subflow instances are already expanded into their nodes.
 type flowRuntime struct {
 	engine *FlowEngine
 
-	// def is the deploy-time snapshot of the flow definition. Never mutated.
-	def *Flow
+	// def is the deploy-time snapshot of the flow definition and subflows
+	// the snapshot of every subflow it uses. Never mutated.
+	def      *Flow
+	subflows map[string]*Subflow
 
 	nodes map[string]*nodeInstance
 
@@ -44,6 +45,9 @@ type flowRuntime struct {
 
 	dropped atomic.Uint64
 
+	// root is the flow's own scope; flowContext and events are its
+	// services (subflow instances have scopes of their own).
+	root        *scope
 	flowContext registry.ContextStore
 	events      *registry.EventBus
 
@@ -52,9 +56,11 @@ type flowRuntime struct {
 	lastMetrics map[string]NodeMetrics
 }
 
-// nodeInstance is one deployed node.
+// nodeInstance is one deployed node. id is its full ID, local its ID in
+// its scope (the same at the root).
 type nodeInstance struct {
-	id, typ, name string
+	id, local, typ, name string
+	sc                   *scope
 
 	node  registry.Node
 	input registry.InputNode // nil for nodes without Receive
@@ -76,66 +82,55 @@ type delivery struct {
 	msg    registry.Msg
 }
 
-// nodeSpec and wireSpec are the flat graph a runtime is built from.
+// nodeSpec and wireSpec are the flat graph a runtime is built from. IDs
+// are full IDs (see scope.go).
 type nodeSpec struct {
-	id, typ, name string
-	config        map[string]any
+	id, local, typ, name string
+	config               map[string]any
+	sc                   *scope
 }
 
 type wireSpec struct {
 	source, sourcePort, target string
 }
 
-// plan turns a flow snapshot into the flat graph to instantiate. Disabled
-// nodes and wires touching them are left out: they are part of the
-// definition, not of the runtime.
-func plan(def *Flow) ([]nodeSpec, []wireSpec) {
-	nodes := make([]nodeSpec, 0, len(def.Nodes))
-	for id, n := range def.Nodes {
-		if n.Disabled {
-			continue
-		}
-		nodes = append(nodes, nodeSpec{id: id, typ: n.Type, name: n.Name, config: n.Config})
-	}
-	wires := make([]wireSpec, 0, len(def.Connections))
-	for _, c := range def.Connections {
-		src, okSrc := def.Nodes[c.SourceNode]
-		dst, okDst := def.Nodes[c.TargetNode]
-		if !okSrc || !okDst || src.Disabled || dst.Disabled {
-			continue
-		}
-		wires = append(wires, wireSpec{source: c.SourceNode, sourcePort: c.SourcePort, target: c.TargetNode})
-	}
-	return nodes, wires
-}
-
 // newFlowRuntime instantiates and configures every node of def and wires
 // them. It starts nothing. On failure it closes what it created and returns
 // the failing node's ID with the error.
-func (e *FlowEngine) newFlowRuntime(def *Flow) (*flowRuntime, string, error) {
+func (e *FlowEngine) newFlowRuntime(def *Flow, subflows map[string]*Subflow) (*flowRuntime, string, error) {
+	g, err := plan(def, subflows)
+	if err != nil {
+		node, err := errPlan(err)
+		return nil, node, err
+	}
 	fr := &flowRuntime{
-		engine:      e,
-		def:         def,
-		nodes:       make(map[string]*nodeInstance, len(def.Nodes)),
-		queue:       make(chan delivery, e.config.MessageBufferSize),
-		slots:       make(chan struct{}, e.inflightLimit(def)),
-		flowContext: e.newContext(ContextScopeFlow, def.ID),
-		events:      registry.NewEventBus(),
+		engine:   e,
+		def:      def,
+		subflows: subflows,
+		nodes:    make(map[string]*nodeInstance, len(g.nodes)),
+		queue:    make(chan delivery, e.config.MessageBufferSize),
+		slots:    make(chan struct{}, e.inflightLimit(def)),
 	}
 	fr.ctx, fr.cancel = context.WithCancel(e.ctx)
+	for _, sc := range g.scopes {
+		sc.init(e, fr)
+	}
+	fr.root = g.scopes[0]
+	fr.flowContext, fr.events = fr.root.flowContext, fr.root.events
 
-	specs, wires := plan(def)
+	specs, wires := g.nodes, g.wires
 	portIDs := make(map[string][]string, len(specs))
-	for _, spec := range specs {
+	for i := range specs {
+		spec := &specs[i]
 		node, err := e.registry.InitializeNode(spec.typ, spec.config)
 		if err != nil {
 			fr.cancel()
 			fr.closeNodes()
 			return nil, spec.id, err
 		}
-		inst := &nodeInstance{id: spec.id, typ: spec.typ, name: spec.name, node: node, fr: fr}
+		inst := &nodeInstance{id: spec.id, local: spec.local, typ: spec.typ, name: spec.name, sc: spec.sc, node: node, fr: fr}
 		inst.input, _ = node.(registry.InputNode)
-		inst.rt = e.newNodeRuntime(fr, inst)
+		inst.rt = e.newNodeRuntime(fr, inst, builtinEnv(def, spec.sc, spec))
 		fr.nodes[spec.id] = inst
 
 		meta, _ := e.registry.GetMetadata(spec.typ)
@@ -177,31 +172,30 @@ func portIndex(ids []string, port string) int {
 }
 
 // newNodeRuntime builds the registry.NodeRuntime of one instance.
-func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance) *registry.NodeRuntime {
-	flowEnv := fr.def.Config.Environment
+// The node sees its scope: its local ID, the scope's event bus and flow
+// context, Deliver within the scope, GetNode in the scope and then in the
+// enclosing ones (config nodes of the flow are usable inside a subflow).
+func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, builtins map[string]string) *registry.NodeRuntime {
+	sc := inst.sc
 	return registry.NewNodeRuntime(registry.RuntimeOptions{
 		FlowID:        fr.def.ID,
-		NodeID:        inst.id,
+		NodeID:        inst.local,
 		NodeType:      inst.typ,
 		NodeName:      inst.name,
 		NodeContext:   e.newContext(ContextScopeNode, fr.def.ID+"/"+inst.id),
-		FlowContext:   fr.flowContext,
+		FlowContext:   sc.flowContext,
 		GlobalContext: e.globalContext,
-		Env: func(name string) (string, bool) {
-			if v, ok := flowEnv[name]; ok {
-				return v, true
-			}
-			return os.LookupEnv(name)
-		},
-		Events:  fr.events,
-		Send:    inst.send,
-		Deliver: func(nodeID string, msg registry.Msg) bool { return fr.deliver(nodeID, msg) },
+		Env:           withBuiltins(builtins, sc.nodeEnv(inst.local)),
+		Events:        sc.events,
+		Send:          inst.send,
+		Deliver:       func(nodeID string, msg registry.Msg) bool { return fr.deliver(sc.prefix+nodeID, msg) },
 		GetNode: func(nodeID string) (registry.Node, bool) {
-			target, ok := fr.nodes[nodeID]
-			if !ok {
-				return nil, false
+			for s := sc; s != nil; s = s.parent {
+				if target, ok := fr.nodes[s.prefix+nodeID]; ok {
+					return target.node, true
+				}
 			}
-			return target.node, true
+			return nil, false
 		},
 		Debug: func(out registry.DebugOutput) {
 			e.recordDebug(DebugEvent{
@@ -215,7 +209,7 @@ func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance) *regist
 			})
 		},
 		Error: func(err error, msg registry.Msg) {
-			if msg != nil && fr.events.HasErrorHandlers() {
+			if msg != nil && sc.wantsErrors() {
 				msg = registry.CloneMsg(msg)
 			}
 			fr.fail(inst, msg, err)
@@ -253,7 +247,7 @@ func newMsgID() string {
 	return fmt.Sprintf("%016x", rand.Uint64())
 }
 
-// deliver hands msg to the input of the node nodeID of this flow. It is the
+// deliver hands msg to the input of the node with the full ID nodeID. It is the
 // one place that resolves a node by ID at runtime (Link nodes, editor
 // injection); routing across flows will extend the lookup here.
 func (fr *flowRuntime) deliver(nodeID string, msg registry.Msg) bool {
@@ -360,7 +354,7 @@ func (fr *flowRuntime) execute(inst *nodeInstance, msg registry.Msg) {
 	// The node owns msg and may change or send it, so they get a copy, made
 	// only when someone listens.
 	var snapshot registry.Msg
-	if fr.events.HasErrorHandlers() || fr.events.HasCompleteHandlers() {
+	if inst.sc.wantsErrors() || inst.sc.events.HasCompleteHandlers() {
 		snapshot = registry.CloneMsg(msg)
 	}
 
@@ -396,9 +390,9 @@ func (c *completion) finish(err error) {
 			c.fr.fail(c.inst, c.msg, err)
 			return
 		}
-		c.fr.events.PublishComplete(registry.NodeCompleteEvent{
+		c.inst.sc.events.PublishComplete(registry.NodeCompleteEvent{
 			FlowID:    c.fr.def.ID,
-			NodeID:    c.inst.id,
+			NodeID:    c.inst.local,
 			NodeType:  c.inst.typ,
 			Msg:       c.msg,
 			Timestamp: time.Now().UTC(),
@@ -406,7 +400,8 @@ func (c *completion) finish(err error) {
 	})
 }
 
-// fail records a failed message: counter, log, debug entry, Catch nodes.
+// fail records a failed message: counter, log, debug entry, Catch nodes
+// (of the node's scope, or escalated, see scope.publishError).
 func (fr *flowRuntime) fail(inst *nodeInstance, msg registry.Msg, err error) {
 	inst.errors.Add(1)
 	slog.Warn("node execution failed", "flow", fr.def.ID, "node", inst.id, "type", inst.typ, "err", err)
@@ -418,9 +413,9 @@ func (fr *flowRuntime) fail(inst *nodeInstance, msg registry.Msg, err error) {
 		Level:    DebugLevelError,
 		Payload:  err.Error(),
 	})
-	fr.events.PublishError(registry.NodeErrorEvent{
+	inst.sc.publishError(registry.NodeErrorEvent{
 		FlowID:    fr.def.ID,
-		NodeID:    inst.id,
+		NodeID:    inst.local,
 		NodeType:  inst.typ,
 		Err:       err,
 		Msg:       msg,
