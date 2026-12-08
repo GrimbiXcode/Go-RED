@@ -21,7 +21,7 @@ type ContextAccessor interface {
 // "msg."/"flow."/"global." rather than only a literal.
 type PropertyRef struct {
 	Type Type   // TypeMsg, TypeFlow, or TypeGlobal - any other Type is invalid here
-	Path string // dot-separated message path ("payload.count"), or a flat context key
+	Path string // dot-separated message path ("payload.count"), or a context key ("#:(store)::a.b")
 }
 
 // PropertyResolver supplies the data a PropertyRef reads from or writes to.
@@ -29,6 +29,19 @@ type PropertyResolver struct {
 	Message       map[string]interface{}
 	FlowContext   ContextAccessor
 	GlobalContext ContextAccessor
+	// Stores resolves "#:(store)::key" to a named context store; nil (or a
+	// nil result) uses FlowContext/GlobalContext.
+	Stores ContextStores
+}
+
+// context returns the store and bare key of a flow/global ref, nil when
+// that context is not available.
+func (ref PropertyRef) context(r PropertyResolver) (ContextAccessor, string) {
+	def := r.FlowContext
+	if ref.Type == TypeGlobal {
+		def = r.GlobalContext
+	}
+	return contextFor(ref.Type, ref.Path, def, r.Stores)
 }
 
 // Get reads the value at ref. A missing message path or context key
@@ -38,16 +51,12 @@ func (ref PropertyRef) Get(r PropertyResolver) (interface{}, bool) {
 	switch ref.Type {
 	case TypeMsg:
 		return lookupPath(r.Message, ref.Path)
-	case TypeFlow:
-		if r.FlowContext == nil {
+	case TypeFlow, TypeGlobal:
+		store, key := ref.context(r)
+		if store == nil {
 			return nil, false
 		}
-		return r.FlowContext.Get(ref.Path)
-	case TypeGlobal:
-		if r.GlobalContext == nil {
-			return nil, false
-		}
-		return r.GlobalContext.Get(ref.Path)
+		return contextGet(store, key)
 	default:
 		return nil, false
 	}
@@ -64,17 +73,12 @@ func (ref PropertyRef) Set(r PropertyResolver, value interface{}) error {
 		}
 		setPath(r.Message, ref.Path, value)
 		return nil
-	case TypeFlow:
-		if r.FlowContext == nil {
-			return fmt.Errorf("typedvalue: flow context is not available")
+	case TypeFlow, TypeGlobal:
+		store, key := ref.context(r)
+		if store == nil {
+			return fmt.Errorf("typedvalue: %s context is not available", ref.Type)
 		}
-		r.FlowContext.Set(ref.Path, value)
-		return nil
-	case TypeGlobal:
-		if r.GlobalContext == nil {
-			return fmt.Errorf("typedvalue: global context is not available")
-		}
-		r.GlobalContext.Set(ref.Path, value)
+		contextSet(store, key, value)
 		return nil
 	default:
 		return fmt.Errorf("typedvalue: unsupported property ref type %q", ref.Type)
@@ -90,17 +94,12 @@ func (ref PropertyRef) Delete(r PropertyResolver) error {
 			deletePath(r.Message, ref.Path)
 		}
 		return nil
-	case TypeFlow:
-		if r.FlowContext == nil {
-			return fmt.Errorf("typedvalue: flow context is not available")
+	case TypeFlow, TypeGlobal:
+		store, key := ref.context(r)
+		if store == nil {
+			return fmt.Errorf("typedvalue: %s context is not available", ref.Type)
 		}
-		r.FlowContext.Delete(ref.Path)
-		return nil
-	case TypeGlobal:
-		if r.GlobalContext == nil {
-			return fmt.Errorf("typedvalue: global context is not available")
-		}
-		r.GlobalContext.Delete(ref.Path)
+		contextDelete(store, key)
 		return nil
 	default:
 		return fmt.Errorf("typedvalue: unsupported property ref type %q", ref.Type)

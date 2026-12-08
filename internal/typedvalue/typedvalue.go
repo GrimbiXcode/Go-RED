@@ -8,7 +8,10 @@
 //
 // JSONata is intentionally unsupported (see "Offene Fragen" in the plan
 // doc); msg/flow/global lookups only support dot-separated map paths
-// ("payload.foo.bar"), not array indexing ("payload.parts[0]").
+// ("payload.foo.bar"), not array indexing ("payload.parts[0]"). Flow and
+// global keys may name a context store as Node-RED does:
+// "#:(file)::counter" (see ParseContextKey); a dotted key reads into the
+// value stored under its first segment.
 package typedvalue
 
 import (
@@ -59,6 +62,9 @@ type Resolver struct {
 	// Env looks up an environment variable for "env" values (the node's
 	// view: flow environment first). Nil reads the process environment.
 	Env func(name string) (string, bool)
+	// Stores resolves "#:(store)::key" to a named context store; nil (or a
+	// nil result) uses FlowContext/GlobalContext.
+	Stores ContextStores
 }
 
 // Resolve evaluates v against r, returning the resulting Go value.
@@ -100,24 +106,39 @@ func (v Value) Resolve(r Resolver) (interface{}, error) {
 		val, _ := lookupPath(r.Message, v.Value)
 		return val, nil
 
-	case TypeFlow:
-		if r.FlowContext == nil {
-			return nil, fmt.Errorf("typedvalue: flow context is not available")
+	case TypeFlow, TypeGlobal:
+		def := r.FlowContext
+		if v.Type == TypeGlobal {
+			def = r.GlobalContext
 		}
-		val, _ := r.FlowContext.Get(v.Value)
-		return val, nil
-
-	case TypeGlobal:
-		if r.GlobalContext == nil {
-			return nil, fmt.Errorf("typedvalue: global context is not available")
+		store, key := contextFor(v.Type, v.Value, getterAccessor(def), r.Stores)
+		if store == nil {
+			return nil, fmt.Errorf("typedvalue: %s context is not available", v.Type)
 		}
-		val, _ := r.GlobalContext.Get(v.Value)
+		val, _ := contextGet(store, key)
 		return val, nil
 
 	default:
 		return nil, fmt.Errorf("typedvalue: unsupported type %q", v.Type)
 	}
 }
+
+// getterAccessor adapts a read-only getter so contextFor can return either
+// kind of store; the write methods are never called on it.
+func getterAccessor(g ContextGetter) ContextAccessor {
+	if g == nil {
+		return nil
+	}
+	if a, ok := g.(ContextAccessor); ok {
+		return a
+	}
+	return readOnly{g}
+}
+
+type readOnly struct{ ContextGetter }
+
+func (readOnly) Set(string, interface{}) {}
+func (readOnly) Delete(string)           {}
 
 // lookupPath resolves a dot-separated path ("payload.foo.bar") against
 // nested map[string]interface{} values, as produced by decoding JSON. A

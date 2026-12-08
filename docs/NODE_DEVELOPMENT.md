@@ -98,7 +98,8 @@ no-op.
 | `Warn(text)` | `node.warn` | debug sidebar, level warn |
 | `Error(err, msg)` | `node.error` | failed message without returning (Catch nodes) |
 | `Debug(registry.DebugOutput)` | – | debug sidebar entry (the debug node) |
-| `NodeContext`, `FlowContext`, `GlobalContext` | `context`, `flow`, `global` | `registry.ContextStore` (Get/Set/Delete/Keys) |
+| `NodeContext`, `FlowContext`, `GlobalContext` | `context`, `flow`, `global` | `registry.ContextStore` (Get/Set/Delete/Keys) of the default store; context survives a redeploy |
+| `Context(scope, store)` | `flow.get(key, store)` | the same scope in a named context store (unknown name: default) |
 | `Env(name)` | `env.get` | flow environment first, then the process |
 | `Deliver(nodeID, msg)` | – | hand a message to another node's input (link out) |
 | `GetNode(id)` | `RED.nodes.getNode` | a config node's live instance |
@@ -212,8 +213,9 @@ or decode the whole map into a tagged struct with `base.Decode(config, &s)`.
 `base.ToFloat`, `ToInt`, `ToString`, `ToBytes`, `ToBool` convert message
 values the way the built-in nodes do; `base.ParseValue` reads a typed value;
 `base.Runtime(ctx)` returns the runtime and `base.Resolvers(ctx, msg)` builds
-the typed-value resolvers over the message, flow and global context and the
-node's environment.
+the typed-value resolvers over the message, flow and global context (keys may
+name a store, `#:(file)::counter`, and dotted keys read into the stored value
+as in Node-RED) and the node's environment.
 
 ## Context cancellation
 
