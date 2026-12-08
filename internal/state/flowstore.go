@@ -121,6 +121,12 @@ type flowFile struct {
 // failed backup is logged and does not stop the save: losing a safety copy
 // is better than losing the edit.
 func (sm *FlowStore) SaveFlow(flow *engine.Flow) error {
+	return sm.saveFlow(flow, true)
+}
+
+// saveFlow is SaveFlow with the backup optional: rewriting a file only to
+// take secrets out of it must not copy the secrets into a backup.
+func (sm *FlowStore) saveFlow(flow *engine.Flow, backup bool) error {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 
@@ -134,8 +140,10 @@ func (sm *FlowStore) SaveFlow(flow *engine.Flow) error {
 		return fmt.Errorf("failed to marshal flow: %w", err)
 	}
 
-	if err := sm.backupLocked(flow.ID, path); err != nil {
-		slog.Error("flow backup failed, saving anyway", "flow", flow.ID, "file", path, "err", err)
+	if backup {
+		if err := sm.backupLocked(flow.ID, path); err != nil {
+			slog.Error("flow backup failed, saving anyway", "flow", flow.ID, "file", path, "err", err)
+		}
 	}
 
 	return WriteFileAtomic(path, data, 0o644)

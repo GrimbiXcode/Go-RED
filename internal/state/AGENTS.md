@@ -21,6 +21,10 @@ writes through `WriteFileAtomic`. They do not grow `engine.FlowStore`:
 
 - `FileContextStorage` (`context.go`) implements `registry.ContextStorage`
   (the `localfilesystem` context module).
+- `CredentialStore` (`credentials.go`) keeps node secrets encrypted;
+  `CredentialFlowStore` (`credflowstore.go`) implements `engine.FlowStore`
+  on top of `FlowStore` and `CredentialStore` and is what `cmd/go-red` hands
+  the engine.
 
 ## Files
 
@@ -28,6 +32,8 @@ writes through `WriteFileAtomic`. They do not grow `engine.FlowStore`:
 |---|---|
 | `datadir.go` | `DataDir` (layout of the data directory: `Flows`, `Backups`, `Quarantine`, `Context`), `OpenDataDir`, `WriteFileAtomic` |
 | `context.go` | `FileContextStorage`, `NewFileContextStorage`, `DefaultContextFlushInterval` |
+| `credentials.go` | `CredentialStore`, `OpenCredentialStore`, `CredentialOptions`, `Credentials`, `ErrCredentialSecret` |
+| `credflowstore.go` | `CredentialFlowStore`, `NewCredentialFlowStore`, `SecretFields` |
 | `flowstore.go` | `Options`, `DefaultOptions`, `FlowStore`, `NewFlowStore`, `NewFlowStoreWithOptions`, `SaveFlow`, `LoadFlow`, `LoadAllFlows`, `DeleteFlow`, quarantine, `ErrCorruptFlowFile`, `ErrSchemaVersionTooNew` |
 | `backup.go` | `Backups(flowID)`, backup naming, rotation and pruning |
 | `migrate.go` | `schemaVersionKey`, `currentSchemaVersion`, `CurrentSchemaVersion`, `migrations`, `migrateV1`–`migrateV3`, `migrate`, `Migrate` |
@@ -40,6 +46,8 @@ writes through `WriteFileAtomic`. They do not grow `engine.FlowStore`:
 ├── flows/<flowID>.json                    live flows
 ├── backups/<flowID>.<UTC stamp>.json      earlier versions, rotated by SaveFlow
 ├── quarantine/<flowID>.<UTC stamp>.json   files LoadAllFlows could not parse
+├── credentials.json                        CredentialStore, encrypted (0600)
+├── .credential-secret                      generated key when no credentialSecret is set (0600)
 └── context/<store>/                        FileContextStorage (dirs 0700, files 0600)
     ├── global.json
     ├── flow/<flowID>.json
@@ -132,6 +140,29 @@ stops the ticker and flushes (idempotent). One flush per instance at a time
 its file, `Delete(scope, id)` removes values and file. Values JSON cannot
 encode stay in memory only (warning); a broken file is logged and the
 instance starts empty.
+
+## Credentials
+
+`OpenCredentialStore(dataDir, CredentialOptions{Secret})` returns the store
+and whether a generated key is used. `credentials.json` is
+`{"version": 1, "cipher": "aes-256-gcm", "data": base64(nonce || ciphertext)}`
+over the JSON `flowID -> nodeID -> property -> value`; the key is SHA-256 of
+`credentialSecret`, or of a random key created once in `.credential-secret`.
+A secret that cannot decrypt the file falls back to the generated key and,
+if that works, re-encrypts with the secret and removes the generated key;
+otherwise `ErrCredentialSecret` and the file stays untouched. `SetFlow`
+replaces a flow's secrets and writes at once (only when they changed), an
+empty store removes the file.
+
+`CredentialFlowStore` splits every property in `SecretFields(nodeType)` out
+of a flow on `SaveFlow` (credentials first, then the stripped flow; a
+`registry.SecretPlaceholder` keeps the stored value, empty values are
+dropped) and merges them back on `LoadFlow`/`LoadAllFlows`. A loaded flow
+file that still holds secrets in the clear (written before this store
+existed) has them moved into the credential store and is rewritten without
+them through `saveFlow(flow, false)`, without a backup, so no schema
+migration is needed. Older backups keep what they had. `DeleteFlow` drops
+the flow's secrets too.
 
 ## Locking
 

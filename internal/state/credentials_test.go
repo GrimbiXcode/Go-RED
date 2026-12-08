@@ -1,0 +1,180 @@
+package state
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/GrimbiXcode/Go-RED/internal/engine"
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
+)
+
+func openCreds(t *testing.T, dir, secret string) (*CredentialStore, bool) {
+	t.Helper()
+	d, err := OpenDataDir(dir)
+	require.NoError(t, err)
+	s, generated, err := OpenCredentialStore(d, CredentialOptions{Secret: secret})
+	require.NoError(t, err)
+	return s, generated
+}
+
+func TestCredentialStoreEncryptsAndReloads(t *testing.T) {
+	dir := t.TempDir()
+	s, generated := openCreds(t, dir, "my secret")
+	assert.False(t, generated)
+	require.NoError(t, s.SetFlow("f1", map[string]map[string]any{"n1": {"password": "hunter2"}}))
+
+	raw, err := os.ReadFile(filepath.Join(dir, "credentials.json"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "hunter2")
+	assert.NotContains(t, string(raw), "password")
+	info, err := os.Stat(filepath.Join(dir, "credentials.json"))
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	var file credentialFile
+	require.NoError(t, json.Unmarshal(raw, &file))
+	assert.Equal(t, "aes-256-gcm", file.Cipher)
+
+	s, _ = openCreds(t, dir, "my secret")
+	assert.Equal(t, map[string]map[string]any{"n1": {"password": "hunter2"}}, s.Flow("f1"))
+
+	d, _ := OpenDataDir(dir)
+	_, _, err = OpenCredentialStore(d, CredentialOptions{Secret: "wrong"})
+	assert.ErrorIs(t, err, ErrCredentialSecret)
+}
+
+func TestCredentialStoreGeneratedKey(t *testing.T) {
+	dir := t.TempDir()
+	s, generated := openCreds(t, dir, "")
+	assert.True(t, generated)
+	require.NoError(t, s.SetFlow("f", map[string]map[string]any{"n": {"password": "pw"}}))
+	info, err := os.Stat(filepath.Join(dir, ".credential-secret"))
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+
+	s, _ = openCreds(t, dir, "")
+	assert.Equal(t, "pw", s.Flow("f")["n"]["password"], "the generated key is reused")
+
+	// Setting a credentialSecret later re-encrypts with it.
+	s, generated = openCreds(t, dir, "explicit")
+	assert.False(t, generated)
+	assert.Equal(t, "pw", s.Flow("f")["n"]["password"])
+	_, err = os.Stat(filepath.Join(dir, ".credential-secret"))
+	assert.True(t, os.IsNotExist(err), "the generated key is no longer needed")
+	s, _ = openCreds(t, dir, "explicit")
+	assert.Equal(t, "pw", s.Flow("f")["n"]["password"])
+}
+
+func TestCredentialStoreSetFlow(t *testing.T) {
+	dir := t.TempDir()
+	s, _ := openCreds(t, dir, "k")
+	require.NoError(t, s.SetFlow("f", map[string]map[string]any{"n": {"password": "a"}, "empty": {}}))
+	got := s.Flow("f")
+	assert.Equal(t, map[string]map[string]any{"n": {"password": "a"}}, got)
+	got["n"]["password"] = "changed"
+	assert.Equal(t, "a", s.Flow("f")["n"]["password"], "Flow returns a copy")
+
+	require.NoError(t, s.DeleteFlow("f"))
+	assert.Nil(t, s.Flow("f"))
+	_, err := os.Stat(filepath.Join(dir, "credentials.json"))
+	assert.True(t, os.IsNotExist(err), "no credentials, no file")
+}
+
+func TestCredentialStoreRejectsBrokenFile(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "credentials.json"), []byte("{"), 0o600))
+	d, _ := OpenDataDir(dir)
+	_, _, err := OpenCredentialStore(d, CredentialOptions{Secret: "k"})
+	assert.Error(t, err)
+}
+
+func secretsOf(nodeType string) []string {
+	if nodeType == "mqtt-broker" {
+		return []string{"password"}
+	}
+	return nil
+}
+
+func newCredFlowStore(t *testing.T, dir string) *CredentialFlowStore {
+	t.Helper()
+	flows, err := NewFlowStoreWithOptions(dir, Options{BackupKeep: 5})
+	require.NoError(t, err)
+	creds, _ := openCreds(t, dir, "secret")
+	return NewCredentialFlowStore(flows, creds, secretsOf)
+}
+
+func brokerFlow(password any) *engine.Flow {
+	f := engine.NewFlow("f1", "f1")
+	f.Nodes["b"] = &engine.Node{ID: "b", Type: "mqtt-broker", Config: map[string]any{"broker": "localhost", "username": "u", "password": password}}
+	f.Nodes["d"] = &engine.Node{ID: "d", Type: "debug", Config: map[string]any{"password": "not a secret here"}}
+	return f
+}
+
+func TestCredentialFlowStoreKeepsSecretsOutOfFlowFiles(t *testing.T) {
+	dir := t.TempDir()
+	s := newCredFlowStore(t, dir)
+	require.NoError(t, s.SaveFlow(brokerFlow("hunter2")))
+	require.NoError(t, s.SaveFlow(brokerFlow("hunter2"))) // makes a backup
+
+	files, _ := filepath.Glob(filepath.Join(dir, "*", "*.json"))
+	require.NotEmpty(t, files)
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		require.NoError(t, err)
+		assert.NotContains(t, string(raw), "hunter2", f)
+	}
+
+	loaded, err := s.LoadFlow("f1")
+	require.NoError(t, err)
+	assert.Equal(t, "hunter2", loaded.Nodes["b"].Config["password"])
+	assert.Equal(t, "not a secret here", loaded.Nodes["d"].Config["password"], "only schema secrets move")
+
+	all, err := newCredFlowStore(t, dir).LoadAllFlows()
+	require.NoError(t, err)
+	require.Len(t, all, 1)
+	assert.Equal(t, "hunter2", all[0].Nodes["b"].Config["password"], "after a restart too")
+
+	// A placeholder keeps the stored value, an empty value clears it.
+	require.NoError(t, s.SaveFlow(brokerFlow(registry.SecretPlaceholder)))
+	loaded, _ = s.LoadFlow("f1")
+	assert.Equal(t, "hunter2", loaded.Nodes["b"].Config["password"])
+	require.NoError(t, s.SaveFlow(brokerFlow("")))
+	loaded, _ = s.LoadFlow("f1")
+	assert.NotContains(t, loaded.Nodes["b"].Config, "password")
+
+	require.NoError(t, s.SaveFlow(brokerFlow("x")))
+	require.NoError(t, s.DeleteFlow("f1"))
+	assert.Nil(t, s.creds.Flow("f1"))
+}
+
+func TestCredentialFlowStoreMovesPlaintextSecrets(t *testing.T) {
+	dir := t.TempDir()
+	// A flow file from before credentials were separated.
+	flows, err := NewFlowStoreWithOptions(dir, Options{BackupKeep: 5})
+	require.NoError(t, err)
+	require.NoError(t, flows.SaveFlow(brokerFlow("legacy-pw")))
+
+	s := newCredFlowStore(t, dir)
+	all, err := s.LoadAllFlows()
+	require.NoError(t, err)
+	require.Len(t, all, 1)
+	assert.Equal(t, "legacy-pw", all[0].Nodes["b"].Config["password"])
+
+	raw, err := os.ReadFile(filepath.Join(dir, "flows", "f1.json"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "legacy-pw", "the flow file is rewritten without the secret")
+	assert.True(t, strings.Contains(string(raw), `"username": "u"`))
+	backups, err := flows.Backups("f1")
+	require.NoError(t, err)
+	assert.Empty(t, backups, "the rewrite makes no backup of the plaintext")
+	assert.Equal(t, "legacy-pw", s.creds.Flow("f1")["b"]["password"])
+
+	loaded, err := newCredFlowStore(t, dir).LoadFlow("f1")
+	require.NoError(t, err)
+	assert.Equal(t, "legacy-pw", loaded.Nodes["b"].Config["password"])
+}
