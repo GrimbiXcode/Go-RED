@@ -300,6 +300,28 @@ test.describe('flow editor', () => {
     await expect(page.locator('.react-flow__node[data-id="n2"]')).toContainText('Renamed');
   });
 
+  test('a credential is never sent to the editor and survives an edit', async ({ page, request }) => {
+    const broker = { id: 'b1', type: 'mqtt-broker', name: 'Broker', position: { x: 80, y: 300 }, config: { url: 'tcp://localhost:1883', username: 'user', password: 'hunter2' }, disabled: false };
+    await request.put(`/api/flows/${FLOW_ID}`, { data: { nodes: { ...demoNodes, b1: broker }, connections: demoConnections } });
+    expect((await flowFromServer(request)).nodes.b1.config.password).toBe('__PWRD__');
+
+    await page.goto(`/flow/${FLOW_ID}`);
+    await page.locator('.react-flow__node[data-id="b1"]').dblclick();
+    const tray = page.getByTestId('node-config');
+    const password = tray.getByPlaceholder('Stored - type to replace');
+    await expect(password).toHaveValue('');
+    await tray.getByPlaceholder('Optional display name').fill('Local broker');
+    await tray.getByRole('button', { name: 'Done' }).click();
+    await waitForSaved(page);
+
+    const saved = await flowFromServer(request);
+    expect(saved.nodes.b1.name).toBe('Local broker');
+    expect(saved.nodes.b1.config.password).toBe('__PWRD__');
+    const exported = await (await request.get(`/api/flows/${FLOW_ID}/export`)).text();
+    expect(exported).not.toContain('hunter2');
+    expect(exported).not.toContain('__PWRD__');
+  });
+
   test('a deploy error is shown, not swallowed', async ({ page, request }) => {
     await request.put(`/api/flows/${FLOW_ID}`, {
       data: { nodes: { bad: { id: 'bad', type: 'mqtt in', position: { x: 0, y: 0 }, config: {}, disabled: false } }, connections: [] },
