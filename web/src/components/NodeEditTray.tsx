@@ -19,6 +19,8 @@ export interface NodeEditTrayProps {
   onClose: () => void;
   onSave: (patch: NodePatch) => void;
   onDelete?: () => void;
+  /** Set for a subflow instance: opens the subflow's definition. */
+  onEditSubflow?: () => void;
 }
 
 const tabClass = (active: boolean) =>
@@ -30,7 +32,7 @@ const tabClass = (active: boolean) =>
  * type's schema (web/src/schema), validated on every change, and Done is
  * only enabled while the form is valid.
  */
-export function NodeEditTray({ node, onClose, onSave, onDelete }: NodeEditTrayProps) {
+export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }: NodeEditTrayProps) {
   const { t } = useTranslation();
   const nodeTypes = useNodeTypesStore((state) => state.nodeTypes);
   const flow = useFlowStore((state) => state.flow);
@@ -106,6 +108,11 @@ export function NodeEditTray({ node, onClose, onSave, onDelete }: NodeEditTrayPr
           {t('config.nodeName')}
         </label>
         <input id="node-name" type="text" value={name} onChange={(event) => setName(event.target.value)} className={inputClass} placeholder={t('config.nodeNamePlaceholder')} />
+        {onEditSubflow && (
+          <button type="button" className="mt-2 text-xs text-accent-text hover:underline" onClick={onEditSubflow} data-testid="config-edit-subflow">
+            {t('config.editSubflow')}
+          </button>
+        )}
       </div>
 
       <div className="flex border-b border-line px-3 mt-2" role="tablist">

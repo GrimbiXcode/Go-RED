@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Flow } from '../types/flow';
+import type { Subflow } from '../types/generated';
+import { useSubflowStore } from '../store/subflowStore';
 
 vi.mock('../utils/api', () => ({
   fetchFlows: vi.fn(),
@@ -11,6 +13,11 @@ vi.mock('../utils/api', () => ({
   undeployFlow: vi.fn(),
   getNodes: vi.fn(),
   importFlow: vi.fn(),
+  fetchSubflows: vi.fn(),
+  fetchSubflow: vi.fn(),
+  createSubflow: vi.fn(),
+  updateSubflow: vi.fn(),
+  deleteSubflow: vi.fn(),
 }));
 
 import * as api from '../utils/api';
@@ -326,7 +333,7 @@ describe('flowStore flow list', () => {
   });
 
   it('importFlow imports through the API and refreshes the flow list', async () => {
-    const result = { format: 'go-red' as const, flowId: 'imp', name: 'Imported', flows: [], warnings: [], message: '' };
+    const result = { format: 'go-red' as const, flowId: 'imp', name: 'Imported', flows: [], subflows: [], warnings: [], message: '' };
     vi.mocked(api.importFlow).mockResolvedValue(result);
     vi.mocked(api.fetchFlows).mockResolvedValue([{ id: 'imp', name: 'Imported', status: 'draft', nodeCount: 0, createdAt: T0, updatedAt: T0 }]);
     const file = new File(['{}'], 'flow.json');
@@ -342,10 +349,82 @@ describe('nodeTypesStore', () => {
     useNodeTypesStore.setState({ nodeTypes: [], loading: false, error: null });
     vi.mocked(api.getNodes).mockResolvedValueOnce([{ type: 'inject' } as never]);
     await useNodeTypesStore.getState().loadNodeTypes();
-    expect(useNodeTypesStore.getState().nodeTypes.map((nt) => nt.type)).toEqual(['inject']);
+    expect(useNodeTypesStore.getState().serverTypes.map((nt) => nt.type)).toEqual(['inject']);
+    expect(useNodeTypesStore.getState().nodeTypes.map((nt) => nt.type)).toEqual(['inject', 'subflow-in', 'subflow-out']);
 
     vi.mocked(api.getNodes).mockRejectedValueOnce(new Error('offline'));
     await useNodeTypesStore.getState().loadNodeTypes();
     expect(useNodeTypesStore.getState()).toMatchObject({ loading: false, error: 'offline' });
+  });
+});
+
+describe('subflows and groups in the flow store', () => {
+  const subflow = (): Subflow => ({
+    id: 'sf1',
+    name: 'Double',
+    nodes: { c: { id: 'c', type: 'change', name: '', position: { x: 200, y: 40 }, config: {}, disabled: false } },
+    connections: [{ id: 'w1', sourceNode: '$in', sourcePort: '', targetNode: 'c', targetPort: 'input' }],
+    inputs: [{ x: 20, y: 40 }],
+    outputs: [],
+    createdAt: T0,
+    updatedAt: T0,
+  });
+
+  beforeEach(() => {
+    vi.mocked(api.updateSubflow).mockReset();
+    vi.mocked(api.updateSubflow).mockImplementation(async (id, body) => ({ ...(body as Subflow), id, updatedAt: '2026-01-01T00:00:10Z' }));
+  });
+
+  it('opens a subflow as a working copy, saves it to /api/subflows and never deploys it', async () => {
+    vi.mocked(api.fetchSubflow).mockResolvedValue(subflow());
+    await store().selectSubflow('sf1');
+    expect(store().selectedFlowId).toBeNull();
+    expect(store().subflow?.id).toBe('sf1');
+    expect(Object.keys(store().flow!.nodes).sort()).toEqual(['$in', 'c']);
+    expect(selectCanDeploy(store())).toBe(false);
+
+    store().setSubflowPorts(true, 2);
+    expect(Object.keys(store().flow!.nodes).sort()).toEqual(['$in', '$out:0', '$out:1', 'c']);
+    store().updateSubflowMeta({ name: 'Triple' });
+    await store().flushSave();
+
+    expect(api.updateFlow).not.toHaveBeenCalled();
+    const calls = vi.mocked(api.updateSubflow).mock.calls;
+    const [id, body] = calls[calls.length - 1];
+    expect(id).toBe('sf1');
+    expect(body.name).toBe('Triple');
+    expect(body.outputs).toHaveLength(2);
+    expect(Object.keys(body.nodes)).toEqual(['c']);
+    expect(body.connections[0]).toMatchObject({ sourceNode: '$in', targetNode: 'c' });
+    expect(useSubflowStore.getState().subflows.map((s) => s.name)).toContain('Triple');
+
+    // Removing the pseudo nodes by deleting them is not possible; the ports bar does it.
+    store().removeNodes(['$in', 'c']);
+    expect(Object.keys(store().flow!.nodes).sort()).toEqual(['$in', '$out:0', '$out:1']);
+    await expect(store().deploy()).rejects.toThrow();
+  });
+
+  it('moves a selection into a new subflow and groups nodes undoably', async () => {
+    await openFlow(
+      makeFlow({
+        nodes: {
+          a: { id: 'a', type: 'inject', name: '', position: { x: 0, y: 0 }, config: {}, disabled: false },
+          b: { id: 'b', type: 'change', name: '', position: { x: 200, y: 0 }, config: {}, disabled: false },
+        },
+        connections: [{ id: 'ab', sourceNode: 'a', sourcePort: 'output', targetNode: 'b', targetPort: 'input' }],
+      })
+    );
+    vi.mocked(api.createSubflow).mockImplementation(async (body) => ({ ...subflow(), ...body, id: 'sf9' }) as Subflow);
+    const created = await store().createSubflowFromSelection(['b'], 'Part');
+    expect(created?.id).toBe('sf9');
+    expect(vi.mocked(api.createSubflow).mock.calls[0][0]).toMatchObject({ name: 'Part', inputs: [{}] });
+    const nodes = Object.values(store().flow!.nodes);
+    expect(nodes.map((n) => n.type).sort()).toEqual(['inject', 'subflow:sf9']);
+    expect(store().flow!.connections).toHaveLength(1);
+
+    const groupId = store().groupSelection(['a'], 'Frame')!;
+    expect(store().flow!.groups![groupId].nodes).toEqual(['a']);
+    store().undo();
+    expect(store().flow!.groups).toBeUndefined();
   });
 });

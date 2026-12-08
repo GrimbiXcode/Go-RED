@@ -44,7 +44,7 @@ export function ListWidget({ id, property, value, onChange, error, context, setI
             <span className="cursor-grab select-none" title={t('widgets.drag')}>
               ⋮⋮
             </span>
-            <span className="flex-1">{t('widgets.itemN', { n: index + 1 })}</span>
+            <span className="flex-1 truncate">{itemTitle(item) || t('widgets.itemN', { n: index + 1 })}</span>
             <button type="button" className={smallButtonClass} onClick={() => move(index, index - 1)} disabled={index === 0} aria-label={t('widgets.moveUp')}>
               ↑
             </button>
@@ -82,4 +82,11 @@ export function ListWidget({ id, property, value, onChange, error, context, setI
       </button>
     </div>
   );
+}
+
+/** An item's own name, when it has one (env variables), as its heading. */
+function itemTitle(item: unknown): string {
+  if (!item || typeof item !== 'object') return '';
+  const name = (item as Record<string, unknown>).name;
+  return typeof name === 'string' ? name.trim() : '';
 }

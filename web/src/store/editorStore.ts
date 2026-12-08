@@ -7,6 +7,10 @@ interface EditorState {
   selectedNodeIds: string[];
   /** Node whose configuration tray is open, if any. */
   configNodeId: string | null;
+  /** Group whose edit tray is open, if any (only one tray at a time). */
+  configGroupId: string | null;
+  /** Whether the open subflow's properties tray is shown. */
+  showSubflowProperties: boolean;
   /** Open sidebar tab, or null when the sidebar is collapsed. */
   sidebarTab: SidebarTab | null;
   showExport: boolean;
@@ -19,6 +23,8 @@ interface EditorState {
   clearSelection: () => void;
   openConfig: (nodeId: string) => void;
   closeConfig: () => void;
+  openGroup: (groupId: string) => void;
+  setShowSubflowProperties: (show: boolean) => void;
   setSidebarTab: (tab: SidebarTab | null) => void;
   toggleSidebarTab: (tab: SidebarTab) => void;
   setShowExport: (show: boolean) => void;
@@ -36,6 +42,8 @@ const sameIds = (a: string[], b: string[]) => a.length === b.length && a.every((
 export const useEditorStore = create<EditorState>((set) => ({
   selectedNodeIds: [],
   configNodeId: null,
+  configGroupId: null,
+  showSubflowProperties: false,
   sidebarTab: 'info',
   showExport: false,
   showImport: false,
@@ -45,8 +53,10 @@ export const useEditorStore = create<EditorState>((set) => ({
   setSelection: (ids) =>
     set((state) => (sameIds(state.selectedNodeIds, ids) ? state : { selectedNodeIds: ids })),
   clearSelection: () => set((state) => (state.selectedNodeIds.length === 0 ? state : { selectedNodeIds: [] })),
-  openConfig: (nodeId) => set({ configNodeId: nodeId }),
-  closeConfig: () => set({ configNodeId: null }),
+  openConfig: (nodeId) => set({ configNodeId: nodeId, configGroupId: null, showSubflowProperties: false }),
+  closeConfig: () => set({ configNodeId: null, configGroupId: null, showSubflowProperties: false }),
+  openGroup: (groupId) => set({ configNodeId: null, configGroupId: groupId, showSubflowProperties: false }),
+  setShowSubflowProperties: (show) => set({ configNodeId: null, configGroupId: null, showSubflowProperties: show }),
   setSidebarTab: (tab) => set({ sidebarTab: tab }),
   toggleSidebarTab: (tab) => set((state) => ({ sidebarTab: state.sidebarTab === tab ? null : tab })),
   setShowExport: (show) => set({ showExport: show }),
@@ -54,5 +64,5 @@ export const useEditorStore = create<EditorState>((set) => ({
   setShowShortcuts: (show) => set({ showShortcuts: show }),
   requestSelection: (ids) => set({ pendingSelection: ids, selectedNodeIds: ids }),
   clearPendingSelection: () => set({ pendingSelection: null }),
-  resetForFlow: () => set({ selectedNodeIds: [], configNodeId: null, pendingSelection: null }),
+  resetForFlow: () => set({ selectedNodeIds: [], configNodeId: null, configGroupId: null, showSubflowProperties: false, pendingSelection: null }),
 }));

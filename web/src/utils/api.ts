@@ -7,6 +7,7 @@ import type {
   NodeMetadata,
   DeployResponse,
 } from '../types/api';
+import type { Subflow } from '../types/generated';
 
 import { authHeaders, authRequired } from '../lib/auth';
 
@@ -117,6 +118,21 @@ export const getNodes = async (): Promise<NodeMetadata[]> => {
   return response || [];
 };
 
+export const fetchSubflows = async (): Promise<Subflow[]> => (await apiRequest<Subflow[]>('GET', '/subflows')) || [];
+
+export const fetchSubflow = (id: string): Promise<Subflow> => apiRequest<Subflow>('GET', `/subflows/${id}`);
+
+export const createSubflow = (body: Partial<Subflow> & { name: string }): Promise<Subflow> =>
+  apiRequest<Subflow, Partial<Subflow>>('POST', '/subflows', body);
+
+/** Replaces a subflow with the editor's working copy. */
+export const updateSubflow = (id: string, body: Subflow, options: RequestOptions = {}): Promise<Subflow> =>
+  apiRequest<Subflow, Subflow>('PUT', `/subflows/${id}`, body, options);
+
+export const deleteSubflow = async (id: string): Promise<void> => {
+  await apiRequest<void>('DELETE', `/subflows/${id}`);
+};
+
 export const getWebSocketUrl = (): string => {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const host = window.location.host;
@@ -151,11 +167,19 @@ export interface ImportedFlow {
   name: string;
 }
 
+export interface ImportedSubflow {
+  subflowId: string;
+  originalId: string;
+  name: string;
+}
+
 export interface ImportResult {
   format: 'go-red' | 'node-red';
+  /** The first imported flow; empty when the file held only subflows. */
   flowId: string;
   name: string;
   flows: ImportedFlow[];
+  subflows: ImportedSubflow[];
   warnings: string[];
   message: string;
 }
@@ -171,9 +195,10 @@ export const importFlow = async (file: File): Promise<ImportResult> => {
   }
   return {
     format: response.format || 'go-red',
-    flowId: response.flowId,
-    name: response.name,
-    flows: response.flows || [{ flowId: response.flowId, originalId: '', name: response.name }],
+    flowId: response.flowId || '',
+    name: response.name || '',
+    flows: response.flows || (response.flowId ? [{ flowId: response.flowId, originalId: '', name: response.name }] : []),
+    subflows: response.subflows || [],
     warnings: response.warnings || [],
     message: response.message,
   };

@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, ChevronRight, Search } from 'lucide-react';
+import { ChevronDown, ChevronRight, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import type { NodeMetadata } from '../types/node';
 import { NodeIcon } from './CategoryIcon';
 import { getCategoryColor, sortCategories } from '../utils/nodeCategories';
 import { useNodeTypesStore } from '../store/nodeTypesStore';
+import { useFlowStore } from '../store/flowStore';
+import { isHiddenType, subflowIdOf } from '../lib/subflows';
 
 const COLLAPSED_KEY = 'go-red.palette.collapsed';
 
@@ -62,8 +64,17 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
 }
 
+/** What the palette can do with subflows; FlowEditor wires it to the router and the stores. */
+export interface SubflowActions {
+  onCreate: () => void;
+  onEdit: (subflowId: string) => void;
+  onDelete: (subflowId: string) => void;
+}
+
 /** A palette row is a miniature of the node: icon well in the category color plus the label. */
-function NodePaletteItem({ node }: { node: NodeMetadata }) {
+function NodePaletteItem({ node, subflowActions }: { node: NodeMetadata; subflowActions?: SubflowActions }) {
+  const { t } = useTranslation();
+  const subflowId = subflowIdOf(node.type);
   const handleDragStart = useCallback(
     (event: React.DragEvent<HTMLDivElement>) => {
       event.dataTransfer.setData('application/reactflow', JSON.stringify({ nodeType: node.type }));
@@ -81,11 +92,34 @@ function NodePaletteItem({ node }: { node: NodeMetadata }) {
       onDragStart={handleDragStart}
       title={node.description || node.name}
       data-testid={`palette-node-${node.type}`}
+      onDoubleClick={subflowId && subflowActions ? () => subflowActions.onEdit(subflowId) : undefined}
     >
       <span className="flex items-center justify-center w-7 h-full text-white shrink-0" style={{ background: node.color || color.fill }}>
         <NodeIcon icon={node.icon} category={node.category} className="w-3.5 h-3.5" />
       </span>
       <span className="px-2 text-xs text-fg truncate flex-1">{node.name}</span>
+      {subflowId && subflowActions && (
+        <span className="flex items-center pr-1 gap-0.5">
+          <button
+            className="p-0.5 rounded text-faint hover:text-fg hover:bg-surface"
+            onClick={() => subflowActions.onEdit(subflowId)}
+            title={t('palette.editSubflow', { name: node.name })}
+            aria-label={t('palette.editSubflow', { name: node.name })}
+            data-testid={`palette-edit-${subflowId}`}
+          >
+            <Pencil className="w-3 h-3" aria-hidden="true" />
+          </button>
+          <button
+            className="p-0.5 rounded text-faint hover:text-danger-text hover:bg-surface"
+            onClick={() => subflowActions.onDelete(subflowId)}
+            title={t('palette.deleteSubflow', { name: node.name })}
+            aria-label={t('palette.deleteSubflow', { name: node.name })}
+            data-testid={`palette-delete-${subflowId}`}
+          >
+            <Trash2 className="w-3 h-3" aria-hidden="true" />
+          </button>
+        </span>
+      )}
     </div>
   );
 }
@@ -95,9 +129,10 @@ interface CategorySectionProps {
   nodes: NodeMetadata[];
   isExpanded: boolean;
   onToggle: () => void;
+  subflowActions?: SubflowActions;
 }
 
-function CategorySection({ category, nodes, isExpanded, onToggle }: CategorySectionProps) {
+function CategorySection({ category, nodes, isExpanded, onToggle, subflowActions }: CategorySectionProps) {
   const { t } = useTranslation();
   const color = getCategoryColor(category);
   const Chevron = isExpanded ? ChevronDown : ChevronRight;
@@ -119,7 +154,7 @@ function CategorySection({ category, nodes, isExpanded, onToggle }: CategorySect
       {isExpanded && (
         <div className="mt-1 space-y-1 pl-1">
           {nodes.map((node) => (
-            <NodePaletteItem key={node.id} node={node} />
+            <NodePaletteItem key={node.id} node={node} subflowActions={subflowActions} />
           ))}
         </div>
       )}
@@ -131,6 +166,8 @@ export interface NodePaletteProps {
   /** Overrides the store (for tests and the style guide). */
   nodeTypes?: NodeMetadata[];
   loading?: boolean;
+  /** Enables the subflow buttons (new, edit, delete). */
+  subflowActions?: SubflowActions;
 }
 
 /**
@@ -142,7 +179,14 @@ export function NodePalette(props: NodePaletteProps) {
   const { t } = useTranslation();
   const storeNodeTypes = useNodeTypesStore((state) => state.nodeTypes);
   const storeLoading = useNodeTypesStore((state) => state.loading);
-  const nodeTypes = props.nodeTypes ?? storeNodeTypes;
+  const allNodeTypes = props.nodeTypes ?? storeNodeTypes;
+  // A subflow cannot contain itself: its own instance type is left out while it is open.
+  const openSubflowId = useFlowStore((state) => state.subflow?.id);
+  const nodeTypes = useMemo(
+    () => allNodeTypes.filter((node) => !isHiddenType(node.type) && (!openSubflowId || subflowIdOf(node.type) !== openSubflowId)),
+    [allNodeTypes, openSubflowId]
+  );
+  const subflowActions = props.subflowActions;
   const loading = props.loading ?? storeLoading;
 
   const [collapsed, setCollapsed] = useState<Set<string>>(() => readCollapsed());
@@ -223,12 +267,23 @@ export function NodePalette(props: NodePaletteProps) {
               nodes={filteredGroupedNodes[category] || []}
               isExpanded={searching || !collapsed.has(category)}
               onToggle={() => toggleCategory(category)}
+              subflowActions={subflowActions}
             />
           ))}
         </div>
       )}
 
       <div className="mt-2 pt-2 border-t border-line">
+        {subflowActions && (
+          <button
+            className="mb-2 w-full flex items-center justify-center gap-1 px-2 py-1 rounded-md border border-dashed border-line-strong text-xs text-muted hover:text-fg hover:bg-surface"
+            onClick={subflowActions.onCreate}
+            data-testid="palette-new-subflow"
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            {t('palette.newSubflow')}
+          </button>
+        )}
         <div className="text-2xs text-faint">{t('palette.hint')}</div>
       </div>
     </div>

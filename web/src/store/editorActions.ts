@@ -6,6 +6,8 @@ import { notify } from './notificationStore';
 import { clipFromSelection, materializeClip, readClipboard, writeClipboard } from '../lib/clipboard';
 import { alignNodes, autoLayout, distributeNodes, type AlignMode, type DistributeAxis } from '../lib/layout';
 import type { NodeMetadata } from '../types/node';
+import { isPseudoNode } from '../lib/subflows';
+import { errorMessage } from '../utils/errors';
 
 /**
  * Editing commands shared by the keyboard shortcuts, the context menus and
@@ -15,8 +17,9 @@ import type { NodeMetadata } from '../types/node';
 
 const t = (key: string, options?: Record<string, unknown>) => i18n.t(key, options);
 
+/** The selected nodes, without a subflow's input and output pseudo nodes (they cannot be copied, grouped or moved into a subflow). */
 function selection(): string[] {
-  return useEditorStore.getState().selectedNodeIds;
+  return useEditorStore.getState().selectedNodeIds.filter((id) => !isPseudoNode(id));
 }
 
 /** Copies the selected nodes and the wires between them to the editor clipboard. */
@@ -105,4 +108,35 @@ export function autoLayoutFlow(nodeTypes: NodeMetadata[]): void {
     return (meta.inputs?.length ?? 0) > 0 || (meta.outputs?.length ?? 0) > 0 || !!meta.outputsFrom;
   };
   moveNodes(autoLayout(Object.values(flow.nodes), flow.connections, hasPorts));
+}
+
+/** Puts the selected nodes into a new group and opens its edit tray. */
+export function groupSelectedNodes(): string | null {
+  const ids = selection();
+  if (ids.length === 0) return null;
+  const id = useFlowStore.getState().groupSelection(ids, t('group.defaultName'));
+  if (id) useEditorStore.getState().openGroup(id);
+  return id;
+}
+
+/**
+ * Asks for a name and moves the selected nodes into a new subflow, with an
+ * instance in their place (one undo step for the flow; the subflow itself
+ * stays when undone).
+ */
+export async function createSubflowFromSelected(): Promise<string | null> {
+  const ids = selection();
+  if (ids.length === 0) return null;
+  const name = window.prompt(t('subflow.namePrompt'), t('subflow.defaultName'))?.trim();
+  if (!name) return null;
+  try {
+    const created = await useFlowStore.getState().createSubflowFromSelection(ids, name);
+    if (!created) return null;
+    useEditorStore.getState().clearSelection();
+    notify('success', t('toast.subflowCreated', { name: created.name }));
+    return created.id;
+  } catch (error) {
+    notify('error', t('toast.subflowCreateFailed', { message: errorMessage(error) }));
+    return null;
+  }
 }

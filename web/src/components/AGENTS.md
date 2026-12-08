@@ -10,7 +10,7 @@ path. Components export only named symbols (no default exports).
 
 | Component | Role |
 |---|---|
-| `FlowEditor.tsx` | The page. Reads `:flowId`, selects the flow, composes `Header`, `FlowTabs`, `NodePalette`, `FlowCanvas` (inside `ReactFlowProvider`), `SidebarTabs` with `Sidebar` and `DebugPanel`, `NodeEditTray`, `StatusBar`, `ExportModal`, `ImportModal`, `ShortcutHelp`, `NoFlowsState`; mounts `useEditorShortcuts`; on tray save prunes wires to removed output ports (`schema/ports`). |
+| `FlowEditor.tsx` | The page. Reads `:flowId` or `:subflowId`, selects the flow or subflow (with a subflow open: `SubflowBar` above the canvas, no deploy or export, back returns to the last flow), wires the palette's subflow actions (new, edit, delete with confirm), composes `Header`, `FlowTabs`, `NodePalette`, `FlowCanvas` (inside `ReactFlowProvider`), `SidebarTabs` with `Sidebar` and `DebugPanel`, `NodeEditTray`, `StatusBar`, `ExportModal`, `ImportModal`, `ShortcutHelp`, `NoFlowsState`; mounts `useEditorShortcuts`; on tray save prunes wires to removed output ports (`schema/ports`). |
 | `Header.tsx` | Top bar: deploy, deploy all, stop, undo/redo, export/import and the main menu (language, theme, shortcuts). Props-driven (`HeaderProps`); `GoRedMark` is the logo. `FlowEditor` passes `modifiedFlows` (count of `selectModifiedOtherFlows`) and wires deploy all to `flowStore.deployAll`. |
 | `FlowTabs.tsx` | Flow tabs: click selects, double-click renames inline, drag reorders (`reorderFlows`), right-click menu (rename, duplicate, delete); the store's `isSummaryModified(flow)` drives the dirty dot. |
 | `StatusBar.tsx` | Bottom bar: `WebSocketStatus`, save state (`save-state` with `data-state`), node and connection counts. |
@@ -26,7 +26,8 @@ path. Components export only named symbols (no default exports).
 
 | Component | Role |
 |---|---|
-| `FlowCanvas.tsx` | The `@xyflow/react` canvas for one flow: converts `flow.nodes`/`connections` to canvas nodes and edges (`flowNodeToCanvasNode`, `connectionToEdge`), merges store updates without disturbing a drag or the selection (`mergeCanvasNodes`), handles palette drop, connect, delete, Ctrl+A, arrow-key nudge, zoom, node and pane context menus (`ContextMenu`), double-click quick add (`QuickAdd`) and dropping a node onto a wire (`edgeIdAt` plus `insertNodeOnEdge`/`spliceNodeIntoEdge`). Node type map: `default: NodeComponent`, `inject: InjectNode`, `debug: DebugNode`. |
+| `FlowCanvas.tsx` | The `@xyflow/react` canvas for one flow: converts `flow.nodes`/`connections` to canvas nodes and edges (`flowNodeToCanvasNode`, `connectionToEdge`), merges store updates without disturbing a drag or the selection (`mergeCanvasNodes`), handles palette drop, connect, delete, Ctrl+A, arrow-key nudge, zoom, node and pane context menus (`ContextMenu`), double-click quick add (`QuickAdd`) and dropping a node onto a wire (`edgeIdAt` plus `insertNodeOnEdge`/`spliceNodeIntoEdge`). Groups: `groupsToCanvasNodes` (outer frames first, `zIndex` -1, `elevateNodesOnSelect` off so a selected frame never covers its nodes); dragging a frame drags its contents (`groupContents`) and commits `moveGroup`; deleting a frame ungroups; group context menu (edit, ungroup); node menu adds group selection, create subflow from selection and, on an instance, edit subflow (`onEditSubflow`). Pseudo nodes are not deletable and have no tray or menu. Node type map: `default: NodeComponent`, `inject: InjectNode`, `debug: DebugNode`, `gr-group: GroupNode`. |
+| `GroupNode.tsx` | Group frame (`gr-group` canvas type, id `group:<id>`, drawn behind the nodes; style fill and stroke from the group, else tokens). |
 | `canvasTypes.ts` | `CanvasNodeData` (`label`, `node`, `metadata`, `outputs`, `flowId`) and `CanvasNode`. |
 | `NodeShell.tsx` | Visual shell of a node: category color through `--node-color`, icon well, label, optional control, Node-RED style status line; geometry lives in the `.gr-node*` CSS rules. |
 | `NodeHandles.tsx` | Input and output handles from `outputs`, evenly spaced, labels for multi-output nodes (`port-label`). |
@@ -42,10 +43,12 @@ path. Components export only named symbols (no default exports).
 
 | Component | Role |
 |---|---|
-| `NodePalette.tsx` | Left palette grouped by category, search (`/` focuses it), collapsed categories remembered in `localStorage`; `filterNodeTypes`; items are `palette-node-<type>` and draggable. |
-| `NodeEditTray.tsx` | Slide-in tray for `editorStore.configNodeId` with tabs `properties`, `description`, `appearance`; renders `PropertyFields` from `configSchema`, validates on every change (`validateConfig`), Done (`config-done`) only while valid; `onSave(patch: NodePatch)` (`NodePatch` from `lib/flowDocument`). |
+| `NodePalette.tsx` | Left palette grouped by category, search (`/` focuses it), collapsed categories remembered in `localStorage`; `filterNodeTypes`; items are `palette-node-<type>` and draggable. Hides `isHiddenType` types and, while a subflow is open, its own instance type; with `subflowActions` it shows "new subflow" (`palette-new-subflow`) and per subflow edit (also double-click) and delete (`palette-edit-<id>`, `palette-delete-<id>`). |
+| `SubflowBar.tsx` | Bar above the canvas while a subflow is open: back, name, input checkbox, outputs -/+ (`subflow-*` test ids), properties toggle. |
+| `SubflowPropertiesTray.tsx`, `GroupEditTray.tsx` | Trays for a subflow's description, category, color and env defaults, and a group's name and env (Done applies; group tray can ungroup). Both use `SideTray.tsx` (shell) and `EnvFields.tsx` (env list through the schema `list` widget). |
+| `NodeEditTray.tsx` | Slide-in tray for `editorStore.configNodeId` with tabs `properties`, `description`, `appearance`; renders `PropertyFields` from `configSchema`, validates on every change (`validateConfig`), Done (`config-done`) only while valid; `onSave(patch: NodePatch)` (`NodePatch` from `lib/flowDocument`). For a subflow instance `onEditSubflow` adds a link to the definition; the env overrides come from the instance type's schema. |
 | `ExportModal.tsx` | Download as Go-RED JSON or Node-RED `flows.json` (`api.exportFlow`). |
-| `ImportModal.tsx` | File picker with preview (`previewNodeRed` lists unsupported types against `nodeTypesStore`), then `flowStore.importFlow`, which also refreshes the flow list. |
+| `ImportModal.tsx` | File picker with preview (`previewNodeRed` lists unsupported types against `nodeTypesStore`), then `flowStore.importFlow`, which also refreshes the flow list (and the subflows when the file had any; a file with only subflows opens no flow). |
 | `ShortcutHelp.tsx` | Keyboard reference opened with `?` (`shortcut-help`). |
 | `JsonTree.tsx` | Collapsible JSON view used by debug entries. |
 
@@ -89,7 +92,7 @@ in `test/editTray.test.tsx` and show it in `pages/StyleGuide.tsx`.
   `previewNodeRed`, `settingsRows`, ...) so it can be unit-tested; the rest
   is covered by the e2e suite.
 - Component tests: `test/components.test.tsx`, `test/editTray.test.tsx`,
-  `test/debugPanel.test.tsx`, `test/flowCanvas.test.tsx`, `test/auth.test.tsx`.
+  `test/debugPanel.test.tsx`, `test/flowCanvas.test.tsx`, `test/auth.test.tsx`, `test/subflows.test.tsx`.
 
 ## How a node gets on screen
 

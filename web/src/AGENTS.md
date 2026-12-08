@@ -29,7 +29,18 @@ The flow list, the open document and deploy; the only write path.
   `history.ts`), `saveState` (`idle | pending | saving | error`),
   `saveError`, and three counters: `editVersion` (bumped per edit),
   `savedVersion`, `deployedVersion`.
-- Loading: `loadFlows`, `selectFlow(id)`.
+- Loading: `loadFlows`, `selectFlow(id)`, `selectSubflow(id)`.
+- Subflows: while one is open, `subflow` holds its definition and `flow`
+  its flow-shaped working copy (`lib/subflows.ts`: input pseudo node `$in`,
+  outputs `$out:<k>`); every document edit works on it unchanged, saves go
+  to `PUT /api/subflows/{id}` (`flowToSubflow`), and `deploy` refuses.
+  `updateSubflowMeta` (name, description, category, color, icon, env; not
+  undoable), `setSubflowPorts(hasInput, outputs)` (undoable),
+  `createSubflowFromSelection(ids, name)` (creates the subflow, then puts an
+  instance in place of the nodes in one undo step). `removeNodes` keeps the
+  pseudo nodes.
+- Groups (part of the undoable document): `groupSelection`, `ungroup`,
+  `moveGroup`, `updateGroup` (name, env, style).
 - Flow lifecycle: `createFlow`, `deleteFlow`, `importFlow(file)` (imports
   through `api.importFlow`, then reloads the list), `renameFlow`,
   `renameFlowById`, `duplicateFlow` (name from `tabs.copyName`),
@@ -75,14 +86,25 @@ Undo/redo stacks of `FlowDocument` snapshots: `emptyHistory`,
 
 ### `nodeTypesStore.ts` (`useNodeTypesStore`)
 
-The read-only node type catalogue from `GET /api/nodes`: `nodeTypes`,
-`loading`, `error`, `loadNodeTypes()`. Read by the palette, canvas, edit
-tray, sidebar, import preview and auto-layout; nothing writes it except
-`loadNodeTypes`.
+The node type catalogue: `serverTypes` from `GET /api/nodes` and
+`nodeTypes`, which `lib/subflows.mergeNodeTypes` builds from them, the
+subflow pseudo types (`subflow-in`, `subflow-out`, never in the palette)
+and one `subflow:<id>` type per subflow in `subflowStore` (recomputed when
+it changes). `loading`, `error`, `loadNodeTypes()`. Read by the palette,
+canvas, edit tray, sidebar, import preview and auto-layout.
+
+### `subflowStore.ts` (`useSubflowStore`)
+
+The subflow definitions, sorted by name: `subflows`, `loading`, `error`,
+`loadSubflows`, `createSubflow(body)`, `deleteSubflow(id)` (a 409 while a
+flow places it surfaces as the thrown error), `applySubflows` (the
+`subflow:list` broadcast), `applySubflow` (after a save).
 
 ### `editorStore.ts` (`useEditorStore`)
 
-UI-only, never persisted: `selectedNodeIds`, `configNodeId` (open tray),
+UI-only, never persisted: `selectedNodeIds`, `configNodeId` (open node
+tray), `configGroupId` (open group tray), `showSubflowProperties` (only one
+tray is open at a time),
 `sidebarTab` (`'info' | 'debug' | null`), `showExport`, `showImport`,
 `showShortcuts`, `pendingSelection` (applied by the canvas after a paste).
 `resetForFlow()` forgets per-flow UI state when another flow opens.
@@ -102,7 +124,7 @@ the event binding can raise one; `ToastHost` renders them.
 
 ### `bindServerEvents.ts`
 
-Subscribes `wsClient` to `flow:status`, `flow:list`, `flow:delete`,
+Subscribes `wsClient` to `flow:status`, `flow:list`, `subflow:list`, `flow:delete`,
 `flow:snapshot`, `node:status`, `debug:message`, `flow:metrics` and `error`,
 sends `subscribe`/`unsubscribe` as `selectedFlowId` changes, re-subscribes
 after a reconnect and calls `wsClient.connect()`. Returns a teardown
@@ -114,7 +136,9 @@ Commands shared by shortcuts, context menus and the header, reading the
 stores directly: `copySelection`, `pasteClipboard(at?)`,
 `duplicateSelection`, `deleteSelection`, `toggleSelectionDisabled`,
 `alignSelection(mode)`, `distributeSelection(axis)`,
-`autoLayoutFlow(nodeTypes)`. Pasted and duplicated nodes get fresh ids
+`autoLayoutFlow(nodeTypes)`, `groupSelectedNodes()` (opens the new
+group's tray), `createSubflowFromSelected()` (asks for a name). The
+selection they act on never includes a subflow's pseudo nodes. Pasted and duplicated nodes get fresh ids
 from `utils/id.generateId`.
 
 ## `lib/`
@@ -142,6 +166,16 @@ from `utils/id.generateId`.
   a document and returns the next one or `null` for "no change", never
   mutates its input, and takes an optional id generator for new
   connections. Tested in `test/flowDocument.test.ts` without a store.
+  Groups: `groupItems`, `ungroup`, `moveGroup` (with contents),
+  `updateGroup`, `nodesInGroup`, `groupOwners`, `fitGroups` (frames grow
+  to their members plus `GROUP_PADDING`); `removeNodes` drops members and
+  empty groups, `moveNodes` refits.
+- `subflows.ts`: subflows in the editor: `subflowToFlow`/`flowToSubflow`
+  (working copy with pseudo nodes and back), `subflowNodeType` (the
+  instance type: input, numbered outputs, an `env` list schema for
+  overrides), `mergeNodeTypes`, `isHiddenType`, `planSubflowFromSelection`
+  and `replaceWithInstance`, `envFromConfig`. Tested in
+  `test/subflows.test.tsx`.
 
 ## `schema/` (the node config contract)
 

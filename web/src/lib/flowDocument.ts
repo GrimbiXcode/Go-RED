@@ -1,5 +1,7 @@
 import type { FlowNode, NodeConnection } from '../types/flow';
+import type { EnvVar, Group } from '../types/generated';
 import { generateId } from '../utils/id';
+import { NODE_HEIGHT, NODE_WIDTH } from './layout';
 
 /**
  * Pure edit operations on the editable part of a flow.
@@ -16,6 +18,8 @@ import { generateId } from '../utils/id';
 export interface FlowDocument {
   nodes: Record<string, FlowNode>;
   connections: NodeConnection[];
+  /** Frames around nodes (and nested groups); absent when the flow has none. */
+  groups?: Record<string, Group>;
 }
 
 export interface NodeMove {
@@ -50,7 +54,7 @@ export function isSameConnection(a: Omit<NodeConnection, 'id'>, b: Omit<NodeConn
 
 export function addNode(doc: FlowDocument, node: FlowNode): FlowDocument | null {
   if (node.id in doc.nodes) return null;
-  return { nodes: { ...doc.nodes, [node.id]: node }, connections: doc.connections };
+  return { ...doc, nodes: { ...doc.nodes, [node.id]: node } };
 }
 
 /**
@@ -68,19 +72,23 @@ export function addNodes(doc: FlowDocument, incoming: FlowNode[], connections: N
   }
   if (ids.length === 0) return null;
   const added = connections.filter((c) => c.sourceNode in nodes && c.targetNode in nodes && !doc.connections.some((e) => isSameConnection(c, e)));
-  return { doc: { nodes, connections: [...doc.connections, ...added] }, ids };
+  return { doc: { ...doc, nodes, connections: [...doc.connections, ...added] }, ids };
 }
 
-/** Removes nodes and every connection touching them. */
-export function removeNodes(doc: FlowDocument, ids: string[]): FlowDocument | null {
-  const remove = new Set(ids.filter((id) => id in doc.nodes));
+/**
+ * Removes nodes, every connection touching them and their group
+ * memberships; groups left empty go too. Ids in `keep` (a subflow's input
+ * and output nodes) are never removed.
+ */
+export function removeNodes(doc: FlowDocument, ids: string[], keep: (id: string) => boolean = () => false): FlowDocument | null {
+  const remove = new Set(ids.filter((id) => id in doc.nodes && !keep(id)));
   if (remove.size === 0) return null;
   const nodes: Record<string, FlowNode> = {};
   for (const [id, node] of Object.entries(doc.nodes)) {
     if (!remove.has(id)) nodes[id] = node;
   }
   const connections = doc.connections.filter((c) => !remove.has(c.sourceNode) && !remove.has(c.targetNode));
-  return { nodes, connections };
+  return dropMembers({ ...doc, nodes, connections }, remove);
 }
 
 /** Moves nodes to absolute positions; unknown ids and unchanged positions are ignored. */
@@ -94,7 +102,7 @@ export function moveNodes(doc: FlowDocument, moves: NodeMove[]): FlowDocument | 
     nodes[move.id] = { ...node, position: { x: move.position.x, y: move.position.y } };
     changed = true;
   }
-  return changed ? { nodes, connections: doc.connections } : null;
+  return changed ? fitGroups({ ...doc, nodes }, moves.map((m) => m.id)) : null;
 }
 
 /** Moves nodes by a delta (arrow keys). */
@@ -127,7 +135,7 @@ export function updateNode(doc: FlowDocument, id: string, patch: NodePatch, opti
   ) {
     return null;
   }
-  return { nodes: { ...doc.nodes, [id]: next }, connections };
+  return { ...doc, nodes: { ...doc.nodes, [id]: next }, connections };
 }
 
 /** Connects two existing nodes unless the same connection already exists. */
@@ -141,13 +149,13 @@ export function addConnection(doc: FlowDocument, connection: Omit<NodeConnection
     targetNode: connection.targetNode,
     targetPort: connection.targetPort || 'input',
   };
-  return { nodes: doc.nodes, connections: [...doc.connections, next] };
+  return { ...doc, connections: [...doc.connections, next] };
 }
 
 export function removeConnections(doc: FlowDocument, ids: string[]): FlowDocument | null {
   const remove = new Set(ids);
   const connections = doc.connections.filter((c) => !remove.has(c.id));
-  return connections.length === doc.connections.length ? null : { nodes: doc.nodes, connections };
+  return connections.length === doc.connections.length ? null : { ...doc, connections };
 }
 
 /** Replaces `edge` by two connections through `nodeId` (into `input`, out of `output`). */
@@ -163,7 +171,7 @@ function rewireThrough(connections: NodeConnection[], edge: NodeConnection, node
 export function insertNodeOnEdge(doc: FlowDocument, node: FlowNode, connectionId: string, newId: IdGenerator = generateId): FlowDocument | null {
   const edge = doc.connections.find((c) => c.id === connectionId);
   if (!edge || node.id in doc.nodes) return null;
-  return { nodes: { ...doc.nodes, [node.id]: node }, connections: rewireThrough(doc.connections, edge, node.id, newId) };
+  return { ...doc, nodes: { ...doc.nodes, [node.id]: node }, connections: rewireThrough(doc.connections, edge, node.id, newId) };
 }
 
 /** Rewires a connection through an existing node that has no connections yet. */
@@ -171,5 +179,193 @@ export function spliceNodeIntoEdge(doc: FlowDocument, nodeId: string, connection
   const edge = doc.connections.find((c) => c.id === connectionId);
   if (!edge || !(nodeId in doc.nodes) || edge.sourceNode === nodeId || edge.targetNode === nodeId) return null;
   if (doc.connections.some((c) => c.sourceNode === nodeId || c.targetNode === nodeId)) return null;
-  return { nodes: doc.nodes, connections: rewireThrough(doc.connections, edge, nodeId, newId) };
+  return { ...doc, connections: rewireThrough(doc.connections, edge, nodeId, newId) };
+}
+
+// Groups ------------------------------------------------------------------
+
+/** Space between a group's frame and its members. */
+export const GROUP_PADDING = 20;
+/** Extra room above the members for the group's label. */
+export const GROUP_LABEL_SPACE = 16;
+
+/** The group each node or group belongs to. */
+export function groupOwners(groups: Record<string, Group> | undefined): Map<string, string> {
+  const owners = new Map<string, string>();
+  for (const [id, group] of Object.entries(groups || {})) {
+    for (const member of group.nodes) owners.set(member, id);
+  }
+  return owners;
+}
+
+/** The frame around nodes and groups, or null when there is none of them. */
+function boundsOf(doc: FlowDocument, members: string[]): { x: number; y: number; w: number; h: number } | null {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const id of members) {
+    const node = doc.nodes[id];
+    const group = doc.groups?.[id];
+    if (node) {
+      minX = Math.min(minX, node.position.x);
+      minY = Math.min(minY, node.position.y);
+      maxX = Math.max(maxX, node.position.x + NODE_WIDTH);
+      maxY = Math.max(maxY, node.position.y + NODE_HEIGHT);
+    } else if (group) {
+      minX = Math.min(minX, group.x);
+      minY = Math.min(minY, group.y);
+      maxX = Math.max(maxX, group.x + group.w);
+      maxY = Math.max(maxY, group.y + group.h);
+    }
+  }
+  if (minX === Infinity) return null;
+  return {
+    x: minX - GROUP_PADDING,
+    y: minY - GROUP_PADDING - GROUP_LABEL_SPACE,
+    w: maxX - minX + 2 * GROUP_PADDING,
+    h: maxY - minY + 2 * GROUP_PADDING + GROUP_LABEL_SPACE,
+  };
+}
+
+/** Recomputes the frames of the groups in `ids` and of the groups holding `ids`, innermost first, outwards. */
+export function fitGroups(doc: FlowDocument, ids: string[]): FlowDocument {
+  if (!doc.groups) return doc;
+  const owners = groupOwners(doc.groups);
+  const groups = { ...doc.groups };
+  const visit = new Set<string>();
+  for (const id of ids) {
+    let owner = groups[id] ? id : owners.get(id);
+    let guard = 0;
+    while (owner && !visit.has(owner) && guard++ < 64) {
+      visit.add(owner);
+      owner = owners.get(owner);
+    }
+  }
+  // Inner groups first: a group's depth is the length of its owner chain.
+  const depth = (id: string) => {
+    let d = 0;
+    for (let owner = owners.get(id); owner && d < 64; owner = owners.get(owner)) d++;
+    return d;
+  };
+  const next: FlowDocument = { ...doc, groups };
+  for (const id of [...visit].sort((a, b) => depth(b) - depth(a))) {
+    const bounds = boundsOf(next, groups[id].nodes);
+    if (bounds) groups[id] = { ...groups[id], ...bounds };
+  }
+  return next;
+}
+
+/** Takes removed ids out of every group and drops groups left empty (repeatedly, for nesting). */
+function dropMembers(doc: FlowDocument, removed: Set<string>): FlowDocument {
+  if (!doc.groups) return doc;
+  const gone = new Set(removed);
+  const touched = new Set<string>();
+  let groups = doc.groups;
+  for (;;) {
+    let changed = false;
+    const next: Record<string, Group> = {};
+    for (const [id, group] of Object.entries(groups)) {
+      const members = group.nodes.filter((m) => !gone.has(m));
+      if (members.length === 0) {
+        gone.add(id);
+        changed = true;
+        continue;
+      }
+      if (members.length !== group.nodes.length) {
+        changed = true;
+        touched.add(id);
+      }
+      next[id] = members.length === group.nodes.length ? group : { ...group, nodes: members };
+    }
+    groups = next;
+    if (!changed) break;
+  }
+  const remaining = Object.keys(groups).length > 0 ? groups : undefined;
+  const result: FlowDocument = { ...doc, groups: remaining };
+  if (!remaining) delete result.groups;
+  return fitGroups(result, [...touched].filter((id) => !!remaining?.[id]));
+}
+
+/**
+ * Frames nodes (and groups) in a new group. Members keep their own group
+ * only if every selected item shares it: then the new group nests inside
+ * it; otherwise they leave it. Returns null for an empty selection.
+ */
+export function groupItems(doc: FlowDocument, ids: string[], groupId: string, name = ''): FlowDocument | null {
+  const members = ids.filter((id) => id in doc.nodes || !!doc.groups?.[id]);
+  if (members.length === 0 || doc.groups?.[groupId]) return null;
+  const owners = groupOwners(doc.groups);
+  const parents = new Set(members.map((id) => owners.get(id) || ''));
+  const parent = parents.size === 1 ? [...parents][0] : '';
+  const memberSet = new Set(members);
+  const groups: Record<string, Group> = {};
+  for (const [id, group] of Object.entries(doc.groups || {})) {
+    const kept = group.nodes.filter((m) => !memberSet.has(m));
+    groups[id] = { ...group, nodes: id === parent ? [...kept, groupId] : kept };
+  }
+  const bounds = boundsOf(doc, members)!;
+  groups[groupId] = { id: groupId, name, nodes: members, ...bounds };
+  const pruned = dropMembers({ ...doc, groups }, new Set());
+  return fitGroups(pruned, [groupId]);
+}
+
+/** Removes a group; its members move to the group's own parent (if any). */
+export function ungroup(doc: FlowDocument, groupId: string): FlowDocument | null {
+  const target = doc.groups?.[groupId];
+  if (!target) return null;
+  const groups: Record<string, Group> = {};
+  for (const [id, group] of Object.entries(doc.groups!)) {
+    if (id === groupId) continue;
+    const index = group.nodes.indexOf(groupId);
+    groups[id] = index === -1 ? group : { ...group, nodes: [...group.nodes.slice(0, index), ...target.nodes, ...group.nodes.slice(index + 1)] };
+  }
+  const result: FlowDocument = { ...doc, groups: Object.keys(groups).length > 0 ? groups : undefined };
+  if (!result.groups) delete result.groups;
+  return result;
+}
+
+/** Every node inside a group, through nested groups. */
+export function nodesInGroup(doc: FlowDocument, groupId: string): string[] {
+  const out: string[] = [];
+  const walk = (id: string, depth: number) => {
+    const group = doc.groups?.[id];
+    if (!group || depth > 64) return;
+    for (const member of group.nodes) {
+      if (doc.groups?.[member]) walk(member, depth + 1);
+      else if (member in doc.nodes) out.push(member);
+    }
+  };
+  walk(groupId, 0);
+  return out;
+}
+
+/** Moves a group, everything in it and the frames of nested groups by a delta. */
+export function moveGroup(doc: FlowDocument, groupId: string, dx: number, dy: number): FlowDocument | null {
+  if (!doc.groups?.[groupId] || (dx === 0 && dy === 0)) return null;
+  const nodes = { ...doc.nodes };
+  for (const id of nodesInGroup(doc, groupId)) {
+    nodes[id] = { ...nodes[id], position: { x: nodes[id].position.x + dx, y: nodes[id].position.y + dy } };
+  }
+  const groups = { ...doc.groups };
+  const shift = (id: string, depth: number) => {
+    const group = groups[id];
+    if (!group || depth > 64) return;
+    groups[id] = { ...group, x: group.x + dx, y: group.y + dy };
+    for (const member of group.nodes) if (groups[member]) shift(member, depth + 1);
+  };
+  shift(groupId, 0);
+  return fitGroups({ ...doc, nodes, groups }, [groupId]);
+}
+
+/** The group fields the group form changes. */
+export type GroupPatch = Partial<Pick<Group, 'name' | 'env' | 'style'>>;
+
+export function updateGroup(doc: FlowDocument, groupId: string, patch: GroupPatch): FlowDocument | null {
+  const group = doc.groups?.[groupId];
+  if (!group) return null;
+  const next: Group = { ...group, ...patch };
+  if (!next.env || (next.env as EnvVar[]).length === 0) delete next.env;
+  if (JSON.stringify(next) === JSON.stringify(group)) return null;
+  return { ...doc, groups: { ...doc.groups, [groupId]: next } };
 }

@@ -12,7 +12,7 @@ wins and the doc needs a fix.
 
 | Concern | Used | Where |
 |---|---|---|
-| UI | React 18, react-router-dom 6 (`/`, `/flow/:flowId`, `/styleguide`) | `src/App.tsx`, `src/index.tsx` |
+| UI | React 18, react-router-dom 6 (`/`, `/flow/:flowId`, `/subflow/:subflowId`, `/styleguide`) | `src/App.tsx`, `src/index.tsx` |
 | Canvas | `@xyflow/react` 12 | `src/components/FlowCanvas.tsx` |
 | State | Zustand 4 stores | `src/store/` |
 | Styling | Tailwind 3 with design tokens as CSS variables | `src/styles/tailwind.css`, `tailwind.config.js` |
@@ -37,7 +37,7 @@ src/
   components/config/     edit-tray widgets
   hooks/                 useConnectionState, useEditorShortcuts
   i18n/                  en.ts, de.ts, index.ts (detectLanguage, setLanguage)
-  lib/                   auth, clipboard, flowDocument (pure edits), layout, theme, wsClient
+  lib/                   auth, clipboard, flowDocument (pure edits, groups), layout, subflows, theme, wsClient
   pages/StyleGuide.tsx   living style guide at /styleguide
   schema/                node config schema -> widgets, defaults, validation, ports
   store/                 Zustand stores, autosave, history, bindServerEvents, editorActions
@@ -45,7 +45,7 @@ src/
   test/                  Vitest tests and setup.ts
   types/                 generated.ts (from Go) plus hand-written UI types
   utils/                 api.ts (REST client), errors.ts, id.ts, markdown.ts, nodeCategories.ts
-e2e/editor.spec.ts       Playwright suite
+e2e/                     Playwright suites (editor.spec.ts, subflows.spec.ts)
 ```
 
 ## Scripts (`package.json`)
@@ -79,7 +79,9 @@ ESLint rules to know: `no-console` (only `warn` and `error` allowed),
   `ToastHost` and `TokenPrompt`.
 - REST (`src/utils/api.ts`): `fetchFlows`, `fetchFlow`, `createFlow`,
   `updateFlow`, `deleteFlow`, `deployFlow`, `undeployFlow`, `getNodes`,
-  `exportFlow` (triggers a download), `importFlow(file)`. Only the stores
+  `exportFlow` (triggers a download), `importFlow(file)`, and the subflow
+  calls `fetchSubflows`, `fetchSubflow`, `createSubflow`, `updateSubflow`,
+  `deleteSubflow`. Only the stores
   call it, except `ExportModal`, which downloads with `exportFlow`. Every
   call sends `authHeaders()`; a 401 calls `authRequired()`; a non-2xx
   response throws an `Error` with the server's `error` text.
@@ -89,9 +91,10 @@ ESLint rules to know: `no-console` (only `warn` and `error` allowed),
   until the socket is open (5 s timeout) and offers the `gored` subprotocol
   plus `gored.token.<token>` when a token is stored. It carries server events
   and read-only queries only; every flow change goes through REST.
-- Stores (`src/store/`): `flowStore` (flow list, the open flow as an
-  undoable working copy, import, deploy and deploy-all), `nodeTypesStore`
-  (the read-only node type catalogue), `editorStore` (UI state),
+- Stores (`src/store/`): `flowStore` (flow list, the open flow or subflow
+  as an undoable working copy, import, deploy and deploy-all),
+  `subflowStore` (the subflow definitions), `nodeTypesStore` (the node type
+  catalogue: the server's types plus one synthetic type per subflow), `editorStore` (UI state),
   `runtimeStore` (server-owned node status, metrics, debug log),
   `notificationStore` (toasts). The edits on the open flow are pure
   functions in `src/lib/flowDocument.ts`; `store/autosave.ts` debounces

@@ -13,6 +13,7 @@ function App() {
     <div className="h-screen w-full bg-app text-fg">
       <Routes>
         <Route path="/flow/:flowId" element={<FlowEditor />} />
+        <Route path="/subflow/:subflowId" element={<FlowEditor />} />
         <Route path="/" element={<FlowEditor />} />
         <Route path="/styleguide" element={<StyleGuide />} />
         <Route path="*" element={<Navigate to="/" replace />} />

@@ -10,6 +10,7 @@ import {
   useReactFlow,
   type Connection,
   type Edge,
+  type Node,
   type NodeTypes,
   type OnDelete,
   type OnNodeDrag,
@@ -28,8 +29,10 @@ import {
   AlignStartVertical,
   AlignVerticalDistributeCenter,
   ClipboardPaste,
+  Boxes,
   Copy,
   CopyPlus,
+  Group as GroupIcon,
   LayoutGrid,
   Maximize,
   Plus,
@@ -37,15 +40,28 @@ import {
   Settings,
   SquareDashedMousePointer,
   Trash2,
+  Ungroup as UngroupIcon,
   Unlink,
 } from 'lucide-react';
 import type { Flow, FlowNode, NodeConnection, NodeRegistry } from '../types/flow';
 import type { NodeMetadata } from '../types/node';
+import type { Group } from '../types/generated';
 import { useFlowStore } from '../store/flowStore';
 import { useNodeTypesStore } from '../store/nodeTypesStore';
 import { useEditorStore } from '../store/editorStore';
 import { useRuntimeStore } from '../store/runtimeStore';
-import { alignSelection, autoLayoutFlow, copySelection, deleteSelection, distributeSelection, duplicateSelection, pasteClipboard, toggleSelectionDisabled } from '../store/editorActions';
+import {
+  alignSelection,
+  autoLayoutFlow,
+  copySelection,
+  createSubflowFromSelected,
+  deleteSelection,
+  distributeSelection,
+  duplicateSelection,
+  groupSelectedNodes,
+  pasteClipboard,
+  toggleSelectionDisabled,
+} from '../store/editorActions';
 import { hasClipboard } from '../lib/clipboard';
 import { GRID } from '../lib/layout';
 import { NodeComponent } from './NodeComponent';
@@ -54,6 +70,8 @@ import { DebugNode } from './DebugNode';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import { QuickAdd } from './QuickAdd';
 import type { CanvasNode } from './canvasTypes';
+import { GroupNode, groupCanvasId, isGroupCanvasId, type GroupCanvasNode } from './GroupNode';
+import { isPseudoNode, subflowIdOf } from '../lib/subflows';
 import { outputPortsFor } from '../schema/ports';
 import { getCategoryColor } from '../utils/nodeCategories';
 
@@ -61,7 +79,13 @@ const nodeTypeComponents: NodeTypes = {
   default: NodeComponent,
   inject: InjectNode,
   debug: DebugNode,
+  'gr-group': GroupNode,
 };
+
+/** Anything on the canvas: flow nodes and group frames. */
+type AnyCanvasNode = CanvasNode | GroupCanvasNode;
+
+const isGroupNode = (node: AnyCanvasNode): node is GroupCanvasNode => node.type === 'gr-group';
 
 export function flowNodeToCanvasNode(flowNode: FlowNode, nodeTypes: NodeRegistry, flowId?: string): CanvasNode {
   const position = flowNode.position || { x: 0, y: 0 };
@@ -72,6 +96,8 @@ export function flowNodeToCanvasNode(flowNode: FlowNode, nodeTypes: NodeRegistry
     id: flowNode.id,
     type: registered ? flowNode.type : 'default',
     position,
+    // A subflow's input and output pseudo nodes stay until the ports change.
+    ...(isPseudoNode(flowNode.id) ? { deletable: false } : {}),
     data: {
       label: flowNode.name || metadata?.name || flowNode.type,
       node: flowNode,
@@ -80,6 +106,53 @@ export function flowNodeToCanvasNode(flowNode: FlowNode, nodeTypes: NodeRegistry
       flowId,
     },
   };
+}
+
+/**
+ * The frames of a flow's groups, outer groups first so nested frames and
+ * then the nodes draw on top of them.
+ */
+export function groupsToCanvasNodes(groups: Record<string, Group> | undefined): GroupCanvasNode[] {
+  if (!groups) return [];
+  const parent = new Map<string, string>();
+  for (const g of Object.values(groups)) for (const member of g.nodes) parent.set(member, g.id);
+  const depth = (id: string) => {
+    let d = 0;
+    for (let p = parent.get(id); p && d < 64; p = parent.get(p)) d++;
+    return d;
+  };
+  return Object.values(groups)
+    .map((g) => ({ g, d: depth(g.id) }))
+    .sort((a, b) => a.d - b.d || a.g.id.localeCompare(b.g.id))
+    .map(({ g }) => ({
+      id: groupCanvasId(g.id),
+      type: 'gr-group' as const,
+      position: { x: g.x, y: g.y },
+      width: g.w,
+      height: g.h,
+      style: { width: g.w, height: g.h },
+      zIndex: -1,
+      data: { group: g },
+    }));
+}
+
+/** The canvas ids a group drags along: its nodes and nested frames, at any depth. */
+export function groupContents(groups: Record<string, Group>, groupId: string): string[] {
+  const out: string[] = [];
+  const walk = (id: string, depth: number) => {
+    const g = groups[id];
+    if (!g || depth > 64) return;
+    for (const member of g.nodes) {
+      if (groups[member]) {
+        out.push(groupCanvasId(member));
+        walk(member, depth + 1);
+      } else {
+        out.push(member);
+      }
+    }
+  };
+  walk(groupId, 0);
+  return out;
 }
 
 export function connectionToEdge(connection: NodeConnection): Edge {
@@ -98,7 +171,7 @@ export function connectionToEdge(connection: NodeConnection): Edge {
  * current selection, so a store update arriving mid-drag never yanks a
  * node back or drops the selection.
  */
-export function mergeCanvasNodes(current: CanvasNode[], incoming: CanvasNode[]): CanvasNode[] {
+export function mergeCanvasNodes<N extends Node>(current: N[], incoming: N[]): N[] {
   const byId = new Map(current.map((node) => [node.id, node]));
   return incoming.map((node) => {
     const existing = byId.get(node.id);
@@ -135,19 +208,21 @@ function isEditableTarget(target: EventTarget | null): boolean {
 interface MenuState {
   x: number;
   y: number;
-  kind: 'node' | 'edge' | 'pane';
+  kind: 'node' | 'edge' | 'pane' | 'group';
   id?: string;
   flowPosition?: { x: number; y: number };
 }
 
 export interface FlowCanvasProps {
   flow: Flow | null;
+  /** Opens a subflow for editing (context menu of an instance). */
+  onEditSubflow?: (subflowId: string) => void;
 }
 
-export function FlowCanvas({ flow }: FlowCanvasProps) {
+export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
   const { t } = useTranslation();
   const wrapper = useRef<HTMLDivElement>(null);
-  const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>([]);
+  const [nodes, setNodes, onNodesChange] = useNodesState<AnyCanvasNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const { screenToFlowPosition, zoomIn, zoomOut, fitView } = useReactFlow();
   const [menu, setMenu] = useState<MenuState | null>(null);
@@ -162,6 +237,9 @@ export function FlowCanvas({ flow }: FlowCanvasProps) {
   const removeConnections = useFlowStore((state) => state.removeConnections);
   const insertNodeOnEdge = useFlowStore((state) => state.insertNodeOnEdge);
   const spliceNodeIntoEdge = useFlowStore((state) => state.spliceNodeIntoEdge);
+  const moveGroup = useFlowStore((state) => state.moveGroup);
+  const ungroup = useFlowStore((state) => state.ungroup);
+  const openGroup = useEditorStore((state) => state.openGroup);
   const selectedNodeIds = useEditorStore((state) => state.selectedNodeIds);
   const setSelection = useEditorStore((state) => state.setSelection);
   const openConfig = useEditorStore((state) => state.openConfig);
@@ -173,9 +251,9 @@ export function FlowCanvas({ flow }: FlowCanvasProps) {
     [nodeTypes]
   );
 
-  const flowNodes = useMemo(() => {
+  const flowNodes = useMemo((): AnyCanvasNode[] => {
     if (!flow) return [];
-    return Object.values(flow.nodes || {}).map((node) => flowNodeToCanvasNode(node, nodeRegistry, flow.id));
+    return [...groupsToCanvasNodes(flow.groups), ...Object.values(flow.nodes || {}).map((node) => flowNodeToCanvasNode(node, nodeRegistry, flow.id))];
   }, [flow, nodeRegistry]);
 
   // Wires pulse briefly when flow:metrics reports that their source node
@@ -281,29 +359,86 @@ export function FlowCanvas({ flow }: FlowCanvasProps) {
 
   const onSelectionChange = useCallback(
     ({ nodes: selected }: OnSelectionChangeParams) => {
-      setSelection(selected.map((node) => node.id));
+      setSelection(selected.map((node) => node.id).filter((id) => !isGroupCanvasId(id)));
     },
     [setSelection]
   );
 
   const onNodeDoubleClick = useCallback(
-    (_: React.MouseEvent, node: CanvasNode) => {
-      openConfig(node.id);
+    (_: React.MouseEvent, node: AnyCanvasNode) => {
+      if (isGroupNode(node)) openGroup(node.data.group.id);
+      else if (!isPseudoNode(node.id)) openConfig(node.id);
     },
-    [openConfig]
+    [openConfig, openGroup]
   );
 
-  const onNodeDragStop: OnNodeDrag<CanvasNode> = useCallback(
+  // A dragged group frame carries its contents along: their start
+  // positions are taken when the drag begins and shifted by the frame's
+  // offset while it moves (xyflow only moves what is selected).
+  const dragStart = useRef<{ frames: Map<string, { x: number; y: number }>; contents: Map<string, { x: number; y: number }> } | null>(null);
+
+  const onNodeDragStart: OnNodeDrag<AnyCanvasNode> = useCallback(
+    (_, node, draggedNodes) => {
+      const dragged = draggedNodes && draggedNodes.length > 0 ? draggedNodes : [node];
+      const frames = dragged.filter(isGroupNode);
+      if (frames.length === 0 || !flow?.groups) {
+        dragStart.current = null;
+        return;
+      }
+      const draggedIds = new Set(dragged.map((n) => n.id));
+      const positions = new Map(nodes.map((n) => [n.id, n.position]));
+      const contents = new Map<string, { x: number; y: number }>();
+      for (const frame of frames) {
+        for (const id of groupContents(flow.groups, frame.data.group.id)) {
+          const at = positions.get(id);
+          if (at && !draggedIds.has(id)) contents.set(id, { ...at });
+        }
+      }
+      dragStart.current = { frames: new Map(frames.map((f) => [f.id, { ...f.position }])), contents };
+    },
+    [flow?.groups, nodes]
+  );
+
+  const onNodeDrag: OnNodeDrag<AnyCanvasNode> = useCallback(
+    (_, node, draggedNodes) => {
+      const start = dragStart.current;
+      if (!start) return;
+      const dragged = draggedNodes && draggedNodes.length > 0 ? draggedNodes : [node];
+      const frame = dragged.find((n) => start.frames.has(n.id));
+      if (!frame) return;
+      const origin = start.frames.get(frame.id)!;
+      const dx = frame.position.x - origin.x;
+      const dy = frame.position.y - origin.y;
+      setNodes((current) =>
+        current.map((n) => {
+          const at = start.contents.get(n.id);
+          return at ? { ...n, position: { x: at.x + dx, y: at.y + dy } } : n;
+        })
+      );
+    },
+    [setNodes]
+  );
+
+  const onNodeDragStop: OnNodeDrag<AnyCanvasNode> = useCallback(
     (event, node, draggedNodes) => {
-      const moved = draggedNodes && draggedNodes.length > 0 ? draggedNodes : [node];
+      const dragged = draggedNodes && draggedNodes.length > 0 ? draggedNodes : [node];
+      const start = dragStart.current;
+      dragStart.current = null;
+      const frames = dragged.filter(isGroupNode);
+      for (const frame of frames) {
+        const g = frame.data.group;
+        moveGroup(g.id, frame.position.x - g.x, frame.position.y - g.y);
+      }
+      const moved = dragged.filter((n): n is CanvasNode => !isGroupNode(n) && !start?.contents.has(n.id));
+      if (moved.length === 0) return;
       moveNodes(moved.map((n) => ({ id: n.id, position: { x: n.position.x, y: n.position.y } })));
       // An unconnected node dropped on a wire is spliced into it.
-      if (moved.length === 1 && flow && 'clientX' in event && !flow.connections.some((c) => c.sourceNode === node.id || c.targetNode === node.id)) {
+      if (moved.length === 1 && frames.length === 0 && flow && 'clientX' in event && !flow.connections.some((c) => c.sourceNode === node.id || c.targetNode === node.id)) {
         const edgeId = edgeIdAt(event.clientX, event.clientY);
         if (edgeId) spliceNodeIntoEdge(node.id, edgeId);
       }
     },
-    [moveNodes, flow, spliceNodeIntoEdge]
+    [moveNodes, moveGroup, flow, spliceNodeIntoEdge]
   );
 
   const onConnect = useCallback(
@@ -319,12 +454,15 @@ export function FlowCanvas({ flow }: FlowCanvasProps) {
     [addConnection]
   );
 
-  const onDelete: OnDelete<CanvasNode, Edge> = useCallback(
+  // Deleting a group frame removes the frame only; its nodes stay.
+  const onDelete: OnDelete<AnyCanvasNode, Edge> = useCallback(
     ({ nodes: deletedNodes, edges: deletedEdges }) => {
-      if (deletedNodes.length > 0) removeNodes(deletedNodes.map((node) => node.id));
+      for (const node of deletedNodes) if (isGroupNode(node)) ungroup(node.data.group.id);
+      const plain = deletedNodes.filter((node) => !isGroupNode(node));
+      if (plain.length > 0) removeNodes(plain.map((node) => node.id));
       if (deletedEdges.length > 0) removeConnections(deletedEdges.map((edge) => edge.id));
     },
-    [removeNodes, removeConnections]
+    [removeNodes, removeConnections, ungroup]
   );
 
   const onDrop = useCallback(
@@ -354,8 +492,13 @@ export function FlowCanvas({ flow }: FlowCanvasProps) {
   }, []);
 
   const onNodeContextMenu = useCallback(
-    (event: React.MouseEvent, node: CanvasNode) => {
+    (event: React.MouseEvent, node: AnyCanvasNode) => {
       event.preventDefault();
+      if (isGroupNode(node)) {
+        setMenu({ x: event.clientX, y: event.clientY, kind: 'group', id: node.data.group.id });
+        return;
+      }
+      if (isPseudoNode(node.id)) return;
       selectOnly(node.id);
       setMenu({ x: event.clientX, y: event.clientY, kind: 'node', id: node.id });
     },
@@ -391,6 +534,13 @@ export function FlowCanvas({ flow }: FlowCanvasProps) {
     if (menu.kind === 'edge') {
       return [{ id: 'delete-wire', label: t('context.deleteWire'), icon: <Unlink />, danger: true, onSelect: () => removeConnections([menu.id!]) }];
     }
+    if (menu.kind === 'group') {
+      const groupId = menu.id!;
+      return [
+        { id: 'edit-group', label: t('context.editGroup'), icon: <Settings />, onSelect: () => openGroup(groupId) },
+        { id: 'ungroup', label: t('context.ungroup'), icon: <UngroupIcon />, onSelect: () => ungroup(groupId) },
+      ];
+    }
     if (menu.kind === 'pane') {
       const at = { x: menu.x, y: menu.y };
       return [
@@ -402,14 +552,20 @@ export function FlowCanvas({ flow }: FlowCanvasProps) {
         { id: 'fit', label: t('context.fitView'), icon: <Maximize />, onSelect: () => void fitView({ padding: 0.3 }) },
       ];
     }
-    const ids = selectedNodeIds.length > 0 ? selectedNodeIds : menu.id ? [menu.id] : [];
+    const ids = (selectedNodeIds.length > 0 ? selectedNodeIds : menu.id ? [menu.id] : []).filter((id) => !isPseudoNode(id));
+    if (ids.length === 0) return [];
     const allDisabled = ids.length > 0 && ids.every((id) => flow.nodes[id]?.disabled);
     const items: ContextMenuItem[] = [];
     if (ids.length === 1) items.push({ id: 'configure', label: t('context.configure'), icon: <Settings />, onSelect: () => openConfig(ids[0]) });
+    const instanceOf = ids.length === 1 && flow.nodes[ids[0]] ? subflowIdOf(flow.nodes[ids[0]].type) : null;
+    if (instanceOf && onEditSubflow) items.push({ id: 'edit-subflow', label: t('context.editSubflow'), icon: <Boxes />, onSelect: () => onEditSubflow(instanceOf) });
     items.push(
       { id: 'duplicate', label: t('context.duplicate'), icon: <CopyPlus />, shortcut: 'Ctrl+D', onSelect: () => duplicateSelection() },
       { id: 'copy', label: t('context.copy'), icon: <Copy />, shortcut: 'Ctrl+C', onSelect: () => copySelection() },
-      { id: 'toggle', label: allDisabled ? t('context.enable') : t('context.disable'), icon: <Power />, onSelect: toggleSelectionDisabled }
+      { id: 'toggle', label: allDisabled ? t('context.enable') : t('context.disable'), icon: <Power />, onSelect: toggleSelectionDisabled },
+      { id: 'sep-group', label: '', separator: true },
+      { id: 'group', label: t('context.group'), icon: <GroupIcon />, onSelect: () => groupSelectedNodes() },
+      { id: 'create-subflow', label: t('context.createSubflow'), icon: <Boxes />, onSelect: () => void createSubflowFromSelected() }
     );
     if (ids.length >= 2) {
       items.push(
@@ -430,7 +586,7 @@ export function FlowCanvas({ flow }: FlowCanvasProps) {
     }
     items.push({ id: 'sep-delete', label: '', separator: true }, { id: 'delete', label: t('context.delete'), icon: <Trash2 />, shortcut: 'Del', danger: true, onSelect: deleteSelection });
     return items;
-  }, [menu, flow, selectedNodeIds, t, removeConnections, selectAll, nodeTypes, fitView, openConfig]);
+  }, [menu, flow, selectedNodeIds, t, removeConnections, selectAll, nodeTypes, fitView, openConfig, openGroup, ungroup, onEditSubflow]);
 
   if (!flow) {
     return (
@@ -458,7 +614,7 @@ export function FlowCanvas({ flow }: FlowCanvasProps) {
           </div>
         </div>
       )}
-      <ReactFlow<CanvasNode, Edge>
+      <ReactFlow<AnyCanvasNode, Edge>
         nodes={nodes}
         edges={edges}
         onNodesChange={onNodesChange}
@@ -466,7 +622,10 @@ export function FlowCanvas({ flow }: FlowCanvasProps) {
         onConnect={onConnect}
         onSelectionChange={onSelectionChange}
         onNodeDoubleClick={onNodeDoubleClick}
+        onNodeDragStart={onNodeDragStart}
+        onNodeDrag={onNodeDrag}
         onNodeDragStop={onNodeDragStop}
+        elevateNodesOnSelect={false}
         onNodeContextMenu={onNodeContextMenu}
         onSelectionContextMenu={onSelectionContextMenu}
         onEdgeContextMenu={onEdgeContextMenu}
@@ -496,6 +655,7 @@ export function FlowCanvas({ flow }: FlowCanvasProps) {
           pannable
           zoomable
           nodeColor={(node) => {
+            if (node.type === 'gr-group') return 'transparent';
             const data = node.data as CanvasNode['data'] | undefined;
             return data?.metadata?.color || getCategoryColor(data?.metadata?.category || 'custom').fill;
           }}

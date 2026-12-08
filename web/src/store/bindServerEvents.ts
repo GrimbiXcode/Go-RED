@@ -2,6 +2,7 @@ import { wsClient } from '../lib/wsClient';
 import { useFlowStore } from './flowStore';
 import { useRuntimeStore } from './runtimeStore';
 import { notify } from './notificationStore';
+import { useSubflowStore } from './subflowStore';
 
 /**
  * Routes server-originated WebSocket events into the stores, keeps the
@@ -25,6 +26,11 @@ export function bindServerEvents(): () => void {
     wsClient.subscribe('flow:list', (data) => {
       if (data && Array.isArray(data.flows)) {
         useFlowStore.getState().applyFlowList(data.flows);
+      }
+    }),
+    wsClient.subscribe('subflow:list', (data) => {
+      if (data && Array.isArray(data.subflows)) {
+        useSubflowStore.getState().applySubflows(data.subflows);
       }
     }),
     wsClient.subscribe('flow:delete', (data) => {
