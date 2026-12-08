@@ -1,0 +1,110 @@
+package engine
+
+import (
+	"fmt"
+
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
+)
+
+// Secrets (credential properties, registry.NodeMetadata.SecretFields) stay
+// in the engine's definitions, because deploy needs them, but never leave
+// it in the clear:
+//
+//   - GetFlow and GetAllFlows return every set secret as
+//     registry.SecretPlaceholder;
+//   - UpdateFlow puts the stored value back wherever the mutation left the
+//     placeholder (the editor sends back what it read), so only a real new
+//     value or an empty one changes a secret;
+//   - AddFlow and Deploy drop placeholders they receive (an import of a
+//     masked flow has no value to keep);
+//   - ExportFlow leaves secrets out entirely.
+//
+// Persisting them encrypted is the flow store's job (internal/state).
+
+// secretFields returns the secret properties of a node type.
+func (e *FlowEngine) secretFields(nodeType string) []string {
+	if e.registry == nil {
+		return nil
+	}
+	return e.registry.SecretFields(nodeType)
+}
+
+// secretsOf collects the secret values of def per node ID.
+func (e *FlowEngine) secretsOf(def *Flow) map[string]map[string]any {
+	out := map[string]map[string]any{}
+	for id, n := range def.Nodes {
+		for _, field := range e.secretFields(n.Type) {
+			if v, ok := n.Config[field]; ok {
+				if out[id] == nil {
+					out[id] = map[string]any{}
+				}
+				out[id][field] = v
+			}
+		}
+	}
+	return out
+}
+
+// isSet reports whether a secret value counts as present.
+func isSet(v any) bool {
+	return v != nil && fmt.Sprint(v) != ""
+}
+
+// maskSecrets replaces every set secret of f (a clone) with the
+// placeholder.
+func (e *FlowEngine) maskSecrets(f *Flow) {
+	for _, n := range f.Nodes {
+		for _, field := range e.secretFields(n.Type) {
+			if v, ok := n.Config[field]; ok && isSet(v) {
+				n.Config[field] = registry.SecretPlaceholder
+			}
+		}
+	}
+}
+
+// restoreSecrets puts the values of old back where def holds the
+// placeholder; a placeholder without a previous value is dropped.
+func (e *FlowEngine) restoreSecrets(def *Flow, old map[string]map[string]any) {
+	for id, n := range def.Nodes {
+		for _, field := range e.secretFields(n.Type) {
+			if n.Config[field] != registry.SecretPlaceholder {
+				continue
+			}
+			if v, ok := old[id][field]; ok {
+				n.Config[field] = v
+			} else {
+				delete(n.Config, field)
+			}
+		}
+	}
+}
+
+// stripSecrets removes the secret properties of f (a clone).
+func (e *FlowEngine) stripSecrets(f *Flow) {
+	for _, n := range f.Nodes {
+		for _, field := range e.secretFields(n.Type) {
+			delete(n.Config, field)
+		}
+	}
+}
+
+// maskedClone is what the engine hands out for a definition.
+func (e *FlowEngine) maskedClone(def *Flow) *Flow {
+	c := def.Clone()
+	e.maskSecrets(c)
+	return c
+}
+
+// ExportFlow returns a copy of a known flow's definition without any
+// secret, for exports (Go-RED and Node-RED alike carry no credentials).
+func (e *FlowEngine) ExportFlow(flowID string) (*Flow, error) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	def, ok := e.flows[flowID]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", ErrFlowNotFound, flowID)
+	}
+	c := def.Clone()
+	e.stripSecrets(c)
+	return c, nil
+}

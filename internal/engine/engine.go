@@ -269,6 +269,11 @@ func (e *FlowEngine) Deploy(flow *Flow) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
+	var previous map[string]map[string]any
+	if old, ok := e.flows[flow.ID]; ok {
+		previous = e.secretsOf(old)
+	}
+	e.restoreSecrets(flow, previous)
 	if err := e.deployLocked(flow); err != nil {
 		return err
 	}
@@ -437,8 +442,9 @@ func (e *FlowEngine) InjectMessage(flowID, nodeID string, msg map[string]any) er
 	return nil
 }
 
-// GetFlow returns a copy of a known flow's definition. Mutating the copy has
-// no effect on the engine; use UpdateFlow for that.
+// GetFlow returns a copy of a known flow's definition, secrets masked
+// (secrets.go). Mutating the copy has no effect on the engine; use
+// UpdateFlow for that.
 func (e *FlowEngine) GetFlow(flowID string) (*Flow, error) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
@@ -447,7 +453,7 @@ func (e *FlowEngine) GetFlow(flowID string) (*Flow, error) {
 	if !exists {
 		return nil, fmt.Errorf("%w: %s", ErrFlowNotFound, flowID)
 	}
-	return def.Clone(), nil
+	return e.maskedClone(def), nil
 }
 
 // GetAllFlows returns copies of every known flow definition, deployed or
@@ -458,7 +464,7 @@ func (e *FlowEngine) GetAllFlows() []*Flow {
 
 	flows := make([]*Flow, 0, len(e.flows))
 	for _, def := range e.flows {
-		flows = append(flows, def.Clone())
+		flows = append(flows, e.maskedClone(def))
 	}
 	sort.Slice(flows, func(i, j int) bool {
 		if flows[i].Order != flows[j].Order {
@@ -532,6 +538,7 @@ func (e *FlowEngine) AddFlow(flow *Flow) error {
 		return fmt.Errorf("%w: %s", ErrFlowExists, flow.ID)
 	}
 
+	e.restoreSecrets(flow, nil)
 	flow.Status = FlowStatusInactive
 	if flow.Order == 0 {
 		flow.Order = e.nextOrderLocked()
@@ -556,16 +563,19 @@ func (e *FlowEngine) UpdateFlow(flowID string, mutate func(*Flow) error) (*Flow,
 		return nil, fmt.Errorf("%w: %s", ErrFlowNotFound, flowID)
 	}
 
+	secrets := e.secretsOf(def)
 	if err := mutate(def); err != nil {
+		e.restoreSecrets(def, secrets)
 		return nil, err
 	}
+	e.restoreSecrets(def, secrets)
 	def.ID = flowID
 	def.UpdatedAt = time.Now().UTC()
 
 	if err := e.persistLocked(def); err != nil {
 		return nil, err
 	}
-	return def.Clone(), nil
+	return e.maskedClone(def), nil
 }
 
 // DeleteFlow stops the flow if it is running and removes its definition

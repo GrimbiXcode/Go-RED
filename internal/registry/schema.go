@@ -274,3 +274,33 @@ func contains(list []string, s string) bool {
 	}
 	return false
 }
+
+// SecretPlaceholder stands for a secret that is set but not shown: the
+// REST API returns it instead of the value of every credential property,
+// and a write that sends it back keeps the stored value (Node-RED's editor
+// uses the same marker for an unchanged password).
+const SecretPlaceholder = "__PWRD__"
+
+// SecretFields lists the config properties of m that hold secrets
+// (WidgetCredential), sorted. They are kept out of flow files, REST
+// responses and exports.
+func (m NodeMetadata) SecretFields() []string {
+	var out []string
+	for name, p := range m.ConfigSchema.Properties {
+		if p.Widget == WidgetCredential {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// SecretFields returns the secret config properties of a registered node
+// type (nil for an unknown type).
+func (r *NodeRegistry) SecretFields(nodeType string) []string {
+	meta, err := r.GetMetadata(nodeType)
+	if err != nil {
+		return nil
+	}
+	return meta.SecretFields()
+}

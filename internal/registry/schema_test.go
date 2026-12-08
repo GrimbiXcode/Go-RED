@@ -95,3 +95,18 @@ func TestSchemaValidate(t *testing.T) {
 	problems = schema.Validate(map[string]interface{}{"url": "  ", "list": []interface{}{}})
 	assert.Equal(t, []string{"list is required", "url is required"}, problems)
 }
+
+func TestSecretFields(t *testing.T) {
+	meta := NodeMetadata{ConfigSchema: Schema{Properties: map[string]Property{
+		"user":     {Widget: WidgetText},
+		"password": {Widget: WidgetCredential},
+		"apiKey":   {Widget: WidgetCredential},
+	}}}
+	assert.Equal(t, []string{"apiKey", "password"}, meta.SecretFields())
+
+	reg := NewNodeRegistry()
+	meta.Type = "creds"
+	require.NoError(t, reg.RegisterFactory("creds", func() Node { return nil }, meta))
+	assert.Equal(t, []string{"apiKey", "password"}, reg.SecretFields("creds"))
+	assert.Nil(t, reg.SecretFields("unknown"))
+}

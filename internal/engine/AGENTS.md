@@ -9,6 +9,7 @@ only in `_test.go` files).
 
 | File | Contents |
 |---|---|
+| `secrets.go` | masking of secret (credential) properties: `maskedClone`, `restoreSecrets`, `ExportFlow` |
 | `context.go` | `ContextScope` aliases, named context stores: default, lookup, clean, flush, close |
 | `engine.go` | `EngineConfig`, `FlowStore`, `FlowEngine`, sentinel errors, `ValidateFlowID`, definition API, deploy/undeploy, `InjectMessage` |
 | `runtime.go` | `flowRuntime`, `nodeInstance`, `plan`, wiring, `send`/`deliver`/`enqueue`, dispatcher, `execute`/`completion`, `stop` |
@@ -31,6 +32,13 @@ the redeploy: the old runtime is stopped first. `Flow.UpdatedAt` later than
 
 `GetFlow`/`GetAllFlows` return clones. `Deploy` and `AddFlow` take ownership
 of the pointer; callers must not mutate it afterwards.
+
+Secrets (properties with `registry.WidgetCredential`) stay in the
+definitions because deploy needs them, but `GetFlow`/`GetAllFlows` return
+every set one as `registry.SecretPlaceholder` (`"__PWRD__"`), `UpdateFlow`
+and `Deploy` put the stored value back where a write left the placeholder,
+`AddFlow` drops placeholders, and `ExportFlow` returns a copy without them.
+The flow store receives the real values; `internal/state` encrypts them.
 
 ## Public API (all on `*FlowEngine`)
 
