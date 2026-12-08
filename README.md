@@ -13,8 +13,8 @@ Node-RED `flows.json` exports can be imported.
   </tr>
 </table>
 
-> **Status:** usable, not yet a drop-in replacement for Node-RED. JSONata,
-> cron injects, credentials and persistent context are missing; the plan to close those gaps is
+> **Status:** usable, not yet a drop-in replacement for Node-RED. JSONata
+> is missing; the plan to close the remaining gaps is
 > [`docs/NODE_RED_PARITY_PLAN.md`](docs/NODE_RED_PARITY_PLAN.md).
 
 ## Getting started
@@ -95,8 +95,8 @@ measured are in [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
 | Additional nodes | Go packages compiled in | npm packages installed at run time |
 | Subflows, groups | yes: nested subflows with instance env, groups with env; edited on the canvas, imported and exported (no subflow status output) | yes |
 | JSONata | no | yes |
-| Context | node, flow and global, in memory | memory and persistent stores |
-| Credentials | stored in the flow file | separate, encrypted |
+| Context | node, flow and global; named `memory` and `localfilesystem` stores | memory and persistent stores |
+| Credentials | separate file, AES-256-GCM encrypted, never returned by the API or exported | separate, encrypted |
 | Concurrency | per-flow queue, bounded goroutines, every node cancellable | one event loop |
 | Access control | bearer token, origin policy, rate limits | users and roles |
 | Metrics | Prometheus built in | via plugin |
@@ -119,6 +119,9 @@ the file are an error.
 | `-max-inflight` | `GORED_MAX_INFLIGHT` | `1024` | concurrent node executions per flow (a flow's `maxConcurrency` overrides it) |
 | `-max-messages` | `GORED_MAX_MESSAGES` | `1000` | message queue size per flow; a full queue drops and counts |
 | `-backup-keep`, `-backup-interval` | `GORED_BACKUP_KEEP`, `GORED_BACKUP_INTERVAL` | `5`, `10m` | backups kept per flow and the minimum time between two |
+| `-credential-secret` | `GORED_CREDENTIAL_SECRET` | generated | key that encrypts node credentials in `<dataDir>/credentials.json`; without it a random key is kept in `<dataDir>/.credential-secret` (with a warning) |
+| `-context-storage` | `GORED_CONTEXT_STORAGE` | `default=memory` | named context stores as `name=module` (`memory`, `localfilesystem`), e.g. `default=memory,file=localfilesystem`; `default=<name>` makes another store the default (YAML: `contextStorage`, see below) |
+| `-context-flush-interval` | `GORED_CONTEXT_FLUSH_INTERVAL` | `30s` | how often `localfilesystem` stores write changed context (also on undeploy and shutdown) |
 | `-web-dir` | `GORED_WEB_DIR` | embedded | serve the editor from a directory (development) |
 | `-log-level` | `GORED_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 
@@ -128,7 +131,15 @@ port: 8080
 authToken: change-me-to-something-long
 allowedOrigins: [https://dashboard.example]
 rateLimit: 30
+contextStorage:            # like Node-RED's contextStorage
+  default: { module: memory }
+  file: { module: localfilesystem, flushInterval: 10s }
 ```
+
+Nodes pick a context store per access: `flow.get("count", "file")` in a
+Function node, `#:(file)::count` as a flow/global key in Change, Switch and
+other typed inputs. `localfilesystem` keeps its files under
+`<dataDir>/context/<store>/`.
 
 `http in` nodes listen on their own port, `GORED_HTTP_NODE_PORT` (default
 1880). The `exec` node is off unless `GORED_ENABLE_EXEC` is set.

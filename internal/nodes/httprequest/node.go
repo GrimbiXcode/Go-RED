@@ -88,15 +88,7 @@ type Node struct {
 func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
 	rt, _ := registry.RuntimeFromContext(ctx)
 
-	valueResolver := typedvalue.Resolver{Message: msg}
-	if rt != nil {
-		if rt.FlowContext != nil {
-			valueResolver.FlowContext = rt.FlowContext
-		}
-		if rt.GlobalContext != nil {
-			valueResolver.GlobalContext = rt.GlobalContext
-		}
-	}
+	valueResolver := base.Resolver(ctx, msg)
 	rawURL, err := n.Url.Resolve(valueResolver)
 	if err != nil {
 		return fmt.Errorf("http request: %w", err)

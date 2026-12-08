@@ -8,7 +8,33 @@ import (
 )
 
 // Everything Node-RED puts on a node besides its configuration.
-var structuralKeys = map[string]bool{"id": true, "type": true, "z": true, "g": true, "name": true, "x": true, "y": true, "wires": true, "d": true, "info": true, "l": true}
+var structuralKeys = map[string]bool{"id": true, "type": true, "z": true, "g": true, "name": true, "x": true, "y": true, "wires": true, "d": true, "info": true, "l": true, "credentials": true}
+
+// credentialFields maps the credentials Node-RED keeps apart (flows_cred.json,
+// or a "credentials" object in an export made with them) to Go-RED config
+// properties, per node type. The password ones are secret properties
+// (registry.WidgetCredential) and end up in the encrypted credential store.
+var credentialFields = map[string]map[string]string{
+	"mqtt-broker": {"user": "username", "password": "password"},
+	"http proxy":  {"username": "username", "password": "password"},
+}
+
+// importCredentials copies the known credentials of a node into c and warns
+// about the rest.
+func importCredentials(typ string, raw Raw, c map[string]interface{}, w *warnings) {
+	creds, _ := raw["credentials"].(map[string]interface{})
+	if len(creds) == 0 {
+		return
+	}
+	fields := credentialFields[typ]
+	for k, v := range creds {
+		if target, ok := fields[k]; ok {
+			c[target] = str(v)
+			continue
+		}
+		w.add("%s: credential %q is not supported and was not imported", typ, k)
+	}
+}
 
 var unitMs = map[string]float64{
 	"milliseconds": 1, "ms": 1, "seconds": 1000, "s": 1000, "second": 1000, "minutes": 60000, "min": 60000, "minute": 60000,
@@ -50,9 +76,7 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 			c["topic"] = topic
 		}
 		c["payload"] = msg
-		if repeat := num(raw["repeat"]); repeat > 0 {
-			c["interval"] = repeat * 1000
-		}
+		importInjectSchedule(raw, c)
 		c["injectOnce"] = boolean(raw["once"])
 	case "debug":
 		complete := str(raw["complete"])
@@ -360,8 +384,10 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 				c[k] = v
 			}
 		}
+		importCredentials(typ, raw, c, w)
 		return c, false
 	}
+	importCredentials(typ, raw, c, w)
 	return c, true
 }
 
@@ -383,13 +409,8 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 			out["payload"], out["payloadType"] = str(v), "str"
 		}
 		out["topic"] = str(c["topic"])
-		if interval := num(c["interval"]); interval > 0 {
-			out["repeat"] = str(interval / 1000)
-		} else {
-			out["repeat"] = ""
-		}
+		exportInjectSchedule(c, out)
 		out["once"] = boolean(c["injectOnce"])
-		out["crontab"] = ""
 	case "debug":
 		if str(c["output"]) == "full" {
 			out["complete"] = "true"
@@ -610,6 +631,11 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		out["cleansession"] = c["cleanSession"] != false
 		out["usetls"] = boolean(c["useTLS"])
 		out["protocolVersion"] = "4"
+		if user := str(c["username"]); user != "" {
+			// Node-RED keeps the user name with the credentials; the
+			// password is never exported.
+			out["credentials"] = map[string]interface{}{"user": user}
+		}
 	case "tcp in":
 		if c["server"] == false {
 			out["server"] = "client"
@@ -655,6 +681,9 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 	case "http proxy":
 		out["url"] = str(c["url"])
 		out["noproxy"] = toInterfaces(stringList(c["noProxy"]))
+		if user := str(c["username"]); user != "" {
+			out["credentials"] = map[string]interface{}{"username": user}
+		}
 	default:
 		for k, v := range c {
 			if !structuralKeys[k] {

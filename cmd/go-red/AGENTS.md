@@ -8,12 +8,14 @@ route, payload and WebSocket message) is in `docs/PROTOCOL.md`.
 
 | File | Holds |
 |---|---|
-| `main.go` | `main` (config → logging → registry → flow store → engine → hub → `http.Server`; SIGINT/SIGTERM shutdown with a 30 s deadline), `newRouter`, the REST handlers, `webHandler`/`spaHandler`/`editorNotBuiltHandler`, `sanitizeString`, `writeJSON`/`writeError`/`writeEngineError`/`statusForError`, `decodeJSON` |
+| `main.go` | `main` (config → logging → registry → flow store (`openFlowStore`: flow files plus the encrypted credential store) → context stores → engine → hub → `http.Server`; SIGINT/SIGTERM shutdown with a 30 s deadline), `newRouter`, the REST handlers, `webHandler`/`spaHandler`/`editorNotBuiltHandler`, `sanitizeString`, `writeJSON`/`writeError`/`writeEngineError`/`statusForError`, `decodeJSON` |
 | `config.go` | `Config`, `defaultConfig`, `loadConfig`, `applyEnv`, `loadConfigFile`, `validate` |
+| `contextstorage.go` | `ContextStoreConfig` (YAML object or alias string), `parseContextStorage`/`formatContextStorage` (flag and env form), `validateContextStorage`, `openContextStores` (builds the engine's `ContextStores`) |
 | `auth.go` | `validateToken`, `tokenFromRequest`, `isProtectedPath`, `requireAuth`, `originAllowed`, `corsMiddleware`, `rateLimiter` |
 | `ops.go` | `handleVersion` (`GET /api/version`), `handleMetrics` (`GET /metrics`, Prometheus text format written by hand) |
 | `websocket/hub.go` | `Hub`, `Client`, `WebSocketMessage`, the `MessageType` constants and `AllMessageTypes`, read/write pumps, per-client subscriptions |
 | `websocket/integration.go` | `WebSocketHandler`: forwards engine events to clients, answers client queries, `FlowChanged`/`FlowDeleted` |
+| `credentials_test.go` | secrets masked in responses, absent from exports and from every file, kept across a restart |
 | `main_test.go`, `config_test.go`, `security_test.go`, `ops_test.go`, `websocket/hub_test.go` | tests, see below |
 
 Node packages are registered by the blank imports in `main.go`; a new node
@@ -96,7 +98,8 @@ levels, malformed tokens (`^[A-Za-z0-9._~-]{16,}$`) and origins that are not
 `-ldflags "-X main.version=..."`) and exits.
 
 Keys: port, dataDir, webDir, maxInflight, maxMessages, logLevel,
-authToken, allowedOrigins, rateLimit, backupKeep, backupInterval (table in
+authToken, allowedOrigins, rateLimit, backupKeep, backupInterval,
+credentialSecret, contextStorage, contextFlushInterval (table in
 the root README). A new setting touches `Config`, `defaultConfig`,
 `applyEnv`, the flag list, `validate`, `config_test.go` and that table.
 

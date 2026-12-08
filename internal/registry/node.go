@@ -136,6 +136,11 @@ func CloneMsg(msg Msg) Msg {
 	return out
 }
 
+// CloneValue deep-copies v the way CloneMsg copies a message's values.
+// Persistent context stores use it so a stored value never changes behind
+// their back.
+func CloneValue(v any) any { return cloneValue(v) }
+
 func cloneValue(v any) any {
 	switch t := v.(type) {
 	case map[string]any:

@@ -69,3 +69,17 @@ func TestMemoryContext(t *testing.T) {
 		wg.Wait()
 	})
 }
+
+func TestMemoryStorage(t *testing.T) {
+	m := NewMemoryStorage()
+	a := m.Open(ContextScopeFlow, "f1")
+	a.Set("k", 1)
+	assert.Same(t, a, m.Open(ContextScopeFlow, "f1"), "Open returns the same store until Delete")
+	assert.NotSame(t, a, m.Open(ContextScopeNode, "f1"), "scopes are separate")
+
+	m.Delete(ContextScopeFlow, "f1")
+	_, ok := m.Open(ContextScopeFlow, "f1").Get("k")
+	assert.False(t, ok, "Delete drops the values")
+	assert.NoError(t, m.Flush())
+	assert.NoError(t, m.Close())
+}

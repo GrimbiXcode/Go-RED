@@ -339,3 +339,36 @@ func TestSubflowRegistry_UpdateMarksFlowsAndKeepsRunningSnapshot(t *testing.T) {
 	require.True(t, runtimeOf(e, "f").deliver("inst/a", registry.Msg{}))
 	assert.True(t, strings.HasSuffix(sink.waitFor(t, 2)[1]["path"].(string), "/a/a2"))
 }
+
+func TestSubflow_ContextSurvivesRedeployAndGoesWithTheInstance(t *testing.T) {
+	e, sink := subflowTestEngine(t)
+	_, err := e.CreateSubflow(newTestSubflow("sf", 1, map[string]string{"c": "counter"},
+		wire(SubflowInputNode, "", "c"),
+		NodeConnection{SourceNode: "c", SourcePort: "output", TargetNode: SubflowOutputNode, TargetPort: "0"}))
+	require.NoError(t, err)
+
+	flow := newFlow("f", map[string]string{"i1": "subflow:sf", "i2": "subflow:sf", "end": "sink"},
+		wire("i1", "0", "end"), wire("i2", "0", "end"))
+	require.NoError(t, e.Deploy(flow))
+	require.NoError(t, runtimeOfDeliver(e, "f", "i1/c"))
+	sink.waitFor(t, 1)
+	storage := e.contextStorage("")
+	storage.Open(ContextScopeNode, nodeContextID("f", "i2/c")).Set("k", 1)
+
+	// A redeploy keeps both instances' contexts: the counter goes on.
+	require.NoError(t, e.Deploy(flow))
+	require.NoError(t, runtimeOfDeliver(e, "f", "i1/c"))
+	assert.Equal(t, 2, sink.waitFor(t, 2)[1]["count"], "the instance flow context survives a redeploy")
+
+	// Removing i2 removes its node and flow contexts, i1 keeps its own.
+	storage.Open(ContextScopeFlow, "f/i2").Set("n", 5)
+	smaller := newFlow("f", map[string]string{"i1": "subflow:sf", "end": "sink"}, wire("i1", "0", "end"))
+	require.NoError(t, e.Deploy(smaller))
+	assert.Empty(t, storage.Open(ContextScopeNode, nodeContextID("f", "i2/c")).Keys())
+	assert.Empty(t, storage.Open(ContextScopeFlow, "f/i2").Keys())
+	n, _ := storage.Open(ContextScopeFlow, "f/i1").Get("n")
+	assert.Equal(t, 2, n)
+
+	require.NoError(t, e.DeleteFlow("f"))
+	assert.Empty(t, storage.Open(ContextScopeFlow, "f/i1").Keys(), "deleting the flow removes instance contexts")
+}

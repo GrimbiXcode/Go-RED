@@ -129,6 +129,10 @@ type flowFile struct {
 // Options describes.
 func (sm *FlowStore) SaveFlow(flow *engine.Flow) error { return sm.save(flow) }
 
+// saveFlow is SaveFlow with the backup optional: rewriting a file only to
+// take secrets out of it must not copy the secrets into a backup.
+func (sm *FlowStore) saveFlow(flow *engine.Flow, backup bool) error { return sm.write(flow, backup) }
+
 // LoadFlow reads a single flow. A missing file yields engine.ErrFlowNotFound,
 // an unparseable one ErrCorruptFlowFile (the file stays where it is) and one
 // from a newer Go-RED ErrSchemaVersionTooNew. Files from older schema

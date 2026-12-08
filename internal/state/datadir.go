@@ -14,11 +14,12 @@ import (
 //	quarantine/<flowID>.<UTC stamp>.json FlowStore: files that did not parse
 //	subflows/<subflowID>.json            SubflowStore: subflow definitions
 //	backups/subflows/, quarantine/subflows/  SubflowStore's backups and quarantine
+//	context/<store>/...                  FileContextStorage: persistent context
+//	credentials.json                     CredentialStore: encrypted secrets (0600)
+//	.credential-secret                   CredentialStore: generated key without credentialSecret (0600)
 //
-// Stores still to come get their own entry here rather than a path of their
-// own choosing: encrypted credentials (credentials.json, mode 0600) and
-// persistent context (context/<scope>.json), see docs/NODE_RED_PARITY_PLAN.md
-// phase 3.
+// A new store gets its own entry here rather than a path of its own
+// choosing.
 type DataDir struct {
 	base string
 }
@@ -52,6 +53,9 @@ func (d DataDir) SubflowBackups() string { return filepath.Join(d.Backups(), "su
 
 // SubflowQuarantine is the directory unparseable subflow files are moved to.
 func (d DataDir) SubflowQuarantine() string { return filepath.Join(d.Quarantine(), "subflows") }
+
+// Context is the directory of the localfilesystem context stores.
+func (d DataDir) Context() string { return filepath.Join(d.base, "context") }
 
 // WriteFileAtomic writes data to path through a temporary file next to it
 // that is fsynced, given perm and renamed over the target, so readers see

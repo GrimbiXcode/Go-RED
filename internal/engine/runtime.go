@@ -182,13 +182,24 @@ func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, builtin
 		NodeID:        inst.local,
 		NodeType:      inst.typ,
 		NodeName:      inst.name,
-		NodeContext:   e.newContext(ContextScopeNode, fr.def.ID+"/"+inst.id),
+		NodeContext:   e.defaultContext.Open(ContextScopeNode, nodeContextID(fr.def.ID, inst.id)),
 		FlowContext:   sc.flowContext,
 		GlobalContext: e.globalContext,
-		Env:           withBuiltins(builtins, sc.nodeEnv(inst.local)),
-		Events:        sc.events,
-		Send:          inst.send,
-		Deliver:       func(nodeID string, msg registry.Msg) bool { return fr.deliver(sc.prefix+nodeID, msg) },
+		Context: func(scope registry.ContextScope, store string) registry.ContextStore {
+			storage := e.contextStorage(store)
+			switch scope {
+			case ContextScopeNode:
+				return storage.Open(scope, nodeContextID(fr.def.ID, inst.id))
+			case ContextScopeFlow:
+				return storage.Open(scope, sc.flowContextID)
+			default:
+				return storage.Open(scope, "")
+			}
+		},
+		Env:     withBuiltins(builtins, sc.nodeEnv(inst.local)),
+		Events:  sc.events,
+		Send:    inst.send,
+		Deliver: func(nodeID string, msg registry.Msg) bool { return fr.deliver(sc.prefix+nodeID, msg) },
 		GetNode: func(nodeID string) (registry.Node, bool) {
 			for s := sc; s != nil; s = s.parent {
 				if target, ok := fr.nodes[s.prefix+nodeID]; ok {
@@ -488,25 +499,4 @@ func (fr *flowRuntime) metricsSnapshot() map[string]NodeMetrics {
 		out[id] = NodeMetrics{Messages: messages, Errors: errors}
 	}
 	return out
-}
-
-// ContextScope names a context scope for EngineConfig.NewContext.
-type ContextScope string
-
-// Context scopes.
-const (
-	ContextScopeNode   ContextScope = "node"
-	ContextScopeFlow   ContextScope = "flow"
-	ContextScopeGlobal ContextScope = "global"
-)
-
-// newContext returns the store for one context scope: EngineConfig.NewContext
-// when set, else an in-memory store.
-func (e *FlowEngine) newContext(scope ContextScope, id string) registry.ContextStore {
-	if e.config.NewContext != nil {
-		if store := e.config.NewContext(scope, id); store != nil {
-			return store
-		}
-	}
-	return registry.NewMemoryContext()
 }

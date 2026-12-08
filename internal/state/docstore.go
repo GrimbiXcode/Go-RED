@@ -61,7 +61,11 @@ func (s *docStore[T]) backupsDir() string { return s.backups }
 // current content is first copied to the backups directory, rate-limited
 // and pruned as Options describes. A failed backup is logged and does not
 // stop the save: losing a safety copy is better than losing the edit.
-func (s *docStore[T]) save(doc *T) error {
+func (s *docStore[T]) save(doc *T) error { return s.write(doc, true) }
+
+// write is save with the backup optional: rewriting a file only to take
+// secrets out of it must not copy the secrets into a backup.
+func (s *docStore[T]) write(doc *T, backup bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -74,8 +78,10 @@ func (s *docStore[T]) save(doc *T) error {
 	if err != nil {
 		return fmt.Errorf("failed to marshal %s: %w", s.kind, err)
 	}
-	if err := s.backupLocked(id, path); err != nil {
-		slog.Error(s.kind+" backup failed, saving anyway", "id", id, "file", path, "err", err)
+	if backup {
+		if err := s.backupLocked(id, path); err != nil {
+			slog.Error(s.kind+" backup failed, saving anyway", "id", id, "file", path, "err", err)
+		}
 	}
 	return WriteFileAtomic(path, data, 0o644)
 }

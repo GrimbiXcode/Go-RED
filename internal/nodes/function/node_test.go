@@ -23,6 +23,7 @@ type harness struct {
 	ctx      context.Context
 	flow     *registry.MemoryContext
 	global   *registry.MemoryContext
+	file     *registry.MemoryStorage
 	mu       sync.Mutex
 	debug    []registry.DebugOutput
 	errs     []error
@@ -31,7 +32,7 @@ type harness struct {
 
 func newHarness(t *testing.T, config map[string]any) *harness {
 	t.Helper()
-	h := &harness{node: New(), rec: &nodetest.Recorder{}, flow: registry.NewMemoryContext(), global: registry.NewMemoryContext()}
+	h := &harness{node: New(), rec: &nodetest.Recorder{}, flow: registry.NewMemoryContext(), global: registry.NewMemoryContext(), file: registry.NewMemoryStorage()}
 	require.NoError(t, h.node.SetConfig(config))
 	events := registry.NewEventBus()
 	events.OnStatus(func(e registry.NodeStatusEvent) {
@@ -42,6 +43,13 @@ func newHarness(t *testing.T, config map[string]any) *harness {
 	h.rt = nodetest.Runtime(h.rec, registry.RuntimeOptions{
 		FlowID: "f", NodeID: "fn1", NodeType: "function", NodeName: "My Function",
 		NodeContext: registry.NewMemoryContext(), FlowContext: h.flow, GlobalContext: h.global,
+		Context: func(scope registry.ContextScope, store string) registry.ContextStore {
+			if store != "file" {
+				return nil
+			}
+			id := map[registry.ContextScope]string{registry.ContextScopeNode: "f/fn1", registry.ContextScopeFlow: "f"}[scope]
+			return h.file.Open(scope, id)
+		},
 		Env: func(name string) (string, bool) {
 			if name == "GREETING" {
 				return "hello", true
@@ -247,6 +255,35 @@ return msg;`})
 	require.NoError(t, h.receive(registry.Msg{}))
 	assert.Equal(t, 1.0, h.rec.Last()["payload"])
 	assert.Equal(t, true, h.rec.Last()["gone"])
+}
+
+func TestContextNamedStores(t *testing.T) {
+	h := newHarness(t, map[string]any{"code": `
+flow.set('n', 1, 'file');
+flow.set('n', 2);
+flow.set('#:(file)::m', 3);
+global.set(['a', 'b'], [4, 5], 'file');
+context.set('c', 6, 'file', function (err) { msg.err = err; });
+msg.payload = {
+  file: flow.get('n', 'file'), mem: flow.get('n'), prefixed: flow.get('#:(file)::n'), m: flow.get('m', 'file'),
+  keys: flow.keys('file'), gkeys: global.keys('file'), both: global.get(['a', 'b'], 'file'),
+  unknown: flow.get('n', 'nosuchstore')
+};
+global.keys('file', function (err, k) { msg.cbkeys = k; });
+return msg;`})
+	require.NoError(t, h.receive(registry.Msg{}))
+	assert.Equal(t, map[string]any{
+		"file": 1.0, "mem": 2.0, "prefixed": 1.0, "m": 3.0,
+		"keys": []any{"m", "n"}, "gkeys": []any{"a", "b"}, "both": []any{4.0, 5.0},
+		"unknown": 2.0,
+	}, h.rec.Last()["payload"])
+	assert.Equal(t, []any{"a", "b"}, h.rec.Last()["cbkeys"])
+	assert.Nil(t, h.rec.Last()["err"])
+	v, ok := h.file.Open(registry.ContextScopeNode, "f/fn1").Get("c")
+	assert.True(t, ok)
+	assert.Equal(t, 6.0, v)
+	_, ok = h.flow.Get("m")
+	assert.False(t, ok, "a prefixed key does not touch the default store")
 }
 
 func TestContextValuesAreCopies(t *testing.T) {

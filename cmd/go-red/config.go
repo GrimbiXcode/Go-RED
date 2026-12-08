@@ -49,6 +49,15 @@ type Config struct {
 	// BackupInterval is the minimum age of the newest backup before a save
 	// makes another one.
 	BackupInterval time.Duration `yaml:"backupInterval"`
+	// ContextStorage configures the named context stores (Node-RED's
+	// contextStorage); empty means one memory store.
+	ContextStorage map[string]ContextStoreConfig `yaml:"contextStorage"`
+	// CredentialSecret encrypts credentials.json; empty means a generated
+	// key kept in the data directory (with a warning at startup).
+	CredentialSecret string `yaml:"credentialSecret"`
+	// ContextFlushInterval is how often localfilesystem context stores
+	// write changes, unless a store sets its own flushInterval.
+	ContextFlushInterval time.Duration `yaml:"contextFlushInterval"`
 }
 
 // defaultConfig is the configuration without any file, env or flag.
@@ -62,6 +71,8 @@ func defaultConfig() Config {
 		RateLimit:      60,
 		BackupKeep:     5,
 		BackupInterval: 10 * time.Minute,
+
+		ContextFlushInterval: 30 * time.Second,
 	}
 }
 
@@ -91,7 +102,7 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	// keeps what file and environment said.
 	fs := flag.NewFlagSet("go-red", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	fs.String("config", file, "YAML config file (keys: port, dataDir, webDir, maxInflight, maxMessages, logLevel, authToken, allowedOrigins, rateLimit, backupKeep, backupInterval)")
+	fs.String("config", file, "YAML config file (keys: port, dataDir, webDir, maxInflight, maxMessages, logLevel, authToken, allowedOrigins, rateLimit, backupKeep, backupInterval, credentialSecret, contextStorage, contextFlushInterval)")
 	fs.IntVar(&cfg.Port, "port", cfg.Port, "Port to listen on")
 	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "Directory for flow data")
 	fs.StringVar(&cfg.WebUIDir, "web-dir", cfg.WebUIDir, "Serve the editor from this directory instead of the embedded build (development)")
@@ -103,11 +114,21 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	fs.IntVar(&cfg.RateLimit, "rate-limit", cfg.RateLimit, "Import and deploy requests allowed per client and minute (0 disables)")
 	fs.IntVar(&cfg.BackupKeep, "backup-keep", cfg.BackupKeep, "Backups to keep per flow file (0 disables)")
 	fs.DurationVar(&cfg.BackupInterval, "backup-interval", cfg.BackupInterval, "Minimum time between two backups of the same flow")
+	fs.StringVar(&cfg.CredentialSecret, "credential-secret", cfg.CredentialSecret, "Key that encrypts node credentials in credentials.json (empty: a generated key kept in the data directory)")
+	contextStorage := fs.String("context-storage", formatContextStorage(cfg.ContextStorage), "Context stores as name=module pairs (memory, localfilesystem), e.g. default=memory,file=localfilesystem; default=<name> makes another store the default")
+	fs.DurationVar(&cfg.ContextFlushInterval, "context-flush-interval", cfg.ContextFlushInterval, "How often localfilesystem context stores write changes")
 	showVersion := fs.Bool("version", false, "Print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return cfg, false, err
 	}
 	cfg.AllowedOrigins = splitList(*origins)
+	if *contextStorage != formatContextStorage(cfg.ContextStorage) {
+		stores, err := parseContextStorage(*contextStorage)
+		if err != nil {
+			return cfg, false, err
+		}
+		cfg.ContextStorage = stores
+	}
 
 	if err := cfg.validate(); err != nil {
 		return cfg, false, err
@@ -166,6 +187,16 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 			return nil
 		}
 	}
+	setDuration := func(dst *time.Duration) func(string) error {
+		return func(v string) error {
+			d, err := time.ParseDuration(v)
+			if err != nil {
+				return err
+			}
+			*dst = d
+			return nil
+		}
+	}
 	vars := []struct {
 		key   string
 		apply func(string) error
@@ -177,17 +208,20 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 		{"GORED_MAX_MESSAGES", setInt(&cfg.MaxMessages)},
 		{"GORED_LOG_LEVEL", setString(&cfg.LogLevel)},
 		{"GORED_AUTH_TOKEN", setString(&cfg.AuthToken)},
+		{"GORED_CREDENTIAL_SECRET", setString(&cfg.CredentialSecret)},
 		{"GORED_ALLOWED_ORIGINS", func(v string) error { cfg.AllowedOrigins = splitList(v); return nil }},
 		{"GORED_RATE_LIMIT", setInt(&cfg.RateLimit)},
 		{"GORED_BACKUP_KEEP", setInt(&cfg.BackupKeep)},
-		{"GORED_BACKUP_INTERVAL", func(v string) error {
-			d, err := time.ParseDuration(v)
+		{"GORED_BACKUP_INTERVAL", setDuration(&cfg.BackupInterval)},
+		{"GORED_CONTEXT_STORAGE", func(v string) error {
+			stores, err := parseContextStorage(v)
 			if err != nil {
 				return err
 			}
-			cfg.BackupInterval = d
+			cfg.ContextStorage = stores
 			return nil
 		}},
+		{"GORED_CONTEXT_FLUSH_INTERVAL", setDuration(&cfg.ContextFlushInterval)},
 	}
 	for _, v := range vars {
 		value := getenv(v.key)
@@ -230,6 +264,12 @@ func (c Config) validate() error {
 	case "debug", "info", "warn", "warning", "error":
 	default:
 		return fmt.Errorf("log-level must be debug, info, warn or error, got %q", c.LogLevel)
+	}
+	if c.ContextFlushInterval < 0 {
+		return errors.New("context-flush-interval must not be negative")
+	}
+	if err := validateContextStorage(c.ContextStorage); err != nil {
+		return err
 	}
 	if err := validateToken(c.AuthToken); err != nil {
 		return err

@@ -20,7 +20,8 @@ func Runtime(ctx context.Context) (*registry.NodeRuntime, bool) {
 
 // Resolvers builds the typedvalue resolvers for msg: both read the message
 // directly and, when ctx carries a NodeRuntime, the flow and global context
-// and the node's environment. Without a runtime the flow/global fields stay
+// (with the named context stores for "#:(store)::key") and the node's
+// environment. Without a runtime the flow/global fields stay
 // nil (resolving a "flow"/"global" value reports that the context is
 // unavailable) and "env" reads the process environment.
 func Resolvers(ctx context.Context, msg map[string]any) (typedvalue.Resolver, typedvalue.PropertyResolver) {
@@ -42,6 +43,18 @@ func Resolvers(ctx context.Context, msg map[string]any) (typedvalue.Resolver, ty
 		valueResolver.GlobalContext = rt.GlobalContext
 		propResolver.GlobalContext = rt.GlobalContext
 	}
+	stores := func(t typedvalue.Type, name string) typedvalue.ContextAccessor {
+		scope := registry.ContextScopeFlow
+		if t == typedvalue.TypeGlobal {
+			scope = registry.ContextScopeGlobal
+		}
+		if s := rt.Context(scope, name); s != nil {
+			return s
+		}
+		return nil
+	}
+	valueResolver.Stores = stores
+	propResolver.Stores = stores
 	return valueResolver, propResolver
 }
 

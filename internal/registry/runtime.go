@@ -35,6 +35,12 @@ type RuntimeOptions struct {
 	// flow's and the global context scope.
 	NodeContext, FlowContext, GlobalContext ContextStore
 
+	// Context returns the node's view of scope in the named context store
+	// (Node-RED's flow.get(key, store)). The empty name is the default
+	// store, which the three fields above already hold; nil means only the
+	// default store exists.
+	Context func(scope ContextScope, store string) ContextStore
+
 	// Env looks up an environment variable as the node sees it (flow
 	// environment first). Nil means the process environment.
 	Env func(name string) (string, bool)
@@ -157,6 +163,30 @@ func (r *NodeRuntime) Status(s Status) {
 		FlowID: r.FlowID, NodeID: r.NodeID, NodeType: r.NodeType,
 		Status: s, Timestamp: time.Now().UTC(),
 	})
+}
+
+// Context returns scope (node, flow or global) in the named context store.
+// The empty name, a runtime without named stores and a store the engine
+// does not know all give the default store (NodeContext, FlowContext,
+// GlobalContext). The result may be nil outside the engine.
+func (r *NodeRuntime) Context(scope ContextScope, store string) ContextStore {
+	if r == nil {
+		return nil
+	}
+	if store != "" && r.opts.Context != nil {
+		if s := r.opts.Context(scope, store); s != nil {
+			return s
+		}
+	}
+	switch scope {
+	case ContextScopeNode:
+		return r.NodeContext
+	case ContextScopeFlow:
+		return r.FlowContext
+	case ContextScopeGlobal:
+		return r.GlobalContext
+	}
+	return nil
 }
 
 // Env returns the environment variable name as the node sees it: the flow's

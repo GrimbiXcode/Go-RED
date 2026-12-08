@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
+	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
 	"github.com/dop251/goja"
 )
 
@@ -22,9 +23,9 @@ func (n *Node) installGlobals() {
 	n.nodeObject = vm.NewObject()
 	n.fillNodeObject(n.nodeObject)
 
-	_ = vm.Set("context", n.contextObject(func(rt *registry.NodeRuntime) registry.ContextStore { return rt.NodeContext }))
-	_ = vm.Set("flow", n.contextObject(func(rt *registry.NodeRuntime) registry.ContextStore { return rt.FlowContext }))
-	_ = vm.Set("global", n.contextObject(func(rt *registry.NodeRuntime) registry.ContextStore { return rt.GlobalContext }))
+	_ = vm.Set("context", n.contextObject(registry.ContextScopeNode))
+	_ = vm.Set("flow", n.contextObject(registry.ContextScopeFlow))
+	_ = vm.Set("global", n.contextObject(registry.ContextScopeGlobal))
 
 	env := vm.NewObject()
 	_ = env.Set("get", func(call goja.FunctionCall) goja.Value {
@@ -157,16 +158,33 @@ func joinArgs(args []goja.Value) string {
 }
 
 // contextObject builds context, flow or global: get, set and keys with
-// Node-RED's signatures. The store argument is accepted and ignored (there
-// is one store per scope); a trailing callback is called with (err, value)
-// as in Node-RED's asynchronous form. Values are copied in both directions.
-func (n *Node) contextObject(scope func(*registry.NodeRuntime) registry.ContextStore) *goja.Object {
+// Node-RED's signatures, get(key[, store][, cb]), set(key, value[, store]
+// [, cb]) and keys([store][, cb]). The store argument (or a "#:(store)::"
+// prefix on the key) selects a named context store; unknown names use the
+// default one. A trailing callback is called with (err, value) as in
+// Node-RED's asynchronous form. Values are copied in both directions.
+func (n *Node) contextObject(scope registry.ContextScope) *goja.Object {
 	vm := n.vm
-	store := func() registry.ContextStore {
+	store := func(name string) registry.ContextStore {
 		if n.rt == nil {
 			return nil
 		}
-		return scope(n.rt)
+		return n.rt.Context(scope, name)
+	}
+	// target splits a key into its store and bare key; a prefix on the key
+	// wins over the store argument.
+	target := func(key, storeArg string) (registry.ContextStore, string) {
+		name, bare := typedvalue.ParseContextKey(key)
+		if name == "" {
+			name = storeArg
+		}
+		return store(name), bare
+	}
+	storeArg := func(args []goja.Value, i int) string {
+		if i < len(args) && !goja.IsUndefined(args[i]) && !goja.IsNull(args[i]) {
+			return args[i].String()
+		}
+		return ""
 	}
 	obj := vm.NewObject()
 	callback := func(args []goja.Value) (goja.Callable, []goja.Value) {
@@ -188,30 +206,32 @@ func (n *Node) contextObject(scope func(*registry.NodeRuntime) registry.ContextS
 	}
 	_ = obj.Set("get", func(call goja.FunctionCall) goja.Value {
 		cb, args := callback(call.Arguments)
-		s := store()
 		if len(args) == 0 {
 			return reply(cb, goja.Undefined())
 		}
+		name := storeArg(args, 1)
 		if keys, ok := fromJS(args[0]).([]any); ok {
 			values := make([]any, len(keys))
 			for i, k := range keys {
-				values[i] = contextGet(s, fmt.Sprint(k))
+				s, key := target(fmt.Sprint(k), name)
+				values[i] = contextGet(s, key)
 			}
 			return reply(cb, toJSOrUndefined(vm, values, true))
 		}
-		v := contextGet(s, args[0].String())
+		s, key := target(args[0].String(), name)
+		v := contextGet(s, key)
 		return reply(cb, toJSOrUndefined(vm, v, v != nil))
 	})
 	_ = obj.Set("set", func(call goja.FunctionCall) goja.Value {
 		cb, args := callback(call.Arguments)
-		s := store()
-		if s == nil || len(args) == 0 {
+		if len(args) == 0 {
 			return reply(cb, goja.Undefined())
 		}
 		var value goja.Value = goja.Undefined()
 		if len(args) > 1 {
 			value = args[1]
 		}
+		name := storeArg(args, 2)
 		if keys, ok := fromJS(args[0]).([]any); ok {
 			values, _ := fromJS(value).([]any)
 			for i, k := range keys {
@@ -219,16 +239,20 @@ func (n *Node) contextObject(scope func(*registry.NodeRuntime) registry.ContextS
 				if i < len(values) {
 					v = values[i]
 				}
-				contextSet(s, fmt.Sprint(k), v)
+				if s, key := target(fmt.Sprint(k), name); s != nil {
+					contextSet(s, key, v)
+				}
 			}
 			return reply(cb, goja.Undefined())
 		}
-		contextSet(s, args[0].String(), fromJS(value))
+		if s, key := target(args[0].String(), name); s != nil {
+			contextSet(s, key, fromJS(value))
+		}
 		return reply(cb, goja.Undefined())
 	})
 	_ = obj.Set("keys", func(call goja.FunctionCall) goja.Value {
-		cb, _ := callback(call.Arguments)
-		s := store()
+		cb, args := callback(call.Arguments)
+		s := store(storeArg(args, 0))
 		keys := []any{}
 		if s != nil {
 			names := s.Keys()

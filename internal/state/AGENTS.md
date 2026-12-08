@@ -24,18 +24,26 @@ type SubflowStore interface {          // engine package
 }
 ```
 
-Further stores (encrypted credentials, persistent context; parity plan phase
-3) are separate types in this package next to `FlowStore`, each with its own
-interface on the consumer side (the engine's `EngineConfig.NewContext` for
-context), its own entry in `DataDir` and writes through `WriteFileAtomic`.
-They do not grow `engine.FlowStore`.
+Further stores are separate types in this package next to `FlowStore`, each
+with its own interface on the consumer side, its own entry in `DataDir` and
+writes through `WriteFileAtomic`. They do not grow `engine.FlowStore`:
+
+- `FileContextStorage` (`context.go`) implements `registry.ContextStorage`
+  (the `localfilesystem` context module).
+- `CredentialStore` (`credentials.go`) keeps node secrets encrypted;
+  `CredentialFlowStore` (`credflowstore.go`) implements `engine.FlowStore`
+  on top of `FlowStore` and `CredentialStore` and is what `cmd/go-red` hands
+  the engine.
 
 ## Files
 
 | File | Contents |
 |---|---|
-| `datadir.go` | `DataDir` (layout of the data directory: `Flows`, `Backups`, `Quarantine`, `Subflows`, `SubflowBackups`, `SubflowQuarantine`; reserved names for later stores), `OpenDataDir`, `WriteFileAtomic` |
-| `docstore.go` | `docStore[T]`: path check, `save`, `load`, `decode` (migrate + fill), `loadAll` with quarantine, `remove`, backup naming, rotation and pruning |
+| `datadir.go` | `DataDir` (layout of the data directory: `Flows`, `Backups`, `Quarantine`, `Subflows`, `SubflowBackups`, `SubflowQuarantine`, `Context`), `OpenDataDir`, `WriteFileAtomic` |
+| `docstore.go` | `docStore[T]`: path check, `save`/`write` (backup optional), `load`, `decode` (migrate + fill), `loadAll` with quarantine, `remove`, backup naming, rotation and pruning |
+| `context.go` | `FileContextStorage`, `NewFileContextStorage`, `DefaultContextFlushInterval` |
+| `credentials.go` | `CredentialStore`, `OpenCredentialStore`, `CredentialOptions`, `Credentials`, `ErrCredentialSecret` |
+| `credflowstore.go` | `CredentialFlowStore`, `NewCredentialFlowStore`, `CredentialSubflowStore` (secrets under `subflow:<id>`), `NewCredentialSubflowStore`, `SecretFields` |
 | `flowstore.go` | `Options`, `DefaultOptions`, `FlowStore`, `NewFlowStore`, `NewFlowStoreWithOptions`, `SaveFlow`, `LoadFlow`, `LoadAllFlows`, `DeleteFlow`, `Backups`, `ErrCorruptFlowFile`, `ErrSchemaVersionTooNew` |
 | `subflowstore.go` | `SubflowStore`, `NewSubflowStore`, `SaveSubflow`, `LoadAllSubflows`, `DeleteSubflow` |
 | `migrate.go` | `schemaVersionKey`, `currentSchemaVersion`, `CurrentSchemaVersion`, `migrations`, `migrateV1`–`migrateV4`, `migrate`, `Migrate` |
@@ -50,7 +58,13 @@ They do not grow `engine.FlowStore`.
 ├── backups/<flowID>.<UTC stamp>.json      earlier versions, rotated by SaveFlow
 ├── backups/subflows/<id>.<UTC stamp>.json earlier subflow versions
 ├── quarantine/<flowID>.<UTC stamp>.json   files LoadAllFlows could not parse
-└── quarantine/subflows/<id>.<UTC stamp>.json
+├── quarantine/subflows/<id>.<UTC stamp>.json
+├── credentials.json                        CredentialStore, encrypted (0600); flows by ID, subflows as subflow:<id>
+├── .credential-secret                      generated key when no credentialSecret is set (0600)
+└── context/<store>/                        FileContextStorage (dirs 0700, files 0600)
+    ├── global.json
+    ├── flow/<flowID>.json                  subflow instances: "<flowID>/<instance>", encoded
+    └── node/<flowID>/<nodeID>.json        IDs outside the flow ID alphabet: "~" + hex
 ```
 
 `<basePath>` is `cmd/go-red`'s `DataDir` (`-data-dir`, `GORED_DATA_DIR`, default `data`).
@@ -132,6 +146,42 @@ All errors from this package are wrapped with `%w`, so callers use `errors.Is`.
   `migrate.go` and `docs/PROTOCOL.md` if the wire shape changes too.
 - `currentSchemaVersion` and `migrations` are variables only so `migrate_test.go` can
   swap in a longer chain; production code never assigns them.
+
+## Context files (`FileContextStorage`)
+
+`NewFileContextStorage(dataDir, name, flushInterval)` (name: flow ID
+alphabet; interval <= 0 means `DefaultContextFlushInterval`, 30 s). `Open`
+loads a scope instance's file once and keeps it in memory; `Set`/`Get` deep-
+copy values (`registry.CloneValue`), `Set`/`Delete` mark the instance dirty.
+A ticker goroutine flushes dirty instances; `Flush` does it now, `Close`
+stops the ticker and flushes (idempotent). One flush per instance at a time
+(`writeMu`); a failed write marks it dirty again. An empty instance removes
+its file, `Delete(scope, id)` removes values and file. Values JSON cannot
+encode stay in memory only (warning); a broken file is logged and the
+instance starts empty.
+
+## Credentials
+
+`OpenCredentialStore(dataDir, CredentialOptions{Secret})` returns the store
+and whether a generated key is used. `credentials.json` is
+`{"version": 1, "cipher": "aes-256-gcm", "data": base64(nonce || ciphertext)}`
+over the JSON `flowID -> nodeID -> property -> value`; the key is SHA-256 of
+`credentialSecret`, or of a random key created once in `.credential-secret`.
+A secret that cannot decrypt the file falls back to the generated key and,
+if that works, re-encrypts with the secret and removes the generated key;
+otherwise `ErrCredentialSecret` and the file stays untouched. `SetFlow`
+replaces a flow's secrets and writes at once (only when they changed), an
+empty store removes the file.
+
+`CredentialFlowStore` splits every property in `SecretFields(nodeType)` out
+of a flow on `SaveFlow` (credentials first, then the stripped flow; a
+`registry.SecretPlaceholder` keeps the stored value, empty values are
+dropped) and merges them back on `LoadFlow`/`LoadAllFlows`. A loaded flow
+file that still holds secrets in the clear (written before this store
+existed) has them moved into the credential store and is rewritten without
+them through `saveFlow(flow, false)`, without a backup, so no schema
+migration is needed. Older backups keep what they had. `DeleteFlow` drops
+the flow's secrets too.
 
 ## Locking
 

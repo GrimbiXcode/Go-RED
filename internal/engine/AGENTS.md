@@ -9,12 +9,14 @@ only in `_test.go` files).
 
 | File | Contents |
 |---|---|
-| `engine.go` | `EngineConfig`, `FlowStore`, `SubflowStore`, `FlowEngine`, sentinel errors (incl. `ErrSubflow*`), `ValidateFlowID`, definition API, deploy/undeploy, `InjectMessage` |
-| `runtime.go` | `flowRuntime`, `nodeInstance`, `plan`, wiring, `send`/`deliver`/`enqueue`, dispatcher, `execute`/`completion`, `stop`, `ContextScope`, `newContext` |
+| `secrets.go` | masking of secret (credential) properties of flows and subflows: `maskedClone`, `maskNodes`, `restoreSecrets`/`restoreNodes`, `stripNodes`, `ExportFlow` |
+| `context.go` | `ContextScope` aliases, named context stores: default, lookup, clean, flush, close |
+| `engine.go` | `EngineConfig`, `FlowStore`, `SubflowStore`, `FlowEngine`, sentinel errors (incl. `ErrSubflow*`), `ValidateFlowID`, definition API, deploy/undeploy (context of removed nodes, also inside subflow instances, is deleted), `InjectMessage` |
+| `runtime.go` | `flowRuntime`, `nodeInstance`, wiring, `send`/`deliver`/`enqueue`, dispatcher, `execute`/`completion`, `stop` |
 | `flow.go` | `Flow`, `Node`, `NodeConnection`, `FlowConfig`, `FlowStatus`, `NewFlow`, `AddNode`/`RemoveNode`/`AddConnection`/`RemoveConnection`, `Validate` (incl. groups), `Clone`, `Groups` |
 | `subflow.go` | `Subflow`, `Group`, `EnvVar`, `SubflowPort`, `SubflowTypePrefix`, `$in`/`$out` pseudo nodes, `SubflowID`, `NewSubflow`, `Validate`, `Clone`, `validateGroups` |
-| `scope.go` | scopes (event bus, flow context, env chain, NR_* built-ins, error escalation), `plan`/`planner` with subflow expansion, `collectSubflowsLocked` |
-| `subflows.go` | subflow registry: `SetSubflowStore`, `GetSubflow`, `GetAllSubflows`, `CreateSubflow`, `UpdateSubflow`, `DeleteSubflow`, `LoadAllSubflows`, cycle check |
+| `scope.go` | scopes (event bus, flow context per instance `<flowID>/<instance>`, env chain, NR_* built-ins, error escalation), `plan`/`planner` with subflow expansion, `collectSubflowsLocked`, `contextIDs` |
+| `subflows.go` | subflow registry: `SetSubflowStore`, `GetSubflow`, `GetAllSubflows` (masked), `CreateSubflow`, `UpdateSubflow`, `DeleteSubflow`, `LoadAllSubflows`, `SubflowsUsedBy` (stripped), cycle check |
 | `events.go` | `Event` types, the event hub, debug log, node status, counters, `/metrics` helpers |
 | `mocks_test.go` | test helpers: `funcNode`, `passthrough`, `captureSinkNode`, `register`, `registerReal`, `newFlow`, `wire`, `runtimeOf` |
 | `runtime_test.go`, `dispatch_test.go`, `eagerly_ready_test.go`, `engine_test.go`, `events_test.go`, `flow_test.go`, `order_test.go` | unit tests |
@@ -33,6 +35,13 @@ the redeploy: the old runtime is stopped first. `Flow.UpdatedAt` later than
 
 `GetFlow`/`GetAllFlows` return clones. `Deploy` and `AddFlow` take ownership
 of the pointer; callers must not mutate it afterwards.
+
+Secrets (properties with `registry.WidgetCredential`) stay in the
+definitions because deploy needs them, but `GetFlow`/`GetAllFlows` return
+every set one as `registry.SecretPlaceholder` (`"__PWRD__"`), `UpdateFlow`
+and `Deploy` put the stored value back where a write left the placeholder,
+`AddFlow` drops placeholders, and `ExportFlow` returns a copy without them.
+The flow store receives the real values; `internal/state` encrypts them.
 
 ## Public API (all on `*FlowEngine`)
 
@@ -56,9 +65,17 @@ of the pointer; callers must not mutate it afterwards.
   `EventsDropped`, `MessagesDropped`.
 
 `EngineConfig`: `MessageBufferSize` (queue per flow, 1000),
-`MaxInflightPerFlow` (1024), `DefaultTimeout` (one `Receive`, 30 s) and
-`NewContext(scope, id)` (store per context scope; nil means memory — the
-hook for persistent context).
+`MaxInflightPerFlow` (1024), `DefaultTimeout` (one `Receive`, 30 s),
+`ContextStores` (named `registry.ContextStorage`s; nil means one memory
+store) and `DefaultContextStore` (empty: `"default"`).
+
+Context (`context.go`): the default storage backs every node's
+`NodeContext`/`FlowContext`/`GlobalContext`, `NodeRuntime.Context(scope,
+store)` opens a named one (unknown names fall back to the default, logged
+once). Storages hand out the same store per scope instance, so context
+survives redeploy and undeploy; a redeploy deletes the node context of nodes
+that are gone, `DeleteFlow` the flow's and its nodes' context. `Undeploy`
+flushes every storage, `Stop` closes them after the flows stopped.
 
 Sentinel errors: `ErrFlowNotFound`, `ErrFlowExists`, `ErrFlowNotDeployed`,
 `ErrInvalidFlowID`, `ErrInvalidFlow`, `ErrNodeInit`, `ErrPersist`,

@@ -42,8 +42,11 @@ type scope struct {
 
 	events      *registry.EventBus
 	flowContext registry.ContextStore
-	env         envFunc
-	groupEnv    map[string]envFunc
+	// flowContextID is the flow context's scope id in every store: the
+	// flow ID at the root, "<flow ID>/<instance full ID>" below.
+	flowContextID string
+	env           envFunc
+	groupEnv      map[string]envFunc
 }
 
 func newScope(parent *scope, instance *nodeSpec, sf *Subflow, groups map[string]*Group) *scope {
@@ -64,7 +67,7 @@ func newScope(parent *scope, instance *nodeSpec, sf *Subflow, groups map[string]
 func (sc *scope) init(e *FlowEngine, fr *flowRuntime) {
 	sc.events = registry.NewEventBus()
 	if sc.parent == nil {
-		sc.flowContext = e.newContext(ContextScopeFlow, fr.def.ID)
+		sc.flowContextID = fr.def.ID
 		flowEnv := fr.def.Config.Environment
 		sc.env = func(name string) (string, bool) {
 			if v, ok := flowEnv[name]; ok {
@@ -73,10 +76,11 @@ func (sc *scope) init(e *FlowEngine, fr *flowRuntime) {
 			return os.LookupEnv(name)
 		}
 	} else {
-		sc.flowContext = e.newContext(ContextScopeFlow, fr.def.ID+"/"+sc.instance.id)
+		sc.flowContextID = fr.def.ID + "/" + sc.instance.id
 		vars := mergeEnv(sc.subflow.Env, instanceEnv(sc.instance.config))
 		sc.env = layerEnv(vars, sc.parent.nodeEnv(sc.instance.local))
 	}
+	sc.flowContext = e.defaultContext.Open(ContextScopeFlow, sc.flowContextID)
 	sc.groupEnv = make(map[string]envFunc, len(sc.groups))
 	for id := range sc.groups {
 		sc.groupEnvFor(id, 0)
@@ -412,4 +416,28 @@ func errPlan(err error) (string, error) {
 		return pe.node, pe.err
 	}
 	return "", err
+}
+
+// contextIDs returns the scope ids of the node contexts and the subflow
+// instance flow contexts a deployed definition uses, so a redeploy or a
+// delete can remove the contexts of what is gone. A definition that does
+// not plan falls back to its top-level nodes.
+func contextIDs(def *Flow, subflows map[string]*Subflow) (nodes, flows map[string]bool) {
+	nodes, flows = map[string]bool{}, map[string]bool{}
+	g, err := plan(def, subflows)
+	if err != nil {
+		for id := range def.Nodes {
+			nodes[nodeContextID(def.ID, id)] = true
+		}
+		return nodes, flows
+	}
+	for _, spec := range g.nodes {
+		nodes[nodeContextID(def.ID, spec.id)] = true
+	}
+	for _, sc := range g.scopes {
+		if sc.instance != nil {
+			flows[def.ID+"/"+sc.instance.id] = true
+		}
+	}
+	return nodes, flows
 }

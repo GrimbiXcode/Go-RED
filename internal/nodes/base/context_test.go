@@ -99,3 +99,25 @@ func TestResolvers(t *testing.T) {
 		assert.Nil(t, r.GlobalContext)
 	})
 }
+
+func TestResolversNamedStores(t *testing.T) {
+	flow, file := registry.NewMemoryContext(), registry.NewMemoryContext()
+	rt := registry.NewNodeRuntime(registry.RuntimeOptions{
+		FlowContext: flow,
+		Context: func(scope registry.ContextScope, store string) registry.ContextStore {
+			if store == "file" && scope == registry.ContextScopeFlow {
+				return file
+			}
+			return nil
+		},
+	})
+	vr, pr := Resolvers(registry.WithRuntime(context.Background(), rt), map[string]interface{}{})
+	require.NoError(t, typedvalue.PropertyRef{Type: typedvalue.TypeFlow, Path: "#:(file)::n"}.Set(pr, 1.0))
+	v, ok := file.Get("n")
+	assert.True(t, ok)
+	assert.Equal(t, 1.0, v)
+	got, err := typedvalue.Value{Type: typedvalue.TypeFlow, Value: "#:(file)::n"}.Resolve(vr)
+	require.NoError(t, err)
+	assert.Equal(t, 1.0, got)
+	assert.Empty(t, flow.Keys())
+}

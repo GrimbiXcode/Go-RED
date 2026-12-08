@@ -365,22 +365,3 @@ func TestDeliver_ToAnotherNodesInput(t *testing.T) {
 	assert.Equal(t, "jump", sink.waitFor(t, 1)[0]["payload"])
 	assert.True(t, delivered.Load())
 }
-
-func TestNewContextHook(t *testing.T) {
-	var scopes sync.Map
-	reg := registry.NewNodeRegistry()
-	register(t, reg, "sink", sinkMeta, func() registry.Node { return &captureSinkNode{} })
-	e := NewFlowEngine(EngineConfig{NewContext: func(scope ContextScope, id string) registry.ContextStore {
-		scopes.Store(string(scope)+":"+id, true)
-		return nil // fall back to memory
-	}}, reg)
-	require.NoError(t, e.Start())
-	defer e.Stop()
-	require.NoError(t, e.Deploy(newFlow("ctx", map[string]string{"n": "sink"})))
-
-	for _, key := range []string{"global:", "flow:ctx", "node:ctx/n"} {
-		_, ok := scopes.Load(key)
-		assert.True(t, ok, key)
-	}
-	assert.NotNil(t, e.GlobalContext())
-}

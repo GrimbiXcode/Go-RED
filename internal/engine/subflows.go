@@ -28,7 +28,15 @@ func (e *FlowEngine) GetSubflow(id string) (*Subflow, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", ErrSubflowNotFound, id)
 	}
-	return sf.Clone(), nil
+	return e.maskedSubflow(sf), nil
+}
+
+// maskedSubflow is what the engine hands out for a subflow: a copy with
+// secrets masked (secrets.go).
+func (e *FlowEngine) maskedSubflow(sf *Subflow) *Subflow {
+	c := sf.Clone()
+	e.maskNodes(c.Nodes)
+	return c
 }
 
 // GetAllSubflows returns copies of every subflow, sorted by name and ID.
@@ -37,7 +45,7 @@ func (e *FlowEngine) GetAllSubflows() []*Subflow {
 	defer e.mu.RUnlock()
 	out := make([]*Subflow, 0, len(e.subflows))
 	for _, sf := range e.subflows {
-		out = append(out, sf.Clone())
+		out = append(out, e.maskedSubflow(sf))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Name != out[j].Name {
@@ -67,6 +75,8 @@ func (e *FlowEngine) CreateSubflow(sf *Subflow) (*Subflow, error) {
 	if sf.Connections == nil {
 		sf.Connections = []NodeConnection{}
 	}
+	// A placeholder has no value to keep (an import of a masked copy).
+	e.restoreNodes(sf.Nodes, nil)
 	now := time.Now().UTC()
 	if sf.CreatedAt.IsZero() {
 		sf.CreatedAt = now
@@ -86,7 +96,7 @@ func (e *FlowEngine) CreateSubflow(sf *Subflow) (*Subflow, error) {
 	}
 	e.subflows[sf.ID] = sf
 	slog.Info("subflow created", "subflow", sf.ID, "name", sf.Name)
-	return sf.Clone(), nil
+	return e.maskedSubflow(sf), nil
 }
 
 // UpdateSubflow applies mutate to a copy of the subflow, validates the
@@ -110,6 +120,9 @@ func (e *FlowEngine) UpdateSubflow(id string, mutate func(*Subflow) error) (*Sub
 	if next.Nodes == nil {
 		next.Nodes = map[string]*Node{}
 	}
+	// The editor sends back the masked copy it read: placeholders keep
+	// the stored secret.
+	e.restoreNodes(next.Nodes, e.nodeSecrets(cur.Nodes))
 	if next.Connections == nil {
 		next.Connections = []NodeConnection{}
 	}
@@ -128,7 +141,7 @@ func (e *FlowEngine) UpdateSubflow(id string, mutate func(*Subflow) error) (*Sub
 			e.persistLocked(def)
 		}
 	}
-	return next.Clone(), nil
+	return e.maskedSubflow(next), nil
 }
 
 // DeleteSubflow removes a subflow that no flow and no other subflow
@@ -246,15 +259,17 @@ func (e *FlowEngine) persistSubflowLocked(sf *Subflow) error {
 }
 
 // SubflowsUsedBy returns copies of every subflow the nodes place, directly
-// or through other subflows, sorted by ID (exports). Unknown IDs are left
-// out.
+// or through other subflows, sorted by ID, without secrets (exports).
+// Unknown IDs are left out.
 func (e *FlowEngine) SubflowsUsedBy(nodes map[string]*Node) []*Subflow {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	used := e.collectSubflowsLocked(nodes)
 	out := make([]*Subflow, 0, len(used))
 	for _, sf := range used {
-		out = append(out, sf)
+		c := sf.Clone()
+		e.stripNodes(c.Nodes)
+		out = append(out, c)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out

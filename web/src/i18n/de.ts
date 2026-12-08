@@ -222,6 +222,7 @@ const de: TranslationResource = {
     noNodes: 'Keine passenden Nodes in diesem Flow',
     show: 'Anzeigen',
     hide: 'Verbergen',
+    secretStored: 'Gespeichert – tippen zum Ersetzen',
     unit: 'Einheit',
     units: { ms: 'ms', s: 's', min: 'min', h: 'h' },
     typedType: 'Werttyp',

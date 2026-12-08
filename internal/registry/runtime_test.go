@@ -113,3 +113,25 @@ func TestNodeRuntimeEnvFallsBackToProcess(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, "process", v)
 }
+
+func TestNodeRuntimeContextStores(t *testing.T) {
+	node, flow, global := NewMemoryContext(), NewMemoryContext(), NewMemoryContext()
+	named := NewMemoryContext()
+	rt := NewNodeRuntime(RuntimeOptions{
+		NodeContext: node, FlowContext: flow, GlobalContext: global,
+		Context: func(scope ContextScope, store string) ContextStore {
+			if store == "file" && scope == ContextScopeFlow {
+				return named
+			}
+			return nil
+		},
+	})
+	assert.Same(t, flow, rt.Context(ContextScopeFlow, ""))
+	assert.Same(t, named, rt.Context(ContextScopeFlow, "file"))
+	assert.Same(t, global, rt.Context(ContextScopeGlobal, "unknown"), "unknown stores fall back to the default")
+	assert.Same(t, node, rt.Context(ContextScopeNode, "file"))
+
+	var nilRT *NodeRuntime
+	assert.Nil(t, nilRT.Context(ContextScopeFlow, ""))
+	assert.Nil(t, NewNodeRuntime(RuntimeOptions{}).Context(ContextScopeFlow, "x"))
+}
