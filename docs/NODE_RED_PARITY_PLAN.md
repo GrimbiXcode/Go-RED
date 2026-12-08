@@ -234,23 +234,47 @@ Abweichungen von Node-RED und vom Plan:
   Node-RED).
 - `EngineConfig.NewContext` gibt es nicht mehr (Breaking Change der Engine-API).
 
-Offene Punkte:
+Offene Punkte: eingeplant in Phase 3.1 (unten), Phase 6 (Admin-API `/context`), Phase 8
+(Kontext-Tab, Editor für Zeitpläne) und in der Zusammenführung mit Phase 2 (Abschnitt 3).
 
-- Backups, die vor der Umstellung angelegt wurden, enthalten Klartext-Geheimnisse weiter
-  (in `docs/PROTOCOL.md` dokumentiert; von Hand löschen).
-- Node-Kontext von Nodes, die gelöscht wurden, ohne dass der Flow danach neu deployt wurde,
-  bleibt bis zum Löschen des Flows liegen (im `localfilesystem` als Datei).
-- Import von Node-REDs `flows_cred.json` (mit dessen `credentialSecret`), weitere Nodes mit
-  Geheimnissen (Basic Auth im HTTP Request, Passphrase im TLS-Config), Löschen alter
-  Backup-Geheimnisse.
-- Editor: Wochentags-Checkboxen und Vorschau der nächsten Ausführung für Cron; Kontext-Tab
-  und Admin-API `/context` (Phasen 6 und 8).
-- Für Phase 2 (Subflows): Kontext-IDs entstehen in `newNodeRuntime` aus Flow- und Node-ID
-  (`nodeContextID`); Instanzen mit präfixierten IDs bekommen damit eigenen Node-Kontext.
-  Geheimnisse liegen in den Definitionen, `plan()` reicht sie mit der Node-Konfiguration
-  weiter. Erwartbare Merge-Stellen: `engine.go` (`Deploy`, `deployLocked`, `UpdateFlow`,
-  `DeleteFlow`, `GetFlow`), `runtime.go` (`newNodeRuntime`, `Context`-Option),
-  `nodered/mapping.go`.
+### Phase 3.1 — Nacharbeiten zu Zeitsteuerung, Kontext, Credentials
+
+Kleine, voneinander unabhängige Pakete aus den offenen Punkten von Phase 3; jedes ein eigener
+Commit mit Tests. Kann parallel zu Phase 4 laufen.
+
+- **Klartext in alten Backups entfernen.** Beim Start (einmalig, über eine Markierung im
+  Datenverzeichnis) werden Backups und Quarantäne-Dateien nach geheimen Feldern durchsucht;
+  gefundene Werte gehen, falls der Credential-Store für den Node noch keinen hat, in den Store
+  und werden in der Datei entfernt (atomar neu geschrieben, Zeitstempel im Namen bleibt).
+  Abnahme: Test mit einem Backup voller Klartext-Passwörter; danach enthält keine Datei unter
+  `<dataDir>` außer `credentials.json` das Passwort; Log-Zeile mit Anzahl der bereinigten
+  Dateien.
+- **Verwaisten Node-Kontext aufräumen.** `registry.ContextStorage` bekommt
+  `Clean(flowID string, keep func(nodeID string) bool)`; die Engine ruft es bei jedem Deploy
+  mit den Node-IDs der Definition (wie Node-REDs `context.clean`), statt nur den Unterschied
+  zum vorigen Snapshot zu löschen. `FileContextStorage` listet dafür
+  `context/<store>/node/<flowID>/`. Abnahme: Node löschen, speichern, Server neu starten,
+  deployen – Kontext-Datei des Nodes ist weg; Kontext der übrigen Nodes bleibt.
+- **Node-RED-Credentials importieren.** Import einer `flows_cred.json` zusammen mit der
+  `flows.json` (REST: optionales Feld bzw. zweiter Upload; Editor: zweites Datei-Feld im
+  Import-Dialog) samt Node-REDs `credentialSecret`; Entschlüsselung im Node-RED-Format
+  (AES-256-CTR, Schlüssel SHA-256 des Secrets, IV als Hex-Präfix) und Zuordnung über die
+  Felder aus `credentialFields` (`internal/nodered`). Ohne Secret oder mit falschem: Warnung,
+  Import ohne Geheimnisse. Abnahme: Testdaten aus einer echten Node-RED-Installation
+  (`internal/nodered/testdata/`), MQTT-Broker-Passwort kommt im Credential-Store an.
+- **Weitere Nodes mit Geheimnissen.** HTTP Request bekommt Authentifizierung wie Node-RED
+  (`authType` basic/digest/bearer, `user`, `password`/Token als `WidgetCredential`, Import der
+  Node-RED-Felder); TLS-Config bekommt `passphrase` als `WidgetCredential`; Benutzernamen von
+  MQTT-Broker und HTTP-Proxy werden auf Wunsch ebenfalls geheim (eigener Widget-Typ
+  `credential` mit `Masked: false`? – Entscheidung im Paket, Node-RED behandelt `user` als
+  nicht maskiertes Credential). Abnahme: `schema_test.go` und je ein REST-Test, dass die Werte
+  maskiert und nicht exportiert werden.
+- **Cron-Lücken.** `L` (letzter Tag des Monats), `W` und `#` (n-ter Wochentag) im Parser,
+  soweit cronosjs sie kennt; Tabellentests gegen Werte, die mit Node-RED ermittelt wurden.
+- **Kontext aus Node-RED übernehmen (optional).** Einmaliger Import eines Node-RED
+  `context/`-Verzeichnisses (`localfilesystem`) in einen Go-RED-Store, per Kommandozeile
+  (`go-red -import-context <dir> -store file`), mit Zuordnung der Node-RED-IDs über die
+  importierten Flows.
 
 ### Phase 4 — Ausdrücke und Typed Values (L4, L11)
 
@@ -267,6 +291,11 @@ Offene Punkte:
 
 - Node-RED-Admin-API v2 (`/flows` mit `rev`, `/flow/:id`, `/nodes`, `/context`) neben der
   eigenen API, gleiche Middleware.
+- `/context/global`, `/context/flow/:id`, `/context/node/:id[/:key]` mit `?store=`: lesen
+  über `registry.ContextStorage`, Löschen eines Schlüssels; Werte wie Node-RED
+  (`{msg, format}` je Store). Dafür braucht `ContextStorage` eine Auflistung der Scopes, die
+  Engine eine Methode, die Kontext außerhalb eines Deploys öffnet. Credentials bleiben auch in
+  `/flows` maskiert (`credentials: {has_password: true}` wie Node-RED).
 - `adminAuth`: Benutzer mit bcrypt-Passwörtern, Rollen `read`/`*`, Tokens; optional OIDC.
 
 ### Phase 7 — Erweiterbarkeit und Nodes (L5, L13)
@@ -278,7 +307,12 @@ Offene Punkte:
 
 ### Phase 8 — Editor-Parität (L16–L18)
 
-- Kontext-Tab, flowübergreifende Suche, Diff vor Deploy, Bibliothek, Config-Node-Verwaltung.
+- Kontext-Tab (Node, Flow, Global, je Store; Aktualisieren und Löschen von Schlüsseln) auf der
+  REST-Seite von Phase 6.
+- Inject-Zeitplan im Editor: Wochentage als Checkboxen statt Cron-Liste, Uhrzeit-Picker,
+  Vorschau der nächsten fünf Ausführungen (Server berechnet sie mit `inject.Cron`, z. B.
+  `GET /api/nodes/inject/schedule?…`), Validierung des Cron-Ausdrucks schon im Formular.
+- Flowübergreifende Suche, Diff vor Deploy, Bibliothek, Config-Node-Verwaltung.
 - Projects (Git) als letzter Schritt.
 
 ---
@@ -291,13 +325,30 @@ Offene Punkte:
 | 1 | Node-API, Function-Node | 0 |
 | 2 | Subflows, Gruppen, Env | 0, 1 |
 | 3 | Cron, Kontext-Stores, Credentials | 0 |
+| 3.1 | Nacharbeiten: Backups bereinigen, Kontext aufräumen, Node-RED-Credentials, weitere Geheimnisse, Cron-Lücken | 3 |
 | 4 | JSONata, Typed Values | 0 |
 | 5 | Link über Flows, Deploy-Modi | 1, 2 |
-| 6 | Admin-API, Benutzer | 3, 5 |
+| 6 | Admin-API, Benutzer | 3, 3.1, 5 |
 | 7 | Erweiterbarkeit, Nodes | 1 |
 | 8 | Editor-Parität | 2, 3 |
 
-Phasen 3 und 4 können nach Phase 0 parallel zu 1 und 2 laufen.
+Phasen 3 und 4 können nach Phase 0 parallel zu 1 und 2 laufen, Phase 3.1 parallel zu 4.
+
+**Zusammenführung von Phase 2 und Phase 3.** Beide Branches ändern die Engine; wer zuerst nach
+`main` geht, gewinnt, der andere führt nach. Zu prüfen beim Zusammenführen:
+
+- Konflikte in `internal/engine/engine.go` (`Deploy`, `deployLocked`, `UpdateFlow`,
+  `DeleteFlow`, `GetFlow`/`GetAllFlows`), `internal/engine/runtime.go` (`newNodeRuntime`
+  mit der `Context`-Option, `plan()`) und `internal/nodered/mapping.go`.
+- Subflow-Instanzen: Node-Kontext über `nodeContextID(flowID, präfixierte ID)`; Aufräumen
+  (Phase 3.1, `Clean`) muss die präfixierten IDs kennen, sonst löscht es den Kontext der
+  Instanzen.
+- Geheimnisse in Subflow-Definitionen: `SecretFields`-Maskierung, `CredentialFlowStore` und
+  `ExportFlow` müssen auch die Nodes in Subflow-Definitionen erfassen (je nach Modell aus
+  Phase 2 eigene Datei oder Teil des Flows).
+- Schema-Version 5 kommt aus Phase 2; Phase 3 hat keine Migration und braucht keine.
+- Abnahme: `make check` und Playwright grün; ein Test mit einem Subflow, der einen
+  MQTT-Broker mit Passwort und einen Function-Node mit `flow.set(…, "file")` enthält.
 
 ## 4. Definition of Done
 
