@@ -1,6 +1,7 @@
 package nodered
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -62,5 +63,31 @@ func TestInjectScheduleRoundTrip(t *testing.T) {
 		out := Raw{}
 		exportInjectSchedule(c, out)
 		assert.Equal(t, crontab, out["crontab"])
+	}
+}
+
+func TestImportCredentials(t *testing.T) {
+	data := `[
+ {"id":"tab","type":"tab","label":"T"},
+ {"id":"b","type":"mqtt-broker","broker":"localhost","port":"1883","credentials":{"user":"u","password":"pw"}},
+ {"id":"o","type":"mqtt out","z":"tab","topic":"t","broker":"b","wires":[]},
+ {"id":"x","type":"ui_thing","z":"tab","credentials":{"token":"secret"},"wires":[]}
+]`
+	result, err := Import([]byte(data))
+	if !assert.NoError(t, err) {
+		return
+	}
+	flow := result.Flows[0]
+	assert.Equal(t, "u", flow.Nodes["b"].Config["username"])
+	assert.Equal(t, "pw", flow.Nodes["b"].Config["password"])
+	assert.NotContains(t, flow.Nodes["x"].Config, "credentials", "unknown credentials are not kept in the clear")
+	assert.Contains(t, strings.Join(result.Warnings, "\n"), `credential "token"`)
+
+	exported := Export(flow)
+	for _, n := range exported {
+		if n["id"] == "b" {
+			assert.Equal(t, map[string]interface{}{"user": "u"}, n["credentials"])
+			assert.NotContains(t, n, "password")
+		}
 	}
 }
