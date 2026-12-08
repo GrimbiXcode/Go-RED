@@ -562,17 +562,30 @@ func (s *server) handleExportFlow(w http.ResponseWriter, r *http.Request) {
 
 	if r.URL.Query().Get("format") == "node-red" {
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=flow-%s.node-red.json", flowID))
-		writeJSON(w, http.StatusOK, nodered.Export(flow))
+		writeJSON(w, http.StatusOK, nodered.Export(flow, s.engine.SubflowsUsedBy(flow.Nodes)))
 		return
 	}
 
 	// The export carries the schema version so an import by a later build
 	// can run the same migrations as a flow file.
+	// The subflows the flow uses travel with it.
+	used := s.engine.SubflowsUsedBy(flow.Nodes)
+	subflows := make([]dto.Subflow, len(used))
+	for i, sf := range used {
+		subflows[i] = dto.SubflowToWire(sf)
+	}
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=flow-%s.json", flowID))
 	writeJSON(w, http.StatusOK, struct {
 		SchemaVersion int `json:"schemaVersion"`
-		dto.Flow
-	}{state.CurrentSchemaVersion(), dto.ToWire(flow)})
+		goREDExport
+	}{state.CurrentSchemaVersion(), goREDExport{Flow: dto.ToWire(flow), Subflows: subflows}})
+}
+
+// goREDExport is the body of a Go-RED export (besides schemaVersion): the
+// flow and the subflows it uses.
+type goREDExport struct {
+	dto.Flow
+	Subflows []dto.Subflow `json:"subflows,omitempty"`
 }
 
 func (s *server) handleImportFlow(w http.ResponseWriter, r *http.Request) {
@@ -589,8 +602,8 @@ func (s *server) handleImportFlow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var importData dto.Flow
-	if err := decodeGoREDExport(body, &importData); err != nil {
+	var export goREDExport
+	if err := decodeGoREDExport(body, &export); err != nil {
 		if errors.Is(err, state.ErrSchemaVersionTooNew) {
 			writeError(w, http.StatusBadRequest, "the flow was exported by a newer Go-RED")
 			return
@@ -599,6 +612,7 @@ func (s *server) handleImportFlow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	importData := export.Flow
 	importData.Name = strings.TrimSpace(sanitizeString(importData.Name))
 	importData.Description = sanitizeString(importData.Description)
 	if importData.Name == "" {
@@ -613,6 +627,16 @@ func (s *server) handleImportFlow(w http.ResponseWriter, r *http.Request) {
 	dto.PopulateFromWire(flow, importData)
 	s.sanitizeNodes(flow)
 
+	subflows := make([]*engine.Subflow, len(export.Subflows))
+	for i, sf := range export.Subflows {
+		subflows[i] = dto.SubflowFromWire(sf)
+	}
+	importedSubflows, err := s.importSubflows(subflows, []*engine.Flow{flow})
+	if err != nil {
+		writeEngineError(w, err)
+		return
+	}
+
 	if err := s.engine.AddFlow(flow); err != nil {
 		writeEngineError(w, err)
 		return
@@ -626,6 +650,7 @@ func (s *server) handleImportFlow(w http.ResponseWriter, r *http.Request) {
 		"originalId": originalID,
 		"name":       flow.Name,
 		"flows":      []map[string]interface{}{{"flowId": flow.ID, "originalId": originalID, "name": flow.Name}},
+		"subflows":   importedSubflows,
 		"warnings":   []string{},
 		"message":    "Flow imported successfully",
 	})
@@ -633,16 +658,30 @@ func (s *server) handleImportFlow(w http.ResponseWriter, r *http.Request) {
 
 // decodeGoREDExport decodes a Go-RED export into out after upgrading it to
 // the current schema version (state.Migrate); exports without a
-// schemaVersion predate it and run the whole chain.
-func decodeGoREDExport(body []byte, out *dto.Flow) error {
+// schemaVersion predate it and run the whole chain. The subflows in the
+// export run the same chain from the export's version.
+func decodeGoREDExport(body []byte, out *goREDExport) error {
 	var raw map[string]any
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return err
 	}
+	version := raw["schemaVersion"]
 	if err := state.Migrate(raw); err != nil {
 		return err
 	}
 	delete(raw, "schemaVersion")
+	subflows, _ := raw["subflows"].([]any)
+	for _, item := range subflows {
+		sf, ok := item.(map[string]any)
+		if !ok {
+			return errors.New("subflow is not an object")
+		}
+		sf["schemaVersion"] = version
+		if err := state.Migrate(sf); err != nil {
+			return err
+		}
+		delete(sf, "schemaVersion")
+	}
 	upgraded, err := json.Marshal(raw)
 	if err != nil {
 		return err
@@ -657,8 +696,14 @@ func (s *server) importNodeRED(w http.ResponseWriter, body []byte) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if len(result.Flows) == 0 {
+	if len(result.Flows) == 0 && len(result.Subflows) == 0 {
 		writeError(w, http.StatusBadRequest, "the export contains no flows")
+		return
+	}
+
+	importedSubflows, err := s.importSubflows(result.Subflows, result.Flows)
+	if err != nil {
+		writeEngineError(w, err)
 		return
 	}
 
@@ -683,16 +728,18 @@ func (s *server) importNodeRED(w http.ResponseWriter, body []byte) {
 	if warnings == nil {
 		warnings = []string{}
 	}
-	writeJSON(w, http.StatusCreated, map[string]interface{}{
-		"status":     "imported",
-		"format":     "node-red",
-		"flowId":     imported[0]["flowId"],
-		"originalId": imported[0]["originalId"],
-		"name":       imported[0]["name"],
-		"flows":      imported,
-		"warnings":   warnings,
-		"message":    fmt.Sprintf("%d flow(s) imported from Node-RED", len(imported)),
-	})
+	response := map[string]interface{}{
+		"status":   "imported",
+		"format":   "node-red",
+		"flows":    imported,
+		"subflows": importedSubflows,
+		"warnings": warnings,
+		"message":  fmt.Sprintf("%d flow(s) and %d subflow(s) imported from Node-RED", len(imported), len(importedSubflows)),
+	}
+	if len(imported) > 0 {
+		response["flowId"], response["originalId"], response["name"] = imported[0]["flowId"], imported[0]["originalId"], imported[0]["name"]
+	}
+	writeJSON(w, http.StatusCreated, response)
 }
 
 // sanitizeNodes strips control characters from user-visible node strings.

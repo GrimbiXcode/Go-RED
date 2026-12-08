@@ -32,13 +32,13 @@ the server log).
 | `GET /metrics` | – | Prometheus text format | see *Operations*; guarded by the token like the API |
 | `GET /api/flows` | – | `FlowSummary[]` | every known flow, running or not |
 | `POST /api/flows` | `FlowCreateRequest {id?, name, description?}` | `201 Flow` | `id` is optional; it must be a safe file name |
-| `POST /api/flows/import` | `Flow` (a Go-RED export) **or** a Node-RED `flows.json` array | `201 {status: "imported", format, flowId, originalId, name, flows: [{flowId, originalId, name}], warnings: string[], message}` | `format` is `go-red` or `node-red`; every imported flow gets a fresh id, `originalId` echoes the file's; a Node-RED array yields one flow per tab (`flows`, first one in `flowId`) and `warnings` lists what could not be mapped (see *Node-RED import and export*). Rate limited (`429`, see *Authentication and origins*) |
+| `POST /api/flows/import` | `Flow` (a Go-RED export) **or** a Node-RED `flows.json` array | `201 {status: "imported", format, flowId?, originalId?, name?, flows: [{flowId, originalId, name}], subflows: [{subflowId, originalId, name}], warnings: string[], message}` | `format` is `go-red` or `node-red`; every imported flow gets a fresh id, `originalId` echoes the file's; a Node-RED array yields one flow per tab (`flows`, first one in `flowId`) and `warnings` lists what could not be mapped (see *Node-RED import and export*). Rate limited (`429`, see *Authentication and origins*) |
 | `GET /api/flows/{id}` | – | `Flow` | the **draft definition**, including `deployedAt` |
 | `PUT /api/flows/{id}` | `FlowUpdateRequest {name?, description?, nodes?, connections?, groups?, config?, order?}` | `Flow` | saves the draft only; a running instance is untouched until the next deploy. A body with only `order` moves the tab and does not count as an edit (`updatedAt` stays) |
 | `DELETE /api/flows/{id}` | – | `{status: "deleted", flowId}` | stops the flow first |
 | `POST /api/flows/{id}/deploy` | – | `DeployResponse {flowId, status, updatedAt?, deployedAt?, message?}` | runs a snapshot of the draft; `422` with the reason when it cannot run; rate limited (`429`) |
 | `POST /api/flows/{id}/undeploy` | – | `DeployResponse` | the definition stays, status becomes `draft` |
-| `GET /api/flows/{id}/export` | – | `Flow` plus `schemaVersion` as a download | the import runs the flow-file migrations on it (an export without `schemaVersion` counts as version 1, a newer one is refused with `400`); `?format=node-red` returns the flow as a Node-RED `flows.json` array instead |
+| `GET /api/flows/{id}/export` | – | `Flow` plus `schemaVersion` and `subflows` (every subflow it uses) as a download | the import runs the flow-file migrations on it (an export without `schemaVersion` counts as version 1, a newer one is refused with `400`); `?format=node-red` returns the flow as a Node-RED `flows.json` array instead |
 | `GET /api/subflows` | – | `Subflow[]` | every subflow definition, sorted by name |
 | `POST /api/subflows` | `Subflow` (`id` optional) | `201 Subflow` | a body without nodes, inputs and outputs gets one input and one output; `409` if the id exists, `422` if it is invalid (no name, more than one input, a connection to a missing node or output, a group listing missing members, an instance of itself, directly or through other subflows) |
 | `GET /api/subflows/{id}` | – | `Subflow` | |
@@ -177,13 +177,24 @@ directions. The import is detected by the body's first byte (`[`).
 | `wires[i][j]` | a connection from output port `i` to the target's `input`; port `0` is `output`, a switch's and a function's ports are `"0"`, `"1"`, … |
 | `d: true` | `disabled: true` |
 | config nodes (`mqtt-broker`, `tls-config`, `websocket-listener`, `websocket-client`, `http proxy`, anything without `wires`) | copied into every flow whose nodes reference them (`broker`, `server`, `tls`, `proxy`); exported without `z` |
-| `subflow`, `subflow:*`, `group` | skipped, with a warning |
+| `subflow` | a `Subflow` with a fresh id `sf-<uuid>` (`name`, `info` → description, `category`, `color`, `icon`, `env`, `outputLabels` → output labels); its nodes (`z` = the subflow id) become the subflow's nodes; `in[0].wires` become connections from `$in`, `out[k].wires` connections to `$out` port `k` (a wire from the subflow's own id is `$in` → `$out`). A second input and the status output are dropped with a warning |
+| `subflow:<id>` | an instance node of type `subflow:<new id>`; `env` → `config.env`; output ports `"0"`, `"1"`, … |
+| `group` | a `Group` of its tab or subflow (`nodes`, `style`, `env`, `x`, `y`, `w`, `h`); members on another tab are dropped with a warning |
+| `env` entries | `EnvVar {name, type, value}`; types other than `str`, `num`, `bool`, `json`, `env` (e.g. `cred`, `jsonata`) become `str` with a warning |
 | known types (inject, debug, function, switch, change, template, delay, trigger, exec, range, rbe, batch, split, join, link in/out, catch, status, complete, comment, sort, csv, html, json, xml, yaml, file, file in, watch, http in/request/response, mqtt in/out, tcp in/out/request, udp in/out, websocket in/out, junction) | properties are mapped field by field (`mapping.go`), e.g. `payload`/`payloadType` → typed `payload`, function `func`/`outputs`/`initialize`/`finalize`/`timeout` → `code`/`outputs`/`initialize`/`finalize`/`timeout` (`libs` is dropped with a warning), switch `rules[].t/v/vt` → `operator/value{type,value}`; an unsupported switch operator stays in place so the ports keep lining up, with a warning |
 | unknown types | kept with their raw properties (minus `id`, `type`, `z`, `x`, `y`, `wires`) and reported in `warnings`; the flow cannot deploy until they are replaced |
 
 Warnings are de-duplicated with a count and returned by the import; the
 editor shows a preview (format, tabs, unsupported types) before importing
 and the warnings as a toast afterwards.
+
+The export (`?format=node-red`) starts with the definition, groups and
+nodes of every subflow the flow uses (also through other subflows), then
+the tab, its groups and nodes; members carry `g`. The Go-RED export carries
+the same subflows as `subflows: Subflow[]`. Either import creates every
+subflow of the file under a fresh id (importing the same file twice makes
+two copies) and answers with `subflows: [{subflowId, originalId, name}]`
+next to `flows`; a Node-RED file with only subflows is a valid import.
 
 ## WebSocket
 

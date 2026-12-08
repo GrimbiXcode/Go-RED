@@ -3,6 +3,8 @@ package nodered
 import (
 	"strconv"
 	"strings"
+
+	"github.com/GrimbiXcode/Go-RED/internal/engine"
 )
 
 // Everything Node-RED puts on a node besides its configuration.
@@ -20,6 +22,13 @@ var msUnit = map[string]float64{"second": 1000, "minute": 60000, "hour": 3600000
 // properties are kept so nothing is lost.
 func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bool) {
 	c := map[string]interface{}{}
+	if _, instance := engine.SubflowID(typ); instance {
+		// A subflow instance carries only its property overrides.
+		if env := convertEnv(raw["env"], w); len(env) > 0 {
+			c["env"] = envConfig(env)
+		}
+		return c, true
+	}
 	switch typ {
 	case "inject":
 		payload, ptype := str(raw["payload"]), str(raw["payloadType"])

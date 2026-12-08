@@ -244,3 +244,18 @@ func (e *FlowEngine) persistSubflowLocked(sf *Subflow) error {
 	}
 	return nil
 }
+
+// SubflowsUsedBy returns copies of every subflow the nodes place, directly
+// or through other subflows, sorted by ID (exports). Unknown IDs are left
+// out.
+func (e *FlowEngine) SubflowsUsedBy(nodes map[string]*Node) []*Subflow {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	used := e.collectSubflowsLocked(nodes)
+	out := make([]*Subflow, 0, len(used))
+	for _, sf := range used {
+		out = append(out, sf)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}

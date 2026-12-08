@@ -3,6 +3,9 @@ package main
 import (
 	"net/http"
 	"strings"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
@@ -82,6 +85,49 @@ func (s *server) handleDeleteSubflow(w http.ResponseWriter, r *http.Request) {
 	}
 	s.notify.SubflowsChanged()
 	writeJSON(w, http.StatusOK, map[string]interface{}{"status": "deleted", "subflowId": id})
+}
+
+// importSubflows registers imported subflows under fresh IDs and points
+// the instances in flows and in the subflows themselves at them. It
+// returns {subflowId, originalId, name} per subflow.
+func (s *server) importSubflows(subflows []*engine.Subflow, flows []*engine.Flow) ([]map[string]interface{}, error) {
+	rename := map[string]string{}
+	for _, sf := range subflows {
+		rename[sf.ID] = "sf-" + uuid.New().String()
+	}
+	retype := func(nodes map[string]*engine.Node) {
+		for _, n := range nodes {
+			if id, ok := engine.SubflowID(n.Type); ok {
+				if next, ok := rename[id]; ok {
+					n.Type = engine.SubflowTypePrefix + next
+				}
+			}
+		}
+	}
+	for _, f := range flows {
+		retype(f.Nodes)
+	}
+	out := make([]map[string]interface{}, 0, len(subflows))
+	for _, sf := range subflows {
+		retype(sf.Nodes)
+	}
+	for _, sf := range subflows {
+		originalID := sf.ID
+		sf.ID = rename[originalID]
+		sf.CreatedAt = time.Time{}
+		sanitizeSubflow(sf)
+		if sf.Name == "" {
+			sf.Name = "Imported subflow"
+		}
+		if _, err := s.engine.CreateSubflow(sf); err != nil {
+			return nil, err
+		}
+		out = append(out, map[string]interface{}{"subflowId": sf.ID, "originalId": originalID, "name": sf.Name})
+	}
+	if len(subflows) > 0 {
+		s.notify.SubflowsChanged()
+	}
+	return out, nil
 }
 
 // sanitizeSubflow strips control characters from the subflow's

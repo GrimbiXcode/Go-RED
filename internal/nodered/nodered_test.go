@@ -118,12 +118,13 @@ func TestImport_NodesWithoutTabAndSubflows(t *testing.T) {
 	]`
 	result, err := Import([]byte(data))
 	require.NoError(t, err)
-	require.Len(t, result.Flows, 1, "nodes whose tab is missing land in one flow; subflow members are skipped")
+	require.Len(t, result.Flows, 1, "nodes whose tab is missing land in one flow; subflow members go to the subflow")
 	assert.Equal(t, "Imported flow", result.Flows[0].Name)
 	assert.Len(t, result.Flows[0].Nodes, 2)
 	assert.Len(t, result.Flows[0].Connections, 1)
+	require.Len(t, result.Subflows, 1)
+	assert.Contains(t, result.Subflows[0].Nodes, "i1")
 	joined := strings.Join(result.Warnings, "\n")
-	assert.Contains(t, joined, "subflow")
 	assert.Contains(t, joined, "timestamp")
 }
 
@@ -132,7 +133,7 @@ func TestExport_RoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	main := result.Flows[0]
 
-	exported := Export(main)
+	exported := Export(main, nil)
 	require.Equal(t, "tab", exported[0]["type"])
 	assert.Equal(t, "Main", exported[0]["label"])
 
@@ -189,7 +190,7 @@ func TestFunctionNode_OutputsStartStopAndLibs(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{"fn:0->a", "fn:2->a", "fn:2->b"}, pairs)
 
-	exported := Export(flow)
+	exported := Export(flow, nil)
 	var fn Raw
 	for _, raw := range exported {
 		if raw["id"] == "fn" {
