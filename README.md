@@ -95,7 +95,7 @@ measured are in [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
 | Function node | JavaScript (goja): `msg`, several outputs, `node.send`/`done`/`status`, context, `env`, timers, `await`, On Start/On Stop; no npm modules | JavaScript (V8), the same API, npm modules |
 | Additional nodes | Go packages compiled in | npm packages installed at run time |
 | Subflows, groups | yes: nested subflows with instance env, groups with env; edited on the canvas, imported and exported (no subflow status output) | yes |
-| JSONata | yes: the reference implementation in goja, in Change, Switch, Inject, Join (reduce) and Sort; slower than in Node-RED (`docs/PERFORMANCE.md`) | yes |
+| JSONata | yes: a Go port of the reference that passes its official test suite, in Change, Switch, Inject, Join (reduce) and Sort; a few µs per evaluation (`docs/PERFORMANCE.md`) | yes |
 | Links | link out, link in and link call (with return and timeout), within a flow and across flows | yes |
 | Deploy | per flow or across flows; full, modified flows or modified nodes only; a save based on an older version is refused and the editor asks | full, modified flows, modified nodes |
 | Context | node, flow and global; named `memory` and `localfilesystem` stores | memory and persistent stores |
