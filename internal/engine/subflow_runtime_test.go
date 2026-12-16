@@ -66,12 +66,18 @@ type catcher struct {
 }
 
 func (c *catcher) SetConfig(map[string]any) error { return nil }
-func (c *catcher) Start(_ context.Context, out registry.Output) error {
+
+// EagerlyReady makes Deploy wait for the subscription, as for a real
+// Catch node; otherwise a message sent right after Deploy may fail before
+// anyone listens.
+func (c *catcher) EagerlyReady() {}
+func (c *catcher) Start(ctx context.Context, out registry.Output) error {
 	out.(*registry.NodeRuntime).OnError(func(evt registry.NodeErrorEvent) {
 		c.mu.Lock()
 		c.events = append(c.events, evt)
 		c.mu.Unlock()
 	})
+	registry.SignalReady(ctx)
 	return nil
 }
 

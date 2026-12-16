@@ -322,7 +322,10 @@ func TestRuntimeServices(t *testing.T) {
 	flow.Config.Environment = map[string]string{"GORED_ENGINE_TEST_HOST": "flow"}
 	require.NoError(t, e.Deploy(flow))
 
+	// One after the other: the flow runs messages concurrently, and the
+	// probe's read-modify-write of its counter is not atomic.
 	require.NoError(t, e.InjectMessage("services", "probe", registry.Msg{}))
+	sink.waitFor(t, 1)
 	require.NoError(t, e.InjectMessage("services", "probe", registry.Msg{}))
 	got := sink.waitFor(t, 2)
 	assert.Equal(t, "flow", got[0]["host"], "flow environment wins over the process")
