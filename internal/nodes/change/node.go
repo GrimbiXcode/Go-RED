@@ -109,8 +109,53 @@ func applyRule(rule Rule, valueResolver typedvalue.Resolver, propResolver typedv
 	}
 }
 
-// Validate checks the configuration (every rule list is valid).
-func (n *Node) Validate() error { return nil }
+// Validate checks every rule: a known action, well-formed targets, and a
+// "set" value that resolves (a JSONata syntax error fails the deploy).
+func (n *Node) Validate() error {
+	for i, r := range n.Rules {
+		if err := validateRef(r.Target); err != nil {
+			return fmt.Errorf("change: rule %d: target: %w", i, err)
+		}
+		switch r.Action {
+		case "set":
+			if err := r.Value.Validate(); err != nil {
+				return fmt.Errorf("change: rule %d: %w", i, err)
+			}
+		case "move":
+			if err := validateRef(r.MoveTo); err != nil {
+				return fmt.Errorf("change: rule %d: move to: %w", i, err)
+			}
+		case "change":
+			if r.FromRegex {
+				if _, err := regexp.Compile(r.From); err != nil {
+					return fmt.Errorf("change: rule %d: invalid regex %q: %w", i, r.From, err)
+				}
+			}
+		case "delete":
+		default:
+			return fmt.Errorf("change: rule %d: unsupported action %q", i, r.Action)
+		}
+	}
+	return nil
+}
+
+func validateRef(ref typedvalue.PropertyRef) error {
+	switch ref.Type {
+	case typedvalue.TypeMsg:
+		if ref.Path == "" {
+			return fmt.Errorf("the message property is empty")
+		}
+		_, err := typedvalue.ParsePath(ref.Path)
+		return err
+	case typedvalue.TypeFlow, typedvalue.TypeGlobal:
+		if _, key := typedvalue.ParseContextKey(ref.Path); key == "" {
+			return fmt.Errorf("the context key is empty")
+		}
+		return nil
+	default:
+		return fmt.Errorf("unsupported type %q", ref.Type)
+	}
+}
 
 // SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {

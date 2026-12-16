@@ -23,6 +23,7 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
+	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
 )
 
 // Repeat modes (InjectConfig.Repeat).
@@ -64,6 +65,11 @@ type InjectConfig struct {
 	// Topic is an optional topic for the message.
 	Topic string `json:"topic"`
 
+	// Props set message properties to typed values each time the node
+	// fires, on top of Payload: a timestamp, a JSONata expression, context
+	// or environment values (Node-RED's inject properties).
+	Props []Prop `json:"props"`
+
 	// Repeat selects the repeat mode (Repeat* constants). Empty means
 	// RepeatInterval, the only mode configs written before the modes
 	// existed knew.
@@ -96,6 +102,13 @@ type InjectConfig struct {
 	OnceDelay  int64 `json:"onceDelay"`
 }
 
+// Prop is one inject property: Property is a message property expression
+// ("payload", "payload.items[0]"), Value what it is set to.
+type Prop struct {
+	Property string           `json:"property"`
+	Value    typedvalue.Value `json:"value"`
+}
+
 // NewInjectNode creates a new InjectNode with default configuration.
 func NewInjectNode() *InjectNode {
 	return &InjectNode{
@@ -112,13 +125,17 @@ func NewInjectNode() *InjectNode {
 // the configured payload when none is given) is sent on the output, with
 // the configured topic. A given message is remembered and reused by later
 // injections without one.
-func (n *InjectNode) Receive(_ context.Context, msg registry.Msg, out registry.Output) error {
+func (n *InjectNode) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
 	if msg != nil {
 		n.mu.Lock()
 		n.lastPayload = msg
 		n.mu.Unlock()
 	}
-	out.Send(0, n.injectPayload())
+	payload, err := n.injectPayload(ctx)
+	if err != nil {
+		return err
+	}
+	out.Send(0, payload)
 	return nil
 }
 
@@ -132,7 +149,7 @@ func (n *InjectNode) Start(ctx context.Context, out registry.Output) error {
 		if !n.wait(ctx, time.Duration(n.config.OnceDelay)*time.Millisecond) {
 			return nil
 		}
-		out.Send(0, n.configuredPayload())
+		n.fire(ctx, out)
 	}
 	if n.schedule == nil {
 		select {
@@ -155,8 +172,21 @@ func (n *InjectNode) Start(ctx context.Context, out registry.Output) error {
 		if !n.wait(ctx, next.Sub(now)) {
 			return nil
 		}
-		out.Send(0, n.configuredPayload())
+		n.fire(ctx, out)
 	}
+}
+
+// fire sends the configured message; a property that fails to resolve
+// (a JSONata error) is reported as the node's error and nothing is sent.
+func (n *InjectNode) fire(ctx context.Context, out registry.Output) {
+	msg, err := n.configuredPayload(ctx)
+	if err != nil {
+		if rt, ok := base.Runtime(ctx); ok {
+			rt.Error(err, nil)
+		}
+		return
+	}
+	out.Send(0, msg)
 }
 
 // wait sleeps for d on the node's clock and reports false when the flow
@@ -184,23 +214,50 @@ func (n *InjectNode) wait(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// configuredPayload returns a fresh copy of the configured payload (plus
-// topic), so downstream nodes mutating the message never touch the config.
-func (n *InjectNode) configuredPayload() registry.Msg {
-	return n.withTopic(registry.CloneMsg(n.config.Payload))
+// configuredPayload returns a fresh copy of the configured payload with
+// the properties applied (plus topic), so downstream nodes mutating the
+// message never touch the config.
+func (n *InjectNode) configuredPayload(ctx context.Context) (registry.Msg, error) {
+	msg := registry.CloneMsg(n.config.Payload)
+	if msg == nil {
+		msg = registry.Msg{}
+	}
+	if err := n.applyProps(ctx, msg); err != nil {
+		return nil, err
+	}
+	return n.withTopic(msg), nil
+}
+
+// applyProps sets every property in order; a JSONata expression sees the
+// message built so far.
+func (n *InjectNode) applyProps(ctx context.Context, msg registry.Msg) error {
+	if len(n.config.Props) == 0 {
+		return nil
+	}
+	values, props := base.Resolvers(ctx, msg)
+	for _, p := range n.config.Props {
+		v, err := p.Value.Resolve(values)
+		if err != nil {
+			return fmt.Errorf("inject: property %s: %w", p.Property, err)
+		}
+		ref := typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: p.Property}
+		if err := ref.Set(props, v); err != nil {
+			return fmt.Errorf("inject: property %s: %w", p.Property, err)
+		}
+	}
+	return nil
 }
 
 // injectPayload returns the payload for a manual injection: a copy of the
-// last message handed to Receive, or of the configured payload.
-func (n *InjectNode) injectPayload() registry.Msg {
+// last message handed to Receive, or the configured message.
+func (n *InjectNode) injectPayload(ctx context.Context) (registry.Msg, error) {
 	n.mu.Lock()
-	source := n.config.Payload
-	if n.lastPayload != nil {
-		source = n.lastPayload
-	}
-	payload := registry.CloneMsg(source)
+	last := n.lastPayload
 	n.mu.Unlock()
-	return n.withTopic(payload)
+	if last == nil {
+		return n.configuredPayload(ctx)
+	}
+	return n.withTopic(registry.CloneMsg(last)), nil
 }
 
 func (n *InjectNode) withTopic(payload map[string]interface{}) map[string]interface{} {
@@ -280,6 +337,14 @@ func (n *InjectNode) SetConfig(config map[string]interface{}) error {
 		n.config.Payload = payload
 	}
 	n.config.Topic = c.String("topic", n.config.Topic)
+	if raw, ok := config["props"].([]interface{}); ok {
+		n.config.Props = nil
+		for _, item := range raw {
+			m, _ := item.(map[string]interface{})
+			property, _ := m["property"].(string)
+			n.config.Props = append(n.config.Props, Prop{Property: property, Value: base.ParseValue(m["value"])})
+		}
+	}
 	n.config.Interval = c.Int64("interval", n.config.Interval)
 	n.config.Repeat = c.String("repeat", n.config.Repeat)
 	n.config.At = c.String("at", n.config.At)
@@ -301,6 +366,19 @@ func (n *InjectNode) compile() error {
 	}
 	if cfg.OnceDelay < 0 {
 		return errors.New("once delay cannot be negative")
+	}
+	for i, p := range cfg.Props {
+		if segs, err := typedvalue.ParsePath(p.Property); err != nil {
+			return fmt.Errorf("property %d: %w", i+1, err)
+		} else if len(segs) == 0 {
+			return fmt.Errorf("property %d: the message property is empty", i+1)
+		}
+		if p.Value.Type == typedvalue.TypeMsg {
+			return fmt.Errorf("property %s: an inject node has no message to read from", p.Property)
+		}
+		if err := p.Value.Validate(); err != nil {
+			return fmt.Errorf("property %s: %w", p.Property, err)
+		}
 	}
 	if cfg.Repeat == "" {
 		cfg.Repeat = RepeatInterval
@@ -379,6 +457,13 @@ var (
 	_ registry.Closeable = (*InjectNode)(nil)
 )
 
+// injectValueTypes are the types an inject property can take: every value
+// type but msg (there is no message to read).
+var injectValueTypes = []string{
+	registry.TypedString, registry.TypedNumber, registry.TypedBool, registry.TypedJSON, registry.TypedBin,
+	registry.TypedDate, registry.TypedJSONata, registry.TypedEnv, registry.TypedFlow, registry.TypedGlobal,
+}
+
 func init() {
 	repeatIs := func(modes ...string) *registry.Condition {
 		return &registry.Condition{Property: "repeat", Values: modes}
@@ -408,12 +493,40 @@ func init() {
 					Order:       1,
 					Widget:      registry.WidgetJSON,
 				},
+				"props": {
+					Type:        "array",
+					Description: `Message properties set each time the node fires, [{"property":"payload","value":{"type":"date","value":""}}]`,
+					Default:     []interface{}{},
+					Label:       "Properties",
+					Order:       2,
+					Widget:      registry.WidgetList,
+					Items: &registry.Schema{
+						Properties: map[string]registry.Property{
+							"property": {
+								Type:    "string",
+								Default: "payload",
+								Label:   "msg.",
+								Order:   1,
+								Widget:  registry.WidgetText,
+							},
+							"value": {
+								Type:       "object",
+								Default:    map[string]interface{}{"type": "date", "value": ""},
+								Label:      "Value",
+								Order:      2,
+								Widget:     registry.WidgetTypedInput,
+								TypedInput: &registry.TypedInputOptions{Types: injectValueTypes, Default: "str"},
+							},
+						},
+						Required: []string{"property", "value"},
+					},
+				},
 				"topic": {
 					Type:        "string",
 					Description: "Optional topic for the message",
 					Default:     "",
 					Label:       "Topic",
-					Order:       2,
+					Order:       3,
 					Widget:      registry.WidgetText,
 				},
 				"repeat": {
@@ -429,7 +542,7 @@ func init() {
 						{Value: RepeatCron, Label: "cron expression"},
 					},
 					Label:  "Repeat",
-					Order:  3,
+					Order:  4,
 					Widget: registry.WidgetSelect,
 				},
 				"interval": {
@@ -438,7 +551,7 @@ func init() {
 					Default:     0,
 					Min:         base.FloatPtr(0),
 					Label:       "Every",
-					Order:       4,
+					Order:       5,
 					Widget:      registry.WidgetDuration,
 					Unit:        "ms",
 					VisibleWhen: repeatIs(RepeatInterval),
@@ -450,7 +563,7 @@ func init() {
 					Pattern:     `^([01]?\d|2[0-3]):[0-5]\d$`,
 					Placeholder: "HH:MM",
 					Label:       "At",
-					Order:       5,
+					Order:       6,
 					Widget:      registry.WidgetText,
 					VisibleWhen: repeatIs(RepeatTime),
 				},
@@ -461,7 +574,7 @@ func init() {
 					Min:         base.FloatPtr(1),
 					Max:         base.FloatPtr(59),
 					Label:       "Every (minutes)",
-					Order:       6,
+					Order:       7,
 					Widget:      registry.WidgetNumber,
 					VisibleWhen: repeatIs(RepeatBetween),
 				},
@@ -472,7 +585,7 @@ func init() {
 					Min:         base.FloatPtr(0),
 					Max:         base.FloatPtr(23),
 					Label:       "From hour",
-					Order:       7,
+					Order:       8,
 					Widget:      registry.WidgetNumber,
 					VisibleWhen: repeatIs(RepeatBetween),
 				},
@@ -483,7 +596,7 @@ func init() {
 					Min:         base.FloatPtr(0),
 					Max:         base.FloatPtr(24),
 					Label:       "Until hour",
-					Order:       8,
+					Order:       9,
 					Widget:      registry.WidgetNumber,
 					VisibleWhen: repeatIs(RepeatBetween),
 				},
@@ -494,7 +607,7 @@ func init() {
 					Pattern:     `^(\*|[0-7](-[0-7])?(,[0-7](-[0-7])?)*)$`,
 					Placeholder: "*",
 					Label:       "On days",
-					Order:       9,
+					Order:       10,
 					Widget:      registry.WidgetText,
 					VisibleWhen: repeatIs(RepeatTime, RepeatBetween),
 				},
@@ -504,7 +617,7 @@ func init() {
 					Default:     "",
 					Placeholder: "*/5 * * * *",
 					Label:       "Cron",
-					Order:       10,
+					Order:       11,
 					Widget:      registry.WidgetText,
 					VisibleWhen: repeatIs(RepeatCron),
 				},
@@ -513,7 +626,7 @@ func init() {
 					Description: "Inject once when the flow is deployed",
 					Default:     false,
 					Label:       "Inject once after deploy",
-					Order:       11,
+					Order:       12,
 					Widget:      registry.WidgetBoolean,
 				},
 				"onceDelay": {
@@ -522,7 +635,7 @@ func init() {
 					Default:     0,
 					Min:         base.FloatPtr(0),
 					Label:       "after",
-					Order:       12,
+					Order:       13,
 					Widget:      registry.WidgetDuration,
 					Unit:        "ms",
 					VisibleWhen: &registry.Condition{Property: "injectOnce", Values: []string{"true"}},

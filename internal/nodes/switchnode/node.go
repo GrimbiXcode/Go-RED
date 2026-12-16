@@ -7,7 +7,9 @@
 // (rule index N -> port index N, port ID "N"). Comparison
 // semantics are a simplified, Go-idiomatic subset of Node-RED's JS-based
 // rules: numbers compare numerically if both sides parse as one, otherwise
-// as strings; there is no jsonata support (see docs/NODE_PALETTE_PLAN.md).
+// as strings. The property may be a JSONata expression or an environment
+// variable instead of a location, rule values take every typed-value type,
+// and the "jsonata_exp" operator matches when its expression is true.
 //
 // The number of output ports follows len(Rules) through
 // NodeMetadata.OutputsFrom (registry.OutputPortIDs); the two Outputs below
@@ -35,7 +37,10 @@ type Rule struct {
 
 // Node holds a Switch node's configuration.
 type Node struct {
+	// Property is the location under test (msg, flow, global); Expr, when
+	// set, replaces it with a jsonata or env value.
 	Property typedvalue.PropertyRef
+	Expr     *typedvalue.Value
 	Rules    []Rule
 	// CheckAll, if true (the default, matching Node-RED), evaluates every
 	// rule so a message can be routed to multiple outputs; if false,
@@ -47,7 +52,17 @@ type Node struct {
 // <rule index> for every match (only the first with CheckAll false).
 func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
 	valueResolver, propResolver := base.Resolvers(ctx, msg)
-	testVal, testExists := n.Property.Get(propResolver)
+	var testVal interface{}
+	var testExists bool
+	if n.Expr != nil {
+		v, err := n.Expr.Resolve(valueResolver)
+		if err != nil {
+			return fmt.Errorf("switch: property: %w", err)
+		}
+		testVal, testExists = v, v != nil
+	} else {
+		testVal, testExists = n.Property.Get(propResolver)
+	}
 
 	var matched []int
 	for i, rule := range n.Rules {
@@ -77,6 +92,15 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 // SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Property = base.ParsePropertyRef(config["property"], typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"})
+	n.Expr = nil
+	if t := n.Property.Type; t == typedvalue.TypeJSONata || t == typedvalue.TypeEnv {
+		// Not a location: the editor stores these as {type, value}.
+		v := base.ParseValue(config["property"])
+		if v.Value == "" {
+			v.Value = n.Property.Path
+		}
+		n.Expr = &v
+	}
 
 	n.CheckAll = true
 	if checkAll, ok := config["checkAll"].(bool); ok {
@@ -96,6 +120,50 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 				Value:    base.ParseValue(rm["value"]),
 				Value2:   base.ParseValue(rm["value2"]),
 			})
+		}
+	}
+	return n.Validate()
+}
+
+// valueOperators compare the property against Value; "btwn" also uses
+// Value2.
+var valueOperators = map[string]bool{
+	"eq": true, "neq": true, "lt": true, "lte": true, "gt": true, "gte": true,
+	"btwn": true, "cont": true, "regex": true, "jsonata_exp": true,
+}
+
+var plainOperators = map[string]bool{
+	"true": true, "false": true, "null": true, "nnull": true, "empty": true, "nempty": true, "else": true,
+}
+
+// Validate checks the property and every rule's operator and values.
+func (n *Node) Validate() error {
+	if n.Expr != nil {
+		if err := n.Expr.Validate(); err != nil {
+			return fmt.Errorf("switch: property: %w", err)
+		}
+	} else if n.Property.Type == typedvalue.TypeMsg {
+		if _, err := typedvalue.ParsePath(n.Property.Path); err != nil {
+			return fmt.Errorf("switch: property: %w", err)
+		}
+	}
+	for i, r := range n.Rules {
+		switch {
+		case plainOperators[r.Operator]:
+		case valueOperators[r.Operator]:
+			if r.Operator == "jsonata_exp" && r.Value.Type != typedvalue.TypeJSONata {
+				return fmt.Errorf("switch: rule %d: a JSONata rule needs a jsonata value", i)
+			}
+			if err := r.Value.Validate(); err != nil {
+				return fmt.Errorf("switch: rule %d: %w", i, err)
+			}
+			if r.Operator == "btwn" {
+				if err := r.Value2.Validate(); err != nil {
+					return fmt.Errorf("switch: rule %d: %w", i, err)
+				}
+			}
+		default:
+			return fmt.Errorf("switch: rule %d: unsupported operator %q", i, r.Operator)
 		}
 	}
 	return nil
@@ -119,6 +187,14 @@ func evaluateRule(rule Rule, testVal interface{}, testExists bool, resolver type
 		return isEmpty(testVal), nil
 	case "nempty":
 		return !isEmpty(testVal), nil
+	case "jsonata_exp":
+		// The expression sees the whole message; it matches when it is true.
+		v, err := rule.Value.Resolve(resolver)
+		if err != nil {
+			return false, err
+		}
+		b, ok := v.(bool)
+		return ok && b, nil
 	}
 
 	// Every remaining operator compares testVal against rule.Value, which
@@ -235,7 +311,7 @@ func init() {
 					Label:       "Property",
 					Order:       1,
 					Widget:      "typedInput",
-					TypedInput:  &registry.TypedInputOptions{Types: registry.PropertyRefTypes, Default: "msg"},
+					TypedInput:  &registry.TypedInputOptions{Types: []string{registry.TypedMsg, registry.TypedFlow, registry.TypedGlobal, registry.TypedJSONata, registry.TypedEnv}, Default: "msg"},
 				},
 				"rules": {
 					Type:        "array",
@@ -252,7 +328,7 @@ func init() {
 								Label:   "Operator",
 								Order:   1,
 								Widget:  "select",
-								Options: []registry.Option{{Value: "eq", Label: "=="}, {Value: "neq", Label: "!="}, {Value: "lt", Label: "<"}, {Value: "lte", Label: "<="}, {Value: "gt", Label: ">"}, {Value: "gte", Label: ">="}, {Value: "btwn", Label: "is between"}, {Value: "cont", Label: "contains"}, {Value: "regex", Label: "matches regex"}, {Value: "true", Label: "is true"}, {Value: "false", Label: "is false"}, {Value: "null", Label: "is null"}, {Value: "nnull", Label: "is not null"}, {Value: "empty", Label: "is empty"}, {Value: "nempty", Label: "is not empty"}, {Value: "else", Label: "otherwise"}},
+								Options: []registry.Option{{Value: "eq", Label: "=="}, {Value: "neq", Label: "!="}, {Value: "lt", Label: "<"}, {Value: "lte", Label: "<="}, {Value: "gt", Label: ">"}, {Value: "gte", Label: ">="}, {Value: "btwn", Label: "is between"}, {Value: "cont", Label: "contains"}, {Value: "regex", Label: "matches regex"}, {Value: "true", Label: "is true"}, {Value: "false", Label: "is false"}, {Value: "null", Label: "is null"}, {Value: "nnull", Label: "is not null"}, {Value: "empty", Label: "is empty"}, {Value: "nempty", Label: "is not empty"}, {Value: "jsonata_exp", Label: "JSONata expression is true"}, {Value: "else", Label: "otherwise"}},
 							},
 							"value": {
 								Type:        "object",
@@ -261,7 +337,7 @@ func init() {
 								Order:       2,
 								Widget:      "typedInput",
 								TypedInput:  &registry.TypedInputOptions{Types: registry.ValueTypes, Default: "str"},
-								VisibleWhen: &registry.Condition{Property: "operator", Values: []string{"eq", "neq", "lt", "lte", "gt", "gte", "btwn", "cont", "regex"}},
+								VisibleWhen: &registry.Condition{Property: "operator", Values: []string{"eq", "neq", "lt", "lte", "gt", "gte", "btwn", "cont", "regex", "jsonata_exp"}},
 							},
 							"value2": {
 								Type:        "object",
@@ -286,7 +362,7 @@ func init() {
 				},
 			},
 		},
-		Help:        "**Routes messages by rules.** Each rule owns one output port; a message is sent to the port of every rule that matches (or only the first, with *Check all rules* off). *otherwise* matches when no earlier rule did.",
+		Help:        "**Routes messages by rules.** Each rule owns one output port; a message is sent to the port of every rule that matches (or only the first, with *Check all rules* off). *otherwise* matches when no earlier rule did. The property can also be a JSONata expression over the message, and *JSONata expression is true* matches when the rule's expression yields `true` (e.g. `payload.temp > 20 and topic = \"kitchen\"`).",
 		OutputsFrom: &registry.OutputsFrom{Property: "rules", Label: "{{operator}} {{value.value}}"},
 		Icon:        "route",
 		Tags:        []string{"function", "switch", "route", "condition"},

@@ -9,6 +9,10 @@
 // parts.index corrected to match the new order (so a Join downstream still
 // works). Like Join, there is no timeout to flush an incomplete group.
 //
+// The sort key is a message property or a JSONata expression evaluated
+// against each message (Node-RED's "sort sequence by expression"), for
+// instance `payload.price * payload.count`.
+//
 // One completed group becomes N re-ordered output messages, each sent on
 // port 0 in order - the same fan-out shape internal/nodes/split has.
 package sortnode
@@ -33,7 +37,10 @@ type group struct {
 type Node struct {
 	// Property is compared across messages to order them; default
 	// msg.payload.
-	Property   typedvalue.PropertyRef
+	Property typedvalue.PropertyRef
+	// Expr, when set, is the jsonata value computing each message's key
+	// instead of Property.
+	Expr       *typedvalue.Value
 	Descending bool
 
 	mu     sync.Mutex
@@ -79,7 +86,9 @@ func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Out
 		return nil
 	}
 
-	n.sortMessages(ctx, ordered)
+	if err := n.sortMessages(ctx, ordered); err != nil {
+		return err
+	}
 	for i, msg := range ordered {
 		updatePartsIndex(msg, i)
 		out.Send(0, msg)
@@ -87,20 +96,39 @@ func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Out
 	return nil
 }
 
-func (n *Node) sortMessages(ctx context.Context, msgs []map[string]interface{}) {
-	valueOf := func(msg map[string]interface{}) interface{} {
-		_, r := base.Resolvers(ctx, msg)
-		v, _ := n.Property.Get(r)
-		return v
+// sortMessages orders msgs by their keys, each computed once (a JSONata
+// key is expensive).
+func (n *Node) sortMessages(ctx context.Context, msgs []map[string]interface{}) error {
+	type item struct {
+		msg map[string]interface{}
+		key interface{}
 	}
-
-	sort.SliceStable(msgs, func(i, j int) bool {
-		less := compare(valueOf(msgs[i]), valueOf(msgs[j])) < 0
-		if n.Descending {
-			return !less
+	items := make([]item, len(msgs))
+	for i, msg := range msgs {
+		values, props := base.Resolvers(ctx, msg)
+		var key interface{}
+		if n.Expr != nil {
+			v, err := n.Expr.Resolve(values)
+			if err != nil {
+				return fmt.Errorf("sort: key of message %d: %w", i, err)
+			}
+			key = v
+		} else {
+			key, _ = n.Property.Get(props)
 		}
-		return less
+		items[i] = item{msg: msg, key: key}
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		c := compare(items[i].key, items[j].key)
+		if n.Descending {
+			return c > 0
+		}
+		return c < 0
 	})
+	for i := range items {
+		msgs[i] = items[i].msg
+	}
+	return nil
 }
 
 // updatePartsIndex returns msg with a freshly-copied "parts" map (not a
@@ -149,8 +177,32 @@ func compare(a, b interface{}) int {
 // SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Property = base.ParsePropertyRef(config["property"], typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"})
+	n.Expr = nil
+	if n.Property.Type == typedvalue.TypeJSONata {
+		v := base.ParseValue(config["property"])
+		if v.Value == "" {
+			v.Value = n.Property.Path
+		}
+		n.Expr = &v
+	}
 	if d, ok := config["descending"].(bool); ok {
 		n.Descending = d
+	}
+	return n.Validate()
+}
+
+// Validate checks the sort key.
+func (n *Node) Validate() error {
+	if n.Expr != nil {
+		if err := n.Expr.Validate(); err != nil {
+			return fmt.Errorf("sort: key: %w", err)
+		}
+		return nil
+	}
+	if n.Property.Type == typedvalue.TypeMsg {
+		if _, err := typedvalue.ParsePath(n.Property.Path); err != nil {
+			return fmt.Errorf("sort: key: %w", err)
+		}
 	}
 	return nil
 }
@@ -180,7 +232,7 @@ func init() {
 					Label:       "Property",
 					Order:       1,
 					Widget:      "typedInput",
-					TypedInput:  &registry.TypedInputOptions{Types: registry.PropertyRefTypes, Default: "msg"},
+					TypedInput:  &registry.TypedInputOptions{Types: []string{registry.TypedMsg, registry.TypedFlow, registry.TypedGlobal, registry.TypedJSONata}, Default: "msg"},
 				},
 				"descending": {
 					Type:        "boolean",
@@ -192,7 +244,7 @@ func init() {
 				},
 			},
 		},
-		Help: "**Sorts an array** at the chosen property (numbers numerically, everything else as strings).",
+		Help: "**Sorts a message sequence** (from a `split` node) by the chosen property or by a JSONata expression over each message, numbers numerically and everything else as strings.",
 		Icon: "arrow-down-a-z",
 		Tags: []string{"flow-control", "sort", "sequence"},
 	})

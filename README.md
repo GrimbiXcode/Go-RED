@@ -13,8 +13,9 @@ Node-RED `flows.json` exports can be imported.
   </tr>
 </table>
 
-> **Status:** usable, not yet a drop-in replacement for Node-RED. JSONata
-> is missing; the plan to close the remaining gaps is
+> **Status:** usable, not yet a drop-in replacement for Node-RED. The
+> Node-RED admin API, deploy modes, links across flows and users are
+> missing; the plan to close the remaining gaps is
 > [`docs/NODE_RED_PARITY_PLAN.md`](docs/NODE_RED_PARITY_PLAN.md).
 
 ## Getting started
@@ -94,7 +95,7 @@ measured are in [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
 | Function node | JavaScript (goja): `msg`, several outputs, `node.send`/`done`/`status`, context, `env`, timers, `await`, On Start/On Stop; no npm modules | JavaScript (V8), the same API, npm modules |
 | Additional nodes | Go packages compiled in | npm packages installed at run time |
 | Subflows, groups | yes: nested subflows with instance env, groups with env; edited on the canvas, imported and exported (no subflow status output) | yes |
-| JSONata | no | yes |
+| JSONata | yes: the reference implementation in goja, in Change, Switch, Inject, Join (reduce) and Sort; slower than in Node-RED (`docs/PERFORMANCE.md`) | yes |
 | Context | node, flow and global; named `memory` and `localfilesystem` stores | memory and persistent stores |
 | Credentials | separate file, AES-256-GCM encrypted, never returned by the API or exported | separate, encrypted |
 | Concurrency | per-flow queue, bounded goroutines, every node cancellable | one event loop |
