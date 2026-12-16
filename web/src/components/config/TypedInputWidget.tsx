@@ -8,7 +8,13 @@ interface TypedValue {
   path?: string;
 }
 
-const ALL_TYPES = ['msg', 'flow', 'global', 'str', 'num', 'bool', 'json', 'env'];
+const ALL_TYPES = ['msg', 'flow', 'global', 'str', 'num', 'bool', 'json', 'bin', 're', 'date', 'jsonata', 'env'];
+
+/** Formats of the date type: milliseconds since the epoch, ISO 8601, a date object. */
+const DATE_FORMATS = ['', 'iso', 'object'];
+
+/** Types edited in a monospace text area. */
+const AREA_TYPES = ['json', 'bin', 'jsonata'];
 
 function normalize(raw: unknown, fallbackType: string): TypedValue {
   const typed = (raw && typeof raw === 'object' ? raw : {}) as Partial<TypedValue>;
@@ -19,8 +25,9 @@ function normalize(raw: unknown, fallbackType: string): TypedValue {
 
 /**
  * Node-RED's typed input: a type picker (msg., flow., global., string,
- * number, boolean, JSON, env) next to the value. Reference types are
- * stored as {type, path}, literal types as {type, value}.
+ * number, boolean, JSON, buffer, regular expression, timestamp, JSONata
+ * expression, env) next to the value. Reference types are stored as
+ * {type, path}, all others as {type, value}.
  */
 export function TypedInputWidget({ id, property, value, onChange, error }: WidgetProps) {
   const { t } = useTranslation();
@@ -51,13 +58,29 @@ export function TypedInputWidget({ id, property, value, onChange, error }: Widge
           <option value="true">{t('widgets.true')}</option>
           <option value="false">{t('widgets.false')}</option>
         </select>
-      ) : current.type === 'json' ? (
-        <textarea id={id} className={`${fieldClass(error)} font-mono`} rows={2} value={text} onChange={(event) => emit(current.type, event.target.value)} spellCheck={false} />
+      ) : current.type === 'date' ? (
+        <select id={id} className={fieldClass(error)} value={DATE_FORMATS.includes(text) ? text : ''} onChange={(event) => emit(current.type, event.target.value)}>
+          {DATE_FORMATS.map((format) => (
+            <option key={format} value={format}>
+              {t(`widgets.dateFormat.${format || 'ms'}`)}
+            </option>
+          ))}
+        </select>
+      ) : AREA_TYPES.includes(current.type) ? (
+        <textarea
+          id={id}
+          className={`${fieldClass(error)} font-mono`}
+          rows={2}
+          value={text}
+          placeholder={current.type === 'jsonata' ? 'payload.value * 2' : current.type === 'bin' ? '[1, 2, 3]' : ''}
+          onChange={(event) => emit(current.type, event.target.value)}
+          spellCheck={false}
+        />
       ) : (
         <input
           id={id}
           type="text"
-          className={`${fieldClass(error)} ${isRefType(current.type) ? 'font-mono' : ''}`}
+          className={`${fieldClass(error)} ${isRefType(current.type) || current.type === 're' ? 'font-mono' : ''}`}
           value={text}
           placeholder={isRefType(current.type) ? 'payload' : property.placeholder || ''}
           onChange={(event) => emit(current.type, event.target.value)}

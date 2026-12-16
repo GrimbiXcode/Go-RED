@@ -2,7 +2,6 @@ package typedvalue
 
 import (
 	"fmt"
-	"strings"
 )
 
 // ContextAccessor is the read-write counterpart to ContextGetter, needed by
@@ -21,7 +20,7 @@ type ContextAccessor interface {
 // "msg."/"flow."/"global." rather than only a literal.
 type PropertyRef struct {
 	Type Type   // TypeMsg, TypeFlow, or TypeGlobal - any other Type is invalid here
-	Path string // dot-separated message path ("payload.count"), or a context key ("#:(store)::a.b")
+	Path string // message property expression ("payload.items[0]", see ParsePath), or a context key ("#:(store)::a.b")
 }
 
 // PropertyResolver supplies the data a PropertyRef reads from or writes to.
@@ -71,8 +70,7 @@ func (ref PropertyRef) Set(r PropertyResolver, value interface{}) error {
 		if r.Message == nil {
 			return fmt.Errorf("typedvalue: message is nil")
 		}
-		setPath(r.Message, ref.Path, value)
-		return nil
+		return setPath(r.Message, ref.Path, value)
 	case TypeFlow, TypeGlobal:
 		store, key := ref.context(r)
 		if store == nil {
@@ -106,41 +104,25 @@ func (ref PropertyRef) Delete(r PropertyResolver) error {
 	}
 }
 
-// setPath writes value at a dot-separated path within msg, creating
-// map[string]interface{} values for any intermediate segment that doesn't
-// exist yet or isn't itself a map (overwriting it - matching Node-RED's
-// Change node, which does the same rather than erroring).
-func setPath(msg map[string]interface{}, path string, value interface{}) {
-	segments := strings.Split(path, ".")
-	current := msg
-	for i, segment := range segments {
-		if i == len(segments)-1 {
-			current[segment] = value
-			return
-		}
-		next, ok := current[segment].(map[string]interface{})
-		if !ok {
-			next = make(map[string]interface{})
-			current[segment] = next
-		}
-		current = next
+// setPath writes value at a property expression within msg, creating
+// objects and arrays on the way (overwriting values that are neither,
+// matching Node-RED's Change node rather than erroring).
+func setPath(msg map[string]interface{}, path string, value interface{}) error {
+	segs, err := ParsePath(path)
+	if err != nil {
+		return err
 	}
+	if len(segs) == 0 || segs[0].IsIndex {
+		return fmt.Errorf("typedvalue: cannot set the whole message")
+	}
+	set(msg, segs, value)
+	return nil
 }
 
-// deletePath removes the value at a dot-separated path within msg. A
-// missing intermediate segment is a no-op.
+// deletePath removes the value at a property expression within msg. A
+// missing step, or an invalid expression, is a no-op.
 func deletePath(msg map[string]interface{}, path string) {
-	segments := strings.Split(path, ".")
-	current := msg
-	for i, segment := range segments {
-		if i == len(segments)-1 {
-			delete(current, segment)
-			return
-		}
-		next, ok := current[segment].(map[string]interface{})
-		if !ok {
-			return
-		}
-		current = next
+	if segs := segmentsOf(path); len(segs) > 0 {
+		del(msg, segs)
 	}
 }

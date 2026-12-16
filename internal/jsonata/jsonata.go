@@ -204,6 +204,34 @@ func Compile(src string) (*Expr, error) {
 	return &Expr{src: src, path: pathOf(src)}, nil
 }
 
+var (
+	cacheMu sync.Mutex
+	cache   = map[string]*Expr{}
+)
+
+// Cached is Compile with a process-wide cache, for callers that hold an
+// expression's source rather than an Expr (typed values read from a node
+// configuration). Failed compilations are not cached.
+func Cached(src string) (*Expr, error) {
+	cacheMu.Lock()
+	e, ok := cache[src]
+	cacheMu.Unlock()
+	if ok {
+		return e, nil
+	}
+	e, err := Compile(src)
+	if err != nil {
+		return nil, err
+	}
+	cacheMu.Lock()
+	if len(cache) >= maxCached {
+		cache = map[string]*Expr{}
+	}
+	cache[src] = e
+	cacheMu.Unlock()
+	return e, nil
+}
+
 // MustCompile is Compile for expressions known to be valid; it panics on
 // an error.
 func MustCompile(src string) *Expr {

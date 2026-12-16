@@ -25,7 +25,7 @@ func Runtime(ctx context.Context) (*registry.NodeRuntime, bool) {
 // nil (resolving a "flow"/"global" value reports that the context is
 // unavailable) and "env" reads the process environment.
 func Resolvers(ctx context.Context, msg map[string]any) (typedvalue.Resolver, typedvalue.PropertyResolver) {
-	valueResolver := typedvalue.Resolver{Message: msg}
+	valueResolver := typedvalue.Resolver{Message: msg, Context: ctx}
 	propResolver := typedvalue.PropertyResolver{Message: msg}
 
 	rt, ok := Runtime(ctx)

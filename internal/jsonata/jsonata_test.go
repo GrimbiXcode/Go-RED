@@ -220,3 +220,13 @@ func TestPlainPathsMatchTheRuntime(t *testing.T) {
 	assert.Nil(t, pathOf(`true`))
 	assert.Equal(t, []string{"a", "b"}, pathOf(` a.b `))
 }
+
+func TestCachedReturnsTheSameExpression(t *testing.T) {
+	a, err := Cached(`payload.x + 1`)
+	require.NoError(t, err)
+	b, err := Cached(`payload.x + 1`)
+	require.NoError(t, err)
+	assert.Same(t, a, b)
+	_, err = Cached(`payload.(`)
+	assert.Error(t, err)
+}

@@ -35,7 +35,7 @@ func TestSchemaCheck(t *testing.T) {
 		{"unknown unit", Schema{Properties: map[string]Property{"x": {Widget: WidgetDuration, Unit: "min"}}}, "unknown unit"},
 		{"list without items", Schema{Properties: map[string]Property{"x": {Widget: WidgetList}}}, "needs Items"},
 		{"typed input without types", Schema{Properties: map[string]Property{"x": {Widget: WidgetTypedInput}}}, "needs TypedInput.Types"},
-		{"typed input unknown type", Schema{Properties: map[string]Property{"x": {Widget: WidgetTypedInput, TypedInput: &TypedInputOptions{Types: []string{"jsonata"}}}}}, "unknown typed input type"},
+		{"typed input unknown type", Schema{Properties: map[string]Property{"x": {Widget: WidgetTypedInput, TypedInput: &TypedInputOptions{Types: []string{"cron"}}}}}, "unknown typed input type"},
 		{"select without choices", Schema{Properties: map[string]Property{"x": {Widget: WidgetSelect}}}, "needs Enum or Options"},
 		{"visibleWhen unknown", Schema{Properties: map[string]Property{"x": {VisibleWhen: &Condition{Property: "nope", Values: []string{"1"}}}}}, "unknown property"},
 		{"required unknown", Schema{Required: []string{"nope"}}, "not defined"},

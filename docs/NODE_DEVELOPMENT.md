@@ -214,8 +214,13 @@ or decode the whole map into a tagged struct with `base.Decode(config, &s)`.
 values the way the built-in nodes do; `base.ParseValue` reads a typed value;
 `base.Runtime(ctx)` returns the runtime and `base.Resolvers(ctx, msg)` builds
 the typed-value resolvers over the message, flow and global context (keys may
-name a store, `#:(file)::counter`, and dotted keys read into the stored value
-as in Node-RED) and the node's environment.
+name a store, `#:(file)::counter`, and nested keys read into the stored value
+as in Node-RED) and the node's environment. The resolver carries the
+context, so a `jsonata` value stops when the message is cancelled. Call
+`Value.Validate()` from `Validate` so a bad literal, regular expression,
+property expression or JSONata syntax error fails the deploy rather than
+every message; `Value.Evaluate(r, extra)` runs a `jsonata` value with
+additional bindings (`{"A": acc}` binds `$A`).
 
 ## Context cancellation
 

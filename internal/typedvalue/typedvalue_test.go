@@ -64,7 +64,7 @@ func TestValueResolve_Literals(t *testing.T) {
 	})
 
 	t.Run("unsupported type errors", func(t *testing.T) {
-		_, err := Value{Type: "jsonata", Value: "$now()"}.Resolve(Resolver{})
+		_, err := Value{Type: "cron", Value: "* * * * *"}.Resolve(Resolver{})
 		assert.Error(t, err)
 	})
 }

@@ -29,21 +29,25 @@ const (
 
 // Types a WidgetTypedInput may offer, matching internal/typedvalue.
 const (
-	TypedMsg    = "msg"
-	TypedFlow   = "flow"
-	TypedGlobal = "global"
-	TypedString = "str"
-	TypedNumber = "num"
-	TypedBool   = "bool"
-	TypedJSON   = "json"
-	TypedEnv    = "env"
+	TypedMsg     = "msg"
+	TypedFlow    = "flow"
+	TypedGlobal  = "global"
+	TypedString  = "str"
+	TypedNumber  = "num"
+	TypedBool    = "bool"
+	TypedJSON    = "json"
+	TypedEnv     = "env"
+	TypedJSONata = "jsonata"
+	TypedDate    = "date"
+	TypedBin     = "bin"
+	TypedRegexp  = "re"
 )
 
 // PropertyRefTypes are the TypedInput types for a location (typedvalue.PropertyRef).
 var PropertyRefTypes = []string{TypedMsg, TypedFlow, TypedGlobal}
 
 // ValueTypes are the TypedInput types for a value (typedvalue.Value).
-var ValueTypes = []string{TypedString, TypedNumber, TypedBool, TypedJSON, TypedEnv, TypedMsg, TypedFlow, TypedGlobal}
+var ValueTypes = []string{TypedString, TypedNumber, TypedBool, TypedJSON, TypedBin, TypedDate, TypedJSONata, TypedEnv, TypedMsg, TypedFlow, TypedGlobal}
 
 var (
 	knownWidgets = map[string]bool{
@@ -57,6 +61,7 @@ var (
 	knownTypedTypes = map[string]bool{
 		TypedMsg: true, TypedFlow: true, TypedGlobal: true, TypedString: true,
 		TypedNumber: true, TypedBool: true, TypedJSON: true, TypedEnv: true,
+		TypedJSONata: true, TypedDate: true, TypedBin: true, TypedRegexp: true,
 	}
 )
 

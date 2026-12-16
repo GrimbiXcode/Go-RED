@@ -339,10 +339,36 @@ string → text), so older schemas keep working.
 | `options` | labelled choices for `select` (`enum` is the unlabelled form) |
 | `language` | syntax of a `code` field: `javascript`, `json`, `mustache`, `text` |
 | `unit` | unit a `duration` value is stored in: `ms` or `s` (the widget converts) |
-| `typedInput` | `{types, default?}`; types are `msg`, `flow`, `global` (stored as `{type, path}`) and `str`, `num`, `bool`, `json`, `env` (stored as `{type, value}`) |
+| `typedInput` | `{types, default?}`; types are `msg`, `flow`, `global` (stored as `{type, path}`) and `str`, `num`, `bool`, `json`, `bin`, `re`, `date`, `jsonata`, `env` (stored as `{type, value}`); see *Typed values* below |
 | `items` | schema of one element of a `list` array |
 | `nodeTypes`, `multiple` | `nodeSelect` offers nodes of these types from the same flow; with `multiple` the value is an array of IDs |
 | `visibleWhen` | `{property, values}`: shown only while the other property's value, as a string, is one of `values` |
+
+### Typed values
+
+A typed value is `{type, value}` (a location is `{type, path}`). What
+each type resolves to when the node runs:
+
+| Type | `value` | Result |
+|---|---|---|
+| `str` | text | the text |
+| `num` | a number | float |
+| `bool` | `true` / `false` | boolean |
+| `json` | JSON text | the decoded value |
+| `bin` | a JSON array of byte values or a JSON string | bytes |
+| `re` | a regular expression (Go RE2 syntax) | a compiled expression |
+| `date` | `""`, `iso` or `object` | the current time as milliseconds since 1970, an ISO 8601 string (UTC), or a date |
+| `jsonata` | a JSONata expression | the expression's result against the message, with `$flowContext(key[, store])`, `$globalContext(key[, store])`, `$env(name)` and `$clone(value)` bound |
+| `env` | a variable name | the variable (flow, group, subflow environment, then the process) |
+| `msg` | a property expression | the message property |
+| `flow`, `global` | a context key, optionally `#:(store)::key` | the context value |
+
+Property expressions follow Node-RED: dots separate keys, brackets hold an
+array index or a quoted key (`payload.items[0]["a b"]`). Writing creates
+missing objects and arrays on the way; a nested context key
+(`list[1]`) replaces the stored value with a changed copy. JSONata runs
+the reference implementation (`internal/jsonata`); a syntax error, an
+unparsable literal or a malformed property expression fails the deploy.
 
 `icon` is the kebab-case name of a Lucide icon (`"timer"`); the editor
 renders it from its own curated set and shows the category icon for
