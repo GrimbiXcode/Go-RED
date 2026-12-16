@@ -196,10 +196,11 @@ func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, builtin
 				return storage.Open(scope, "")
 			}
 		},
-		Env:     withBuiltins(builtins, sc.nodeEnv(inst.local)),
-		Events:  sc.events,
-		Send:    inst.send,
-		Deliver: func(nodeID string, msg registry.Msg) bool { return fr.deliver(sc.prefix+nodeID, msg) },
+		Env:      withBuiltins(builtins, sc.nodeEnv(inst.local)),
+		Events:   sc.events,
+		Send:     inst.send,
+		Deliver:  func(target string, msg registry.Msg) bool { return e.deliverLink(fr, sc, target, msg) },
+		FindLink: func(nameOrID string) (string, error) { return e.findLink(fr, sc, nameOrID) },
 		GetNode: func(nodeID string) (registry.Node, bool) {
 			for s := sc; s != nil; s = s.parent {
 				if target, ok := fr.nodes[s.prefix+nodeID]; ok {

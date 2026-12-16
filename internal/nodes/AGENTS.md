@@ -27,7 +27,7 @@ Registered type, package and interfaces (`I` = `InputNode`, `S` = `Starter`,
 | `output` | `debug` (I) |
 | `function` | `function` (I S C, goja), `change` (I), `range` → `rangenode` (I), `rbe` (I), `template` (I), `delay` (I S C), `trigger` (I C), `exec` → `execnode` (I) |
 | `parser` | `json` → `jsonnode`, `yaml` → `yamlnode`, `csv` → `csvnode`, `xml` → `xmlnode`, `html` → `htmlnode` (all I) |
-| `flow-control` | `junction` (I), `comment` (–), `catch` (S R), `status` (S R), `complete` (S R), `link in` → `linkin` (I, via Deliver), `link out` → `linkout` (I), `switch` → `switchnode` (I), `split` (I), `join` (I C), `sort` → `sortnode` (I), `batch` (I S C) |
+| `flow-control` | `junction` (I), `comment` (–), `catch` (S R), `status` (S R), `complete` (S R), `link in` → `linkin` (I, via Deliver), `link out` → `linkout` (I), `link call` → `linkcall` (I C), `switch` → `switchnode` (I), `split` (I), `join` (I C), `sort` → `sortnode` (I), `batch` (I S C) |
 | `storage` | `file` (I), `file in` → `filein` (I), `watch` (S) |
 | `network` | `http in` → `httpin` (S), `http response` → `httpresponse` (I), `http request` → `httprequest` (I), `mqtt in` → `mqttin` (S), `mqtt out` → `mqttout` (I), `websocket in` → `websocketin` (S), `websocket out` → `websocketout` (I), `tcp in` → `tcpin` (S), `tcp out` → `tcpout` (I), `tcp request` → `tcprequest` (I), `udp in` → `udpin` (S), `udp out` → `udpout` (I) |
 | `config` | `tls-config` → `tlsconfig`, `http proxy` → `httpproxy`, `mqtt-broker` → `mqttbroker` (C), `websocket-listener` → `websocketlistener` (C), `websocket-client` → `websocketclient` (C) |
@@ -81,7 +81,9 @@ func init() {
   node picks the colour: red error, yellow connecting, green connected/
   listening, grey otherwise), warnings with `rt.Warn` and non-fatal errors
   with `rt.Error(err, msg)`.
-- Link Out reaches Link In with `rt.Deliver(nodeID, msg)`.
+- Link Out reaches Link In with `rt.Deliver(nodeID, msg)` (`flowId:nodeId`
+  across flows); Link Call waits for a Link Out in return mode, which calls
+  `linkcall.Return`.
 - Sequence metadata is a plain `"parts"` key on the message (`split`, `join`,
   `sortnode`); the engine adds `_msgid`.
 

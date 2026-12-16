@@ -237,6 +237,20 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 	case "junction", "link in", "xml", "yaml":
 	case "link out":
 		c["links"] = toInterfaces(stringList(raw["links"]))
+		c["mode"] = "link"
+		if str(raw["mode"]) == "return" {
+			c["mode"] = "return"
+		}
+	case "link call":
+		c["linkType"] = firstNonEmpty(str(raw["linkType"]), "static")
+		c["links"] = ""
+		if links := stringList(raw["links"]); len(links) > 0 {
+			c["links"] = links[0]
+		}
+		c["timeout"] = 30.0
+		if t := str(raw["timeout"]); t != "" {
+			c["timeout"] = num(t)
+		}
 	case "catch", "status", "complete":
 		if scope, ok := raw["scope"].([]interface{}); ok {
 			c["scope"] = toInterfaces(stringList(scope))
@@ -535,8 +549,16 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		out["splt"] = strings.NewReplacer("\n", `\n`, "\t", `\t`).Replace(str(c["separator"]))
 		out["spltType"] = "str"
 	case "link out":
-		out["links"] = toInterfaces(stringList(c["links"]))
-		out["mode"] = "link"
+		out["links"] = toInterfaces(exportLinks(c["links"]))
+		out["mode"] = firstNonEmpty(str(c["mode"]), "link")
+	case "link call":
+		out["links"] = toInterfaces(exportLinks(c["links"]))
+		out["linkType"] = firstNonEmpty(str(c["linkType"]), "static")
+		timeout := 30.0
+		if t, ok := c["timeout"]; ok {
+			timeout = num(t)
+		}
+		out["timeout"] = strconv.FormatFloat(timeout, 'f', -1, 64)
 	case "catch", "status", "complete":
 		scope := stringList(c["scope"])
 		if len(scope) == 0 {

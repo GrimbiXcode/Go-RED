@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"time"
 )
@@ -50,8 +51,13 @@ type RuntimeOptions struct {
 
 	// Send routes a message from one of the node's output ports.
 	Send func(port int, msg Msg)
-	// Deliver hands a message to another node's input (link nodes).
+	// Deliver hands a message to another node's input (link nodes): a node
+	// of the same flow by ID, or a Link In of another running flow as
+	// "flowID:nodeID".
 	Deliver func(nodeID string, msg Msg) bool
+	// FindLink resolves a Link In node by ID or name, first in the node's
+	// own flow, then in every running flow, to a Deliver target.
+	FindLink func(nameOrID string) (string, error)
 	// GetNode returns another deployed node instance (config nodes).
 	GetNode func(nodeID string) (Node, bool)
 	// Debug writes a debug sidebar entry.
@@ -101,14 +107,24 @@ func (r *NodeRuntime) Send(port int, msg Msg) {
 	r.opts.Send(port, msg)
 }
 
-// Deliver hands msg to the input of another node of the same flow, as if a
-// wire connected them (Link Out to Link In). It reports whether the target
-// exists and is running.
+// Deliver hands msg to the input of another node, as if a wire connected
+// them (Link Out to Link In): nodeID is a node of the same flow, or
+// "flowID:nodeID" for a Link In node of another running flow. It reports
+// whether the target exists and is running.
 func (r *NodeRuntime) Deliver(nodeID string, msg Msg) bool {
 	if r == nil || r.opts.Deliver == nil {
 		return false
 	}
 	return r.opts.Deliver(nodeID, msg)
+}
+
+// FindLink resolves a Link In node by ID or name (Link Call's dynamic
+// target) to a Deliver target.
+func (r *NodeRuntime) FindLink(nameOrID string) (string, error) {
+	if r == nil || r.opts.FindLink == nil {
+		return "", fmt.Errorf("no link in node %q", nameOrID)
+	}
+	return r.opts.FindLink(nameOrID)
 }
 
 // GetNode returns the live instance of another node in the same flow, for

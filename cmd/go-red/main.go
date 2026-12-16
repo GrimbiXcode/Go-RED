@@ -49,6 +49,7 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/join"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/jsonnode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/junction"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/linkcall"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/linkin"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/linkout"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/mqttbroker"
@@ -281,6 +282,7 @@ func newRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.W
 	mux.HandleFunc("GET /api/subflows/{id}", s.handleGetSubflow)
 	mux.HandleFunc("PUT /api/subflows/{id}", s.handleUpdateSubflow)
 	mux.HandleFunc("DELETE /api/subflows/{id}", s.handleDeleteSubflow)
+	mux.HandleFunc("GET /api/links", s.handleGetLinks)
 	mux.HandleFunc("GET /api/nodes", s.handleGetNodes)
 	mux.HandleFunc("GET /api/nodes/{type}", s.handleGetNode)
 	if ws != nil {
@@ -734,6 +736,22 @@ func (s *server) importNodeRED(w http.ResponseWriter, body []byte) {
 		return
 	}
 
+	// Tab IDs are not valid flow IDs (they contain dots): every flow gets a
+	// new ID, and links across flows follow.
+	originalIDs := make([]string, len(result.Flows))
+	rename := make(map[string]string, len(result.Flows))
+	for i, flow := range result.Flows {
+		originalIDs[i] = flow.ID
+		rename[flow.ID] = uuid.New().String()
+		flow.ID = rename[originalIDs[i]]
+	}
+	for _, flow := range result.Flows {
+		nodered.RenameLinkFlows(flow.Nodes, rename)
+	}
+	for _, sf := range result.Subflows {
+		nodered.RenameLinkFlows(sf.Nodes, rename)
+	}
+
 	importedSubflows, err := s.importSubflows(result.Subflows, result.Flows)
 	if err != nil {
 		writeEngineError(w, err)
@@ -741,9 +759,8 @@ func (s *server) importNodeRED(w http.ResponseWriter, body []byte) {
 	}
 
 	imported := make([]map[string]interface{}, 0, len(result.Flows))
-	for _, flow := range result.Flows {
-		originalID := flow.ID
-		flow.ID = uuid.New().String()
+	for i, flow := range result.Flows {
+		originalID := originalIDs[i]
 		flow.Name = strings.TrimSpace(sanitizeString(flow.Name))
 		if flow.Name == "" {
 			flow.Name = "Imported flow"

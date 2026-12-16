@@ -6,6 +6,8 @@ import { CodeEditor, type CodeLanguage } from './CodeEditor';
 import { TypedInputWidget } from './TypedInputWidget';
 import { ListWidget } from './ListWidget';
 import { fieldClass, smallButtonClass, type WidgetProps } from './types';
+import { fetchLinkTargets } from '../../utils/api';
+import type { LinkTarget } from '../../types/generated';
 
 function TextWidget({ id, property, value, onChange, error }: WidgetProps) {
   return (
@@ -224,9 +226,42 @@ function KeyValueWidget({ id, value, onChange, error }: WidgetProps) {
 }
 
 /** Picks another node of the open flow (config nodes, link targets, scopes). */
+interface NodeCandidate {
+  id: string;
+  label: string;
+  /** The other flow's name, for targets across flows; absent for nodes of the open flow. */
+  group?: string;
+}
+
+/** Link In nodes of the other flows, loaded when a property allows targets across flows. */
+function useCrossFlowTargets(enabled: boolean, ownFlowId: string | undefined): NodeCandidate[] {
+  const [targets, setTargets] = useState<LinkTarget[]>([]);
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+    fetchLinkTargets()
+      .then((list) => active && setTargets(list))
+      .catch(() => active && setTargets([]));
+    return () => {
+      active = false;
+    };
+  }, [enabled]);
+  return useMemo(
+    () =>
+      targets
+        .filter((target) => target.flowId !== ownFlowId)
+        .map((target) => ({
+          id: `${target.flowId}:${target.nodeId}`,
+          label: target.name || target.nodeId.slice(0, 8),
+          group: target.flowName || target.flowId,
+        })),
+    [targets, ownFlowId],
+  );
+}
+
 function NodeSelectWidget({ id, property, value, onChange, error, context }: WidgetProps) {
   const { t } = useTranslation();
-  const candidates = useMemo(() => {
+  const local = useMemo<NodeCandidate[]>(() => {
     const nodes = Object.values(context.flow?.nodes || {}).filter((node) => node.id !== context.nodeId);
     const types = property.nodeTypes || [];
     const filtered = types.length > 0 ? nodes.filter((node) => types.includes(node.type)) : nodes;
@@ -237,6 +272,16 @@ function NodeSelectWidget({ id, property, value, onChange, error, context }: Wid
       })
       .sort((a, b) => a.label.localeCompare(b.label));
   }, [context.flow, context.nodeId, context.nodeTypes, property.nodeTypes]);
+  const remote = useCrossFlowTargets(Boolean(property.crossFlow), context.flow?.id);
+  const candidates = useMemo(() => [...local, ...remote], [local, remote]);
+  const groups = useMemo(() => {
+    const byFlow = new Map<string, NodeCandidate[]>();
+    for (const candidate of remote) {
+      const group = candidate.group || '';
+      byFlow.set(group, [...(byFlow.get(group) || []), candidate]);
+    }
+    return [...byFlow.entries()];
+  }, [remote]);
 
   if (property.multiple) {
     const selected = new Set(Array.isArray(value) ? value.map(String) : []);
@@ -253,27 +298,41 @@ function NodeSelectWidget({ id, property, value, onChange, error, context }: Wid
                 const next = new Set(selected);
                 if (event.target.checked) next.add(candidate.id);
                 else next.delete(candidate.id);
-                onChange(candidates.filter((c) => next.has(c.id)).map((c) => c.id));
+                // Keep targets that are not listed (a flow not loaded yet) instead of dropping them.
+                const unknown = [...next].filter((selectedId) => !candidates.some((c) => c.id === selectedId));
+                onChange([...candidates.filter((c) => next.has(c.id)).map((c) => c.id), ...unknown]);
               }}
             />
-            <span className="truncate">{candidate.label}</span>
+            <span className="truncate">{candidate.group ? t('widgets.inFlow', { node: candidate.label, flow: candidate.group }) : candidate.label}</span>
           </label>
         ))}
       </div>
     );
   }
 
-  const current = value === undefined || value === null ? '' : String(value);
+  const current = value === undefined || value === null ? '' : Array.isArray(value) ? String(value[0] ?? '') : String(value);
   const known = current === '' || candidates.some((c) => c.id === current);
+  const renderOption = (candidate: NodeCandidate) => (
+    <option key={candidate.id} value={candidate.id}>
+      {candidate.label}
+    </option>
+  );
   return (
     <select id={id} className={fieldClass(error)} value={current} onChange={(event) => onChange(event.target.value)} data-testid={`node-select-${id}`}>
       <option value="">{t('widgets.none')}</option>
       {!known && <option value={current}>{current}</option>}
-      {candidates.map((candidate) => (
-        <option key={candidate.id} value={candidate.id}>
-          {candidate.label}
-        </option>
-      ))}
+      {groups.length > 0 ? (
+        <>
+          {local.length > 0 && <optgroup label={t('widgets.thisFlow')}>{local.map(renderOption)}</optgroup>}
+          {groups.map(([flow, items]) => (
+            <optgroup key={flow} label={flow}>
+              {items.map(renderOption)}
+            </optgroup>
+          ))}
+        </>
+      ) : (
+        local.map(renderOption)
+      )}
     </select>
   );
 }

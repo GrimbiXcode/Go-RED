@@ -14,7 +14,7 @@ Node-RED `flows.json` exports can be imported.
 </table>
 
 > **Status:** usable, not yet a drop-in replacement for Node-RED. The
-> Node-RED admin API, deploy modes, links across flows and users are
+> Node-RED admin API, deploy modes and users are
 > missing; the plan to close the remaining gaps is
 > [`docs/NODE_RED_PARITY_PLAN.md`](docs/NODE_RED_PARITY_PLAN.md).
 
@@ -52,11 +52,11 @@ double-click, dropping a node onto a wire to insert it, keyboard shortcuts
 and German. Node settings are edited in a tray generated from each node's
 schema, with validation.
 
-**Nodes.** 47 built-in node types, compiled in:
+**Nodes.** 48 built-in node types, compiled in:
 
 | Category | Nodes |
 |---|---|
-| common | inject, debug, comment, catch, status, complete, junction, link in, link out |
+| common | inject, debug, comment, catch, status, complete, junction, link in, link out, link call |
 | function | function (JavaScript), switch, change, range, template, delay, trigger, filter (rbe), exec |
 | sequence | split, join, sort, batch |
 | parser | json, xml, yaml, csv, html |
@@ -91,11 +91,12 @@ measured are in [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
 |---|---|---|
 | Runtime | one Go binary | Node.js |
 | Editor | React, embedded in the binary | bundled with the runtime |
-| Built-in nodes | 47, close to the Node-RED core palette | core palette |
+| Built-in nodes | 48, close to the Node-RED core palette | core palette |
 | Function node | JavaScript (goja): `msg`, several outputs, `node.send`/`done`/`status`, context, `env`, timers, `await`, On Start/On Stop; no npm modules | JavaScript (V8), the same API, npm modules |
 | Additional nodes | Go packages compiled in | npm packages installed at run time |
 | Subflows, groups | yes: nested subflows with instance env, groups with env; edited on the canvas, imported and exported (no subflow status output) | yes |
 | JSONata | yes: the reference implementation in goja, in Change, Switch, Inject, Join (reduce) and Sort; slower than in Node-RED (`docs/PERFORMANCE.md`) | yes |
+| Links | link out, link in and link call (with return and timeout), within a flow and across flows | yes |
 | Context | node, flow and global; named `memory` and `localfilesystem` stores | memory and persistent stores |
 | Credentials | separate file, AES-256-GCM encrypted, never returned by the API or exported | separate, encrypted |
 | Concurrency | per-flow queue, bounded goroutines, every node cancellable | one event loop |

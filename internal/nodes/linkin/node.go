@@ -11,7 +11,6 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
-// Node is a pure passthrough - see the package doc.
 // Node is the Link In node. It has no wired input: Link Out delivers to it
 // through NodeRuntime.Deliver, and it forwards what it receives.
 type Node struct{}
@@ -33,14 +32,14 @@ func init() {
 		ID:          "link in",
 		Type:        "link in",
 		Name:        "Link In",
-		Description: "Entry point for a Link Out node in the same flow; has no input port of its own",
+		Description: "Entry point for Link Out and Link Call nodes, also from other flows; has no input port of its own",
 		Category:    "flow-control",
 		Inputs:      []registry.Port{},
 		Outputs: []registry.Port{
 			{ID: "output", Name: "Output", Description: "Message forwarded from a Link Out node", Required: true},
 		},
 		ConfigSchema: registry.Schema{},
-		Help:         "**Receives messages from `link out` nodes** without a visible wire. Select this node in the link out node's list.",
+		Help:         "**Receives messages from `link out` and `link call` nodes** without a visible wire, also from other flows. Select this node in their list; a path called by `link call` ends in a `link out` node in *return* mode.",
 		Icon:         "log-in",
 		Tags:         []string{"flow-control", "link"},
 	})

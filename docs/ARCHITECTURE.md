@@ -23,7 +23,7 @@ flowchart LR
         WebUI["internal/webui<br/>embedded editor build"]
         Engine["internal/engine<br/>flows, dispatch, events"]
         Registry["internal/registry<br/>node types, schemas, NodeRuntime"]
-        Nodes["internal/nodes/*<br/>47 built-in nodes, shared base helpers"]
+        Nodes["internal/nodes/*<br/>48 built-in nodes, shared base helpers"]
         NodeRED["internal/nodered<br/>flows.json import/export"]
         State["internal/state<br/>flow files, backups, quarantine"]
     end
@@ -128,7 +128,12 @@ its scope, ending in the flow's environment and the process. An error no
 Catch node in a subflow handles is passed to the parent scope as an error
 of the instance node. `Deliver` resolves IDs within the scope, `GetNode`
 in the scope and then outwards, so config nodes of the flow work inside
-subflows.
+subflows. A target `flowId:nodeId` reaches a top-level `link in` of another
+running flow: the engine publishes the running flows in an atomic table on
+every deploy and undeploy, which nodes read without the engine lock (a
+deploy holding the lock waits for running nodes, so taking it there would
+deadlock). `link call` keeps its waiting calls in a process-wide table
+keyed by the event ID on the message, see `docs/PROTOCOL.md`.
 
 ### Flow lifecycle
 

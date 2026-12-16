@@ -118,6 +118,13 @@ export interface Subflow {
   updatedAt?: string;
 }
 
+export interface LinkTarget {
+  flowId: string;
+  flowName: string;
+  nodeId: string;
+  name?: string;
+}
+
 export interface DeployResponse {
   flowId: string;
   status: FlowStatus;
@@ -228,6 +235,7 @@ export interface Property {
   items?: Schema;
   nodeTypes?: string[];
   multiple?: boolean;
+  crossFlow?: boolean;
   visibleWhen?: Condition;
 }
 

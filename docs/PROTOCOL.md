@@ -44,6 +44,7 @@ the server log).
 | `GET /api/subflows/{id}` | – | `Subflow` | |
 | `PUT /api/subflows/{id}` | `Subflow` | `Subflow` | replaces the definition (the editor's working copy); validated like `POST`. Flows using the subflow, directly or nested, get a new `updatedAt` (they now differ from what runs); running flows keep the version they were deployed with |
 | `DELETE /api/subflows/{id}` | – | `{status: "deleted", subflowId}` | `409` while a flow or another subflow places it |
+| `GET /api/links` | – | `LinkTarget[]` (`flowId`, `flowName`, `nodeId`, `name?`) | the `link in` nodes at the top level of every flow (deployed or not), sorted by flow and node name; the editor's link pickers offer those of other flows as `flowId:nodeId` |
 | `GET /api/nodes` | – | `NodeMetadata[]` | palette and config schemas |
 | `GET /api/nodes/{type}` | – | `NodeMetadata` | |
 
@@ -224,7 +225,8 @@ directions. The import is detected by the body's first byte (`[`).
 | `subflow:<id>` | an instance node of type `subflow:<new id>`; `env` → `config.env`; output ports `"0"`, `"1"`, … |
 | `group` | a `Group` of its tab or subflow (`nodes`, `style`, `env`, `x`, `y`, `w`, `h`); members on another tab are dropped with a warning |
 | `env` entries | `EnvVar {name, type, value}`; types other than `str`, `num`, `bool`, `json`, `env` (e.g. `cred`, `jsonata`) become `str` with a warning |
-| known types (inject, debug, function, switch, change, template, delay, trigger, exec, range, rbe, batch, split, join, link in/out, catch, status, complete, comment, sort, csv, html, json, xml, yaml, file, file in, watch, http in/request/response, mqtt in/out, tcp in/out/request, udp in/out, websocket in/out, junction) | properties are mapped field by field (`mapping.go`), e.g. `payload`/`payloadType` → typed `payload`; value types `str`, `num`, `bool`, `json`, `bin`, `re`, `date`, `jsonata`, `env`, `msg`, `flow`, `global` carry over; inject `props` → literal values in the `payload` message and the other types (`date`, `jsonata`, `bin`, `env`, `flow`, `global`) in `props` (export writes `props` plus the legacy `payload`/`payloadType`/`topic`), switch `propertyType` `jsonata`/`env` and the `jsonata_exp` operator, join `mode: reduce` with `reduceExp`/`reduceInit`/`reduceInitType`/`reduceRight`/`reduceFixup` (manual mode becomes automatic, with a warning), sort `seqKey`/`seqKeyType` (`msg` or `jsonata`; sorting an array inside a message is not supported, with a warning), inject `repeat`/`crontab`/`once`/`onceDelay` → `repeat` (`interval`, `time` for the *at a specific time* crontab `MM HH * * days`, `between` for `*/N H1-H2 * * days`, `cron` for anything else) with `interval`/`at`/`days`/`betweenEvery`/`betweenStart`/`betweenEnd`/`crontab`/`injectOnce`/`onceDelay` (export writes the same crontab shapes, weekday ranges expanded to lists), function `func`/`outputs`/`initialize`/`finalize`/`timeout` → `code`/`outputs`/`initialize`/`finalize`/`timeout` (`libs` is dropped with a warning), switch `rules[].t/v/vt` → `operator/value{type,value}`; an unsupported switch operator stays in place so the ports keep lining up, with a warning |
+| known types (inject, debug, function, switch, change, template, delay, trigger, exec, range, rbe, batch, split, join, link in/out/call, catch, status, complete, comment, sort, csv, html, json, xml, yaml, file, file in, watch, http in/request/response, mqtt in/out, tcp in/out/request, udp in/out, websocket in/out, junction) | properties are mapped field by field (`mapping.go`), e.g. `payload`/`payloadType` → typed `payload`; value types `str`, `num`, `bool`, `json`, `bin`, `re`, `date`, `jsonata`, `env`, `msg`, `flow`, `global` carry over; inject `props` → literal values in the `payload` message and the other types (`date`, `jsonata`, `bin`, `env`, `flow`, `global`) in `props` (export writes `props` plus the legacy `payload`/`payloadType`/`topic`), switch `propertyType` `jsonata`/`env` and the `jsonata_exp` operator, join `mode: reduce` with `reduceExp`/`reduceInit`/`reduceInitType`/`reduceRight`/`reduceFixup` (manual mode becomes automatic, with a warning), sort `seqKey`/`seqKeyType` (`msg` or `jsonata`; sorting an array inside a message is not supported, with a warning), inject `repeat`/`crontab`/`once`/`onceDelay` → `repeat` (`interval`, `time` for the *at a specific time* crontab `MM HH * * days`, `between` for `*/N H1-H2 * * days`, `cron` for anything else) with `interval`/`at`/`days`/`betweenEvery`/`betweenStart`/`betweenEnd`/`crontab`/`injectOnce`/`onceDelay` (export writes the same crontab shapes, weekday ranges expanded to lists), function `func`/`outputs`/`initialize`/`finalize`/`timeout` → `code`/`outputs`/`initialize`/`finalize`/`timeout` (`libs` is dropped with a warning), switch `rules[].t/v/vt` → `operator/value{type,value}`; an unsupported switch operator stays in place so the ports keep lining up, with a warning |
+| link targets (`link out` `links`, `link call` `links[0]`) | a target on the same tab stays a node ID; a target on another tab becomes `flowId:nodeId` with the new flow ID of that tab (Node-RED IDs are global, Go-RED's per flow); a target missing from the export is kept with a warning. `link out` `mode` (`link`/`return`), `link call` `linkType` (`static`/`dynamic`) and `timeout` (seconds, default 30) carry over; the export drops the flow part again |
 | `credentials` on a node (an export made with credentials) | `mqtt-broker` `user`/`password` and `http proxy` `username`/`password` → `username`/`password` (the password goes to the credential store); other credentials are dropped with a warning. The export writes the user name back as `credentials.user` (`username` for `http proxy`), never a password |
 | unknown types | kept with their raw properties (minus `id`, `type`, `z`, `x`, `y`, `wires`) and reported in `warnings`; the flow cannot deploy until they are replaced |
 
@@ -342,6 +344,7 @@ string → text), so older schemas keep working.
 | `typedInput` | `{types, default?}`; types are `msg`, `flow`, `global` (stored as `{type, path}`) and `str`, `num`, `bool`, `json`, `bin`, `re`, `date`, `jsonata`, `env` (stored as `{type, value}`); see *Typed values* below |
 | `items` | schema of one element of a `list` array |
 | `nodeTypes`, `multiple` | `nodeSelect` offers nodes of these types from the same flow; with `multiple` the value is an array of IDs |
+| `crossFlow` | `nodeSelect` also offers the `link in` nodes of other flows (`GET /api/links`), stored as `flowId:nodeId` |
 | `visibleWhen` | `{property, values}`: shown only while the other property's value, as a string, is one of `values` |
 
 ### Typed values
@@ -389,6 +392,21 @@ The editor validates on every keystroke and only enables *Done* while the
 config passes; the server keeps its own checks in each node's `SetConfig`
 and, for the shared rules, `registry.Schema.Validate`. A schema is checked
 for well-formedness by `registry.NodeMetadata.Check` in the node tests.
+
+## Links across flows
+
+A `link out` (mode `link`) or `link call` target is a node ID of the same
+flow or scope, or `flowId:nodeId` for a `link in` node at the top level of
+another running flow (flow IDs contain no `:`). A target in a flow that is
+not deployed drops the message (a `link call` fails at once). `link call`
+puts `{id, flow, event}` on the stack in `msg._linkSource`; a `link out` in
+mode `return` pops the last entry and the waiting `link call` sends the
+message on its output. Without a return within `timeout` seconds (default
+30, `0` waits forever) the call fails with an error a `catch` node handles;
+a later return is dropped. A dynamic `link call` takes `msg.target`, a
+`link in` ID or name, searched in its own scope first and then among the
+top-level `link in` nodes of every running flow; a name that matches
+several nodes is an error.
 
 ## Delivery guarantees
 

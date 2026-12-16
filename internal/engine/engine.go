@@ -142,6 +142,10 @@ type FlowEngine struct {
 	active   map[string]*flowRuntime
 	subflows map[string]*Subflow
 
+	// routes is a copy of active that nodes read without mu, for links
+	// across flows (links.go).
+	routes atomic.Pointer[map[string]*flowRuntime]
+
 	registry     *registry.NodeRegistry
 	store        FlowStore
 	subflowStore SubflowStore
@@ -373,6 +377,7 @@ func (e *FlowEngine) deployLocked(def *Flow) error {
 	fr.start()
 
 	e.active[def.ID] = fr
+	e.publishRoutesLocked()
 	def.Status = FlowStatusActive
 	def.DeployedAt = time.Now().UTC()
 	snapshot.Status = FlowStatusActive
@@ -387,8 +392,10 @@ func (e *FlowEngine) deployLocked(def *Flow) error {
 // stopRuntimeLocked stops a runtime and removes it from e.active. Must be
 // called with e.mu held. It does not touch the definition's status.
 func (e *FlowEngine) stopRuntimeLocked(fr *flowRuntime) {
-	fr.stop(e.config.DefaultTimeout + time.Second)
+	// Links stop reaching the flow before it stops.
 	delete(e.active, fr.def.ID)
+	e.publishRoutesLocked()
+	fr.stop(e.config.DefaultTimeout + time.Second)
 }
 
 // persistLocked saves def through the flow store, if one is configured.

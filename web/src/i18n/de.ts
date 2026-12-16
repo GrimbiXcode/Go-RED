@@ -220,6 +220,8 @@ const de: TranslationResource = {
     value: 'Wert',
     none: 'Keiner',
     noNodes: 'Keine passenden Nodes in diesem Flow',
+    thisFlow: 'Dieser Flow',
+    inFlow: '{{node}} (Flow {{flow}})',
     show: 'Anzeigen',
     hide: 'Verbergen',
     secretStored: 'Gespeichert – tippen zum Ersetzen',

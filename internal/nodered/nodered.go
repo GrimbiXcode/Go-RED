@@ -162,6 +162,7 @@ func Import(data []byte) (*ImportResult, error) {
 		build("imported", "Imported configuration", "", false, nodes)
 	}
 
+	qualifyLinks(result, im.w)
 	result.Warnings = im.w.list()
 	return result, nil
 }

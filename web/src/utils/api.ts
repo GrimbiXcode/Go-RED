@@ -7,7 +7,7 @@ import type {
   NodeMetadata,
   DeployResponse,
 } from '../types/api';
-import type { Subflow } from '../types/generated';
+import type { LinkTarget, Subflow } from '../types/generated';
 
 import { authHeaders, authRequired } from '../lib/auth';
 
@@ -132,6 +132,9 @@ export const updateSubflow = (id: string, body: Subflow, options: RequestOptions
 export const deleteSubflow = async (id: string): Promise<void> => {
   await apiRequest<void>('DELETE', `/subflows/${id}`);
 };
+
+/** Link In nodes at the top level of every flow, the targets of links across flows. */
+export const fetchLinkTargets = async (): Promise<LinkTarget[]> => (await apiRequest<LinkTarget[]>('GET', '/links')) || [];
 
 export const getWebSocketUrl = (): string => {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';

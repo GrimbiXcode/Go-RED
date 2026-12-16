@@ -29,6 +29,7 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/join"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/jsonnode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/junction"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/linkcall"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/linkin"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/linkout"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/mqttbroker"

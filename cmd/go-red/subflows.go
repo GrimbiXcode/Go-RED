@@ -147,3 +147,9 @@ func sanitizeSubflow(sf *engine.Subflow) {
 		g.Name = sanitizeString(g.Name)
 	}
 }
+
+// handleGetLinks lists the Link In nodes other flows can target, for the
+// editor's link pickers.
+func (s *server) handleGetLinks(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, dto.LinkTargetsToWire(s.engine.LinkTargets()))
+}

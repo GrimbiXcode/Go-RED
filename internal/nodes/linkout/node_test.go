@@ -36,3 +36,24 @@ func TestNode_WithoutRuntimeDoesNothing(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, rec.Len())
 }
+
+func TestNode_ModeIsValidated(t *testing.T) {
+	n := &Node{}
+	require.NoError(t, n.SetConfig(map[string]any{"mode": "return"}))
+	assert.Equal(t, ModeReturn, n.Mode)
+	require.NoError(t, n.SetConfig(map[string]any{}))
+	assert.Equal(t, ModeLink, n.Mode)
+	assert.Error(t, n.SetConfig(map[string]any{"mode": "bogus"}))
+}
+
+func TestNode_ReturnWithoutCallWarnsAndDropsTheMessage(t *testing.T) {
+	delivered := false
+	rt := registry.NewNodeRuntime(registry.RuntimeOptions{Deliver: func(string, registry.Msg) bool {
+		delivered = true
+		return true
+	}})
+	rec, err := nodetest.Run(nodetest.Context(rt), &Node{Mode: ModeReturn}, registry.Msg{})
+	require.NoError(t, err)
+	assert.Zero(t, rec.Len())
+	assert.False(t, delivered)
+}

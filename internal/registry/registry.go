@@ -52,6 +52,9 @@ type Property struct {
 	NodeTypes []string `json:"nodeTypes,omitempty"`
 	// Multiple lets WidgetNodeSelect pick several nodes; the value is then an array.
 	Multiple bool `json:"multiple,omitempty"`
+	// CrossFlow lets WidgetNodeSelect also offer top-level Link In nodes of
+	// other flows, stored as "flowID:nodeID" (links across flows).
+	CrossFlow bool `json:"crossFlow,omitempty"`
 	// VisibleWhen hides the field unless another property has one of the given values.
 	VisibleWhen *Condition `json:"visibleWhen,omitempty"`
 }

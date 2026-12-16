@@ -218,6 +218,8 @@ const en = {
     value: 'Value',
     none: 'None',
     noNodes: 'No matching nodes in this flow',
+    thisFlow: 'This flow',
+    inFlow: '{{node}} (flow {{flow}})',
     show: 'Show',
     hide: 'Hide',
     secretStored: 'Stored - type to replace',
