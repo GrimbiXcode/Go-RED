@@ -20,6 +20,7 @@ internal/nodered/      Node-RED flows.json import and export
 internal/state/        data directory layout, flow store (schemaVersion, backups, quarantine)
 internal/dto/          wire types for REST and WebSocket (source of generated.ts)
 internal/typedvalue/   msg/flow/global/str/num/json typed values and property refs
+internal/jsonata/      JSONata (reference implementation in goja, pooled runtimes)
 internal/webui/        embed of the built editor (Vite writes to webui/dist)
 web/                   React 18 + TypeScript editor (own Go module so `./...` skips it)
 docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, plans

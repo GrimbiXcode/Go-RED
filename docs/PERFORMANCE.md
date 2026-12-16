@@ -50,6 +50,44 @@ messages per second per core. The old README claim of "> 100,000
 messages/second" is therefore true for simple Go-node flows and false for
 flows with a function node on one core; the table is what to quote.
 
+## JSONata
+
+`internal/jsonata` runs the reference JSONata implementation (npm
+`jsonata` 2.3.3) in goja. Measured with
+
+```bash
+go test ./internal/jsonata -run '^$' -bench . -benchtime 2000x
+```
+
+on the machine above (2026-12-16), per evaluation against a small message:
+
+| Expression | Result |
+|---|---|
+| `payload.temp` (plain path, resolved in Go without a runtime) | ≈ 18 ns |
+| `payload.temp * 2` | ≈ 140 µs |
+| `$sum(payload.items.price)` | ≈ 240 µs |
+| `$uppercase(payload.name) & "!"` | ≈ 210 µs |
+| `payload.items[price > 10].{"n": name}` | ≈ 610 µs |
+| a new runtime with the library loaded (`BenchmarkNewVM`) | ≈ 3 ms |
+
+So a node that evaluates a JSONata expression per message manages a few
+thousand messages per second per core, an order of magnitude below the
+Function node: the library is an interpreter written in JavaScript that
+evaluates asynchronously, interpreted again by goja. The depth guard that
+stops non-terminating recursion (entry and exit hooks on every evaluation
+step) accounts for about a third of the figures above; without it the same
+expressions measured 94, 157, 141 and 453 µs.
+
+The choice against a Go port was made on coverage. Of 38 expressions taken
+from Node-RED flows (paths, filters, the parent operator `%`, the `@` and
+`#` bindings, `$eval`, date, number and string functions), the reference
+implementation in goja evaluated 36 (37 once `btoa`/`atob` were supplied),
+`github.com/xiatechs/jsonata-go` 1.8.8 30 and `github.com/blues/jsonata-go`
+1.5.4 29. The ports are 50 to 100 times faster (1 – 5 µs for the four
+expressions above) but fail on exactly the constructs that make existing
+flows not portable. Loading the library per runtime is why evaluations
+share a pool of runtimes instead of one per node.
+
 ## How the engine spends its time
 
 Per delivery the engine does one queue send (a buffered channel per flow),

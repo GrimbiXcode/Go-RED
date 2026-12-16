@@ -338,6 +338,17 @@ Commit mit Tests. Kann parallel zu Phase 4 laufen.
 
 - Entscheidung JSONata: Go-Port prüfen (Abdeckung, Lizenz, Performance) gegen die
   Referenzimplementierung in goja. Benchmark beider Wege vor der Wahl.
+  **Entschieden (2026-12-16): Referenzimplementierung (npm `jsonata` 2.3.3, MIT) in goja**,
+  Paket `internal/jsonata`. Von 38 Ausdrücken aus Node-RED-Flows wertet sie 37 aus (mit
+  `btoa`/`atob` aus Go), `xiatechs/jsonata-go` 30, `blues/jsonata-go` 29; den Ports fehlen
+  `%`, die Bindungen `@`/`#`, `$eval`, `$formatInteger`, `$parseInteger`, `$assert`, und
+  `$encodeUrlComponent` kodiert falsch. Die Ports sind 50- bis 100-mal schneller (1–5 µs
+  gegen 140–610 µs je Auswertung, Zahlen in `docs/PERFORMANCE.md`). Kompatibilität geht
+  vor: genau diese Konstrukte machen bestehende Flows sonst nicht übertragbar. Ausgleich:
+  einfache Pfade (`payload.temp`) löst das Paket in Go auf (≈ 18 ns); Laufzeiten liegen in
+  einem Pool (eine je CPU, je ≈ 3 ms Start), jede mit eigenem Cache kompilierter Ausdrücke.
+  Endlose Rekursion bricht mit `U1001` ab (Tiefengrenze 1000), ein abgebrochener Context
+  unterbricht die Auswertung.
 - Typed Values `jsonata`, `date`, `bin`, `re`; Change/Switch/Inject/Join nutzen sie.
 
 ### Phase 5 — Routing und Deploy (L9, L12)
