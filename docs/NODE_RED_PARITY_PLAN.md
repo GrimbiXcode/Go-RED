@@ -386,6 +386,33 @@ Abweichungen von Node-RED und vom Plan:
   (`msg`, `num`, …) und typisiertes `to` beim Ersetzen fehlen noch.
 - Die Editor-Felder prüfen JSONata nicht beim Tippen; ein Syntaxfehler fällt beim Deploy auf.
 
+### Phase 4.1 — JSONata vollständig in Go
+
+Ziel: `internal/jsonata` wertet JSONata ohne JavaScript aus, mit dem Verhalten der
+Referenzimplementierung (npm `jsonata` 2.3.3) und dem Tempo der Go-Ports (Ziel: wenige µs je
+Auswertung statt 140–610 µs). Kein Hybridbetrieb: die Go-Engine ersetzt die goja-Lösung in
+einem Schritt, sobald sie die offizielle Testsuite vollständig besteht.
+
+- Eigene Session, eigener Branch (`claude/parity-phase4.1-jsonata-go`), Basis nach Phase 4.
+- Schnittstelle bleibt: `Compile`, `MustCompile`, `Cached`, `Expr.Eval(ctx, input, Bindings)`
+  mit `(value, ok, error)`, `Bindings` (`FlowContext`, `GlobalContext`, `Env`, `Extra`),
+  `*Error` mit `Code`/`Position`/`Token`/`Message` (die Codes der Referenz, z. B. `T2001`,
+  `D3030`, `S0203`, `U1001`), Abbruch über den Context, Tiefengrenze gegen endlose Rekursion.
+  Nodes, Typed Values und das Node-RED-Mapping ändern sich nicht.
+- Parser (Pratt) und AST wie die Referenz; Auswertung mit Sequenzen und Singleton-Auflösung,
+  Filtern, Sortierung, Gruppierung, `%` (Parent), `@`/`#`, Transform `|…|`, Lambdas,
+  Closures, partielle Anwendung, Funktionskomposition `~>`, Tail-Call-Optimierung.
+- Alle eingebauten Funktionen inklusive `$formatNumber`, `$formatInteger`,
+  `$parseInteger`, `$formatDateTime`/`$fromMillis`/`$toMillis` mit Bildmustern, `$eval`,
+  `$match`/`$replace`/`$split`/`$contains` mit JavaScript-Regexen (`dlclark/regexp2`).
+- JavaScript-Semantik, wo sie sichtbar ist: Zahlenausgabe wie `Number#toString`/
+  `toPrecision(15)`, Zeichenlängen und -positionen in UTF-16, Objekte mit erhaltener
+  Schlüsselreihenfolge (intern ein eigener Typ, an der Grenze `map[string]any`).
+- Abnahme: die offizielle Testsuite (jsonata-js `test/test-suite`, MIT) läuft als Go-Test
+  vollständig grün (Ausnahmen nur einzeln begründet im Plan); Vergleichstests mit zufälligen
+  Ausdrücken gegen die eingebettete Referenz (nur noch im Testcode); Benchmarks in
+  `docs/PERFORMANCE.md`. Danach verlässt `jsonata.min.js` den Laufzeitcode.
+
 ### Phase 5 — Routing und Deploy (L9, L12)
 
 - Link Out über Flows hinweg, `link call` mit Rückgabe und Timeout.
@@ -431,12 +458,14 @@ Abweichungen von Node-RED und vom Plan:
 | 3 | Cron, Kontext-Stores, Credentials | 0 |
 | 3.1 | Nacharbeiten: Backups bereinigen, Kontext aufräumen, Node-RED-Credentials, weitere Geheimnisse, Cron-Lücken | 3 |
 | 4 | JSONata, Typed Values | 0 |
+| 4.1 | JSONata vollständig in Go | 4 |
 | 5 | Link über Flows, Deploy-Modi | 1, 2 |
 | 6 | Admin-API, Benutzer | 3, 3.1, 5 |
 | 7 | Erweiterbarkeit, Nodes | 1 |
 | 8 | Editor-Parität | 2, 3 |
 
-Phasen 3 und 4 können nach Phase 0 parallel zu 1 und 2 laufen, Phase 3.1 parallel zu 4.
+Phasen 3 und 4 können nach Phase 0 parallel zu 1 und 2 laufen, Phase 3.1 parallel zu 4, Phase 4.1
+parallel zu 5 (die Schnittstelle von `internal/jsonata` bleibt fest).
 
 **Zusammenführung von Phase 2 und Phase 3** (erledigt 2026-12-08, Merge `18c01be`, Ergebnis
 unter Phase 3). Die Prüfpunkte waren:
