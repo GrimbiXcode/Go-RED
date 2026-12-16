@@ -14,8 +14,9 @@ import (
 
 // flowRuntime is a deployed flow: the node instances built from a snapshot
 // of the definition, their wiring, the flow's queue and dispatcher, and the
-// flow-scoped services (context, event bus). It is created by deploy and
-// never changed afterwards except for counters; stop tears it down.
+// flow-scoped services (context, event bus). It is created by deploy; a
+// deploy of modified nodes (redeployNodes, partial.go) swaps instances and
+// wires in place, everything else stays; stop tears it down.
 //
 // Routing does not look at the flow definition per message: every instance
 // knows, per output port, the instances its wires lead to (wires), so a
@@ -24,13 +25,18 @@ import (
 // subflow instances are already expanded into their nodes.
 type flowRuntime struct {
 	engine *FlowEngine
+	id     string
 
 	// def is the deploy-time snapshot of the flow definition and subflows
-	// the snapshot of every subflow it uses. Never mutated.
+	// the snapshot of every subflow it uses. Never mutated; a deploy of
+	// modified nodes replaces def under the engine lock, and only code
+	// holding that lock reads it.
 	def      *Flow
 	subflows map[string]*Subflow
 
-	nodes map[string]*nodeInstance
+	// nodeSet maps full IDs to instances; nodes read it without a lock, a
+	// deploy of modified nodes publishes a new map.
+	nodeSet atomic.Pointer[map[string]*nodeInstance]
 
 	queue chan delivery
 	slots chan struct{}
@@ -67,8 +73,21 @@ type nodeInstance struct {
 	rt    *registry.NodeRuntime
 
 	// wires[port] are the instances a message sent on that output port goes
-	// to, in connection order.
-	wires [][]*nodeInstance
+	// to, in connection order. A deploy of modified nodes stores new wires.
+	wires atomic.Pointer[[][]*nodeInstance]
+
+	// ctx ends when the instance's flow stops or the instance is retired
+	// (a deploy of modified nodes replaced or removed it).
+	ctx    context.Context
+	cancel context.CancelFunc
+	// started is closed when Start returned (nil for non-Starters).
+	started chan struct{}
+	// mu guards running and retired: execute counts Receive calls, retire
+	// waits for them (idle is closed when a retired instance runs none).
+	mu      sync.Mutex
+	running int
+	retired bool
+	idle    chan struct{}
 
 	messages atomic.Uint64
 	errors   atomic.Uint64
@@ -105,53 +124,82 @@ func (e *FlowEngine) newFlowRuntime(def *Flow, subflows map[string]*Subflow) (*f
 	}
 	fr := &flowRuntime{
 		engine:   e,
+		id:       def.ID,
 		def:      def,
 		subflows: subflows,
-		nodes:    make(map[string]*nodeInstance, len(g.nodes)),
 		queue:    make(chan delivery, e.config.MessageBufferSize),
 		slots:    make(chan struct{}, e.inflightLimit(def)),
 	}
 	fr.ctx, fr.cancel = context.WithCancel(e.ctx)
+	nodes := make(map[string]*nodeInstance, len(g.nodes))
+	fr.nodeSet.Store(&nodes)
 	for _, sc := range g.scopes {
 		sc.init(e, fr)
 	}
 	fr.root = g.scopes[0]
 	fr.flowContext, fr.events = fr.root.flowContext, fr.root.events
 
-	specs, wires := g.nodes, g.wires
-	portIDs := make(map[string][]string, len(specs))
-	for i := range specs {
-		spec := &specs[i]
-		node, err := e.registry.InitializeNode(spec.typ, spec.config)
+	for i := range g.nodes {
+		spec := &g.nodes[i]
+		inst, err := fr.newInstance(def, spec)
 		if err != nil {
 			fr.cancel()
 			fr.closeNodes()
 			return nil, spec.id, err
 		}
-		inst := &nodeInstance{id: spec.id, local: spec.local, typ: spec.typ, name: spec.name, sc: spec.sc, node: node, fr: fr}
-		inst.input, _ = node.(registry.InputNode)
-		inst.rt = e.newNodeRuntime(fr, inst, builtinEnv(def, spec.sc, spec))
-		fr.nodes[spec.id] = inst
-
-		meta, _ := e.registry.GetMetadata(spec.typ)
-		portIDs[spec.id] = registry.OutputPortIDs(meta, spec.config)
-		inst.wires = make([][]*nodeInstance, len(portIDs[spec.id]))
+		nodes[spec.id] = inst
 	}
+	fr.wire(nodes, g.nodes, g.wires)
+	return fr, "", nil
+}
 
+// nodes returns the current instances by full ID. Callers must not change
+// the map.
+func (fr *flowRuntime) nodes() map[string]*nodeInstance {
+	return *fr.nodeSet.Load()
+}
+
+// newInstance creates and configures the node of spec. It starts nothing.
+func (fr *flowRuntime) newInstance(def *Flow, spec *nodeSpec) (*nodeInstance, error) {
+	node, err := fr.engine.registry.InitializeNode(spec.typ, spec.config)
+	if err != nil {
+		return nil, err
+	}
+	inst := &nodeInstance{id: spec.id, local: spec.local, typ: spec.typ, name: spec.name, sc: spec.sc, node: node, fr: fr}
+	inst.input, _ = node.(registry.InputNode)
+	inst.ctx, inst.cancel = context.WithCancel(fr.ctx)
+	inst.rt = fr.engine.newNodeRuntime(fr, inst, builtinEnv(def, spec.sc, spec))
+	return inst, nil
+}
+
+// wire stores the wires of every instance in nodes from the flat graph
+// (specs for the port IDs of each node, wires for the connections).
+func (fr *flowRuntime) wire(nodes map[string]*nodeInstance, specs []nodeSpec, wires []wireSpec) {
+	portIDs := make(map[string][]string, len(specs))
+	out := make(map[string][][]*nodeInstance, len(specs))
+	for i := range specs {
+		spec := &specs[i]
+		meta, _ := fr.engine.registry.GetMetadata(spec.typ)
+		portIDs[spec.id] = registry.OutputPortIDs(meta, spec.config)
+		out[spec.id] = make([][]*nodeInstance, len(portIDs[spec.id]))
+	}
 	for _, w := range wires {
-		src, dst := fr.nodes[w.source], fr.nodes[w.target]
+		dst := nodes[w.target]
 		if dst.input == nil {
-			slog.Warn("wire to a node without input ignored", "flow", def.ID, "node", w.target, "type", dst.typ)
+			slog.Warn("wire to a node without input ignored", "flow", fr.id, "node", w.target, "type", dst.typ)
 			continue
 		}
 		port := portIndex(portIDs[w.source], w.sourcePort)
 		if port < 0 {
-			slog.Warn("wire from an unknown output port ignored", "flow", def.ID, "node", w.source, "port", w.sourcePort)
+			slog.Warn("wire from an unknown output port ignored", "flow", fr.id, "node", w.source, "port", w.sourcePort)
 			continue
 		}
-		src.wires[port] = append(src.wires[port], dst)
+		out[w.source][port] = append(out[w.source][port], dst)
 	}
-	return fr, "", nil
+	for id, ports := range out {
+		ports := ports
+		nodes[id].wires.Store(&ports)
+	}
 }
 
 // portIndex maps a connection's SourcePort to the port index. An empty
@@ -178,18 +226,18 @@ func portIndex(ids []string, port string) int {
 func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, builtins map[string]string) *registry.NodeRuntime {
 	sc := inst.sc
 	return registry.NewNodeRuntime(registry.RuntimeOptions{
-		FlowID:        fr.def.ID,
+		FlowID:        fr.id,
 		NodeID:        inst.local,
 		NodeType:      inst.typ,
 		NodeName:      inst.name,
-		NodeContext:   e.defaultContext.Open(ContextScopeNode, nodeContextID(fr.def.ID, inst.id)),
+		NodeContext:   e.defaultContext.Open(ContextScopeNode, nodeContextID(fr.id, inst.id)),
 		FlowContext:   sc.flowContext,
 		GlobalContext: e.globalContext,
 		Context: func(scope registry.ContextScope, store string) registry.ContextStore {
 			storage := e.contextStorage(store)
 			switch scope {
 			case ContextScopeNode:
-				return storage.Open(scope, nodeContextID(fr.def.ID, inst.id))
+				return storage.Open(scope, nodeContextID(fr.id, inst.id))
 			case ContextScopeFlow:
 				return storage.Open(scope, sc.flowContextID)
 			default:
@@ -203,7 +251,7 @@ func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, builtin
 		FindLink: func(nameOrID string) (string, error) { return e.findLink(fr, sc, nameOrID) },
 		GetNode: func(nodeID string) (registry.Node, bool) {
 			for s := sc; s != nil; s = s.parent {
-				if target, ok := fr.nodes[s.prefix+nodeID]; ok {
+				if target, ok := fr.nodes()[s.prefix+nodeID]; ok {
 					return target.node, true
 				}
 			}
@@ -211,7 +259,7 @@ func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, builtin
 		},
 		Debug: func(out registry.DebugOutput) {
 			e.recordDebug(DebugEvent{
-				FlowID:   fr.def.ID,
+				FlowID:   fr.id,
 				NodeID:   inst.id,
 				NodeName: inst.name,
 				NodeType: inst.typ,
@@ -234,10 +282,11 @@ func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, builtin
 // running nodes never share mutable values. A message without _msgid gets
 // one here.
 func (inst *nodeInstance) send(port int, msg registry.Msg) {
-	if port < 0 || port >= len(inst.wires) || msg == nil {
+	wires := inst.wires.Load()
+	if wires == nil || port < 0 || port >= len(*wires) || msg == nil {
 		return
 	}
-	targets := inst.wires[port]
+	targets := (*wires)[port]
 	if len(targets) == 0 {
 		return
 	}
@@ -263,7 +312,7 @@ func newMsgID() string {
 // one place that resolves a node by ID at runtime (Link nodes, editor
 // injection); routing across flows will extend the lookup here.
 func (fr *flowRuntime) deliver(nodeID string, msg registry.Msg) bool {
-	target, ok := fr.nodes[nodeID]
+	target, ok := fr.nodes()[nodeID]
 	if !ok || target.input == nil || msg == nil {
 		return false
 	}
@@ -285,7 +334,7 @@ func (fr *flowRuntime) enqueue(target *nodeInstance, msg registry.Msg) bool {
 	default:
 		fr.engine.droppedMessages.Add(1)
 		if n := fr.dropped.Add(1); n == 1 || n%1000 == 0 {
-			slog.Warn("flow queue full, dropping messages", "flow", fr.def.ID, "dropped", n, "queue", cap(fr.queue))
+			slog.Warn("flow queue full, dropping messages", "flow", fr.id, "dropped", n, "queue", cap(fr.queue))
 		}
 		return false
 	}
@@ -296,14 +345,21 @@ func (fr *flowRuntime) enqueue(target *nodeInstance, msg registry.Msg) bool {
 func (fr *flowRuntime) start() {
 	fr.wg.Add(1)
 	go fr.dispatch()
+	fr.startNodes(fr.nodes())
+}
 
+// startNodes calls Start of every Starter in insts, each in a goroutine of
+// its own with the instance's context, and waits until every
+// EagerlyReadyNode signalled ready (bounded by eagerReadyTimeout).
+func (fr *flowRuntime) startNodes(insts map[string]*nodeInstance) {
 	var ready sync.WaitGroup
-	for _, inst := range fr.nodes {
+	for _, inst := range insts {
 		starter, ok := inst.node.(registry.Starter)
 		if !ok {
 			continue
 		}
-		ctx := registry.WithRuntime(fr.ctx, inst.rt)
+		inst.started = make(chan struct{})
+		ctx := registry.WithRuntime(inst.ctx, inst.rt)
 		if _, eager := inst.node.(registry.EagerlyReadyNode); eager {
 			signalled := make(chan struct{})
 			var once sync.Once
@@ -316,15 +372,16 @@ func (fr *flowRuntime) start() {
 				select {
 				case <-signalled:
 				case <-timer.C:
-					slog.Warn("node did not signal ready in time, proceeding", "flow", fr.def.ID, "node", id, "timeout", eagerReadyTimeout)
+					slog.Warn("node did not signal ready in time, proceeding", "flow", fr.id, "node", id, "timeout", eagerReadyTimeout)
 				}
 			}(inst.id)
 		}
 		fr.wg.Add(1)
 		go func(inst *nodeInstance, starter registry.Starter, ctx context.Context) {
 			defer fr.wg.Done()
+			defer close(inst.started)
 			if err := starter.Start(ctx, inst.rt); err != nil {
-				slog.Warn("node Start returned an error", "flow", fr.def.ID, "node", inst.id, "err", err)
+				slog.Warn("node Start returned an error", "flow", fr.id, "node", inst.id, "err", err)
 			}
 		}(inst, starter, ctx)
 	}
@@ -360,6 +417,10 @@ func (fr *flowRuntime) dispatch() {
 // execute runs one Receive call and reports its outcome: on return, or
 // later when the node deferred completion (registry.Defer).
 func (fr *flowRuntime) execute(inst *nodeInstance, msg registry.Msg) {
+	if !inst.enter() {
+		return // replaced by a deploy of modified nodes
+	}
+	defer inst.leave()
 	inst.messages.Add(1)
 
 	// Completion handlers (Catch, Complete) get the message as it arrived.
@@ -379,6 +440,27 @@ func (fr *flowRuntime) execute(inst *nodeInstance, msg registry.Msg) {
 	err := inst.input.Receive(ctx, msg, inst.rt)
 	if err != nil || !c.deferred.Load() {
 		c.finish(err)
+	}
+}
+
+// enter counts a Receive call; it reports false for a retired instance.
+func (inst *nodeInstance) enter() bool {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	if inst.retired {
+		return false
+	}
+	inst.running++
+	return true
+}
+
+// leave ends a Receive call counted by enter.
+func (inst *nodeInstance) leave() {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	inst.running--
+	if inst.retired && inst.running == 0 {
+		close(inst.idle)
 	}
 }
 
@@ -403,7 +485,7 @@ func (c *completion) finish(err error) {
 			return
 		}
 		c.inst.sc.events.PublishComplete(registry.NodeCompleteEvent{
-			FlowID:    c.fr.def.ID,
+			FlowID:    c.fr.id,
 			NodeID:    c.inst.local,
 			NodeType:  c.inst.typ,
 			Msg:       c.msg,
@@ -416,9 +498,9 @@ func (c *completion) finish(err error) {
 // (of the node's scope, or escalated, see scope.publishError).
 func (fr *flowRuntime) fail(inst *nodeInstance, msg registry.Msg, err error) {
 	inst.errors.Add(1)
-	slog.Warn("node execution failed", "flow", fr.def.ID, "node", inst.id, "type", inst.typ, "err", err)
+	slog.Warn("node execution failed", "flow", fr.id, "node", inst.id, "type", inst.typ, "err", err)
 	fr.engine.recordDebug(DebugEvent{
-		FlowID:   fr.def.ID,
+		FlowID:   fr.id,
 		NodeID:   inst.id,
 		NodeName: inst.name,
 		NodeType: inst.typ,
@@ -426,7 +508,7 @@ func (fr *flowRuntime) fail(inst *nodeInstance, msg registry.Msg, err error) {
 		Payload:  err.Error(),
 	})
 	inst.sc.publishError(registry.NodeErrorEvent{
-		FlowID:    fr.def.ID,
+		FlowID:    fr.id,
 		NodeID:    inst.local,
 		NodeType:  inst.typ,
 		Err:       err,
@@ -442,7 +524,7 @@ func (fr *flowRuntime) stop(timeout time.Duration) {
 	fr.cancel()
 	fr.wg.Wait()
 	if !waitTimeout(&fr.inflight, timeout) {
-		slog.Warn("node executions still running after undeploy", "flow", fr.def.ID)
+		slog.Warn("node executions still running after undeploy", "flow", fr.id)
 	}
 	fr.closeNodes()
 }
@@ -450,14 +532,19 @@ func (fr *flowRuntime) stop(timeout time.Duration) {
 // closeNodes calls Close on every Closeable node, best effort: a failing
 // Close is logged and does not keep the rest from being released.
 func (fr *flowRuntime) closeNodes() {
-	for id, inst := range fr.nodes {
-		closer, ok := inst.node.(registry.Closeable)
-		if !ok {
-			continue
-		}
-		if err := closer.Close(); err != nil {
-			slog.Warn("node Close returned an error", "flow", fr.def.ID, "node", id, "err", err)
-		}
+	for _, inst := range fr.nodes() {
+		closeNode(fr.id, inst)
+	}
+}
+
+// closeNode calls Close if the node is Closeable; an error is logged.
+func closeNode(flowID string, inst *nodeInstance) {
+	closer, ok := inst.node.(registry.Closeable)
+	if !ok {
+		return
+	}
+	if err := closer.Close(); err != nil {
+		slog.Warn("node Close returned an error", "flow", flowID, "node", inst.id, "err", err)
 	}
 }
 
@@ -492,7 +579,7 @@ func (fr *flowRuntime) onStatus(evt registry.NodeStatusEvent) {
 // metricsSnapshot reads the counters of every node that handled a message.
 func (fr *flowRuntime) metricsSnapshot() map[string]NodeMetrics {
 	out := make(map[string]NodeMetrics)
-	for id, inst := range fr.nodes {
+	for id, inst := range fr.nodes() {
 		messages, errors := inst.messages.Load(), inst.errors.Load()
 		if messages == 0 && errors == 0 {
 			continue

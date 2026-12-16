@@ -31,6 +31,9 @@ var (
 	ErrFlowNotFound = errors.New("flow not found")
 	// ErrFlowExists means a flow with that ID already exists.
 	ErrFlowExists = errors.New("flow already exists")
+	// ErrConflict means an update was based on an older revision of the
+	// flow than the current one (someone else changed it meanwhile).
+	ErrConflict = errors.New("the flow was changed meanwhile; reload it")
 	// ErrFlowNotDeployed means the flow is known but not currently running.
 	ErrFlowNotDeployed = errors.New("flow is not deployed")
 	// ErrInvalidFlowID means the ID does not match the allowed pattern.
@@ -385,7 +388,7 @@ func (e *FlowEngine) deployLocked(def *Flow) error {
 	e.persistLocked(def)
 	e.publishFlowStatus(def, "")
 
-	slog.Info("flow deployed", "flow", def.ID, "nodes", len(fr.nodes), "connections", len(snapshot.Connections))
+	slog.Info("flow deployed", "flow", def.ID, "nodes", len(fr.nodes()), "connections", len(snapshot.Connections))
 	return nil
 }
 
@@ -393,7 +396,7 @@ func (e *FlowEngine) deployLocked(def *Flow) error {
 // called with e.mu held. It does not touch the definition's status.
 func (e *FlowEngine) stopRuntimeLocked(fr *flowRuntime) {
 	// Links stop reaching the flow before it stops.
-	delete(e.active, fr.def.ID)
+	delete(e.active, fr.id)
 	e.publishRoutesLocked()
 	fr.stop(e.config.DefaultTimeout + time.Second)
 }
@@ -453,17 +456,21 @@ func (e *FlowEngine) IsDeployed(flowID string) bool {
 func (e *FlowEngine) InjectMessage(flowID, nodeID string, msg map[string]any) error {
 	e.mu.RLock()
 	fr, exists := e.active[flowID]
+	var node *Node
+	if exists {
+		node = fr.def.Nodes[nodeID] // fr.def is read under e.mu (partial.go)
+	}
 	e.mu.RUnlock()
 	if !exists {
 		return fmt.Errorf("%w: %s", ErrFlowNotDeployed, flowID)
 	}
 
-	if node, ok := fr.def.Nodes[nodeID]; !ok {
+	if node == nil {
 		return fmt.Errorf("node %s not found in flow %s", nodeID, flowID)
 	} else if node.Disabled {
 		return fmt.Errorf("node %s is disabled", nodeID)
 	}
-	if inst := fr.nodes[nodeID]; inst == nil || inst.input == nil {
+	if inst := fr.nodes()[nodeID]; inst == nil || inst.input == nil {
 		return fmt.Errorf("node %s has no input", nodeID)
 	}
 	if msg == nil {
@@ -609,6 +616,19 @@ func (e *FlowEngine) UpdateFlow(flowID string, mutate func(*Flow) error) (*Flow,
 		return nil, err
 	}
 	return e.maskedClone(def), nil
+}
+
+// SetFlowOrder moves a flow's tab. It is not an edit of the definition:
+// UpdatedAt (and so the revision and the modified state) stays as it is.
+func (e *FlowEngine) SetFlowOrder(flowID string, order int) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	def, exists := e.flows[flowID]
+	if !exists {
+		return fmt.Errorf("%w: %s", ErrFlowNotFound, flowID)
+	}
+	def.Order = order
+	return e.persistLocked(def)
 }
 
 // DeleteFlow stops the flow if it is running and removes its definition

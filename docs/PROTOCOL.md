@@ -20,7 +20,8 @@ Two channels:
 All bodies and responses are JSON. Errors are `ErrorResponse {error}` with a
 readable message; the status code is `400` for a malformed body or an
 unsafe flow id, `404` for an unknown flow or node type, `409` when a flow
-with that id already exists or a flow that is not running is undeployed,
+with that id already exists, a flow that is not running is undeployed or an
+update was based on an older revision,
 `422` when a definition cannot run (the flow is left in status `error`),
 `500` for persistence failures (the message is generic, the details go to
 the server log).
@@ -34,9 +35,10 @@ the server log).
 | `POST /api/flows` | `FlowCreateRequest {id?, name, description?}` | `201 Flow` | `id` is optional; it must be a safe file name |
 | `POST /api/flows/import` | `Flow` (a Go-RED export) **or** a Node-RED `flows.json` array | `201 {status: "imported", format, flowId?, originalId?, name?, flows: [{flowId, originalId, name}], subflows: [{subflowId, originalId, name}], warnings: string[], message}` | `format` is `go-red` or `node-red`; every imported flow gets a fresh id, `originalId` echoes the file's; a Node-RED array yields one flow per tab (`flows`, first one in `flowId`) and `warnings` lists what could not be mapped (see *Node-RED import and export*). Rate limited (`429`, see *Authentication and origins*) |
 | `GET /api/flows/{id}` | – | `Flow` | the **draft definition**, including `deployedAt` |
-| `PUT /api/flows/{id}` | `FlowUpdateRequest {name?, description?, nodes?, connections?, groups?, config?, order?}` | `Flow` | saves the draft only; a running instance is untouched until the next deploy. A body with only `order` moves the tab and does not count as an edit (`updatedAt` stays) |
+| `PUT /api/flows/{id}` | `FlowUpdateRequest {name?, description?, nodes?, connections?, groups?, config?, order?, baseRevision?}` | `Flow` | saves the draft only; a running instance is untouched until the next deploy. A body with only `order` moves the tab and does not count as an edit (`updatedAt` and `revision` stay). With `baseRevision` (the `revision` of the `Flow` the change was made on) an update of a flow changed since is refused with `409`; without it there is no check |
 | `DELETE /api/flows/{id}` | – | `{status: "deleted", flowId}` | stops the flow first |
-| `POST /api/flows/{id}/deploy` | – | `DeployResponse {flowId, status, updatedAt?, deployedAt?, message?}` | runs a snapshot of the draft; `422` with the reason when it cannot run; rate limited (`429`) |
+| `POST /api/flows/{id}/deploy[?mode=nodes]` | – | `DeployResponse {flowId, status, updatedAt?, deployedAt?, message?}` | runs a snapshot of the draft; `422` with the reason when it cannot run (or for an unknown `mode`); rate limited (`429`). `mode=nodes` restarts only the modified nodes of a running flow, see *Deploy modes* |
+| `POST /api/deploy` | `DeployRequest {mode}` | `DeployAllResponse {mode, results: DeployResponse[]}` | across flows, for the flows meant to run (status `running` or `error`): `full` restarts all of them, `flows` only those changed since their last deploy (and failed ones), `nodes` those with only their modified nodes. One result per flow; a failed one carries `message` and the flow's status; `400` for another mode; rate limited |
 | `POST /api/flows/{id}/undeploy` | – | `DeployResponse` | the definition stays, status becomes `draft` |
 | `GET /api/flows/{id}/export` | – | `Flow` plus `schemaVersion` and `subflows` (every subflow it uses) as a download | the import runs the flow-file migrations on it (an export without `schemaVersion` counts as version 1, a newer one is refused with `400`); `?format=node-red` returns the flow as a Node-RED `flows.json` array instead |
 | `GET /api/subflows` | – | `Subflow[]` | every subflow definition, sorted by name |
@@ -392,6 +394,28 @@ The editor validates on every keystroke and only enables *Done* while the
 config passes; the server keeps its own checks in each node's `SetConfig`
 and, for the shared rules, `registry.Schema.Validate`. A schema is checked
 for well-formedness by `registry.NodeMetadata.Check` in the node tests.
+
+## Deploy modes and revisions
+
+A deploy in mode `full` (the default) stops a running flow and starts every
+node anew. In mode `nodes` the flow keeps running and only nodes that
+changed since the last deploy are replaced: new and removed nodes, nodes
+whose type, name or config changed, and nodes whose config refers to such a
+node (a broker config node, for example), transitively. Moving a node or
+changing wires restarts nothing; wires are swapped in place. A replaced
+node stops taking messages (those on their way to it are dropped, as in a
+full deploy), its context ends, its event subscriptions are removed and it
+is closed; its node context stays, a removed node's is deleted. If a new
+node cannot be created nothing changes and the flow keeps running the
+previous version (`422`). A change that every node sees (the flow's name,
+environment or concurrency, its groups) and flows with subflow instances
+always deploy in full.
+
+Every `Flow` carries `revision`, which changes with every edit. The editor
+sends the revision its working copy is based on as `baseRevision`; a `409`
+means the flow was changed in another window or by another client. The
+editor then stops saving and asks whether to load the other version or to
+save its own over it (a save with the new `baseRevision`).
 
 ## Links across flows
 

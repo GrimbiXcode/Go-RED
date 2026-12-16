@@ -103,6 +103,7 @@ func ToWire(f *engine.Flow) Flow {
 		CreatedAt:  f.CreatedAt.Format(time.RFC3339),
 		UpdatedAt:  f.UpdatedAt.Format(time.RFC3339),
 		DeployedAt: formatOptionalTime(f.DeployedAt),
+		Revision:   f.Revision(),
 	}
 }
 

@@ -123,9 +123,9 @@ func TestSubflow_RoutesThroughInstance(t *testing.T) {
 	require.NoError(t, e.Deploy(flow))
 
 	fr := runtimeOf(e, "f")
-	assert.Contains(t, fr.nodes, "inst/a")
-	assert.Contains(t, fr.nodes, "inst/b")
-	assert.NotContains(t, fr.nodes, "inst", "instances are virtual")
+	assert.Contains(t, fr.nodes(), "inst/a")
+	assert.Contains(t, fr.nodes(), "inst/b")
+	assert.NotContains(t, fr.nodes(), "inst", "instances are virtual")
 
 	require.NoError(t, e.InjectMessage("f", "start", registry.Msg{}))
 	assert.Equal(t, "/start/a/b", sink.waitFor(t, 1)[0]["path"], "inner nodes see their local IDs")
@@ -162,7 +162,7 @@ func TestSubflow_NestedInstancesHaveOwnFlowContext(t *testing.T) {
 	flow := newFlow("f", map[string]string{"o1": "subflow:outer", "o2": "subflow:outer", "end": "sink"},
 		wire("o1", "0", "end"), wire("o2", "0", "end"))
 	require.NoError(t, e.Deploy(flow))
-	assert.Contains(t, runtimeOf(e, "f").nodes, "o1/x/c")
+	assert.Contains(t, runtimeOf(e, "f").nodes(), "o1/x/c")
 
 	require.Error(t, e.InjectMessage("f", "o1/x/c", registry.Msg{}), "inner nodes are not injectable from the editor")
 	require.NoError(t, runtimeOfDeliver(e, "f", "o1/x/c"))

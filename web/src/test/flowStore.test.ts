@@ -10,6 +10,7 @@ vi.mock('../utils/api', () => ({
   updateFlow: vi.fn(),
   deleteFlow: vi.fn(),
   deployFlow: vi.fn(),
+  deployAllFlows: vi.fn(),
   undeployFlow: vi.fn(),
   getNodes: vi.fn(),
   importFlow: vi.fn(),
@@ -68,6 +69,11 @@ beforeEach(() => {
     ...(data as Partial<Flow>),
     id,
     updatedAt: '2026-01-01T00:00:10Z',
+  }));
+  vi.mocked(api.deployAllFlows).mockReset();
+  vi.mocked(api.deployAllFlows).mockImplementation(async (mode) => ({
+    mode,
+    results: [{ flowId: 'f2', status: 'running', updatedAt: '2026-01-01T00:00:10Z', deployedAt: '2026-01-01T00:00:20Z' }],
   }));
   vi.mocked(api.deployFlow).mockReset();
   vi.mocked(api.deployFlow).mockImplementation(async (id) => ({
@@ -327,9 +333,38 @@ describe('flowStore flow list', () => {
     const count = await store().deployAll();
 
     expect(count).toBe(2);
-    expect(vi.mocked(api.deployFlow).mock.calls.map(([id]) => id)).toEqual(['f1', 'f2']);
+    expect(vi.mocked(api.deployFlow).mock.calls.map(([id]) => id)).toEqual(['f1']);
+    expect(api.deployAllFlows).toHaveBeenCalledWith('flows');
     expect(store().flows.find((f) => f.id === 'f2')?.deployedAt).toBe('2026-01-01T00:00:20Z');
     expect(selectModifiedOtherFlows(store())).toEqual([]);
+  });
+
+  it('deploys modified nodes only when that mode is chosen, and remembers the choice', async () => {
+    await openFlow();
+    store().setDeployMode('nodes');
+    expect(localStorage.getItem('go-red.deployMode')).toBe('nodes');
+    await store().deploy();
+    expect(api.deployFlow).toHaveBeenCalledWith('f1', 'nodes');
+
+    store().applyFlowList([running('f2', '2026-01-01T00:00:10Z', '2026-01-01T00:00:05Z')]);
+    await store().deployAll();
+    expect(api.deployAllFlows).toHaveBeenCalledWith('nodes');
+    store().setDeployMode('full');
+  });
+
+  it('restartAll restarts every running flow in full', async () => {
+    await openFlow();
+    vi.mocked(api.deployAllFlows).mockResolvedValue({
+      mode: 'full',
+      results: [
+        { flowId: 'f2', status: 'running', deployedAt: '2026-01-01T00:00:30Z' },
+        { flowId: 'f3', status: 'error', message: 'failed to initialize node n' },
+      ],
+    });
+    store().applyFlowList([running('f2', T0, T0), running('f3', T0, T0)]);
+    expect(await store().restartAll()).toBe(1);
+    expect(api.deployAllFlows).toHaveBeenCalledWith('full');
+    expect(store().flows.find((f) => f.id === 'f3')?.status).toBe('error');
   });
 
   it('importFlow imports through the API and refreshes the flow list', async () => {
@@ -426,5 +461,58 @@ describe('subflows and groups in the flow store', () => {
     expect(store().flow!.groups![groupId].nodes).toEqual(['a']);
     store().undo();
     expect(store().flow!.groups).toBeUndefined();
+  });
+});
+
+describe('flowStore save conflicts', () => {
+  const conflictError = Object.assign(new Error('the flow was changed meanwhile; reload it'), { status: 409 });
+
+  it('sends the base revision, keeps the new one and stops saving after a conflict', async () => {
+    await openFlow(makeFlow({ revision: 'r1' }));
+    vi.mocked(api.updateFlow).mockImplementationOnce(async (id, data) => ({ ...makeFlow(), ...(data as Partial<Flow>), id, revision: 'r2' }));
+    store().addNode('inject', { x: 0, y: 0 });
+    await store().flushSave();
+    expect(vi.mocked(api.updateFlow).mock.calls[0][1].baseRevision).toBe('r1');
+    expect(store().flow?.revision).toBe('r2');
+
+    vi.mocked(api.updateFlow).mockRejectedValueOnce(conflictError);
+    store().addNode('debug', { x: 100, y: 0 });
+    await store().flushSave();
+    expect(store().saveError).toContain('changed meanwhile');
+    expect(store().conflict).toBe(true);
+
+    vi.mocked(api.updateFlow).mockClear();
+    store().addNode('debug', { x: 200, y: 0 });
+    await store().flushSave();
+    expect(api.updateFlow).not.toHaveBeenCalled();
+  });
+
+  it('reload replaces the local document with the server version', async () => {
+    await openFlow(makeFlow({ revision: 'r1' }));
+    vi.mocked(api.updateFlow).mockRejectedValueOnce(conflictError);
+    store().addNode('inject', { x: 0, y: 0 });
+    await store().flushSave();
+
+    vi.mocked(api.fetchFlow).mockResolvedValue(makeFlow({ revision: 'r9', name: 'Theirs' }));
+    await store().resolveConflict('reload');
+    expect(store().conflict).toBe(false);
+    expect(store().flow?.name).toBe('Theirs');
+    expect(Object.keys(store().flow!.nodes)).toHaveLength(0);
+    expect(store().saveState).toBe('idle');
+  });
+
+  it('overwrite saves the local document on the server revision', async () => {
+    await openFlow(makeFlow({ revision: 'r1' }));
+    vi.mocked(api.updateFlow).mockRejectedValueOnce(conflictError);
+    store().addNode('inject', { x: 0, y: 0 });
+    await store().flushSave();
+
+    vi.mocked(api.fetchFlow).mockResolvedValue(makeFlow({ revision: 'r9' }));
+    vi.mocked(api.updateFlow).mockClear();
+    await store().resolveConflict('overwrite');
+    expect(store().conflict).toBe(false);
+    const sent = vi.mocked(api.updateFlow).mock.calls[0][1];
+    expect(sent.baseRevision).toBe('r9');
+    expect(Object.keys(sent.nodes || {})).toHaveLength(1);
   });
 });

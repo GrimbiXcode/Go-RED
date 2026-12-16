@@ -13,6 +13,7 @@ import { SidebarTabs, InfoTabIcon, DebugTabIcon } from './SidebarTabs';
 import { StatusBar } from './StatusBar';
 import { ExportModal } from './ExportModal';
 import { ImportModal } from './ImportModal';
+import { ConflictDialog } from './ConflictDialog';
 import { SubflowBar } from './SubflowBar';
 import { SubflowPropertiesTray } from './SubflowPropertiesTray';
 import { GroupEditTray } from './GroupEditTray';
@@ -69,6 +70,9 @@ export function FlowEditor() {
   const deleteFlow = useFlowStore((state) => state.deleteFlow);
   const deploy = useFlowStore((state) => state.deploy);
   const deployAll = useFlowStore((state) => state.deployAll);
+  const restartAll = useFlowStore((state) => state.restartAll);
+  const deployMode = useFlowStore((state) => state.deployMode);
+  const setDeployMode = useFlowStore((state) => state.setDeployMode);
   const undeploy = useFlowStore((state) => state.undeploy);
   const undo = useFlowStore((state) => state.undo);
   const redo = useFlowStore((state) => state.redo);
@@ -264,6 +268,17 @@ export function FlowEditor() {
     }
   }, [deployAll, t]);
 
+  const runningFlows = useMemo(() => flows.filter((f) => f.status === 'running').length, [flows]);
+
+  const handleRestartAll = useCallback(async () => {
+    try {
+      const count = await restartAll();
+      notify('success', t('toast.deployedAll', { count }));
+    } catch (error) {
+      notify('error', t('toast.deployFailed', { message: errorMessage(error) }));
+    }
+  }, [restartAll, t]);
+
   const handleUndeploy = useCallback(async () => {
     try {
       await undeploy();
@@ -335,6 +350,7 @@ export function FlowEditor() {
 
   return (
     <div className="flex flex-col h-full w-full overflow-hidden">
+      <ConflictDialog />
       <Header
         hasFlow={!!flow && !subflow}
         hasChanges={hasChanges}
@@ -345,6 +361,10 @@ export function FlowEditor() {
         modifiedFlows={modifiedFlows.length}
         onDeploy={handleDeploy}
         onDeployAll={handleDeployAll}
+        onRestartAll={handleRestartAll}
+        runningFlows={runningFlows}
+        deployMode={deployMode}
+        onDeployModeChange={setDeployMode}
         onUndeploy={handleUndeploy}
         onUndo={undo}
         onRedo={redo}

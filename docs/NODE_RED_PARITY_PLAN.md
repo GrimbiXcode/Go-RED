@@ -32,10 +32,10 @@ Root-`AGENTS.md`).
 | L6 | Inject: nur *einmal beim Deploy* und festes Intervall; kein Cron, keine Uhrzeit/Wochentage, kein *Intervall zwischen Zeiten* (Phase 3: erledigt) |
 | L7 | Kontext nur im Speicher (`internal/registry/context_store.go`); kein persistenter Store (`contextStorage`), kein Node-Kontext (Phase 3: erledigt) |
 | L8 | Keine getrennte, verschlüsselte Credential-Ablage; Passwörter stehen in der Flow-Datei (Phase 3: erledigt) |
-| L9 | Link Out nur innerhalb eines Flows, kein `link call` mit Rückgabe |
+| L9 | Link Out nur innerhalb eines Flows, kein `link call` mit Rückgabe (Phase 5: erledigt) |
 | L10 | `env` liest nur `os.Getenv`; keine Umgebungsvariablen pro Flow/Gruppe/Subflow |
 | L11 | Typed Values ohne `date`, `bin`, `re`, `jsonata` |
-| L12 | Deploy nur pro Flow; kein *Full* / *Modified Flows* / *Modified Nodes*, keine Konflikterkennung bei geändertem Serverstand |
+| L12 | Deploy nur pro Flow; kein *Full* / *Modified Flows* / *Modified Nodes*, keine Konflikterkennung bei geändertem Serverstand (Phase 5: erledigt) |
 | L13 | Fehlende Nodes: `link call`, `filter`-Modi prüfen, E-Mail, Serial, SQLite, Feed; Dashboard als eigenes Thema |
 
 ### 1.3 Betrieb und Ökosystem
@@ -417,6 +417,41 @@ einem Schritt, sobald sie die offizielle Testsuite vollständig besteht.
 
 - Link Out über Flows hinweg, `link call` mit Rückgabe und Timeout.
 - Deploy-Modi *Full*, *Modified Flows*, *Modified Nodes*; Revision und Konflikterkennung.
+
+**Status: umgesetzt** (2026-12-16).
+
+- **Links:** Ziele in anderen Flows heißen `flowId:nodeId` und müssen `link in`-Nodes auf
+  oberster Ebene eines laufenden Flows sein. Die Engine veröffentlicht die laufenden Flows in
+  einer atomaren Tabelle, damit Nodes ohne Engine-Sperre zustellen. Neuer Node `link call`
+  (statisch oder `msg.target` nach ID oder Name, Timeout mit fangbarem Fehler), Link Out mit
+  Modus `return`. `GET /api/links` speist die Auswahl im Editor. Der Node-RED-Import
+  übersetzt Ziele auf anderen Tabs in die neuen Flow-IDs, der Export entfernt den Flow-Teil.
+- **Deploy-Modi:** `POST /api/flows/{id}/deploy?mode=nodes` und `POST /api/deploy {mode:
+  full|flows|nodes}`. Beim Modus `nodes` laufen unveränderte Nodes mit ihrem Zustand weiter
+  (MQTT-Verbindungen, Timer, Intervalle); ersetzt werden neue, entfernte, geänderte Nodes und
+  solche, deren Konfiguration auf sie verweist. Verbindungen werden ohne Neustart umgehängt.
+  Der Editor bietet im Deploy-Menü „alle geänderten Flows“, „alle laufenden Flows neu
+  starten“ und die Wahl des Modus (im Browser gespeichert).
+- **Revision:** Jeder `Flow` trägt `revision`. Speichert der Editor auf einer älteren
+  Revision, antwortet der Server mit `409`; ein Dialog bietet „andere Fassung laden“ oder
+  „meine darüber speichern“. Das Verschieben eines Tabs gilt nicht mehr als Änderung.
+- Beim Testen behoben: zwei wackelnde Engine-Tests (ein Catch-Ersatz, der nicht auf seine
+  Anmeldung warten ließ; ein Zähler-Test, der zwei Nachrichten gleichzeitig schickte).
+
+Abweichungen von Node-RED und vom Plan:
+
+- **Modified Nodes mit Einschränkungen:** Ändern sich Name, Umgebung, Nebenläufigkeit oder
+  Gruppen eines Flows oder enthält er Subflow-Instanzen, startet der ganze Flow neu.
+  Node-RED startet auch dann nur die betroffenen Nodes neu.
+- **Scheitert ein Teil-Deploy** (ein neuer Node lässt sich nicht anlegen), läuft der Flow
+  in der alten Fassung weiter. Beim vollen Deploy steht er danach still mit Status `error`.
+- **Deploy über alle Flows** umfasst die laufenden und die mit gescheitertem Deploy.
+  Entwürfe startet nur „Diesen Flow deployen“; Node-RED kennt keine Entwürfe.
+- **Konflikterkennung pro Flow**, nicht über den ganzen Arbeitsbereich wie Node-REDs `rev`.
+  Eine Subflow-Änderung ändert die Revision der Flows, die ihn nutzen; deren nächste
+  Speicherung im Editor kann dann einen Konflikt melden.
+- **`link call` dynamisch** sucht Namen erst im eigenen Scope, dann in allen laufenden
+  Flows; ein mehrdeutiger Name ist ein Fehler wie in Node-RED.
 
 ### Phase 6 — Kompatible Admin-API und Benutzer (L14, L15)
 

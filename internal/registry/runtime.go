@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -83,6 +84,9 @@ type NodeRuntime struct {
 	NodeContext, FlowContext, GlobalContext ContextStore
 
 	opts RuntimeOptions
+
+	subsMu sync.Mutex
+	subs   []Subscription
 }
 
 // NewNodeRuntime builds a runtime from opts.
@@ -220,7 +224,7 @@ func (r *NodeRuntime) OnError(handler func(NodeErrorEvent)) {
 	if r == nil || r.opts.Events == nil {
 		return
 	}
-	r.opts.Events.OnError(handler)
+	r.track(r.opts.Events.OnError(handler))
 }
 
 // OnStatus subscribes to status changes of every node in the flow.
@@ -228,7 +232,7 @@ func (r *NodeRuntime) OnStatus(handler func(NodeStatusEvent)) {
 	if r == nil || r.opts.Events == nil {
 		return
 	}
-	r.opts.Events.OnStatus(handler)
+	r.track(r.opts.Events.OnStatus(handler))
 }
 
 // OnComplete subscribes to completed messages of every node in the flow.
@@ -236,7 +240,27 @@ func (r *NodeRuntime) OnComplete(handler func(NodeCompleteEvent)) {
 	if r == nil || r.opts.Events == nil {
 		return
 	}
-	r.opts.Events.OnComplete(handler)
+	r.track(r.opts.Events.OnComplete(handler))
+}
+
+func (r *NodeRuntime) track(sub Subscription) {
+	r.subsMu.Lock()
+	r.subs = append(r.subs, sub)
+	r.subsMu.Unlock()
+}
+
+// Unsubscribe removes every event handler the node registered through
+// this runtime. The engine calls it when it retires the node while its
+// flow keeps running.
+func (r *NodeRuntime) Unsubscribe() {
+	if r == nil || r.opts.Events == nil {
+		return
+	}
+	r.subsMu.Lock()
+	subs := r.subs
+	r.subs = nil
+	r.subsMu.Unlock()
+	r.opts.Events.Unsubscribe(subs...)
 }
 
 type runtimeContextKey struct{}

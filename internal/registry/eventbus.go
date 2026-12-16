@@ -51,9 +51,18 @@ type NodeCompleteEvent struct {
 // subscribing, which happens once per subscriber and deploy, copies.
 type EventBus struct {
 	mu       sync.Mutex // serializes subscriptions
-	errors   atomic.Pointer[[]func(NodeErrorEvent)]
-	statuses atomic.Pointer[[]func(NodeStatusEvent)]
-	complete atomic.Pointer[[]func(NodeCompleteEvent)]
+	nextID   uint64
+	errors   atomic.Pointer[[]handler[NodeErrorEvent]]
+	statuses atomic.Pointer[[]handler[NodeStatusEvent]]
+	complete atomic.Pointer[[]handler[NodeCompleteEvent]]
+}
+
+// Subscription identifies a handler for Unsubscribe.
+type Subscription uint64
+
+type handler[T any] struct {
+	id Subscription
+	fn func(T)
 }
 
 // NewEventBus creates an empty EventBus.
@@ -61,39 +70,77 @@ func NewEventBus() *EventBus {
 	return &EventBus{}
 }
 
-func subscribe[T any](mu *sync.Mutex, list *atomic.Pointer[[]func(T)], handler func(T)) {
-	mu.Lock()
-	defer mu.Unlock()
-	var next []func(T)
+func subscribe[T any](b *EventBus, list *atomic.Pointer[[]handler[T]], fn func(T)) Subscription {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.nextID++
+	id := Subscription(b.nextID)
+	var next []handler[T]
 	if cur := list.Load(); cur != nil {
 		next = append(next, *cur...)
 	}
-	next = append(next, handler)
+	next = append(next, handler[T]{id: id, fn: fn})
+	list.Store(&next)
+	return id
+}
+
+func unsubscribe[T any](list *atomic.Pointer[[]handler[T]], drop map[Subscription]bool) {
+	cur := list.Load()
+	if cur == nil {
+		return
+	}
+	next := make([]handler[T], 0, len(*cur))
+	for _, h := range *cur {
+		if !drop[h.id] {
+			next = append(next, h)
+		}
+	}
 	list.Store(&next)
 }
 
-func publish[T any](list *atomic.Pointer[[]func(T)], evt T) {
+func publish[T any](list *atomic.Pointer[[]handler[T]], evt T) {
 	if handlers := list.Load(); handlers != nil {
 		for _, h := range *handlers {
-			h(evt)
+			h.fn(evt)
 		}
 	}
 }
 
-func hasHandlers[T any](list *atomic.Pointer[[]func(T)]) bool {
+func hasHandlers[T any](list *atomic.Pointer[[]handler[T]]) bool {
 	handlers := list.Load()
 	return handlers != nil && len(*handlers) > 0
 }
 
 // OnError registers a handler invoked for every published NodeErrorEvent.
-func (b *EventBus) OnError(handler func(NodeErrorEvent)) { subscribe(&b.mu, &b.errors, handler) }
+func (b *EventBus) OnError(fn func(NodeErrorEvent)) Subscription {
+	return subscribe(b, &b.errors, fn)
+}
 
 // OnStatus registers a handler invoked for every published NodeStatusEvent.
-func (b *EventBus) OnStatus(handler func(NodeStatusEvent)) { subscribe(&b.mu, &b.statuses, handler) }
+func (b *EventBus) OnStatus(fn func(NodeStatusEvent)) Subscription {
+	return subscribe(b, &b.statuses, fn)
+}
 
 // OnComplete registers a handler invoked for every published NodeCompleteEvent.
-func (b *EventBus) OnComplete(handler func(NodeCompleteEvent)) {
-	subscribe(&b.mu, &b.complete, handler)
+func (b *EventBus) OnComplete(fn func(NodeCompleteEvent)) Subscription {
+	return subscribe(b, &b.complete, fn)
+}
+
+// Unsubscribe removes the handlers with the given subscriptions (the
+// engine does this for a node a deploy of modified nodes replaced).
+func (b *EventBus) Unsubscribe(subs ...Subscription) {
+	if len(subs) == 0 {
+		return
+	}
+	drop := make(map[Subscription]bool, len(subs))
+	for _, s := range subs {
+		drop[s] = true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	unsubscribe(&b.errors, drop)
+	unsubscribe(&b.statuses, drop)
+	unsubscribe(&b.complete, drop)
 }
 
 // PublishError notifies all registered error handlers.

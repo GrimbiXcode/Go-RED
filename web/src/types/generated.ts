@@ -65,6 +65,7 @@ export interface Flow {
   createdAt: string;
   updatedAt: string;
   deployedAt?: string;
+  revision?: string;
 }
 
 export interface FlowSummary {
@@ -93,6 +94,7 @@ export interface FlowUpdateRequest {
   connections?: Connection[];
   groups?: Record<string, Group>;
   config?: FlowConfig;
+  baseRevision?: string;
 }
 
 export interface SubflowPort {
@@ -131,6 +133,15 @@ export interface DeployResponse {
   updatedAt?: string;
   deployedAt?: string;
   message?: string;
+}
+
+export interface DeployRequest {
+  mode: string;
+}
+
+export interface DeployAllResponse {
+  mode: string;
+  results: DeployResponse[];
 }
 
 export interface ErrorResponse {

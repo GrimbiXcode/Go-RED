@@ -567,4 +567,49 @@ test.describe('flow editor', () => {
     await openDebugTab(page);
     await expect(page.getByTestId('debug-message').first()).toContainText('23', { timeout: 10_000 });
   });
+
+  test('a save on a version changed elsewhere asks, and loading the other version drops the local edit', async ({ page, request }) => {
+    await page.goto(`/flow/${FLOW_ID}`);
+    await expect(page.locator('.react-flow__node')).toHaveCount(3);
+
+    // Another client renames a node meanwhile.
+    const current = await flowFromServer(request);
+    const changed = await request.put(`/api/flows/${FLOW_ID}`, {
+      data: { nodes: { ...current.nodes, n3: { ...current.nodes.n3, name: 'Theirs' } }, baseRevision: current.revision },
+    });
+    expect(changed.ok()).toBeTruthy();
+
+    await dragNode(page, 'n2', 120, 60);
+    const dialog = page.getByTestId('conflict-dialog');
+    await expect(dialog).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId('conflict-reload').click();
+    await expect(dialog).toBeHidden();
+    await expect(page.locator('.react-flow__node[data-id="n3"]')).toContainText('Theirs');
+    expect(Math.round((await flowFromServer(request)).nodes.n2.position.x)).toBe(320);
+  });
+
+  test('the deploy menu restarts only modified nodes when asked', async ({ page, request }) => {
+    await page.goto(`/flow/${FLOW_ID}`);
+    await page.getByTestId('deploy-button').click();
+    await expect(page.getByTestId('flow-status')).toHaveText('running');
+
+    await page.getByTestId('deploy-options').click();
+    await page.getByTestId('deploy-mode-nodes').click();
+    await page.keyboard.press('Escape');
+    await page.locator('.react-flow__pane').click({ position: { x: 15, y: 15 } });
+
+    await page.locator('.react-flow__node[data-id="n3"]').dblclick();
+    const tray = page.getByTestId('node-config');
+    await tray.getByLabel('Name').fill('Renamed');
+    await tray.getByTestId('config-done').click();
+    await waitForSaved(page);
+    await deselectAll(page);
+    const deployed = page.waitForRequest((r) => r.url().includes(`/api/flows/${FLOW_ID}/deploy?mode=nodes`));
+    await page.getByTestId('deploy-button').click();
+    await deployed;
+    await expect(page.getByTestId('deploy-button')).toBeDisabled();
+    expect((await flowFromServer(request)).status).toBe('running');
+    await openDebugTab(page);
+    await expect(page.getByTestId('debug-message').first()).toBeVisible({ timeout: 10_000 });
+  });
 });

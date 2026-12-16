@@ -89,6 +89,9 @@ type Flow struct {
 	CreatedAt  string           `json:"createdAt"`
 	UpdatedAt  string           `json:"updatedAt"`
 	DeployedAt string           `json:"deployedAt,omitempty"`
+	// Revision changes with every edit; send it back as baseRevision to
+	// have PUT /api/flows/{id} refuse an update of a version changed since.
+	Revision string `json:"revision,omitempty"`
 }
 
 // FlowSummary is the canonical wire representation of a flow listing entry,
@@ -126,6 +129,9 @@ type FlowUpdateRequest struct {
 	// Groups replaces the flow's groups when present; {} removes them all.
 	Groups map[string]Group `json:"groups,omitempty"`
 	Config *FlowConfig      `json:"config,omitempty"`
+	// BaseRevision is the revision the change was made on; when present
+	// and not the current one, the update is refused with 409.
+	BaseRevision *string `json:"baseRevision,omitempty"`
 }
 
 // DeployResponse is the response body of POST /api/flows/{id}/deploy and
@@ -138,7 +144,29 @@ type DeployResponse struct {
 	Message    string     `json:"message,omitempty"`
 }
 
+// DeployRequest is the body of POST /api/deploy. Mode is "full" (restart
+// every flow that is meant to run), "flows" (only those changed since
+// their last deploy) or "nodes" (those flows, restarting only their
+// modified nodes).
+type DeployRequest struct {
+	Mode string `json:"mode"`
+}
+
+// DeployAllResponse is the response of POST /api/deploy: one entry per
+// flow deployed, a failed one with status "error" and a message.
+type DeployAllResponse struct {
+	Mode    string           `json:"mode"`
+	Results []DeployResponse `json:"results"`
+}
+
 // ErrorResponse is the JSON body every REST error carries.
 type ErrorResponse struct {
 	Error string `json:"error"`
+}
+
+// OnlyOrder reports whether the request moves the tab and changes nothing
+// else.
+func (r FlowUpdateRequest) OnlyOrder() bool {
+	return r.Order != nil && r.Name == nil && r.Description == nil && r.Nodes == nil &&
+		r.Connections == nil && r.Groups == nil && r.Config == nil
 }

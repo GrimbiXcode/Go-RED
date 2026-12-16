@@ -144,7 +144,7 @@ func TestRuntimeEvents_NodeStatusReportedByNodes(t *testing.T) {
 
 	require.NoError(t, engine.Deploy(injectDebugFlow("ev-status")))
 	// What a node does through registry.NodeRuntime.Status.
-	runtimeOf(engine, "ev-status").nodes["n1"].rt.Status(registry.Status{Fill: "green", Text: "connected broker-1"})
+	runtimeOf(engine, "ev-status").nodes()["n1"].rt.Status(registry.Status{Fill: "green", Text: "connected broker-1"})
 
 	assert.Eventually(t, func() bool {
 		return rec.has(func(ev Event) bool {
@@ -201,7 +201,7 @@ func TestDisabledNodes_AreNeitherStartedNorRoutedTo(t *testing.T) {
 	flow.Connections = append(flow.Connections, NodeConnection{ID: "c2", SourceNode: "n1", SourcePort: "output", TargetNode: "n3", TargetPort: "input"})
 	require.NoError(t, engine.Deploy(flow))
 
-	_, started := runtimeOf(engine, "dis-1").nodes["n2"]
+	_, started := runtimeOf(engine, "dis-1").nodes()["n2"]
 	assert.False(t, started, "a disabled node gets no instance")
 
 	require.NoError(t, engine.InjectMessage("dis-1", "n1", map[string]interface{}{"payload": "hi"}))

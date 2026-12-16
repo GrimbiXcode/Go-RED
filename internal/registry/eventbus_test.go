@@ -91,3 +91,35 @@ func TestEventBusSubscribeWhilePublishing(t *testing.T) {
 	bus.PublishStatus(NodeStatusEvent{})
 	assert.Equal(t, 1, calls)
 }
+
+func TestEventBus_Unsubscribe(t *testing.T) {
+	bus := NewEventBus()
+	var a, b int
+	subA := bus.OnError(func(NodeErrorEvent) { a++ })
+	bus.OnError(func(NodeErrorEvent) { b++ })
+	subStatus := bus.OnStatus(func(NodeStatusEvent) { a++ })
+
+	bus.Unsubscribe(subA, subStatus)
+	bus.PublishError(NodeErrorEvent{})
+	bus.PublishStatus(NodeStatusEvent{})
+	assert.Equal(t, 0, a)
+	assert.Equal(t, 1, b)
+	assert.True(t, bus.HasErrorHandlers())
+}
+
+func TestNodeRuntime_UnsubscribeDropsItsHandlers(t *testing.T) {
+	bus := NewEventBus()
+	rt := NewNodeRuntime(RuntimeOptions{Events: bus})
+	other := NewNodeRuntime(RuntimeOptions{Events: bus})
+	var mine, theirs int
+	rt.OnError(func(NodeErrorEvent) { mine++ })
+	rt.OnComplete(func(NodeCompleteEvent) { mine++ })
+	other.OnError(func(NodeErrorEvent) { theirs++ })
+
+	rt.Unsubscribe()
+	bus.PublishError(NodeErrorEvent{})
+	bus.PublishComplete(NodeCompleteEvent{})
+	assert.Equal(t, 0, mine)
+	assert.Equal(t, 1, theirs)
+	assert.False(t, bus.HasCompleteHandlers())
+}

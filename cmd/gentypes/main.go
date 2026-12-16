@@ -186,6 +186,8 @@ func main() {
 	g.ensureStruct(reflect.TypeOf(dto.Subflow{}))
 	g.ensureStruct(reflect.TypeOf(dto.LinkTarget{}))
 	g.ensureStruct(reflect.TypeOf(dto.DeployResponse{}))
+	g.ensureStruct(reflect.TypeOf(dto.DeployRequest{}))
+	g.ensureStruct(reflect.TypeOf(dto.DeployAllResponse{}))
 	g.ensureStruct(reflect.TypeOf(dto.ErrorResponse{}))
 	g.ensureStruct(reflect.TypeOf(dto.FlowStatusEvent{}))
 	g.ensureStruct(reflect.TypeOf(dto.NodeStatusEvent{}))

@@ -2,9 +2,9 @@ import { create } from 'zustand';
 import i18n from '../i18n';
 import type { Flow, FlowNode, NodeConnection } from '../types/flow';
 import type { FlowSummary } from '../types/api';
-import type { FlowStatusEvent, Subflow } from '../types/generated';
+import type { DeployResponse, FlowStatusEvent, Subflow } from '../types/generated';
 import * as api from '../utils/api';
-import type { ImportResult } from '../utils/api';
+import type { DeployMode, ImportResult } from '../utils/api';
 import { errorMessage } from '../utils/errors';
 import { generateId } from '../utils/id';
 import * as ops from '../lib/flowDocument';
@@ -70,6 +70,10 @@ export interface FlowState {
   savedVersion: number;
   /** editVersion at the time of the last deploy in this session. */
   deployedVersion: number;
+  /** The server refused a save because someone else changed the flow; saving stops until resolveConflict. */
+  conflict: boolean;
+  /** Whether deploys restart every node of a running flow or only the modified ones (remembered in the browser). */
+  deployMode: DeployMode;
 
   loadFlows: () => Promise<void>;
   selectFlow: (flowId: string | null) => Promise<void>;
@@ -100,6 +104,11 @@ export interface FlowState {
   deploy: () => Promise<void>;
   /** Deploys the open flow (when it can be deployed) and every other running flow changed since its deploy; returns how many were deployed. */
   deployAll: () => Promise<number>;
+  /** Restarts every running flow in full (and retries failed ones); returns how many were deployed. */
+  restartAll: () => Promise<number>;
+  setDeployMode: (mode: DeployMode) => void;
+  /** Ends a save conflict: reload the server's version (dropping local changes) or save the local one over it. */
+  resolveConflict: (choice: 'reload' | 'overwrite') => Promise<void>;
   undeploy: () => Promise<void>;
 
   addNode: (type: string, position: { x: number; y: number }, name?: string) => string | null;
@@ -166,7 +175,18 @@ const initialDocumentState = {
   editVersion: 0,
   savedVersion: 0,
   deployedVersion: 0,
+  conflict: false,
 };
+
+const DEPLOY_MODE_KEY = 'go-red.deployMode';
+
+function storedDeployMode(): DeployMode {
+  try {
+    return globalThis.localStorage?.getItem(DEPLOY_MODE_KEY) === 'nodes' ? 'nodes' : 'full';
+  } catch {
+    return 'full';
+  }
+}
 
 const initialState = {
   flows: [] as FlowSummary[],
@@ -177,6 +197,7 @@ const initialState = {
   flowLoading: false,
   flowError: null,
   subflow: null as Subflow | null,
+  deployMode: 'full' as DeployMode,
   ...initialDocumentState,
 };
 
@@ -218,8 +239,15 @@ export const useFlowStore = create<FlowState>((set, get) => {
     autosave.schedule();
   };
 
+  /** Applies the results of a deploy across flows; returns how many flows run now. */
+  const applyDeployResults = (results: DeployResponse[]): number => {
+    for (const result of results) get().applyFlowStatus(result);
+    return results.filter((result) => result.status === 'running' && !result.message).length;
+  };
+
   return {
     ...initialState,
+    deployMode: storedDeployMode(),
 
     loadFlows: async () => {
       set({ flowsLoading: true, flowsError: null });
@@ -415,6 +443,7 @@ export const useFlowStore = create<FlowState>((set, get) => {
       autosave.cancel();
       await autosave.idle();
       const { flow, editVersion, savedVersion, subflow } = get();
+      if (get().conflict) return;
       if (!flow || editVersion === savedVersion) {
         if (get().saveState === 'pending') set({ saveState: 'idle' });
         return;
@@ -454,6 +483,7 @@ export const useFlowStore = create<FlowState>((set, get) => {
                 connections: flow.connections,
                 groups: flow.groups || {},
                 config: flow.config,
+                baseRevision: flow.revision,
               },
               { keepalive: options.keepalive }
             );
@@ -465,6 +495,7 @@ export const useFlowStore = create<FlowState>((set, get) => {
                 status: saved.status,
                 updatedAt: saved.updatedAt,
                 deployedAt: saved.deployedAt,
+                revision: saved.revision,
               };
               return {
                 flow: nextFlow,
@@ -475,7 +506,8 @@ export const useFlowStore = create<FlowState>((set, get) => {
               };
             });
           } catch (error) {
-            set({ saveState: 'error', saveError: errorMessage(error) });
+            const conflict = (error as { status?: unknown } | null)?.status === 409; // api.ApiError
+            set({ saveState: 'error', saveError: errorMessage(error), conflict });
             throw error;
           }
         });
@@ -494,7 +526,7 @@ export const useFlowStore = create<FlowState>((set, get) => {
       if (get().saveState === 'error') {
         throw new Error(get().saveError || 'Saving the flow failed');
       }
-      const response = await api.deployFlow(flowId);
+      const response = await api.deployFlow(flowId, get().deployMode);
       set((state) => {
         const flow =
           state.flow && state.flow.id === flowId
@@ -519,12 +551,51 @@ export const useFlowStore = create<FlowState>((set, get) => {
         await get().deploy();
         count++;
       }
-      for (const target of selectModifiedOtherFlows(get())) {
-        const response = await api.deployFlow(target.id);
-        get().applyFlowStatus(response);
-        count++;
+      if (selectModifiedOtherFlows(get()).length > 0) {
+        const response = await api.deployAllFlows(get().deployMode === 'nodes' ? 'nodes' : 'flows');
+        count += applyDeployResults(response.results.filter((result) => result.flowId !== get().selectedFlowId));
       }
       return count;
+    },
+
+    restartAll: async () => {
+      await get().flushSave();
+      if (get().saveState === 'error') {
+        throw new Error(get().saveError || 'Saving the flow failed');
+      }
+      const response = await api.deployAllFlows('full');
+      if (response.results.some((result) => result.flowId === get().selectedFlowId)) {
+        set({ deployedVersion: get().editVersion });
+      }
+      return applyDeployResults(response.results);
+    },
+
+    setDeployMode: (mode) => {
+      try {
+        globalThis.localStorage?.setItem(DEPLOY_MODE_KEY, mode);
+      } catch {
+        // Not remembered; the choice still holds for this page.
+      }
+      set({ deployMode: mode });
+    },
+
+    resolveConflict: async (choice) => {
+      const { flow, subflow } = get();
+      if (!flow || subflow || !get().conflict) return;
+      const current = await api.fetchFlow(flow.id);
+      if (get().flow?.id !== flow.id) return;
+      if (choice === 'reload') {
+        set({ flow: current, ...initialDocumentState });
+        return;
+      }
+      // Overwrite: the local document, now based on the server's revision.
+      set((state) => ({
+        flow: state.flow ? { ...state.flow, revision: current.revision } : state.flow,
+        conflict: false,
+        saveState: 'pending',
+        saveError: null,
+      }));
+      await get().flushSave();
     },
 
     undeploy: async () => {

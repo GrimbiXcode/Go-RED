@@ -28,6 +28,20 @@ const de: TranslationResource = {
     deployThis: 'Diesen Flow deployen',
     deployAll_one: 'Alle geänderten Flows deployen ({{count}})',
     deployAll_other: 'Alle geänderten Flows deployen ({{count}})',
+    restartAll: 'Alle laufenden Flows neu starten',
+    deployModeLabel: 'Beim Deploy eines laufenden Flows',
+    deployMode: { full: 'Alle Nodes neu starten', nodes: 'Nur geänderte Nodes neu starten' },
+    deployModeHint: {
+      full: 'Der ganze Flow hält an und startet neu.',
+      nodes: 'Unveränderte Nodes laufen mit ihrem Zustand weiter; Änderungen an Umgebung oder Gruppen des Flows starten den ganzen Flow neu.',
+    },
+  },
+  conflict: {
+    title: 'Der Flow wurde anderswo geändert',
+    text: 'Jemand hat diesen Flow in einem anderen Fenster oder Editor geändert, seit du ihn geöffnet hast. Deine letzten Änderungen wurden deshalb nicht gespeichert. Lade die andere Fassung (deine ungespeicherten Änderungen gehen verloren) oder speichere deine darüber.',
+    reload: 'Andere Fassung laden',
+    overwrite: 'Meine darüber speichern',
+    failed: 'Der Konflikt ließ sich nicht lösen: {{message}}',
   },
   context: {
     group: 'Auswahl gruppieren',

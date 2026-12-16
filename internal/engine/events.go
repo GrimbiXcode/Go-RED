@@ -269,6 +269,13 @@ func (e *FlowEngine) clearNodeStatus(flowID string) {
 	e.statusMu.Unlock()
 }
 
+// clearNodeStatusOf forgets the status of one node of a flow.
+func (e *FlowEngine) clearNodeStatusOf(flowID, nodeID string) {
+	e.statusMu.Lock()
+	delete(e.nodeStatus[flowID], nodeID)
+	e.statusMu.Unlock()
+}
+
 // GetNodeStatuses returns the latest status of every node of a flow that
 // reported one.
 func (e *FlowEngine) GetNodeStatuses(flowID string) map[string]NodeStatus {
@@ -304,8 +311,8 @@ func (e *FlowEngine) NodeStats() []NodeStats {
 
 	var out []NodeStats
 	for _, fr := range flows {
-		for id, inst := range fr.nodes {
-			out = append(out, NodeStats{FlowID: fr.def.ID, NodeID: id, NodeType: inst.typ, Messages: inst.messages.Load(), Errors: inst.errors.Load()})
+		for id, inst := range fr.nodes() {
+			out = append(out, NodeStats{FlowID: fr.id, NodeID: id, NodeType: inst.typ, Messages: inst.messages.Load(), Errors: inst.errors.Load()})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -369,7 +376,7 @@ func (e *FlowEngine) metricsLoop() {
 					continue
 				}
 				fr.lastMetrics = snapshot
-				e.events.publish(FlowMetricsEvent{FlowID: fr.def.ID, Nodes: snapshot, Timestamp: time.Now().UTC()})
+				e.events.publish(FlowMetricsEvent{FlowID: fr.id, Nodes: snapshot, Timestamp: time.Now().UTC()})
 			}
 		case <-e.ctx.Done():
 			return

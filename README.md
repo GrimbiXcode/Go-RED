@@ -14,7 +14,7 @@ Node-RED `flows.json` exports can be imported.
 </table>
 
 > **Status:** usable, not yet a drop-in replacement for Node-RED. The
-> Node-RED admin API, deploy modes and users are
+> Node-RED admin API and users are
 > missing; the plan to close the remaining gaps is
 > [`docs/NODE_RED_PARITY_PLAN.md`](docs/NODE_RED_PARITY_PLAN.md).
 
@@ -97,6 +97,7 @@ measured are in [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
 | Subflows, groups | yes: nested subflows with instance env, groups with env; edited on the canvas, imported and exported (no subflow status output) | yes |
 | JSONata | yes: the reference implementation in goja, in Change, Switch, Inject, Join (reduce) and Sort; slower than in Node-RED (`docs/PERFORMANCE.md`) | yes |
 | Links | link out, link in and link call (with return and timeout), within a flow and across flows | yes |
+| Deploy | per flow or across flows; full, modified flows or modified nodes only; a save based on an older version is refused and the editor asks | full, modified flows, modified nodes |
 | Context | node, flow and global; named `memory` and `localfilesystem` stores | memory and persistent stores |
 | Credentials | separate file, AES-256-GCM encrypted, never returned by the API or exported | separate, encrypted |
 | Concurrency | per-flow queue, bounded goroutines, every node cancellable | one event loop |

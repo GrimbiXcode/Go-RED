@@ -7,11 +7,22 @@ import type {
   NodeMetadata,
   DeployResponse,
 } from '../types/api';
-import type { LinkTarget, Subflow } from '../types/generated';
+import type { DeployAllResponse, LinkTarget, Subflow } from '../types/generated';
 
 import { authHeaders, authRequired } from '../lib/auth';
 
 const API_BASE_URL = (import.meta as any).env?.VITE_API_BASE_URL || '/api';
+
+/** A failed request; status is the HTTP status (409: the flow changed meanwhile). */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
 
 export interface RequestOptions {
   /** Let the request outlive the page (used to flush a save on unload). */
@@ -43,7 +54,7 @@ async function apiRequest<T, U = undefined>(
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({}));
     const detail = errorData.error || errorData.message || response.statusText;
-    throw new Error(detail ? String(detail) : `Request failed with status ${response.status}`);
+    throw new ApiError(detail ? String(detail) : `Request failed with status ${response.status}`, response.status);
   }
   if (response.status === 204) {
     return undefined as T;
@@ -97,13 +108,21 @@ export const deleteFlow = async (flowId: string): Promise<void> => {
   await apiRequest<void>('DELETE', `/flows/${flowId}`);
 };
 
-export const deployFlow = async (flowId: string): Promise<DeployResponse> => {
-  const response = await apiRequest<DeployResponse>('POST', `/flows/${flowId}/deploy`);
+/** How a deploy restarts a running flow: every node, or only the modified ones. */
+export type DeployMode = 'full' | 'nodes';
+
+export const deployFlow = async (flowId: string, mode: DeployMode = 'full'): Promise<DeployResponse> => {
+  const query = mode === 'nodes' ? '?mode=nodes' : '';
+  const response = await apiRequest<DeployResponse>('POST', `/flows/${flowId}/deploy${query}`);
   if (!response) {
     throw new Error('No data in response');
   }
   return response;
 };
+
+/** Deploys across flows: every flow meant to run (full), the changed ones (flows) or their modified nodes (nodes). */
+export const deployAllFlows = async (mode: 'full' | 'flows' | 'nodes'): Promise<DeployAllResponse> =>
+  apiRequest<DeployAllResponse, { mode: string }>('POST', '/deploy', { mode });
 
 export const undeployFlow = async (flowId: string): Promise<DeployResponse> => {
   const response = await apiRequest<DeployResponse>('POST', `/flows/${flowId}/undeploy`);

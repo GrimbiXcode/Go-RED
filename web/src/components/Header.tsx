@@ -15,8 +15,14 @@ export interface HeaderProps {
   canRedo: boolean;
   /** Other flows whose draft differs from their running instance. */
   modifiedFlows?: number;
+  /** Running flows (for "restart all flows"). */
+  runningFlows?: number;
+  /** Restart only the modified nodes of a running flow instead of all of them. */
+  deployMode?: 'full' | 'nodes';
+  onDeployModeChange?: (mode: 'full' | 'nodes') => void;
   onDeploy: () => void;
   onDeployAll?: () => void;
+  onRestartAll?: () => void;
   onUndeploy: () => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -77,8 +83,12 @@ export function Header({
   canUndo,
   canRedo,
   modifiedFlows = 0,
+  runningFlows = 0,
+  deployMode = 'full',
+  onDeployModeChange,
   onDeploy,
   onDeployAll,
+  onRestartAll,
   onUndeploy,
   onUndo,
   onRedo,
@@ -121,6 +131,7 @@ export function Header({
         ? t('header.deploy')
         : t('header.nothingToDeploy');
   const canDeployAll = canDeploy || modifiedFlows > 0;
+  const canOpenDeployMenu = canDeployAll || runningFlows > 0 || !!onDeployModeChange;
 
   return (
     <header className="h-11 flex items-center justify-between gap-3 px-3 bg-header text-white shrink-0 shadow-panel" data-testid="app-header">
@@ -167,10 +178,10 @@ export function Header({
           </button>
           <button
             className={`w-6 h-8 rounded-r-md flex items-center justify-center border-l ${
-              canDeployAll ? 'bg-accent text-accent-fg border-black/15 hover:bg-accent-strong' : 'bg-white/10 text-white/35 border-white/10 cursor-not-allowed'
+              canDeployAll ? 'bg-accent text-accent-fg border-black/15 hover:bg-accent-strong' : 'bg-white/10 text-white/60 border-white/10 hover:bg-white/15'
             }`}
             onClick={() => setDeployMenuOpen((open) => !open)}
-            disabled={!canDeployAll}
+            disabled={!canOpenDeployMenu}
             aria-label={t('header.deployOptions')}
             aria-expanded={deployMenuOpen}
             aria-haspopup="menu"
@@ -186,6 +197,31 @@ export function Header({
               <MenuItem onClick={runAndClose(() => onDeployAll?.())} disabled={!onDeployAll || (!canDeploy && modifiedFlows === 0)}>
                 {t('header.deployAll', { count: modifiedFlows + (canDeploy && hasFlow ? 1 : 0) })}
               </MenuItem>
+              <MenuItem onClick={runAndClose(() => onRestartAll?.())} disabled={!onRestartAll || runningFlows === 0}>
+                {t('header.restartAll')}
+              </MenuItem>
+              {onDeployModeChange && (
+                <>
+                  <div className="my-1 border-t border-line" />
+                  <MenuSection label={t('header.deployModeLabel')} />
+                  {(['full', 'nodes'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      role="menuitemradio"
+                      aria-checked={deployMode === mode}
+                      className="w-full text-left px-3 py-1.5 text-sm flex items-start gap-2 hover:bg-accent-soft text-fg"
+                      onClick={() => onDeployModeChange(mode)}
+                      data-testid={`deploy-mode-${mode}`}
+                    >
+                      <span className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full border ${deployMode === mode ? 'bg-accent border-accent' : 'border-line-strong'}`} aria-hidden="true" />
+                      <span>
+                        <span className={deployMode === mode ? 'font-semibold' : ''}>{t(`header.deployMode.${mode}`)}</span>
+                        <span className="block text-2xs text-muted">{t(`header.deployModeHint.${mode}`)}</span>
+                      </span>
+                    </button>
+                  ))}
+                </>
+              )}
             </div>
           )}
         </div>

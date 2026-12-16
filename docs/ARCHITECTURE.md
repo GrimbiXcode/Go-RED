@@ -105,6 +105,15 @@ from the context, `ctx.Done()` in every wait), so a stop never leaves a
 goroutine, timer or connection behind; `go test -race` and goroutine-leak
 tests keep it that way.
 
+A deploy of modified nodes (`partial.go`) keeps the flow's queue,
+dispatcher, scope and unchanged instances and swaps the rest in place: the
+instance map and each instance's wires are atomic pointers that senders
+read without a lock; a replaced instance is retired (no new executions,
+its own context cancelled, Start and running executions awaited, event
+subscriptions removed, Close) before the new wiring is stored and the new
+instances start. Anything outside the nodes themselves (environment,
+groups, concurrency, subflow scopes) changing means a full redeploy.
+
 ### Subflows and scopes
 
 Subflows (`engine.Subflow`) are global definitions; a node of type
@@ -248,7 +257,13 @@ the definition. Consequently:
 
 - nothing is ever lost to a reload: the draft is what the server holds;
 - the Deploy button lights up when the draft differs from what is running
-  (`updatedAt > deployedAt`, or a local edit since the last deploy);
+  (`updatedAt > deployedAt`, or a local edit since the last deploy); its
+  menu deploys every modified flow, restarts every running flow and
+  chooses whether a running flow restarts every node or only the modified
+  ones (remembered in the browser);
+- each save sends the flow's `revision`; when another window changed the
+  flow meanwhile the server answers `409` and a dialog offers to load that
+  version or to save over it (`ConflictDialog`);
 - the WebSocket carries no mutations. It is an event and query channel:
   `flow:status`, `flow:list` and `flow:delete` go to every client after REST
   mutations and runtime changes; the client `subscribe`s to the open flow,

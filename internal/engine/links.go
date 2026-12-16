@@ -50,12 +50,12 @@ func (e *FlowEngine) deliverLink(fr *flowRuntime, sc *scope, target string, msg 
 		return fr.deliver(sc.prefix+target, msg)
 	}
 	other := fr
-	if flowID != fr.def.ID {
+	if flowID != fr.id {
 		if other = e.route(flowID); other == nil {
 			return false
 		}
 	}
-	inst, ok := other.nodes[nodeID]
+	inst, ok := other.nodes()[nodeID]
 	if !ok || inst.sc != other.root || inst.typ != LinkInType {
 		return false
 	}
@@ -75,16 +75,16 @@ func (e *FlowEngine) findLink(fr *flowRuntime, sc *scope, nameOrID string) (stri
 		if other == nil {
 			return "", fmt.Errorf("flow %q is not running", flowID)
 		}
-		if inst, ok := other.nodes[nodeID]; ok && inst.sc == other.root && inst.typ == LinkInType {
+		if inst, ok := other.nodes()[nodeID]; ok && inst.sc == other.root && inst.typ == LinkInType {
 			return nameOrID, nil
 		}
 		return "", fmt.Errorf("no link in node %q", nameOrID)
 	}
-	if inst, ok := fr.nodes[sc.prefix+nameOrID]; ok && inst.typ == LinkInType {
+	if inst, ok := fr.nodes()[sc.prefix+nameOrID]; ok && inst.typ == LinkInType {
 		return nameOrID, nil
 	}
 	var local []string
-	for _, inst := range fr.nodes {
+	for _, inst := range fr.nodes() {
 		if inst.sc == sc && inst.typ == LinkInType && inst.name == nameOrID {
 			local = append(local, inst.local)
 		}
@@ -98,7 +98,7 @@ func (e *FlowEngine) findLink(fr *flowRuntime, sc *scope, nameOrID string) (stri
 	var found []string
 	if routes := e.routes.Load(); routes != nil {
 		for flowID, other := range *routes {
-			for id, inst := range other.nodes {
+			for id, inst := range other.nodes() {
 				if inst.sc != other.root || inst.typ != LinkInType {
 					continue
 				}

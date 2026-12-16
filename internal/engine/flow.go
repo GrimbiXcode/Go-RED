@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -277,4 +278,11 @@ func cloneStringMap(m map[string]string) map[string]string {
 		clone[k] = v
 	}
 	return clone
+}
+
+// Revision identifies the current version of the definition for
+// optimistic concurrency (PUT /api/flows/{id} with baseRevision): it
+// changes with every edit (UpdatedAt, to the nanosecond).
+func (f *Flow) Revision() string {
+	return strconv.FormatInt(f.UpdatedAt.UnixNano(), 10)
 }

@@ -67,7 +67,7 @@ func newScope(parent *scope, instance *nodeSpec, sf *Subflow, groups map[string]
 func (sc *scope) init(e *FlowEngine, fr *flowRuntime) {
 	sc.events = registry.NewEventBus()
 	if sc.parent == nil {
-		sc.flowContextID = fr.def.ID
+		sc.flowContextID = fr.id
 		flowEnv := fr.def.Config.Environment
 		sc.env = func(name string) (string, bool) {
 			if v, ok := flowEnv[name]; ok {
@@ -76,7 +76,7 @@ func (sc *scope) init(e *FlowEngine, fr *flowRuntime) {
 			return os.LookupEnv(name)
 		}
 	} else {
-		sc.flowContextID = fr.def.ID + "/" + sc.instance.id
+		sc.flowContextID = fr.id + "/" + sc.instance.id
 		vars := mergeEnv(sc.subflow.Env, instanceEnv(sc.instance.config))
 		sc.env = layerEnv(vars, sc.parent.nodeEnv(sc.instance.local))
 	}

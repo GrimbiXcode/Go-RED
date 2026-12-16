@@ -276,6 +276,7 @@ func newRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.W
 	mux.HandleFunc("DELETE /api/flows/{id}", s.handleDeleteFlow)
 	mux.HandleFunc("POST /api/flows/{id}/deploy", limiter.limit(s.handleDeployFlow))
 	mux.HandleFunc("POST /api/flows/{id}/undeploy", s.handleUndeployFlow)
+	mux.HandleFunc("POST /api/deploy", limiter.limit(s.handleDeployAll))
 	mux.HandleFunc("GET /api/flows/{id}/export", s.handleExportFlow)
 	mux.HandleFunc("GET /api/subflows", s.handleGetSubflows)
 	mux.HandleFunc("POST /api/subflows", s.handleCreateSubflow)
@@ -405,7 +406,7 @@ func statusForError(err error) int {
 	case errors.Is(err, engine.ErrFlowExists), errors.Is(err, engine.ErrSubflowExists),
 		errors.Is(err, engine.ErrSubflowInUse):
 		return http.StatusConflict
-	case errors.Is(err, engine.ErrFlowNotDeployed):
+	case errors.Is(err, engine.ErrFlowNotDeployed), errors.Is(err, engine.ErrConflict):
 		return http.StatusConflict
 	case errors.Is(err, engine.ErrInvalidFlowID):
 		return http.StatusBadRequest
@@ -519,7 +520,26 @@ func (s *server) handleUpdateFlow(w http.ResponseWriter, r *http.Request) {
 		request.Groups[id] = g
 	}
 
-	flow, err := s.engine.UpdateFlow(r.PathValue("id"), func(f *engine.Flow) error {
+	flowID := r.PathValue("id")
+	if request.OnlyOrder() {
+		// Moving a tab is no edit: no new revision, no undeployed change.
+		if err := s.engine.SetFlowOrder(flowID, *request.Order); err != nil {
+			writeEngineError(w, err)
+			return
+		}
+		flow, err := s.engine.GetFlow(flowID)
+		if err != nil {
+			writeEngineError(w, err)
+			return
+		}
+		s.notify.FlowChanged(flow.ID)
+		writeJSON(w, http.StatusOK, dto.ToWire(flow))
+		return
+	}
+	flow, err := s.engine.UpdateFlow(flowID, func(f *engine.Flow) error {
+		if request.BaseRevision != nil && *request.BaseRevision != f.Revision() {
+			return engine.ErrConflict
+		}
 		request.ApplyTo(f)
 		return nil
 	})
@@ -545,11 +565,55 @@ func (s *server) handleDeployFlow(w http.ResponseWriter, r *http.Request) {
 	flowID := r.PathValue("id")
 	// Deploy and undeploy results reach clients as engine runtime events
 	// (flow:status); no REST-side notification needed.
-	if err := s.engine.DeployFlow(flowID); err != nil {
+	mode, err := engine.ParseDeployMode(r.URL.Query().Get("mode"))
+	if err != nil {
+		writeEngineError(w, err)
+		return
+	}
+	if err := s.engine.DeployFlowMode(flowID, mode); err != nil {
 		writeEngineError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, s.deployResponse(flowID, dto.FlowStatusRunning))
+}
+
+// handleDeployAll deploys every flow meant to run, or only the changed
+// ones (POST /api/deploy).
+func (s *server) handleDeployAll(w http.ResponseWriter, r *http.Request) {
+	var request dto.DeployRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	var results []engine.DeployResult
+	switch request.Mode {
+	case "full":
+		results = s.engine.DeployFlows(false, engine.DeployFull)
+	case "flows":
+		results = s.engine.DeployFlows(true, engine.DeployFull)
+	case "nodes":
+		results = s.engine.DeployFlows(true, engine.DeployNodes)
+	default:
+		writeError(w, http.StatusBadRequest, "mode must be full, flows or nodes")
+		return
+	}
+	response := dto.DeployAllResponse{Mode: request.Mode, Results: make([]dto.DeployResponse, 0, len(results))}
+	for _, result := range results {
+		if result.Err == nil {
+			response.Results = append(response.Results, s.deployResponse(result.FlowID, dto.FlowStatusRunning))
+			continue
+		}
+		// A failed deploy of modified nodes leaves the flow running.
+		entry := s.deployResponse(result.FlowID, "")
+		entry.Message = "internal error"
+		if statusForError(result.Err) != http.StatusInternalServerError {
+			entry.Message = result.Err.Error()
+		} else {
+			slog.Error("deploy failed", "flow", result.FlowID, "err", result.Err)
+		}
+		response.Results = append(response.Results, entry)
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (s *server) handleUndeployFlow(w http.ResponseWriter, r *http.Request) {
@@ -562,13 +626,16 @@ func (s *server) handleUndeployFlow(w http.ResponseWriter, r *http.Request) {
 }
 
 // deployResponse builds the response of deploy/undeploy from the flow's
-// current timestamps.
+// current timestamps; an empty status means the flow's current one.
 func (s *server) deployResponse(flowID string, status dto.FlowStatus) dto.DeployResponse {
 	resp := dto.DeployResponse{FlowID: flowID, Status: status}
 	if flow, err := s.engine.GetFlow(flowID); err == nil {
 		summary := dto.ToWireSummary(flow)
 		resp.UpdatedAt = summary.UpdatedAt
 		resp.DeployedAt = summary.DeployedAt
+		if status == "" {
+			resp.Status = summary.Status
+		}
 	}
 	return resp
 }

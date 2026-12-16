@@ -293,12 +293,12 @@ func TestFlowEngineCreateDeployLifecycle(t *testing.T) {
 		return f.AddNode(&Node{ID: "node-2", Type: "debug"})
 	})
 	require.NoError(t, err)
-	runtimeNodes := len(runtimeOf(engine, "lifecycle").nodes)
+	runtimeNodes := len(runtimeOf(engine, "lifecycle").nodes())
 	assert.Equal(t, 1, runtimeNodes, "runtime keeps the deploy-time snapshot")
 
 	// ... redeployed to pick up the edit ...
 	require.NoError(t, engine.DeployFlow("lifecycle"))
-	runtimeNodes = len(runtimeOf(engine, "lifecycle").nodes)
+	runtimeNodes = len(runtimeOf(engine, "lifecycle").nodes())
 	assert.Equal(t, 2, runtimeNodes)
 
 	// ... undeployed without panicking, and deleted.

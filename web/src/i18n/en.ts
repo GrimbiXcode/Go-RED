@@ -26,6 +26,20 @@ const en = {
     deployThis: 'Deploy this flow',
     deployAll_one: 'Deploy all modified flows ({{count}})',
     deployAll_other: 'Deploy all modified flows ({{count}})',
+    restartAll: 'Restart all running flows',
+    deployModeLabel: 'When a running flow is deployed',
+    deployMode: { full: 'Restart every node', nodes: 'Restart modified nodes only' },
+    deployModeHint: {
+      full: 'The whole flow stops and starts again.',
+      nodes: 'Unchanged nodes keep running with their state; changes to the flow environment or groups restart the whole flow.',
+    },
+  },
+  conflict: {
+    title: 'The flow was changed elsewhere',
+    text: 'Someone changed this flow in another window or editor since you opened it, so your latest changes were not saved. Load their version (your unsaved changes are lost) or save yours over it.',
+    reload: 'Load their version',
+    overwrite: 'Save mine over it',
+    failed: 'Could not resolve the conflict: {{message}}',
   },
   context: {
     group: 'Group selection',
