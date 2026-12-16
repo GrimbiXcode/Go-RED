@@ -116,21 +116,6 @@ type Bindings struct {
 	Extra map[string]any
 }
 
-// Error is a JSONata compile or evaluation error.
-type Error struct {
-	Code     string
-	Position int
-	Token    string
-	Message  string
-}
-
-func (e *Error) Error() string {
-	if e.Code == "" {
-		return "jsonata: " + e.Message
-	}
-	return fmt.Sprintf("jsonata: %s (%s at position %d)", e.Message, e.Code, e.Position)
-}
-
 // Expr is a compiled expression. It is safe for concurrent use.
 type Expr struct {
 	src string
@@ -286,7 +271,7 @@ func (e *Expr) Eval(ctx context.Context, input any, b Bindings) (any, bool, erro
 			if v == nil || goja.IsUndefined(v) {
 				return nil, false, nil
 			}
-			return export(v), true, nil
+			return gojaExport(v), true, nil
 		}
 	}
 	var interrupted *goja.InterruptedError
@@ -300,7 +285,7 @@ func (e *Expr) Eval(ctx context.Context, input any, b Bindings) (any, bool, erro
 
 // export converts a result to plain Go values: objects to
 // map[string]any, arrays to []any, numbers to float64 or int64.
-func export(v goja.Value) any {
+func gojaExport(v goja.Value) any {
 	return v.Export()
 }
 
