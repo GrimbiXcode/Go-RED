@@ -192,7 +192,10 @@ func TestDeployNodes_ConcurrentTrafficDuringRedeploy(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
-	require.NoError(t, e.InjectMessage("p", "a", registry.Msg{"last": true}))
+	// The flood may have left the queue full; retry until it drains.
+	require.Eventually(t, func() bool {
+		return e.InjectMessage("p", "a", registry.Msg{"last": true}) == nil
+	}, testWait, pollTick)
 	var last registry.Msg
 	require.Eventually(t, func() bool {
 		for _, m := range sink.all() {
