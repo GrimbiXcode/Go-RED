@@ -138,6 +138,12 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 				converted["from"] = str(rule["from"])
 				converted["to"] = str(rule["to"])
 				converted["fromRegex"] = str(rule["fromt"]) == "re"
+				if ft := str(rule["fromt"]); ft != "" && ft != "str" && ft != "re" {
+					w.add("change: searching for a %s value is not supported; %q is searched as text", ft, str(rule["from"]))
+				}
+				if tt := str(rule["tot"]); tt != "" && tt != "str" {
+					w.add("change: replacing with a %s value is not supported; %q is used as text", tt, str(rule["to"]))
+				}
 			case "move":
 				converted["moveTo"] = ref(propertyType(str(rule["tot"]), w, "change"), str(rule["to"]))
 			case "delete":
@@ -219,6 +225,9 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		c["intervalMs"] = num(raw["timeout"]) * 1000
 	case "split":
 		c["property"] = ref("msg", "payload")
+		if p := str(raw["property"]); p != "" && p != "payload" {
+			w.add("split: splitting msg.%s is not supported; the node splits msg.payload", p)
+		}
 		c["mode"] = ""
 		if str(raw["spltType"]) == "str" || str(raw["spltType"]) == "" {
 			c["separator"] = strings.NewReplacer(`\n`, "\n", `\t`, "\t").Replace(str(raw["splt"]))

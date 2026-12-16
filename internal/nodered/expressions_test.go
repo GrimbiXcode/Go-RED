@@ -95,3 +95,17 @@ func TestLegacyInjectWithoutProps(t *testing.T) {
 	assert.Equal(t, "x", cfg["topic"])
 	assert.NotContains(t, cfg, "props")
 }
+
+func TestChangeWithTypedSearchWarns(t *testing.T) {
+	result, err := Import([]byte(`[{"id":"c","type":"change","z":"t","rules":[{"t":"change","p":"payload","pt":"msg","from":"x","fromt":"msg","to":"y","tot":"flow"}],"x":1,"y":1,"wires":[[]]}]`))
+	require.NoError(t, err)
+	require.Len(t, result.Warnings, 2)
+	assert.Contains(t, result.Warnings[0], "searching for a msg value")
+}
+
+func TestSplitOfAnotherPropertyWarns(t *testing.T) {
+	result, err := Import([]byte(`[{"id":"s","type":"split","z":"t","property":"payload.items","x":1,"y":1,"wires":[[]]}]`))
+	require.NoError(t, err)
+	require.Len(t, result.Warnings, 1)
+	assert.Contains(t, result.Warnings[0], "msg.payload.items")
+}

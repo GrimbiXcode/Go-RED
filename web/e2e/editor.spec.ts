@@ -530,4 +530,41 @@ test.describe('flow editor', () => {
     expect(items.find((item) => item.id === 'n2')).toMatchObject({ type: 'function', func: 'msg.count = 1;\nreturn msg;', wires: [['n3']] });
     expect(items.find((item) => item.id === 'n4')).toBeUndefined();
   });
+  test('a change rule set to a JSONata expression computes the value when the flow runs', async ({ page, request }) => {
+    await seedFlow(
+      request,
+      {
+        n1: { id: 'n1', type: 'inject', name: 'Numbers', position: { x: 80, y: 120 }, config: { payload: { payload: { a: 2, b: 3 } }, interval: 1000 }, disabled: false },
+        ch: {
+          id: 'ch',
+          type: 'change',
+          name: 'Sum',
+          position: { x: 320, y: 120 },
+          config: { rules: [{ action: 'set', target: { type: 'msg', path: 'payload' }, value: { type: 'str', value: 'x' } }] },
+          disabled: false,
+        },
+        d1: { id: 'd1', type: 'debug', name: 'Out', position: { x: 560, y: 120 }, config: {}, disabled: false },
+      },
+      [
+        { id: 'c1', sourceNode: 'n1', sourcePort: 'output', targetNode: 'ch', targetPort: 'input' },
+        { id: 'c2', sourceNode: 'ch', sourcePort: 'output', targetNode: 'd1', targetPort: 'input' },
+      ]
+    );
+    await page.goto(`/flow/${FLOW_ID}`);
+    await page.locator('.react-flow__node[data-id="ch"]').dblclick();
+    const tray = page.getByTestId('node-config');
+    const value = tray.getByTestId('typed-input-rules.0.value');
+    await value.getByLabel('Value type').selectOption('jsonata');
+    await value.locator('textarea').fill('payload.a * 10 + payload.b');
+    await tray.getByTestId('config-done').click();
+    await waitForSaved(page);
+    const rule = (await flowFromServer(request)).nodes.ch.config.rules[0];
+    expect(rule.value).toEqual({ type: 'jsonata', value: 'payload.a * 10 + payload.b' });
+
+    await deselectAll(page);
+    await page.getByTestId('deploy-button').click();
+    await expect(page.getByTestId('flow-status')).toHaveText('running');
+    await openDebugTab(page);
+    await expect(page.getByTestId('debug-message').first()).toContainText('23', { timeout: 10_000 });
+  });
 });

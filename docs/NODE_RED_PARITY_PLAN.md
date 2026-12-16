@@ -351,6 +351,41 @@ Commit mit Tests. Kann parallel zu Phase 4 laufen.
   unterbricht die Auswertung.
 - Typed Values `jsonata`, `date`, `bin`, `re`; Change/Switch/Inject/Join nutzen sie.
 
+**Status: umgesetzt** (2026-12-16, Branch `claude/fervent-davinci-repg5i`).
+
+- `internal/jsonata`: Referenzimplementierung im goja-Pool, Bindungen `$flowContext`,
+  `$globalContext` (beide mit optionalem Store), `$env`, `$clone`; Abbruch über den Context,
+  Tiefengrenze gegen endlose Rekursion; Ausdrücke werden prozessweit gecacht.
+- `internal/typedvalue`: neue Typen `jsonata`, `date` (`""` Millisekunden, `iso`, `object`),
+  `bin` (JSON-Array oder -String), `re`; `Value.Validate` prüft beim Deploy,
+  `Value.Evaluate` bindet zusätzliche Variablen. Pfade wie `RED.util`: Indizes und
+  Schlüssel in Klammern (`payload.items[0]["a b"]`), beim Schreiben entstehen fehlende
+  Arrays und Objekte; verschachtelte Kontext-Schlüssel kopieren jeden Container auf dem Pfad.
+- Nodes: Switch (Property als JSONata oder `env`, Operator `jsonata_exp`), Change (Prüfung
+  beim Deploy), Inject (typisierte Eigenschaften `props`), Join (Reduce-Modus mit `$A`,
+  `$I`, `$N`, Startwert, Fix-up, umgekehrter Reihenfolge), Sort (Schlüssel als JSONata).
+  Alle übrigen Nodes mit Typed Values bieten die neuen Typen über `registry.ValueTypes`.
+- Import/Export: alle Typen; Inject-`props` (Literale in die Nachricht, übrige Typen in
+  `props`; JSON-Payloads werden jetzt dekodiert statt als Text übernommen), Switch,
+  Join-Reduce, Sort-`seqKey`.
+- Editor: TypedInput mit Textfeld für JSONata und Buffer, Formatliste für Zeitstempel.
+
+Abweichungen von Node-RED und vom Plan:
+
+- **Langsamer als in Node-RED.** 140–610 µs je Auswertung (`docs/PERFORMANCE.md`); einfache
+  Pfade laufen ohne JavaScript. Ein Flow mit JSONata in jedem Node schafft wenige tausend
+  Nachrichten pro Sekunde und Kern.
+- **Kein `$moment`.** Node-RED bindet Moment.js; Datumsfunktionen gehen über JSONatas eigene
+  (`$now`, `$toMillis`, `$fromMillis`). Ausdrücke mit `$moment` scheitern mit „not a function“.
+- **Regex in Go-Syntax (RE2)** für `re` und Switch `regex`: keine Lookarounds und
+  Rückverweise. In JSONata-Ausdrücken gelten JavaScript-Regexe.
+- **Join** kennt weiter nur den automatischen Modus und Reduce; der manuelle Modus (nach
+  Anzahl, Zeit, `msg.complete`) wird mit Warnung zum automatischen. **Sort** sortiert nur
+  Sequenzen, kein Array innerhalb einer Nachricht.
+- **Change** behält `from` als Text oder Regex (wie `fromt` `str`/`re`); andere `fromt`-Typen
+  (`msg`, `num`, …) und typisiertes `to` beim Ersetzen fehlen noch.
+- Die Editor-Felder prüfen JSONata nicht beim Tippen; ein Syntaxfehler fällt beim Deploy auf.
+
 ### Phase 5 — Routing und Deploy (L9, L12)
 
 - Link Out über Flows hinweg, `link call` mit Rückgabe und Timeout.
