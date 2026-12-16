@@ -413,6 +413,68 @@ einem Schritt, sobald sie die offizielle Testsuite vollständig besteht.
   Ausdrücken gegen die eingebettete Referenz (nur noch im Testcode); Benchmarks in
   `docs/PERFORMANCE.md`. Danach verlässt `jsonata.min.js` den Laufzeitcode.
 
+**Status: umgesetzt** (2026-12-16, Branch `claude/parity-phase4.1-jsonata-go`).
+
+- `internal/jsonata` ist eine Go-Portierung von jsonata-js 2.3.3: Tokenizer und Pratt-Parser
+  mit derselben AST-Nachbearbeitung (Pfade, Stufen, Parent-Slots, Thunks für Tail-Calls),
+  Auswertung mit Sequenzen und Singleton-Auflösung, Tupel-Strömen (`@`, `#`, `%`), Filtern,
+  Sortierung, Gruppierung, Transform, Lambdas, Closures, partieller Anwendung, `~>`,
+  Template-Strings (`«…»`, `<<…>>`) und Trampolin; alle eingebauten Funktionen inklusive
+  `$formatNumber`, `$formatInteger`/`$parseInteger`, `$fromMillis`/`$toMillis`/`$now` mit
+  Bildmustern, `$eval` und den Matcher-Funktionen mit JavaScript-Regexen (`regexp2`,
+  ECMAScript-Modus, Positionen in UTF-16). Zahlen als Text wie `Number#toString`, Objekte mit
+  Schlüsselreihenfolge wie JavaScript (Array-Indizes zuerst), Fehler mit den Codes und
+  Meldungen der Referenz.
+- Öffentliche Schnittstelle unverändert; die bestehenden Tests in `internal/jsonata`,
+  `internal/typedvalue` und den Nodes laufen ohne Änderung. Nachrichten werden nicht vorab
+  konvertiert, sondern beim Lesen (`norm`), Ergebnisse an der Grenze (`export`).
+- Die goja-Lösung ist in einem Schritt ersetzt; `jsonata.min.js` liegt nur noch in
+  `internal/jsonata/testdata` und wird nur vom Testcode geladen (`reference_test.go`), goja
+  ist nicht mehr Teil des Paket-Builds.
+- Abnahme: die offizielle Testsuite (`testdata/test-suite`, 2020 Fälle, MIT, Herkunft im
+  README) läuft als `TestOfficialSuite` vollständig grün, ohne Ausnahmen.
+  `TestRandomExpressionsMatchTheReference` vergleicht 3000 zufällige Ausdrücke (Pfade,
+  Operatoren, Funktionen, Transform, Templates, `$eval`, Datumsbilder) mit der Referenz in
+  goja; geprüft vor dem Commit mit zehn Seeds ohne Abweichung. Benchmarks in
+  `docs/PERFORMANCE.md`: 0,8–2,9 µs statt 140–610 µs je Auswertung.
+
+Abweichungen von der Referenz:
+
+- **Reihenfolge bei mehreren Fehlern.** Die Referenz wertet die Elemente von Array- und
+  Objektkonstruktoren verschränkt aus (`Promise.all`); schlagen mehrere fehl, meldet sie
+  unter Umständen einen späteren. Go wertet von links nach rechts aus und meldet den ersten.
+  Das Ergebnis ohne Fehler ist gleich; der Vergleichstest überspringt nur solche Fälle.
+- **Zirkuläre Ergebnisse.** Ein Transform kann ein Objekt in sich selbst einhängen
+  (`$ ~> |payload|{'x': $}|`). Die Referenz gibt das zirkuläre Objekt zurück, `Eval` meldet
+  einen Fehler (eine Nachricht mit Zyklus ließe sich ohnehin nicht klonen oder senden);
+  Lesen über den Zyklus hinweg funktioniert wie in der Referenz.
+- **Zeichenketten sind UTF-8.** Einzelne Surrogate (aus `"\ud83d"` oder `$split(s, "")` auf
+  Emoji) werden zu U+FFFD. Längen und Teilstrings zählen wie die Referenz Codepoints,
+  Regex-Positionen UTF-16-Einheiten.
+- **Groß-/Kleinschreibung** folgt Go (`strings.ToUpper`/`ToLower`) mit den Sonderfällen `ß`,
+  `ŉ` und `İ`; seltene kontextabhängige Regeln von JavaScript (griechisches Schluss-Sigma)
+  fehlen.
+- **Eingaben aus Go-Maps** haben keine Reihenfolge; Schlüssel werden sortiert gelesen
+  (Array-Indizes zuerst). Was ein Ausdruck selbst baut, behält die Reihenfolge.
+- **`$toMillis` ohne Bild** liest Zeitangaben ohne Offset in der lokalen Zeitzone (wie
+  `Date.parse`); Zeitangaben mit Offset oder nur mit Datum sind UTC.
+- Gegenüber der goja-Lösung in Go-RED: `$base64encode` verhält sich wie in Node-RED
+  (Node.js `Buffer`, das untere Byte jedes Zeichens) statt mit einem Fehler bei Zeichen über
+  U+00FF abzubrechen; die Tiefengrenze 1000 zählt verschachtelte Auswertungsschritte wie
+  zuvor, eine endlose Endrekursion läuft bis zum Abbruch über den Context.
+
+Vorschlag `regexp2` für Typed Value `re` und Switch `regex` (nicht umgesetzt): Node-RED
+nimmt dort JavaScript-Regexe; Go-RED nimmt RE2 (keine Lookarounds, keine Rückverweise,
+andere Syntax für benannte Gruppen). Mit `regexp2` im ECMAScript-Modus, wie ihn
+`internal/jsonata` jetzt nutzt, würden importierte Flows gleich matchen. Dagegen spricht:
+`TypeRegexp` liefert heute `*regexp.Regexp` (Change und Switch nutzen dessen API), ein
+Wechsel ändert also die Schnittstelle von `internal/typedvalue` und zwei Nodes, und
+`regexp2` garantiert keine lineare Laufzeit (katastrophales Backtracking), braucht also
+einen `MatchTimeout`. Vorschlag: eigener Schritt nach dem Merge von Phase 5, mit
+`MatchTimeout` (z. B. 1 s), Fehlermeldung bei Zeitüberschreitung und einem Hinweis in der
+Node-Doku; Regexe, die schon heute gültig sind, matchen in beiden Engines gleich, nur die
+zusätzlichen JavaScript-Konstrukte werden neu möglich.
+
 ### Phase 5 — Routing und Deploy (L9, L12)
 
 - Link Out über Flows hinweg, `link call` mit Rückgabe und Timeout.
