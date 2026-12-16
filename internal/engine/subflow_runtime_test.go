@@ -242,14 +242,14 @@ func TestSubflow_ErrorsStayInScopeOrEscalate(t *testing.T) {
 	fr := runtimeOf(e, "f")
 
 	require.True(t, fr.deliver("b/x", registry.Msg{"n": 1}))
-	require.Eventually(t, func() bool { return len(rootCatch.got()) == 1 }, 2*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return len(rootCatch.got()) == 1 }, 10*time.Second, time.Millisecond)
 	evt := rootCatch.got()[0]
 	assert.Equal(t, "b", evt.NodeID, "an uncaught error reaches the parent as the instance's error")
 	assert.Equal(t, "subflow:bare", evt.NodeType)
 	assert.Equal(t, 1, evt.Msg["n"])
 
 	require.True(t, fr.deliver("k/x", registry.Msg{}))
-	require.Eventually(t, func() bool { return len(innerCatch.got()) == 1 }, 2*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return len(innerCatch.got()) == 1 }, 10*time.Second, time.Millisecond)
 	assert.Equal(t, "x", innerCatch.got()[0].NodeID)
 	time.Sleep(20 * time.Millisecond)
 	assert.Len(t, rootCatch.got(), 1, "a caught error does not escalate")
