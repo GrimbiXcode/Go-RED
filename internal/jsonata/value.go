@@ -302,7 +302,10 @@ func normReflect(v any) any {
 // export converts a result for the caller: objects to map[string]any,
 // arrays to []any, null to nil, and integral numbers to int64 (as goja
 // exported them), other numbers to float64.
-func export(v any) any {
+func export(v any) any { return exportAt(v, 0) }
+
+func exportAt(v any, level int) any {
+	tooDeep(level)
 	switch x := v.(type) {
 	case nil, *nullType:
 		return nil
@@ -311,13 +314,13 @@ func export(v any) any {
 	case *array:
 		out := make([]any, len(x.items))
 		for i, e := range x.items {
-			out[i] = export(e)
+			out[i] = exportAt(e, level+1)
 		}
 		return out
 	case *object:
 		out := make(map[string]any, len(x.keys))
 		for _, k := range x.keys {
-			out[k] = export(x.vals[k])
+			out[k] = exportAt(x.vals[k], level+1)
 		}
 		return out
 	}
@@ -393,8 +396,21 @@ func isArrayOfNumbers(v any) (bool, error) {
 	return true, nil
 }
 
+// maxNesting bounds the recursion of the helpers that walk values, which
+// fail like JavaScript's stack overflow on a value that contains itself.
+const maxNesting = 100000
+
+func tooDeep(level int) {
+	if level > maxNesting {
+		panic(&Error{Message: "Maximum call stack size exceeded"})
+	}
+}
+
 // deepEqual is the reference's isDeepEqual.
-func deepEqual(a, b any) bool {
+func deepEqual(a, b any) bool { return deepEqualAt(a, b, 0) }
+
+func deepEqualAt(a, b any, level int) bool {
+	tooDeep(level)
 	switch x := a.(type) {
 	case nil:
 		return b == nil
@@ -422,7 +438,7 @@ func deepEqual(a, b any) bool {
 			return false
 		}
 		for i := range x.items {
-			if !deepEqual(x.items[i], y.items[i]) {
+			if !deepEqualAt(x.items[i], y.items[i], level+1) {
 				return false
 			}
 		}
@@ -440,7 +456,7 @@ func deepEqual(a, b any) bool {
 				return false
 			}
 			av, _ := objGet(a, k)
-			if !deepEqual(av, bv) {
+			if !deepEqualAt(av, bv, level+1) {
 				return false
 			}
 		}
@@ -547,6 +563,7 @@ func stringify(v any, indent int) string {
 // writeJSON writes v; it returns false (writing nothing) for values that
 // JSON.stringify omits (undefined).
 func writeJSON(sb *strings.Builder, v any, indent, level int, round bool) bool {
+	tooDeep(level)
 	switch x := v.(type) {
 	case nil:
 		return false
@@ -664,6 +681,42 @@ func writeJSONString(sb *strings.Builder, s string) {
 		i += size
 	}
 	sb.WriteByte('"')
+}
+
+// hasCycle reports whether a value contains itself.
+func hasCycle(v any) bool {
+	onPath := map[uintptr]bool{}
+	var walk func(v any) bool
+	walk = func(v any) bool {
+		id, ok := identity(v)
+		if !ok {
+			return false
+		}
+		if onPath[id] {
+			return true
+		}
+		onPath[id] = true
+		defer delete(onPath, id)
+		if a, isArr := v.(*array); isArr {
+			for _, e := range a.items {
+				if walk(e) {
+					return true
+				}
+			}
+			return false
+		}
+		if _, isObj := v.(*object); !isObj {
+			return false // input maps cannot contain evaluator values
+		}
+		for _, k := range objKeys(v) {
+			e, _ := objGet(v, k)
+			if walk(e) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(v)
 }
 
 // parseJSON parses JSON text into evaluator values (ordered objects).

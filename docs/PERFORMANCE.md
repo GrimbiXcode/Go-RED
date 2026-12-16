@@ -52,41 +52,44 @@ flows with a function node on one core; the table is what to quote.
 
 ## JSONata
 
-`internal/jsonata` runs the reference JSONata implementation (npm
-`jsonata` 2.3.3) in goja. Measured with
+Seit Parity-Phase 4.1 ist `internal/jsonata` eine Go-Portierung der
+JSONata-Referenzimplementierung (npm `jsonata` 2.3.3); die Referenz selbst
+läuft nur noch in den Tests. Gemessen mit
 
 ```bash
-go test ./internal/jsonata -run '^$' -bench . -benchtime 2000x
+go test ./internal/jsonata -run '^$' -bench . -benchtime 20000x -benchmem
 ```
 
-on the machine above (2026-12-16), per evaluation against a small message:
+auf 4 vCPU Intel Xeon @ 2,30 GHz, Go 1.25 (2026-12-16), je Auswertung gegen
+eine kleine Nachricht; zum Vergleich die Werte der goja-Lösung (Phase 4,
+gleicher Benchmark, Maschine wie oben):
 
-| Expression | Result |
-|---|---|
-| `payload.temp` (plain path, resolved in Go without a runtime) | ≈ 18 ns |
-| `payload.temp * 2` | ≈ 140 µs |
-| `$sum(payload.items.price)` | ≈ 240 µs |
-| `$uppercase(payload.name) & "!"` | ≈ 210 µs |
-| `payload.items[price > 10].{"n": name}` | ≈ 610 µs |
-| a new runtime with the library loaded (`BenchmarkNewVM`) | ≈ 3 ms |
+| Ausdruck | Go-Engine (Phase 4.1) | Allokationen | goja (Phase 4) |
+|---|---|---|---|
+| `payload.temp` (einfacher Pfad, direkt aufgelöst) | ≈ 18 ns | 0 | ≈ 18 ns |
+| `payload.temp * 2` | ≈ 0,8 µs | 13 | ≈ 140 µs |
+| `$sum(payload.items.price)` | ≈ 1,3 µs | 25 | ≈ 240 µs |
+| `$uppercase(payload.name) & "!"` | ≈ 1,1 µs | 23 | ≈ 210 µs |
+| `payload.items[price > 10].{"n": name}` | ≈ 2,9 µs | 58 | ≈ 610 µs |
 
-So a node that evaluates a JSONata expression per message manages a few
-thousand messages per second per core, an order of magnitude below the
-Function node: the library is an interpreter written in JavaScript that
-evaluates asynchronously, interpreted again by goja. The depth guard that
-stops non-terminating recursion (entry and exit hooks on every evaluation
-step) accounts for about a third of the figures above; without it the same
-expressions measured 94, 157, 141 and 453 µs.
+Das ist 170- bis 210-mal schneller: Ein Node, der je Nachricht einen
+JSONata-Ausdruck auswertet, zahlt dafür wenige Mikrosekunden, deutlich
+weniger als die Engine selbst je Zustellung (≈ 10 µs, siehe Results). Es gibt
+keinen Laufzeit-Pool und keine Startkosten mehr; `BenchmarkNewVM` (≈ 3 ms)
+misst jetzt das Laden der Referenz in goja für die Vergleichstests, nichts,
+was der Server tut. Ein Ausdruck wird einmal kompiliert (`Cached` hält bis
+zu 1024).
 
-The choice against a Go port was made on coverage. Of 38 expressions taken
-from Node-RED flows (paths, filters, the parent operator `%`, the `@` and
-`#` bindings, `$eval`, date, number and string functions), the reference
-implementation in goja evaluated 36 (37 once `btoa`/`atob` were supplied),
-`github.com/xiatechs/jsonata-go` 1.8.8 30 and `github.com/blues/jsonata-go`
-1.5.4 29. The ports are 50 to 100 times faster (1 – 5 µs for the four
-expressions above) but fail on exactly the constructs that make existing
-flows not portable. Loading the library per runtime is why evaluations
-share a pool of runtimes instead of one per node.
+Die alten Werte der goja-Lösung (2026-12-16) bleiben zum Vergleich stehen:
+Eine neue Laufzeit mit geladener Bibliothek brauchte ≈ 3 ms, deshalb teilten
+sich die Auswertungen einen Pool; die Tiefengrenze (Hooks bei jedem
+Auswertungsschritt) machte etwa ein Drittel der Zeiten in der Tabelle aus.
+Die Wahl der Referenz gegen die Go-Ports in Phase 4 fiel wegen der Abdeckung
+(von 38 Ausdrücken aus Node-RED-Flows wertete die Referenz 37 aus,
+`github.com/xiatechs/jsonata-go` 30, `github.com/blues/jsonata-go` 29). Die
+Portierung aus Phase 4.1 behält diese Abdeckung, besteht die offizielle
+Testsuite der Referenz, stimmt mit ihr bei zufällig erzeugten Ausdrücken
+überein und hat das Tempo der Ports.
 
 ## How the engine spends its time
 

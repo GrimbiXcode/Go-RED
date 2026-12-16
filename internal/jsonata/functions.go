@@ -247,6 +247,9 @@ func fnString(v any, prettify bool) (any, error) {
 			v = x.items[0]
 		}
 	}
+	if hasCycle(v) {
+		return nil, &Error{Message: "Converting circular structure to JSON"}
+	}
 	if inf, ok := findInfinite(v); ok {
 		return nil, errValue("D1001", inf)
 	}
@@ -263,20 +266,23 @@ func fnString(v any, prettify bool) (any, error) {
 
 // findInfinite finds an infinite number inside a value, which the
 // reference's JSON replacer rejects (D1001).
-func findInfinite(v any) (float64, bool) {
+func findInfinite(v any) (float64, bool) { return findInfiniteAt(v, 0) }
+
+func findInfiniteAt(v any, level int) (float64, bool) {
+	tooDeep(level)
 	switch x := v.(type) {
 	case float64:
 		return x, math.IsInf(x, 0)
 	case *array:
 		for _, e := range x.items {
-			if f, ok := findInfinite(e); ok {
+			if f, ok := findInfiniteAt(e, level+1); ok {
 				return f, true
 			}
 		}
 	case *object, map[string]any:
 		for _, k := range objKeys(x) {
 			e, _ := objGet(x, k)
-			if f, ok := findInfinite(e); ok {
+			if f, ok := findInfiniteAt(e, level+1); ok {
 				return f, true
 			}
 		}

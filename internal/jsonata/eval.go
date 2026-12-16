@@ -5,6 +5,7 @@ import (
 	"math"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -101,9 +102,11 @@ type native struct {
 	token    string
 	tokenSet bool
 	position int
-
-	partialOnce *node // the parsed lambda used for partial application
 }
+
+// partialASTs caches, per shared built-in, the lambda that partial
+// application parses from its parameter names.
+var partialASTs sync.Map
 
 // call is the "this" of a native function.
 type call struct {
@@ -123,11 +126,8 @@ func (ev *evaluator) eval(expr *node, input any, env *frame) (any, error) {
 		e := newErr("U1001", expr.position)
 		return nil, e
 	}
-	ev.ticks++
-	if ev.ticks&1023 == 0 {
-		if err := ev.ctx.Err(); err != nil {
-			return nil, err
-		}
+	if err := ev.tick(); err != nil {
+		return nil, err
 	}
 	var result any
 	var err error
@@ -215,6 +215,15 @@ func (ev *evaluator) eval(expr *node, input any, env *frame) (any, error) {
 	}
 	ev.depth--
 	return result, nil
+}
+
+// tick counts work and checks for cancellation every 256 steps.
+func (ev *evaluator) tick() error {
+	ev.ticks++
+	if ev.ticks&255 == 0 {
+		return ev.ctx.Err()
+	}
+	return nil
 }
 
 func arrAt(a *array, i int) any {
@@ -317,6 +326,9 @@ func (ev *evaluator) evaluateStep(expr *node, input *array, env *frame, lastStep
 	}
 	result := make([]any, 0, len(input.items))
 	for _, item := range input.items {
+		if err := ev.tick(); err != nil {
+			return nil, err
+		}
 		res, err := ev.eval(expr, item, env)
 		if err != nil {
 			return nil, err
@@ -590,7 +602,7 @@ func (ev *evaluator) evaluateBinary(expr *node, input any, env *frame) (any, err
 			result = l + r
 		}
 	case "..":
-		result, err = evaluateRangeExpression(lhs, rhs)
+		result, err = ev.evaluateRangeExpression(lhs, rhs)
 	case "in":
 		result = evaluateIncludesExpression(lhs, rhs)
 	}
@@ -825,7 +837,7 @@ func strictEquals(a, b any) bool {
 	return a == b
 }
 
-func evaluateRangeExpression(lhs, rhs any) (any, error) {
+func (ev *evaluator) evaluateRangeExpression(lhs, rhs any) (any, error) {
 	isInt := func(v any) bool {
 		f, ok := v.(float64)
 		return ok && f == math.Trunc(f) && !math.IsInf(f, 0)
@@ -849,6 +861,11 @@ func evaluateRangeExpression(lhs, rhs any) (any, error) {
 	}
 	out := make([]any, int(size))
 	for i := range out {
+		if i&0xFFFF == 0xFFFF {
+			if err := ev.ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		out[i] = l + float64(i)
 	}
 	return &array{items: out, sequence: true}, nil
@@ -931,10 +948,13 @@ func evaluateWildcard(input any) any {
 	return results
 }
 
-func flatten(v any, out []any) []any {
+func flatten(v any, out []any) []any { return flattenAt(v, out, 0) }
+
+func flattenAt(v any, out []any, level int) []any {
+	tooDeep(level)
 	if a, ok := v.(*array); ok {
 		for _, e := range a.items {
-			out = flatten(e, out)
+			out = flattenAt(e, out, level+1)
 		}
 		return out
 	}
@@ -946,26 +966,27 @@ func evaluateDescendants(input any) any {
 		return nil
 	}
 	rs := newSeq()
-	recurseDescendants(input, rs)
+	recurseDescendants(input, rs, 0)
 	if len(rs.items) == 1 {
 		return rs.items[0]
 	}
 	return rs
 }
 
-func recurseDescendants(input any, results *array) {
+func recurseDescendants(input any, results *array, level int) {
+	tooDeep(level)
 	a, isArr := input.(*array)
 	if !isArr && !isFunction(input) {
 		results.push(input)
 	}
 	if isArr {
 		for _, m := range a.items {
-			recurseDescendants(m, results)
+			recurseDescendants(m, results, level+1)
 		}
 	} else if isObject(input) {
 		for _, k := range objKeys(input) {
 			v, _ := objGet(input, k)
-			recurseDescendants(v, results)
+			recurseDescendants(v, results, level+1)
 		}
 	}
 }
@@ -1698,21 +1719,21 @@ func (ev *evaluator) partialApplyProcedure(p *lambda, args []any, env *frame) *l
 }
 
 func (ev *evaluator) partialApplyNativeFunction(n *native, args []any, env *frame) (any, error) {
-	ast := n.partialOnce
-	if ast == nil {
+	var ast *node
+	if cached, ok := partialASTs.Load(n); ok {
+		ast = cached.(*node)
+	} else {
 		names := make([]string, len(n.params))
 		for i, p := range n.params {
 			names[i] = "$" + strings.TrimSpace(p)
 		}
 		var err error
-		ast, err = parse("function(" + strings.Join(names, ", ") + "){ _ }")
-		if err != nil {
+		if ast, err = parse("function(" + strings.Join(names, ", ") + "){ _ }"); err != nil {
 			return nil, err
 		}
 		if n.global {
-			// built-ins are shared; the parsed lambda is immutable
+			partialASTs.Store(n, ast)
 		}
-		n.partialOnce = ast
 	}
 	l := &lambda{params: ast.arguments, nativeBody: n}
 	return ev.partialApplyProcedure(l, args, env), nil

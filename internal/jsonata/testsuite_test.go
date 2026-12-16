@@ -296,12 +296,16 @@ func TestOfficialSuite(t *testing.T) {
 			continue
 		}
 		done := make(chan string, 1)
+		started := time.Now()
 		go func() { done <- runCase(c) }()
 		var f string
 		select {
 		case f = <-done:
 		case <-time.After(30 * time.Second):
 			f = "did not finish within 30s"
+		}
+		if d := time.Since(started); os.Getenv("JSONATA_SUITE_TIMES") != "" && d > 100*time.Millisecond {
+			t.Logf("%s took %v", c.name, d)
 		}
 		if f != "" {
 			if _, ok := suiteExceptions[c.name]; ok {

@@ -1165,6 +1165,7 @@ var ordinalSuffixes = []string{"TH", "ST", "ND", "RD"}
 
 type matchPart struct {
 	literal    *string
+	literalLen int
 	component  byte
 	words      bool
 	chars      string
@@ -1261,7 +1262,7 @@ func generateDateTimeMatcher(spec *dtSpec) ([]*matchPart, error) {
 		switch {
 		case part.literal:
 			lit := canonicalize(part.value)
-			res = &matchPart{literal: &lit}
+			res = &matchPart{literal: &lit, literalLen: utf8.RuneCountInString(lit)}
 		case part.component == 'Z' || part.component == 'z':
 			p := part
 			res = &matchPart{isTimezone: true, chars: digitChars}
@@ -1568,7 +1569,7 @@ func matchParts(parts []*matchPart, timestamp string) []string {
 				low, high, key, first = 0, -1, -1, -1
 				if part.literal != nil {
 					if literalAt(*part.literal, pos) {
-						only(pos + len([]rune(*part.literal)))
+						only(pos + part.literalLen)
 					}
 					return
 				}
