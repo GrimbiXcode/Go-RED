@@ -1552,9 +1552,6 @@ func paramsOf(fn any) []string {
 func arity(fn any) int {
 	switch f := fn.(type) {
 	case *lambda:
-		if f.nativeBody != nil && f.body == nil {
-			return len(f.params)
-		}
 		return len(f.params)
 	case *native:
 		return f.arity
@@ -1675,9 +1672,6 @@ func (ev *evaluator) applyInner2(proc any, args []any, input any, env *frame) (a
 			}
 		}
 		return p.fn(&call{ev: ev, env: env, input: input}, validated)
-	}
-	if truthy(proc) {
-		// a truthy non-function has no signature; calling it fails
 	}
 	return nil, &Error{Code: "T1006"}
 }
