@@ -1,6 +1,8 @@
 package nodered
 
 import (
+	"encoding/json"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -57,25 +59,7 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 	}
 	switch typ {
 	case "inject":
-		payload, ptype := str(raw["payload"]), str(raw["payloadType"])
-		msg := map[string]interface{}{}
-		switch ptype {
-		case "date":
-			w.add("inject: payload type \"timestamp\" is not supported; the payload was left empty")
-			msg["payload"] = ""
-		case "num":
-			msg["payload"] = num(payload)
-		case "bool":
-			msg["payload"] = payload == "true"
-		case "json":
-			msg["payload"] = payload
-		default:
-			msg["payload"] = payload
-		}
-		if topic := str(raw["topic"]); topic != "" {
-			c["topic"] = topic
-		}
-		c["payload"] = msg
+		importInjectProps(raw, c, w)
 		importInjectSchedule(raw, c)
 		c["injectOnce"] = boolean(raw["once"])
 	case "debug":
@@ -107,7 +91,12 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 			w.add("function: external modules (libs) are not supported; code using them fails until they are removed")
 		}
 	case "switch":
-		c["property"] = ref(propertyType(str(raw["propertyType"]), w, "switch"), str(raw["property"]))
+		switch pt := str(raw["propertyType"]); pt {
+		case "jsonata", "env":
+			c["property"] = typed(pt, str(raw["property"]))
+		default:
+			c["property"] = ref(propertyType(pt, w, "switch"), str(raw["property"]))
+		}
 		c["checkAll"] = str(raw["checkall"]) != "false"
 		var rules []interface{}
 		items, _ := raw["rules"].([]interface{})
@@ -234,7 +223,9 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		if str(raw["spltType"]) == "str" || str(raw["spltType"]) == "" {
 			c["separator"] = strings.NewReplacer(`\n`, "\n", `\t`, "\t").Replace(str(raw["splt"]))
 		}
-	case "join", "junction", "link in", "xml", "yaml":
+	case "join":
+		importJoin(raw, c, w)
+	case "junction", "link in", "xml", "yaml":
 	case "link out":
 		c["links"] = toInterfaces(stringList(raw["links"]))
 	case "catch", "status", "complete":
@@ -246,7 +237,14 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 	case "comment":
 		c["text"] = str(raw["info"])
 	case "sort":
-		c["property"] = ref("msg", firstNonEmpty(str(raw["target"]), "payload"))
+		if tt := str(raw["targetType"]); tt == "msg" {
+			w.add("sort: sorting an array inside a message is not supported; the node sorts message sequences (from split) by msg.payload")
+			c["property"] = ref("msg", "payload")
+		} else if str(raw["seqKeyType"]) == "jsonata" {
+			c["property"] = typed("jsonata", str(raw["seqKey"]))
+		} else {
+			c["property"] = ref("msg", firstNonEmpty(str(raw["seqKey"]), "payload"))
+		}
 		c["descending"] = str(raw["order"]) == "descending"
 	case "csv":
 		c["delimiter"] = firstNonEmpty(str(raw["sep"]), ",")
@@ -396,19 +394,7 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 	out := Raw{}
 	switch typ {
 	case "inject":
-		msg, _ := c["payload"].(map[string]interface{})
-		payload := msg["payload"]
-		switch v := payload.(type) {
-		case float64:
-			out["payload"], out["payloadType"] = str(v), "num"
-		case bool:
-			out["payload"], out["payloadType"] = strconv.FormatBool(v), "bool"
-		case nil:
-			out["payload"], out["payloadType"] = "", "str"
-		default:
-			out["payload"], out["payloadType"] = str(v), "str"
-		}
-		out["topic"] = str(c["topic"])
+		exportInjectProps(c, out)
 		exportInjectSchedule(c, out)
 		out["once"] = boolean(c["injectOnce"])
 	case "debug":
@@ -436,6 +422,9 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		out["libs"] = []interface{}{}
 	case "switch":
 		pt, path := refOf(c["property"])
+		if pt == "jsonata" || pt == "env" {
+			_, path = typedOf(c["property"])
+		}
 		out["property"], out["propertyType"] = path, pt
 		out["checkall"] = strconv.FormatBool(c["checkAll"] != false)
 		var rules []interface{}
@@ -548,9 +537,27 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		}
 	case "comment":
 		out["info"] = str(c["text"])
+	case "join":
+		if str(c["mode"]) == "reduce" {
+			out["mode"] = "reduce"
+			out["reduceExp"] = str(c["reduceExp"])
+			vt, v := typedOf(c["reduceInit"])
+			out["reduceInit"], out["reduceInitType"] = v, firstNonEmpty(vt, "num")
+			out["reduceRight"] = boolean(c["reduceRight"])
+			out["reduceFixup"] = str(c["reduceFixup"])
+		} else {
+			out["mode"] = "auto"
+		}
+		out["build"] = "object"
+		out["property"], out["propertyType"] = "payload", "msg"
 	case "sort":
-		_, path := refOf(c["property"])
-		out["target"], out["targetType"] = path, "msg"
+		out["target"], out["targetType"] = "", "seq"
+		if pt, path := refOf(c["property"]); pt == "jsonata" {
+			_, expr := typedOf(c["property"])
+			out["seqKey"], out["seqKeyType"] = expr, "jsonata"
+		} else {
+			out["seqKey"], out["seqKeyType"] = path, "msg"
+		}
 		if boolean(c["descending"]) {
 			out["order"] = "descending"
 		} else {
@@ -697,6 +704,150 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 var switchOperators = map[string]bool{
 	"eq": true, "neq": true, "lt": true, "lte": true, "gt": true, "gte": true, "btwn": true, "cont": true, "regex": true,
 	"true": true, "false": true, "null": true, "nnull": true, "empty": true, "nempty": true, "else": true,
+	"jsonata_exp": true,
+}
+
+// importJoin maps the join node: automatic mode and reduce mode carry
+// over; manual mode (assemble by count, timeout or msg.complete) is not
+// supported and becomes automatic with a warning.
+func importJoin(raw Raw, c map[string]interface{}, w *warnings) {
+	switch mode := str(raw["mode"]); mode {
+	case "reduce":
+		c["mode"] = "reduce"
+		c["reduceExp"] = str(raw["reduceExp"])
+		c["reduceInit"] = typed(valueType(firstNonEmpty(str(raw["reduceInitType"]), "num"), w), str(raw["reduceInit"]))
+		c["reduceRight"] = boolean(raw["reduceRight"])
+		c["reduceFixup"] = str(raw["reduceFixup"])
+	case "", "auto":
+		c["mode"] = "auto"
+	default:
+		w.add("join: mode %q is not supported; automatic mode (reassembling split sequences) was used", mode)
+		c["mode"] = "auto"
+	}
+}
+
+// importInjectProps maps Node-RED's inject properties ({p, v, vt}; the
+// payload and topic entries keep their values in the legacy payload,
+// payloadType and topic fields) to the configured message (literal values)
+// and typed props (timestamps, expressions, context, env, buffers).
+// Flows older than the props list only have the legacy fields.
+func importInjectProps(raw Raw, c map[string]interface{}, w *warnings) {
+	msg := map[string]interface{}{}
+	var props []interface{}
+	items, hasProps := raw["props"].([]interface{})
+	if !hasProps {
+		items = []interface{}{
+			map[string]interface{}{"p": "payload"},
+			map[string]interface{}{"p": "topic", "vt": "str"},
+		}
+	}
+	for _, item := range items {
+		m, _ := item.(map[string]interface{})
+		p := str(m["p"])
+		v, vt := str(m["v"]), str(m["vt"])
+		switch p {
+		case "":
+			continue
+		case "payload":
+			if _, own := m["v"]; !own {
+				v, vt = str(raw["payload"]), str(raw["payloadType"])
+			}
+		case "topic":
+			if _, own := m["v"]; !own {
+				v, vt = str(raw["topic"]), "str"
+			}
+			if vt == "" || vt == "str" {
+				if v != "" {
+					c["topic"] = v
+				}
+				continue
+			}
+		}
+		switch vt {
+		case "", "str":
+			msg[p] = v
+		case "num":
+			msg[p] = num(v)
+		case "bool":
+			msg[p] = v == "true"
+		case "json":
+			var decoded interface{}
+			if err := json.Unmarshal([]byte(v), &decoded); err == nil {
+				msg[p] = decoded
+				break
+			}
+			w.add("inject: property %q is not valid JSON; it was kept as text", p)
+			msg[p] = v
+		case "date", "jsonata", "bin", "env", "flow", "global":
+			props = append(props, map[string]interface{}{"property": p, "value": typed(vt, v)})
+		default:
+			w.add("inject: property %q has type %q, which is not supported; the value is used as text", p, vt)
+			msg[p] = v
+		}
+	}
+	c["payload"] = msg
+	if props != nil {
+		c["props"] = props
+	}
+}
+
+// exportInjectProps writes the configured message and props as Node-RED
+// inject properties, with the payload and topic also in the legacy fields
+// older Node-RED versions read.
+func exportInjectProps(c map[string]interface{}, out Raw) {
+	msg, _ := c["payload"].(map[string]interface{})
+	var props []interface{}
+	add := func(p, v, vt string) {
+		entry := map[string]interface{}{"p": p}
+		if p == "payload" {
+			out["payload"], out["payloadType"] = v, vt
+		} else if p == "topic" && vt == "str" {
+			out["topic"] = v
+		} else {
+			entry["v"], entry["vt"] = v, vt
+		}
+		if p == "topic" && vt == "str" {
+			entry["vt"] = "str"
+		}
+		props = append(props, entry)
+	}
+	keys := make([]string, 0, len(msg))
+	for k := range msg {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		switch v := msg[k].(type) {
+		case string:
+			add(k, v, "str")
+		case float64:
+			add(k, strconv.FormatFloat(v, 'f', -1, 64), "num")
+		case bool:
+			add(k, strconv.FormatBool(v), "bool")
+		default:
+			b, _ := json.Marshal(v)
+			add(k, string(b), "json")
+		}
+	}
+	items, _ := c["props"].([]interface{})
+	for _, item := range items {
+		m, _ := item.(map[string]interface{})
+		vt, v := typedOf(m["value"])
+		add(str(m["property"]), v, vt)
+	}
+	if topic := str(c["topic"]); topic != "" {
+		add("topic", topic, "str")
+	}
+	if _, ok := out["payload"]; !ok {
+		out["payload"], out["payloadType"] = "", "str"
+	}
+	if _, ok := out["topic"]; !ok {
+		out["topic"] = ""
+	}
+	if props == nil {
+		props = []interface{}{}
+	}
+	out["props"] = props
 }
 
 func propertyType(pt string, w *warnings, node string) string {
@@ -715,7 +866,7 @@ func valueType(vt string, w *warnings) string {
 	switch vt {
 	case "", "str":
 		return "str"
-	case "num", "bool", "json", "env", "msg", "flow", "global":
+	case "num", "bool", "json", "env", "msg", "flow", "global", "jsonata", "date", "bin", "re":
 		return vt
 	default:
 		w.add("value type %q is not supported; the value is used as a string", vt)

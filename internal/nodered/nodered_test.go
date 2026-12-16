@@ -124,8 +124,7 @@ func TestImport_NodesWithoutTabAndSubflows(t *testing.T) {
 	assert.Len(t, result.Flows[0].Connections, 1)
 	require.Len(t, result.Subflows, 1)
 	assert.Contains(t, result.Subflows[0].Nodes, "i1")
-	joined := strings.Join(result.Warnings, "\n")
-	assert.Contains(t, joined, "timestamp")
+	assert.Empty(t, result.Warnings, "timestamps are supported")
 }
 
 func TestExport_RoundTrip(t *testing.T) {
