@@ -240,3 +240,34 @@ func TestStringsToConfig(t *testing.T) {
 	require.NotNil(t, empty)
 	assert.Empty(t, empty)
 }
+
+func TestSetMsgPathCopy_TopLevel(t *testing.T) {
+	msg := map[string]interface{}{"payload": 1}
+	SetMsgPathCopy(msg, "payload", 2)
+	assert.Equal(t, 2, msg["payload"])
+}
+
+func TestSetMsgPathCopy_DoesNotWriteIntoSharedMaps(t *testing.T) {
+	shared := map[string]interface{}{"items": []interface{}{1, 2}, "other": "x"}
+	a := CloneMap(map[string]interface{}{"payload": shared})
+	b := CloneMap(map[string]interface{}{"payload": shared})
+
+	SetMsgPathCopy(a, "payload.items", 1)
+	SetMsgPathCopy(b, "payload.items", 2)
+
+	assert.Equal(t, map[string]interface{}{"items": 1, "other": "x"}, a["payload"])
+	assert.Equal(t, map[string]interface{}{"items": 2, "other": "x"}, b["payload"])
+	assert.Equal(t, []interface{}{1, 2}, shared["items"], "the original map is untouched")
+}
+
+func TestSetMsgPathCopy_CreatesMissingMaps(t *testing.T) {
+	msg := map[string]interface{}{"a": "not a map"}
+	SetMsgPathCopy(msg, "a.b.c", true)
+	assert.Equal(t, map[string]interface{}{"b": map[string]interface{}{"c": true}}, msg["a"])
+}
+
+func TestSetMsgPathCopy_EmptyPathIsNoOp(t *testing.T) {
+	msg := map[string]interface{}{"payload": 1}
+	SetMsgPathCopy(msg, "", 2)
+	assert.Equal(t, map[string]interface{}{"payload": 1}, msg)
+}

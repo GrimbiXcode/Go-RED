@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 )
 
 // ToFloat converts any Go numeric value (float32/float64, every int and
@@ -195,6 +196,28 @@ func CloneMap(src map[string]interface{}) map[string]interface{} {
 		dst[k] = v
 	}
 	return dst
+}
+
+// SetMsgPathCopy writes value at the dot-separated path within msg,
+// copying every intermediate map along the path instead of writing into
+// it. msg itself is modified, but maps it shares with other messages
+// (after a shallow CloneMap) are left alone, so N messages cloned from one
+// input can each hold a different value at "payload.items". A missing or
+// non-map intermediate segment becomes a new map, as in PropertyRef.Set.
+// An empty path is a no-op.
+func SetMsgPathCopy(msg map[string]interface{}, path string, value interface{}) {
+	if msg == nil || path == "" {
+		return
+	}
+	segments := strings.Split(path, ".")
+	current := msg
+	for _, segment := range segments[:len(segments)-1] {
+		next, _ := current[segment].(map[string]interface{})
+		copied := CloneMap(next)
+		current[segment] = copied
+		current = copied
+	}
+	current[segments[len(segments)-1]] = value
 }
 
 // FloatPtr returns a pointer to f, for the Min/Max fields of a
