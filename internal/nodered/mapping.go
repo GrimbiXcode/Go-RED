@@ -189,7 +189,7 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		c["count"] = num(raw["count"])
 		c["intervalMs"] = num(raw["timeout"]) * 1000
 	case "split":
-		c["property"] = ref("msg", "payload")
+		c["property"] = ref("msg", firstNonEmpty(str(raw["property"]), "payload"))
 		c["mode"] = ""
 		if str(raw["spltType"]) == "str" || str(raw["spltType"]) == "" {
 			c["separator"] = strings.NewReplacer(`\n`, "\n", `\t`, "\t").Replace(str(raw["splt"]))
@@ -492,6 +492,10 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 	case "split":
 		out["splt"] = strings.NewReplacer("\n", `\n`, "\t", `\t`).Replace(str(c["separator"]))
 		out["spltType"] = "str"
+		out["property"] = "payload"
+		if pt, path := refOf(c["property"]); (pt == "" || pt == "msg") && path != "" {
+			out["property"] = path
+		}
 	case "link out":
 		out["links"] = toInterfaces(stringList(c["links"]))
 		out["mode"] = "link"
