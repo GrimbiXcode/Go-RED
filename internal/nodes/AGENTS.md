@@ -78,7 +78,12 @@ func init() {
   and non-fatal problems with `rt.ReportError(err)` (`watch`), so the editor and Catch
   nodes see them without failing the message.
 - Sequence metadata is a plain `"parts"` key on the message map (`split`, `join`,
-  `sortnode`); there is no dedicated engine field.
+  `sortnode`); there is no dedicated engine field. `split` writes each part into the
+  msg property it split (default `payload`; a flow/global property goes to `payload`)
+  and records that path in `parts.property`; `join` reads the parts from, and writes
+  the result to, that path; `sortnode` keeps it. Write nested msg paths into a
+  cloned message with `base.SetMsgPathCopy`, not `PropertyRef.Set`, which writes into
+  maps the clone still shares with the input.
 
 ## Context cancellation
 

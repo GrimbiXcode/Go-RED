@@ -151,3 +151,76 @@ func TestNode_Execute_DelegatesToExecuteMulti(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "a", output["payload"])
 }
+
+func TestNode_ExecuteMulti_DefaultPropertyRecordsPayloadInParts(t *testing.T) {
+	n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}}
+	ctx, _ := collectSubmits()
+
+	outputs, err := n.ExecuteMulti(ctx, map[string]interface{}{"payload": []interface{}{"a", "b"}})
+	require.NoError(t, err)
+	assert.Equal(t, "a", outputs["output"]["payload"])
+	assert.Equal(t, "payload", outputs["output"]["parts"].(map[string]interface{})["property"])
+}
+
+func TestNode_ExecuteMulti_NestedPropertyWritesPartsIntoThatProperty(t *testing.T) {
+	n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload.items"}}
+	ctx, submitted := collectSubmits()
+	input := map[string]interface{}{
+		"payload": map[string]interface{}{"items": []interface{}{1, 2, 3}, "name": "batch"},
+		"topic":   "t",
+	}
+
+	outputs, err := n.ExecuteMulti(ctx, input)
+	require.NoError(t, err)
+
+	all := append([]map[string]interface{}{outputs["output"]}, *submitted...)
+	require.Len(t, all, 3)
+	for i, msg := range all {
+		assert.Equal(t, map[string]interface{}{"items": i + 1, "name": "batch"}, msg["payload"], "part %d", i)
+		assert.Equal(t, "t", msg["topic"])
+		assert.Equal(t, "payload.items", msg["parts"].(map[string]interface{})["property"])
+	}
+	assert.Equal(t, []interface{}{1, 2, 3}, input["payload"].(map[string]interface{})["items"], "the input message is not modified")
+}
+
+func TestNode_ExecuteMulti_OtherTopLevelPropertyLeavesPayloadAlone(t *testing.T) {
+	n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "lines"}, Mode: "string", Separator: ","}
+	ctx, submitted := collectSubmits()
+
+	outputs, err := n.ExecuteMulti(ctx, map[string]interface{}{"lines": "x,y", "payload": "keep"})
+	require.NoError(t, err)
+	assert.Equal(t, "x", outputs["output"]["lines"])
+	assert.Equal(t, "keep", outputs["output"]["payload"])
+	require.Len(t, *submitted, 1)
+	assert.Equal(t, "y", (*submitted)[0]["lines"])
+	assert.Equal(t, "lines", (*submitted)[0]["parts"].(map[string]interface{})["property"])
+}
+
+func TestNode_ExecuteMulti_ObjectModeWritesIntoProperty(t *testing.T) {
+	n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "data"}}
+	ctx, submitted := collectSubmits()
+
+	outputs, err := n.ExecuteMulti(ctx, map[string]interface{}{"data": map[string]interface{}{"a": 1, "b": 2}})
+	require.NoError(t, err)
+	assert.Equal(t, 1, outputs["output"]["data"])
+	require.Len(t, *submitted, 1)
+	assert.Equal(t, 2, (*submitted)[0]["data"])
+	assert.Equal(t, "b", (*submitted)[0]["parts"].(map[string]interface{})["key"])
+}
+
+func TestNode_ExecuteMulti_ContextPropertyWritesToPayload(t *testing.T) {
+	flow := registry.NewContextStore()
+	flow.Set("list", []interface{}{"a", "b"})
+	var submitted []map[string]interface{}
+	rt := registry.NewNodeRuntime("f1", "split-1", "split", flow, nil, nil, func(nodeID string, payload map[string]interface{}) {
+		submitted = append(submitted, payload)
+	}, nil)
+	n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeFlow, Path: "list"}}
+
+	outputs, err := n.ExecuteMulti(registry.WithRuntime(context.Background(), rt), map[string]interface{}{})
+	require.NoError(t, err)
+	assert.Equal(t, "a", outputs["output"]["payload"])
+	assert.Equal(t, "payload", outputs["output"]["parts"].(map[string]interface{})["property"])
+	require.Len(t, submitted, 1)
+	assert.Equal(t, "b", submitted[0]["payload"])
+}
