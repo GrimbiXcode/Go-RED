@@ -120,7 +120,9 @@ mounts its handler there, and they implement `Closeable`, not `Starter`.
 `inject` compiles its `repeat` mode into a `schedule` (`Next(time)`): `interval`
 (every `interval` ms; 0 = never, also what a config without `repeat` means),
 `time`, `between` and `cron`, the last three as a `Cron` (`cron.go`, a small
-5/6-field parser with `Next`, no dependency). `InjectConfig.CronExpression`
+parser with `Next` and no dependency, for the syntax of cronosjs, Node-RED's
+cron library: 5 to 7 fields, `@daily` and the like, wrap-around ranges, `L`,
+`LW`, `W`, `#`; `cron_cronos_test.go` holds times computed with cronosjs). `InjectConfig.CronExpression`
 turns `time`/`between` into the crontab shapes Node-RED writes. All waiting
 goes through the node's `Clock` (`Now`, `After`); `schedule_test.go` drives a
 fake clock instead of sleeping.

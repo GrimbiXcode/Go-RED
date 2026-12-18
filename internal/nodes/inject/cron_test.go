@@ -10,8 +10,8 @@ import (
 
 func TestParseCronErrors(t *testing.T) {
 	for _, expr := range []string{
-		"", "* * * *", "* * * * * * *", "60 * * * *", "* 24 * * *", "* * 0 * *",
-		"* * * 13 *", "* * * * 8", "*/0 * * * *", "5-1 * * * *", "a * * * *", "* * * * MONDAY",
+		"", "* * * *", "* * * * * * * *", "60 * * * *", "* 24 * * *", "* * 0 * *",
+		"* * * 13 *", "* * * * 8", "*/0 * * * *", "1-5-1 * * * *", "a * * * *", "* * * * MONDAY",
 	} {
 		_, err := ParseCron(expr)
 		assert.Error(t, err, expr)

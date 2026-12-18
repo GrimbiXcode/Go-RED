@@ -613,7 +613,7 @@ func init() {
 				},
 				"crontab": {
 					Type:        "string",
-					Description: "Cron expression: [second] minute hour day-of-month month day-of-week",
+					Description: "Cron expression as in Node-RED (cronosjs): [second] minute hour day-of-month month day-of-week [year], with L, W, # and @daily etc.",
 					Default:     "",
 					Placeholder: "*/5 * * * *",
 					Label:       "Cron",
