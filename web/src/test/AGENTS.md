@@ -48,7 +48,7 @@ Loaded before every file:
 | `editTray.test.tsx` | `NodeEditTray` with switch, http-in and function schemas: widgets, visibility, validation, dynamic ports |
 | `debugPanel.test.tsx` | `formatPayload`, `filterDebug`, `DebugPanel` rendering from `runtimeStore` |
 | `flowCanvas.test.tsx` | `flowNodeToCanvasNode`, `connectionToEdge`, `mergeCanvasNodes` |
-| `auth.test.tsx` | token storage, headers and subprotocols; `TokenPrompt` |
+| `auth.test.tsx` | token storage, headers and subprotocols; `TokenPrompt` with a token and with user name and password (wrong password, switch, sign out) |
 
 ## Patterns
 
@@ -98,7 +98,10 @@ starts it on port 8081 (`GO_RED_E2E_PORT`) with a temporary data directory
 from `../internal/webui/dist` at compile time, so run `npm run build` first
 or use `npm run e2e:full`. Playwright needs its own Chromium build for the
 installed `@playwright/test` version (`npx playwright install chromium`). Chromium only, one
-worker, traces kept on failure. `editor.spec.ts` seeds a flow through the
+worker, traces kept on failure. A second server with users
+(`e2e/fixtures/users.yaml`, password `e2e-password`) runs on the next port
+for `auth.spec.ts`: login, wrong password, sign out, a viewer's 403.
+`editor.spec.ts` seeds a flow through the
 REST API (`seedFlow`) and covers: SPA fallback on reload; autosave, deploy,
 stop, redeploy and reload; live node status and errors; dynamic output
 ports and pruned wires; tray validation and the code editor; tray edits
@@ -124,6 +127,7 @@ keep them stable:
 `debug-live` (with `data-live`), `debug-message`, `debug-summary`,
 `debug-pause`, `debug-paused`, `json-node`, `import-preview`,
 `import-unsupported`, `shortcut-help`, `token-prompt`, `token-input`,
+`login-username`, `login-password`, `login-error`, `login-switch`,
 `ws-status`.
 
 The suite also selects by role and English label (`getByRole('button',

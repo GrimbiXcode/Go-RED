@@ -180,6 +180,11 @@ their SHA-256 hashes with user, permission and expiry, so a restart keeps
 the logins. At startup the sessions of users removed from the config, or
 whose permission shrank, end.
 
+The editor asks `GET /auth/login` after a `401`: with users it shows a
+user name and password form (and a link to enter the static token
+instead), without them the token field. The main menu names the signed-in
+user and signs out (`POST /auth/revoke`).
+
 Import and deploy are rate limited per client address: `-rate-limit N`
 requests per minute (default 60, burst of a quarter of that, `0` disables);
 over the limit the answer is `429` with `Retry-After: 1`.

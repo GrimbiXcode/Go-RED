@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronDown, Menu, Monitor, Moon, Redo2, Sun, Undo2 } from 'lucide-react';
 import { SUPPORTED_LANGUAGES, setLanguage, type Language } from '../i18n';
 import { THEME_PREFERENCES, useThemeStore, type ThemePreference } from '../lib/theme';
+import { getUser, logout } from '../lib/auth';
 import { WebSocketStatus } from './WebSocketStatus';
 
 export interface HeaderProps {
@@ -97,6 +98,7 @@ export function Header({
 }: HeaderProps) {
   const { t, i18n } = useTranslation();
   const [menuOpen, setMenuOpen] = useState(false);
+  const user = getUser();
   const [deployMenuOpen, setDeployMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const deployRef = useRef<HTMLDivElement>(null);
@@ -252,6 +254,13 @@ export function Header({
                   {t(`theme.${preference}`)}
                 </MenuItem>
               ))}
+              {user && (
+                <>
+                  <div className="my-1 border-t border-line" />
+                  <MenuSection label={t('auth.signedInAs', { user })} />
+                  <MenuItem onClick={runAndClose(() => void logout().then(() => window.location.reload()))}>{t('auth.signOut')}</MenuItem>
+                </>
+              )}
             </div>
           )}
         </div>

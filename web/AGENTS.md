@@ -45,7 +45,7 @@ src/
   test/                  Vitest tests and setup.ts
   types/                 generated.ts (from Go) plus hand-written UI types
   utils/                 api.ts (REST client), errors.ts, id.ts, markdown.ts, nodeCategories.ts
-e2e/                     Playwright suites (editor.spec.ts, subflows.spec.ts)
+e2e/                     Playwright suites (editor.spec.ts, subflows.spec.ts, auth.spec.ts; fixtures/)
 ```
 
 ## Scripts (`package.json`)
@@ -104,8 +104,12 @@ ESLint rules to know: `no-console` (only `warn` and `error` allowed),
   copy/paste/duplicate/align/distribute/auto-layout. There are no barrel
   `index.ts` files; import each module by its path.
 - Auth (`src/lib/auth.ts`, `components/TokenPrompt.tsx`): the token is kept
-  in `localStorage` (`go-red.token`); after a 401 the prompt asks for it and
-  reloads the page on save.
+  in `localStorage` (`go-red.token`, with `go-red.user` after a user login);
+  after a 401 the prompt asks `GET /auth/login` how to log in: user name and
+  password (`POST /auth/token`, client `node-red-editor`) when the server
+  has users, the static token otherwise (the user can switch), and reloads
+  the page once in. The main menu shows the user and signs out
+  (`POST /auth/revoke`). Vite proxies `/auth` like `/api`.
 - Types (`src/types/`): `generated.ts` comes from
   `go generate ./internal/dto/...` and is never edited by hand; the other
   files re-export it and add UI-only types.

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
-import { authHeaders, clearToken, getToken, setToken, useAuthStore, wsProtocols } from '../lib/auth';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
+import { authHeaders, clearToken, getToken, getUser, logout, setToken, useAuthStore, wsProtocols } from '../lib/auth';
 import { fetchFlows } from '../utils/api';
 import { WebSocketClient } from '../lib/wsClient';
 import { TokenPrompt } from '../components/TokenPrompt';
@@ -73,13 +73,14 @@ describe('auth token', () => {
 });
 
 describe('TokenPrompt', () => {
-  it('stays hidden until a token is required, then stores what the user enters', () => {
+  it('stays hidden until a token is required, then stores what the user enters', async () => {
+    vi.stubGlobal('fetch', async () => ({ ok: true, status: 200, json: async () => ({}) }));
     const onDone = vi.fn();
     render(<TokenPrompt onDone={onDone} />);
     expect(screen.queryByTestId('token-prompt')).not.toBeInTheDocument();
 
     act(() => useAuthStore.getState().setRequired(true));
-    const input = screen.getByTestId('token-input');
+    const input = await screen.findByTestId('token-input');
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
     fireEvent.change(input, { target: { value: '  my-token-1234567890  ' } });
     fireEvent.submit(screen.getByTestId('token-prompt'));
@@ -88,5 +89,68 @@ describe('TokenPrompt', () => {
     expect(onDone).toHaveBeenCalledTimes(1);
     expect(useAuthStore.getState().required).toBe(false);
     expect(screen.queryByTestId('token-prompt')).not.toBeInTheDocument();
+  });
+});
+
+/** A fake server with users: GET /auth/login offers credentials, POST /auth/token accepts admin/secret. */
+function usersServer() {
+  const calls: { url: string; init?: RequestInit }[] = [];
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    calls.push({ url, init });
+    if (url === '/auth/login') {
+      return { ok: true, status: 200, json: async () => ({ type: 'credentials', prompts: [] }) };
+    }
+    if (url === '/auth/token') {
+      const form = new URLSearchParams(String(init?.body));
+      if (form.get('username') === 'admin' && form.get('password') === 'secret' && form.get('client_id') === 'node-red-editor' && form.get('grant_type') === 'password') {
+        return { ok: true, status: 200, json: async () => ({ access_token: 'session-token', expires_in: 604800, token_type: 'Bearer' }) };
+      }
+      return { ok: false, status: 403, json: async () => ({ error: 'invalid user name or password' }) };
+    }
+    if (url === '/auth/revoke') {
+      return { ok: true, status: 200, json: async () => ({}) };
+    }
+    throw new Error(`unexpected request ${url}`);
+  });
+  return calls;
+}
+
+describe('TokenPrompt with users', () => {
+  it('asks for user name and password and stores the token it gets', async () => {
+    usersServer();
+    const onDone = vi.fn();
+    render(<TokenPrompt onDone={onDone} />);
+    act(() => useAuthStore.getState().setRequired(true));
+
+    fireEvent.change(await screen.findByTestId('login-username'), { target: { value: 'admin' } });
+    fireEvent.change(screen.getByTestId('login-password'), { target: { value: 'wrong' } });
+    fireEvent.submit(screen.getByTestId('token-prompt'));
+    expect(await screen.findByTestId('login-error')).toHaveTextContent('Wrong user name or password.');
+    expect(onDone).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByTestId('login-password'), { target: { value: 'secret' } });
+    fireEvent.submit(screen.getByTestId('token-prompt'));
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    expect(getToken()).toBe('session-token');
+    expect(getUser()).toBe('admin');
+    expect(authHeaders()).toEqual({ Authorization: 'Bearer session-token' });
+  });
+
+  it('can switch to the static token', async () => {
+    usersServer();
+    render(<TokenPrompt onDone={vi.fn()} />);
+    act(() => useAuthStore.getState().setRequired(true));
+    fireEvent.click(await screen.findByTestId('login-switch'));
+    expect(screen.getByTestId('token-input')).toBeInTheDocument();
+  });
+
+  it('signs out: the server forgets the token, and so does the editor', async () => {
+    const calls = usersServer();
+    setToken('session-token');
+    await logout();
+    const revoke = calls.find((call) => call.url === '/auth/revoke');
+    expect(new URLSearchParams(String(revoke?.init?.body)).get('token')).toBe('session-token');
+    expect(getToken()).toBeNull();
+    expect(getUser()).toBeNull();
   });
 });

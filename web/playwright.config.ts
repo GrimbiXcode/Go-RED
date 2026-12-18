@@ -10,6 +10,8 @@ import path from 'node:path';
  */
 
 const port = Number(process.env.GO_RED_E2E_PORT || 8081);
+/** Port of the server with users; e2e/auth.spec.ts reads it from GO_RED_E2E_USERS_PORT. */
+const usersPort = Number(process.env.GO_RED_E2E_USERS_PORT || port + 1);
 const dataDir = process.env.GO_RED_E2E_DATA || path.join(os.tmpdir(), `go-red-e2e-${process.pid}`);
 
 export default defineConfig({
@@ -25,11 +27,20 @@ export default defineConfig({
     trace: 'retain-on-failure',
     viewport: { width: 1440, height: 900 },
   },
-  webServer: {
-    command: `cd .. && go build -o bin/go-red-e2e ./cmd/go-red && bin/go-red-e2e -port ${port} -data-dir "${dataDir}" -log-level warn`,
-    url: `http://localhost:${port}/api/health`,
-    reuseExistingServer: false,
-    timeout: 240_000,
-  },
+  webServer: [
+    {
+      command: `cd .. && go build -o bin/go-red-e2e ./cmd/go-red && bin/go-red-e2e -port ${port} -data-dir "${dataDir}" -log-level warn`,
+      url: `http://localhost:${port}/api/health`,
+      reuseExistingServer: false,
+      timeout: 240_000,
+    },
+    {
+      // A second server with users (e2e/fixtures/users.yaml) for e2e/auth.spec.ts.
+      command: `cd .. && go build -o bin/go-red-e2e-users ./cmd/go-red && bin/go-red-e2e-users -port ${usersPort} -data-dir "${dataDir}-users" -config web/e2e/fixtures/users.yaml -log-level warn`,
+      url: `http://localhost:${usersPort}/api/health`,
+      reuseExistingServer: false,
+      timeout: 240_000,
+    },
+  ],
   projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
 });

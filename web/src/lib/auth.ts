@@ -1,15 +1,19 @@
 import { create } from 'zustand';
 
 /**
- * Access token handling for servers started with -auth-token.
+ * Access token handling: the static token of -auth-token, or the token a
+ * user gets at POST /auth/token when the server has adminAuth users.
  *
  * The token lives in localStorage so a reload keeps the session; REST calls
  * send it as a bearer header and the WebSocket handshake as a subprotocol
  * (browsers cannot set headers there). A 401 from the server flips
- * `required`, which shows the TokenPrompt dialog.
+ * `required`, which shows the TokenPrompt dialog: a user name and password
+ * when GET /auth/login offers credentials, the token otherwise.
  */
 
 const TOKEN_KEY = 'go-red.token';
+const USER_KEY = 'go-red.user';
+const AUTH_BASE_URL = (import.meta as any).env?.VITE_AUTH_BASE_URL || '/auth';
 export const WS_PROTOCOL = 'gored';
 export const WS_TOKEN_PROTOCOL_PREFIX = 'gored.token.';
 
@@ -40,9 +44,83 @@ export function clearToken(): void {
   memoryToken = '';
   try {
     window.localStorage.removeItem(TOKEN_KEY);
+    window.localStorage.removeItem(USER_KEY);
   } catch {
     // ignore
   }
+}
+
+/** The user signed in with name and password, or null (no login, or the static token). */
+export function getUser(): string | null {
+  try {
+    return window.localStorage.getItem(USER_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+function setUser(user: string): void {
+  try {
+    window.localStorage.setItem(USER_KEY, user);
+  } catch {
+    // ignore
+  }
+}
+
+/** How the server wants to be logged in to: user name and password, or (when it says nothing) a token. */
+export type LoginMethod = 'credentials' | 'token';
+
+/** Asks the server how to log in (GET /auth/login). */
+export async function fetchLoginMethod(): Promise<LoginMethod> {
+  try {
+    const response = await fetch(`${AUTH_BASE_URL}/login`);
+    if (!response.ok) return 'token';
+    const body = await response.json();
+    return body?.type === 'credentials' ? 'credentials' : 'token';
+  } catch {
+    return 'token';
+  }
+}
+
+/** Thrown by login for a wrong user name or password. */
+export class LoginFailed extends Error {
+  constructor() {
+    super('login failed');
+    this.name = 'LoginFailed';
+  }
+}
+
+/** Logs in with user name and password (POST /auth/token) and stores the token. */
+export async function login(username: string, password: string): Promise<void> {
+  const body = new URLSearchParams({ client_id: 'node-red-editor', grant_type: 'password', scope: '*', username, password });
+  const response = await fetch(`${AUTH_BASE_URL}/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body,
+  });
+  if (response.status === 403) throw new LoginFailed();
+  if (!response.ok) throw new Error(`login failed with status ${response.status}`);
+  const { access_token: token } = await response.json();
+  if (typeof token !== 'string' || !token) throw new Error('login answered without a token');
+  setToken(token);
+  setUser(username);
+}
+
+/** Ends the session on the server (POST /auth/revoke) and forgets the token. */
+export async function logout(): Promise<void> {
+  const token = getToken();
+  if (token) {
+    try {
+      await fetch(`${AUTH_BASE_URL}/revoke`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: `Bearer ${token}` },
+        body: new URLSearchParams({ token }),
+      });
+    } catch {
+      // The token is forgotten here either way.
+    }
+  }
+  clearToken();
 }
 
 /** Authorization header for REST calls, if a token is stored. */

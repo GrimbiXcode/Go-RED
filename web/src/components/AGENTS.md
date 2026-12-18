@@ -19,7 +19,7 @@ path. Components export only named symbols (no default exports).
 | `DebugPanel.tsx` | The Debug tab: live feed from `runtimeStore` with node/text filter, pause and clear; exports `formatPayload`, `filterDebug`, `DebugEntry`. |
 | `EmptyStates.tsx` | `NoFlowsState` (create or import) and the empty-flow illustration. |
 | `ToastNotification.tsx` | `ToastHost` renders `notificationStore` toasts. |
-| `TokenPrompt.tsx` | Dialog shown while `useAuthStore.required`; stores the token and reloads. |
+| `TokenPrompt.tsx` | Dialog shown while `useAuthStore.required`: user name and password when `GET /auth/login` offers credentials, else the static token (a link switches); stores the token and reloads. |
 | `WebSocketStatus.tsx` | Connection dot or label from `useConnectionState()`. |
 
 ## Canvas
