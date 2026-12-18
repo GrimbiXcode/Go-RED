@@ -410,7 +410,8 @@ func TestSPAFallback(t *testing.T) {
 func TestEmbeddedEditorOrHint(t *testing.T) {
 	e, _ := newTestServer(t)
 	h := newRouter(e, registry.GetGlobalRegistry(), nil, routerOptions{})
-	w := serve(h, request(http.MethodGet, "/flow/abc", nil))
+	// A browser navigation; /flow/:id without text/html is Node-RED's admin API.
+	w := serve(h, request(http.MethodGet, "/flow/abc", map[string]string{"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"}))
 	if _, built := webui.Dist(); built {
 		assert.Equal(t, http.StatusOK, w.Code)
 		assert.Contains(t, w.Body.String(), "<div id=\"root\">")

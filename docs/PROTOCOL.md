@@ -329,6 +329,46 @@ subflow of the file under a fresh id (importing the same file twice makes
 two copies) and answers with `subflows: [{subflowId, originalId, name}]`
 next to `flows`; a Node-RED file with only subflows is a valid import.
 
+## Node-RED admin API
+
+Next to `/api`, the server answers Node-RED's admin API at the root, so
+tools written for Node-RED (`node-red-admin`, deploy scripts, CI jobs) work
+against Go-RED. It sits behind the same middleware: origin policy, token or
+user login (`/flows`, `/flow/…`, `/nodes`, `/settings`, `/context/…` are
+protected; a `read` user may only `GET`), and `POST`/`PUT` of flows are
+rate limited like deploys. Errors are Node-RED's `{code, message}`.
+
+Flows travel as `flows.json` (converted by `internal/nodered`, see *Node-RED
+import and export*): Go-RED's flows are the tabs, in tab order; a flow that
+is not running is a tab with `disabled: true`, and a disabled tab that is
+posted is saved without running (its nodes keep their own `d`). Config
+nodes, which Go-RED copies into each flow that uses them, appear once. A
+stored secret is never sent: the node shows `credentials.has_<field>:
+true` (`has_password`, `has_keydata`, …), and a node posted without that
+credential keeps the stored value (send `""` to clear it). Tab and subflow
+IDs become flow IDs: today's 16-hex-digit IDs and Go-RED's own unchanged,
+older ones with a dot have it replaced by `-` (`1a2b3c4d.5e6f7` →
+`1a2b3c4d-5e6f7`), the same way every time, so posting the same file again
+updates the same flows; two IDs that collide that way are `400`.
+
+| Endpoint | Request | Response |
+|---|---|---|
+| `GET /flows` | header `Node-RED-API-Version: v1` (default) or `v2` | v1: the `flows.json` array; v2: `{flows, rev}`, `rev` a hash of the flows |
+| `POST /flows` | v1: a `flows.json` array; v2: `{flows, rev}` (an array is taken too). Header `Node-RED-Deployment-Type`: `full` (default) deploys every flow, `flows` only the flows that changed or do not run, `nodes` only the changed nodes of those (Go-RED's *modified nodes* deploy), `reload` restarts the running flows and ignores the body | v1 `204`, v2 `200 {rev}`. The body replaces the whole configuration: flows and subflows it does not hold are deleted. A `rev` other than the current one is `409 {code: "version_mismatch"}`. A flow that fails to deploy is saved anyway and answered with `400 {code: "deploy_failed"}` |
+| `GET /flow/{id}` | – | `{id, label, disabled, info, nodes, configs, subflows}`: the tab's nodes, the config nodes it uses (with `z` set to it) and the subflows it places; `global` gives `{id: "global", configs: [], subflows}` (all subflows; Go-RED has no global config nodes). A browser navigation (`Accept` with `text/html` and without `application/json`) gets the editor, whose route `/flow/{id}` this is too |
+| `POST /flow` | `{label, disabled?, info?, nodes, configs?, subflows?}` | `200 {id}`: a new flow (16 hex digits; an `id` in the body is ignored, as in Node-RED), deployed unless disabled |
+| `PUT /flow/{id}` | as `POST /flow` | `200 {id}`: the flow is replaced and redeployed (stopped if disabled); `404` for an unknown flow |
+| `DELETE /flow/{id}` | – | `204` |
+| `GET /nodes`, `GET /nodes/{module}`, `GET /nodes/{module}/{set}` | – | Node-RED's node sets, one per node type, in the module `go-red` (`{id: "go-red/inject", name, types: ["inject"], enabled: true, module, version, local: false, user: false}`), always as JSON |
+| `POST /nodes`, `PUT`/`DELETE /nodes/{module}…` | – | `400 {code: "not_supported"}`: the nodes are built in |
+| `GET /settings` | – | `{httpNodeRoot: "/", version, context: {default, stores}, flowEncryptionType: "user", user?: {username, permissions}}` |
+
+Writes through this API reach open editors like any other change. The
+flow's own settings (environment, concurrency) are Go-RED's and are kept
+when a flow is replaced. Not supported: Node-RED's editor HTML at `GET
+/nodes` (`Accept: text/html`), installing modules, `PUT /flow/global`, and
+a different `httpAdminRoot` (the API is always at the root).
+
 ## WebSocket
 
 Every frame is one JSON document:

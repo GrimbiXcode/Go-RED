@@ -49,8 +49,10 @@ func (e *FlowEngine) initContexts() {
 			slog.Warn("default context store not configured, using another one", "wanted", name, "using", names[0])
 		}
 		storage = e.contexts[names[0]]
+		name = names[0]
 	}
 	e.defaultContext = storage
+	e.defaultContextName = name
 	e.globalContext = storage.Open(ContextScopeGlobal, "")
 }
 
@@ -68,6 +70,9 @@ func (e *FlowEngine) contextStorage(name string) registry.ContextStorage {
 	}
 	return e.defaultContext
 }
+
+// DefaultContextStore is the name of the default context store.
+func (e *FlowEngine) DefaultContextStore() string { return e.defaultContextName }
 
 // ContextStoreNames lists the configured context store names, sorted.
 func (e *FlowEngine) ContextStoreNames() []string {

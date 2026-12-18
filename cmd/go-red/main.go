@@ -15,6 +15,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -281,6 +282,11 @@ type server struct {
 	notify    Notifier
 	webDir    string
 	startedAt time.Time
+	// web serves the editor (the SPA fallback included).
+	web http.Handler
+	// adminMu serializes the writes of the Node-RED admin API, so a rev
+	// check and the replace that follows see the same configuration.
+	adminMu sync.Mutex
 }
 
 // routerOptions is the part of the configuration the HTTP layer needs.
@@ -304,7 +310,7 @@ func newRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.W
 	if ws != nil {
 		notify = ws
 	}
-	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now()}
+	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), web: webHandler(opts.WebDir)}
 	limiter := newRateLimiter(opts.RateLimitPerMinute)
 	auth := newAuthenticator(opts)
 	logins := newRateLimiter(opts.RateLimitPerMinute)
@@ -331,13 +337,28 @@ func newRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.W
 	mux.HandleFunc("GET /api/links", s.handleGetLinks)
 	mux.HandleFunc("GET /api/nodes", s.handleGetNodes)
 	mux.HandleFunc("GET /api/nodes/{type}", s.handleGetNode)
+	// Node-RED's admin API (adminapi.go, contextapi.go).
+	mux.HandleFunc("GET /flows", s.handleAdminGetFlows)
+	mux.HandleFunc("POST /flows", limiter.limit(s.handleAdminPostFlows))
+	mux.HandleFunc("GET /flow/{id}", s.handleAdminGetFlow)
+	mux.HandleFunc("POST /flow", limiter.limit(s.handleAdminAddFlow))
+	mux.HandleFunc("PUT /flow/{id}", limiter.limit(s.handleAdminPutFlow))
+	mux.HandleFunc("DELETE /flow/{id}", s.handleAdminDeleteFlow)
+	mux.HandleFunc("GET /nodes", s.handleAdminGetNodes)
+	mux.HandleFunc("GET /nodes/{module}", s.handleAdminGetModule)
+	mux.HandleFunc("GET /nodes/{module}/{set}", s.handleAdminGetModule)
+	mux.HandleFunc("POST /nodes", s.handleAdminNodesNotSupported)
+	mux.HandleFunc("PUT /nodes/{module}", s.handleAdminNodesNotSupported)
+	mux.HandleFunc("PUT /nodes/{module}/{set}", s.handleAdminNodesNotSupported)
+	mux.HandleFunc("DELETE /nodes/{module}", s.handleAdminNodesNotSupported)
+	mux.HandleFunc("GET /settings", s.handleAdminSettings)
 	mux.HandleFunc("GET /auth/login", auth.handleLogin)
 	mux.HandleFunc("POST /auth/token", logins.limit(auth.handleToken))
 	mux.HandleFunc("POST /auth/revoke", auth.handleRevoke)
 	if ws != nil {
 		mux.HandleFunc("GET /ws", ws.ServeWebSocket)
 	}
-	mux.Handle("/", webHandler(opts.WebDir))
+	mux.Handle("/", s.web)
 	return corsMiddleware(opts.AllowedOrigins, auth.middleware(mux))
 }
 

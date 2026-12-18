@@ -13,6 +13,7 @@ route, payload and WebSocket message) is in `docs/PROTOCOL.md`.
 | `contextimport.go` | `importNodeREDContext` (`-import-context`: a Node-RED context directory into a `localfilesystem` store, flows matched by node IDs, then exit), `fileStoreName` |
 | `contextstorage.go` | `ContextStoreConfig` (YAML object or alias string), `parseContextStorage`/`formatContextStorage` (flag and env form), `validateContextStorage`, `openContextStores` (builds the engine's `ContextStores`) |
 | `auth.go` | `validateToken`, `tokenFromRequest`, `isPublicPath`/`isProtectedPath`, `authenticator` (static token, user sessions, anonymous permission; `middleware` answers 401/403 and puts an `identity` into the request context, `identityOf`), `originAllowed`, `corsMiddleware`, `rateLimiter` |
+| `adminapi.go` | Node-RED's admin API: `GET`/`POST /flows` (v1 array or v2 `{flows, rev}`, `Node-RED-Deployment-Type`), `GET`/`POST`/`PUT`/`DELETE /flow/{id}`, `GET /nodes…`, `GET /settings`; `nodeREDConfig` (all flows as `flows.json`, `has_<field>` markers), `adminImport` (IDs via `nodered.AdminID`), `applyResult` (replace or add, stored secrets kept by `keepSecrets`), `adminDeploy`; `wantsEditorPage` sends browser navigations to `/flow/{id}` to the editor; `adminMu` serializes the writes |
 | `login.go` | `GET /auth/login`, `POST /auth/token`, `POST /auth/revoke` (Node-RED's login endpoints), `openAdminAuth` (users and `.sessions.json` from `adminAuth`), `hashPasswordFromStdin` (`-hash-password`) |
 | `ops.go` | `handleVersion` (`GET /api/version`), `handleMetrics` (`GET /metrics`, Prometheus text format written by hand) |
 | `websocket/hub.go` | `Hub`, `Client`, `WebSocketMessage`, the `MessageType` constants and `AllMessageTypes`, read/write pumps, per-client subscriptions |
@@ -49,6 +50,14 @@ PUT    /api/subflows/{id}         dto.Subflow (full replace) → dto.Subflow
 DELETE /api/subflows/{id}         409 while placed anywhere
 GET    /api/nodes                 []registry.NodeMetadata
 GET    /api/nodes/{type}
+GET    /flows                     Node-RED admin API (adminapi.go): flows.json, v1/v2
+POST   /flows                     rate limited; replaces everything, deploys
+GET    /flow/{id}                 one flow; browser navigation → the editor
+POST   /flow                      rate limited; adds a flow
+PUT    /flow/{id}                 rate limited; replaces a flow
+DELETE /flow/{id}
+GET    /nodes[/{module}[/{set}]]  node sets; POST/PUT/DELETE → 400 not_supported
+GET    /settings
 GET    /auth/login                public; login prompts or {}
 POST   /auth/token                public, rate limited; user name + password → access token
 POST   /auth/revoke               public; ends a token

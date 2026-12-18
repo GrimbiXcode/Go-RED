@@ -34,6 +34,9 @@ func importCredentials(typ string, raw Raw, c map[string]interface{}, w *warning
 	}
 	fields := credentialFields[typ]
 	for k, v := range creds {
+		if isCredentialMarker(k) {
+			continue // has_password: stored, value not given
+		}
 		if target, ok := fields[k]; ok {
 			c[target] = str(v)
 			continue

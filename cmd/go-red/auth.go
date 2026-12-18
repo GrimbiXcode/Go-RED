@@ -85,10 +85,20 @@ func isProtectedPath(p string) bool {
 	switch {
 	case isPublicPath(p):
 		return false
-	case strings.HasPrefix(p, "/api/"), p == "/ws", p == "/metrics":
+	case strings.HasPrefix(p, "/api/"), p == "/ws", p == "/metrics", isAdminAPIPath(p):
 		return true
 	}
 	return false
+}
+
+// isProtectedRequest is isProtectedPath for a request: a browser loading
+// the editor at /flow/:id (also an admin API path) gets the page, which is
+// static content.
+func isProtectedRequest(r *http.Request) bool {
+	if strings.HasPrefix(r.URL.Path, "/flow/") && wantsEditorPage(r) {
+		return false
+	}
+	return isProtectedPath(r.URL.Path)
 }
 
 // identity is who a request comes from and what it may do.
@@ -167,7 +177,7 @@ func (a *authenticator) middleware(next http.Handler) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !isProtectedPath(r.URL.Path) {
+		if !isProtectedRequest(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -225,8 +235,8 @@ func crossOrigin(r *http.Request) bool {
 // allowed one gets CORS headers and its preflight answered.
 func corsMiddleware(allowed []string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		public := r.URL.Path == "/api/health" || r.URL.Path == "/api/version"
-		if !crossOrigin(r) || (!isProtectedPath(r.URL.Path) && !public) {
+		public := isPublicPath(r.URL.Path)
+		if !crossOrigin(r) || (!isProtectedRequest(r) && !public) {
 			// Same-origin requests and the editor's own static files need
 			// no policy; the API (public endpoints included) does.
 			next.ServeHTTP(w, r)
@@ -240,7 +250,7 @@ func corsMiddleware(allowed []string, next http.Handler) http.Handler {
 		h.Set("Access-Control-Allow-Origin", r.Header.Get("Origin"))
 		h.Add("Vary", "Origin")
 		h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+		h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Node-RED-API-Version, Node-RED-Deployment-Type")
 		h.Set("Access-Control-Max-Age", "600")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)

@@ -158,7 +158,9 @@ type FlowEngine struct {
 	// without a name; globalContext is its global scope.
 	contexts       map[string]registry.ContextStorage
 	defaultContext registry.ContextStorage
-	globalContext  registry.ContextStore
+	// defaultContextName is the name of defaultContext.
+	defaultContextName string
+	globalContext      registry.ContextStore
 	// warnedStores remembers unknown store names already logged.
 	warnedStores sync.Map
 

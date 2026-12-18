@@ -31,6 +31,19 @@ type ImportResult struct {
 	Flows    []*engine.Flow
 	Subflows []*engine.Subflow
 	Warnings []string
+	// Stopped holds the IDs of disabled tabs when the import ran with
+	// Options.StopDisabledTabs; their nodes keep their own disabled flag.
+	Stopped map[string]bool
+}
+
+// Options tune an import.
+type Options struct {
+	// Credentials are the decrypted flows_cred.json (DecryptCredentials).
+	Credentials Credentials
+	// StopDisabledTabs reads a disabled tab as a flow that does not run
+	// (ImportResult.Stopped), as the admin API needs it, instead of
+	// disabling each of its nodes, as an import into the editor does.
+	StopDisabledTabs bool
 }
 
 // Node-RED nodes are drawn around their center; Go-RED positions are the
@@ -95,6 +108,12 @@ func Import(data []byte) (*ImportResult, error) {
 // "credentials", as in an export made with credentials, and they are
 // mapped from there.
 func ImportWithCredentials(data []byte, creds Credentials) (*ImportResult, error) {
+	return ImportWithOptions(data, Options{Credentials: creds})
+}
+
+// ImportWithOptions is Import with Options.
+func ImportWithOptions(data []byte, opts Options) (*ImportResult, error) {
+	creds := opts.Credentials
 	var raws []Raw
 	if err := json.Unmarshal(data, &raws); err != nil {
 		return nil, fmt.Errorf("not a Node-RED export: %w", err)
@@ -164,6 +183,13 @@ func ImportWithCredentials(data []byte, creds Credentials) (*ImportResult, error
 	build := func(id, name, info string, disabled bool, nodes []Raw) {
 		flow := engine.NewFlow(id, name)
 		flow.Description = info
+		if disabled && opts.StopDisabledTabs {
+			if result.Stopped == nil {
+				result.Stopped = map[string]bool{}
+			}
+			result.Stopped[id] = true
+			disabled = false
+		}
 		flow.Nodes, flow.Connections = im.container(nodes, disabled)
 		flow.Groups = im.convertGroups(im.groups[id], flow.Nodes)
 		result.Flows = append(result.Flows, flow)

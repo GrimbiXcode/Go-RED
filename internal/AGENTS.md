@@ -10,7 +10,7 @@ The root `AGENTS.md` still applies.
 internal/
 ├── dto/         wire types for REST/WebSocket; source of web/src/types/generated.ts
 ├── engine/      flow definitions, per-flow runtime, routing, runtime events
-├── nodered/     Node-RED flows.json import/export (engine.Flow <-> Node-RED arrays)
+├── nodered/     Node-RED flows.json import/export (engine.Flow <-> Node-RED arrays; ExportAll/AdminID for the admin API)
 ├── nodes/       one package per built-in node type, plus nodes/base helpers
 ├── registry/    the node API (Node, InputNode, Starter, Output), NodeMetadata/schema, NodeRuntime
 ├── state/       persistence: DataDir layout, FlowStore (flow files, backups, quarantine, migrations)
