@@ -78,11 +78,15 @@ survives redeploy and undeploy; every deploy (full or nodes) calls
 subflow-instance flow contexts that `contextIDs` no longer lists (on disk
 too), and `DeleteFlow` removes the flow's and all its nodes' context. `Undeploy`
 flushes every storage, `Stop` closes them after the flows stopped.
+`OpenContext(store, scope, id)` hands the admin API the same stores the
+nodes use (a node is found by its ID among the flows' top-level nodes;
+`ErrUnknownContextStore`, `ErrFlowNotFound`, `ErrNodeNotFound`);
+`DistinctContextStores` lists the store names without a `default` alias.
 
 Sentinel errors: `ErrFlowNotFound`, `ErrFlowExists`, `ErrFlowNotDeployed`,
 `ErrInvalidFlowID`, `ErrInvalidFlow`, `ErrNodeInit`, `ErrPersist`,
 `ErrSubflowNotFound`, `ErrSubflowExists`, `ErrSubflowInUse`,
-`ErrInvalidSubflow`. Return them
+`ErrInvalidSubflow`, `ErrUnknownContextStore`, `ErrNodeNotFound`. Return them
 wrapped (`fmt.Errorf("%w: %s", ErrFlowNotFound, id)`); `cmd/go-red` maps them
 to status codes. `ErrPersist` may wrap file-system details and is never
 echoed to clients. `ValidateFlowID` enforces

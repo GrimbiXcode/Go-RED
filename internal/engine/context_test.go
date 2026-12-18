@@ -171,3 +171,49 @@ func TestDefaultContextStoreAlias(t *testing.T) {
 	require.NoError(t, e.Stop())
 	assert.Equal(t, int32(1), file.closes.Load(), "an aliased storage is closed once")
 }
+
+func TestOpenContextReachesWhatNodesUse(t *testing.T) {
+	probe := &contextProbe{}
+	file := registry.NewMemoryStorage()
+	stores := map[string]registry.ContextStorage{"memory": registry.NewMemoryStorage(), "file": file}
+	stores["default"] = stores["memory"]
+	e := contextEngine(t, probe, stores, "default")
+	defer e.Stop()
+
+	require.NoError(t, e.Deploy(newFlow("f", map[string]string{"p": "probe"})))
+	rt := probe.runtime(t)
+	rt.NodeContext.Set("n", 1)
+	rt.FlowContext.Set("fl", 2)
+	rt.GlobalContext.Set("g", 3)
+
+	node, err := e.OpenContext("", ContextScopeNode, "p")
+	require.NoError(t, err)
+	v, ok := node.Get("n")
+	assert.True(t, ok)
+	assert.Equal(t, 1, v)
+
+	flow, err := e.OpenContext("memory", ContextScopeFlow, "f")
+	require.NoError(t, err)
+	v, _ = flow.Get("fl")
+	assert.Equal(t, 2, v)
+
+	global, err := e.OpenContext("", ContextScopeGlobal, "")
+	require.NoError(t, err)
+	global.Delete("g")
+	_, ok = rt.GlobalContext.Get("g")
+	assert.False(t, ok, "a delete reaches the running node")
+
+	other, err := e.OpenContext("file", ContextScopeGlobal, "")
+	require.NoError(t, err)
+	assert.Empty(t, other.Keys())
+
+	_, err = e.OpenContext("nope", ContextScopeGlobal, "")
+	assert.ErrorIs(t, err, ErrUnknownContextStore)
+	_, err = e.OpenContext("", ContextScopeFlow, "missing")
+	assert.ErrorIs(t, err, ErrFlowNotFound)
+	_, err = e.OpenContext("", ContextScopeNode, "missing")
+	assert.ErrorIs(t, err, ErrNodeNotFound)
+
+	assert.Equal(t, []string{"default", "file", "memory"}, e.ContextStoreNames())
+	assert.Equal(t, []string{"file", "memory"}, e.DistinctContextStores(), "the alias is listed once")
+}

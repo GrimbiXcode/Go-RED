@@ -13,6 +13,7 @@ route, payload and WebSocket message) is in `docs/PROTOCOL.md`.
 | `contextimport.go` | `importNodeREDContext` (`-import-context`: a Node-RED context directory into a `localfilesystem` store, flows matched by node IDs, then exit), `fileStoreName` |
 | `contextstorage.go` | `ContextStoreConfig` (YAML object or alias string), `parseContextStorage`/`formatContextStorage` (flag and env form), `validateContextStorage`, `openContextStores` (builds the engine's `ContextStores`) |
 | `auth.go` | `validateToken`, `tokenFromRequest`, `isPublicPath`/`isProtectedPath`, `authenticator` (static token, user sessions, anonymous permission; `middleware` answers 401/403 and puts an `identity` into the request context, `identityOf`), `originAllowed`, `corsMiddleware`, `rateLimiter` |
+| `contextapi.go` | Node-RED's `/context` routes: `encodeContextValue` (`{msg, format}` as Node-RED's `util.encodeObject`), reads and deletes through `engine.OpenContext`; without a key every store of `DistinctContextStores` |
 | `adminapi.go` | Node-RED's admin API: `GET`/`POST /flows` (v1 array or v2 `{flows, rev}`, `Node-RED-Deployment-Type`), `GET`/`POST`/`PUT`/`DELETE /flow/{id}`, `GET /nodes…`, `GET /settings`; `nodeREDConfig` (all flows as `flows.json`, `has_<field>` markers), `adminImport` (IDs via `nodered.AdminID`), `applyResult` (replace or add, stored secrets kept by `keepSecrets`), `adminDeploy`; `wantsEditorPage` sends browser navigations to `/flow/{id}` to the editor; `adminMu` serializes the writes |
 | `login.go` | `GET /auth/login`, `POST /auth/token`, `POST /auth/revoke` (Node-RED's login endpoints), `openAdminAuth` (users and `.sessions.json` from `adminAuth`), `hashPasswordFromStdin` (`-hash-password`) |
 | `ops.go` | `handleVersion` (`GET /api/version`), `handleMetrics` (`GET /metrics`, Prometheus text format written by hand) |
@@ -58,6 +59,9 @@ PUT    /flow/{id}                 rate limited; replaces a flow
 DELETE /flow/{id}
 GET    /nodes[/{module}[/{set}]]  node sets; POST/PUT/DELETE → 400 not_supported
 GET    /settings
+GET    /context/global[/{key}]    Node-RED context (contextapi.go), ?store=
+GET    /context/{flow|node}/{id}[/{key}]
+DELETE /context/global/{key}, /context/{flow|node}/{id}/{key}  → 204
 GET    /auth/login                public; login prompts or {}
 POST   /auth/token                public, rate limited; user name + password → access token
 POST   /auth/revoke               public; ends a token

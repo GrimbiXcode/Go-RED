@@ -352,6 +352,12 @@ func newRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.W
 	mux.HandleFunc("PUT /nodes/{module}/{set}", s.handleAdminNodesNotSupported)
 	mux.HandleFunc("DELETE /nodes/{module}", s.handleAdminNodesNotSupported)
 	mux.HandleFunc("GET /settings", s.handleAdminSettings)
+	mux.HandleFunc("GET /context/global", s.handleAdminGetContext)
+	mux.HandleFunc("GET /context/global/{key}", s.handleAdminGetContext)
+	mux.HandleFunc("DELETE /context/global/{key}", s.handleAdminDeleteContext)
+	mux.HandleFunc("GET /context/{scope}/{id}", s.handleAdminGetContext)
+	mux.HandleFunc("GET /context/{scope}/{id}/{key}", s.handleAdminGetContext)
+	mux.HandleFunc("DELETE /context/{scope}/{id}/{key}", s.handleAdminDeleteContext)
 	mux.HandleFunc("GET /auth/login", auth.handleLogin)
 	mux.HandleFunc("POST /auth/token", logins.limit(auth.handleToken))
 	mux.HandleFunc("POST /auth/revoke", auth.handleRevoke)
@@ -470,14 +476,15 @@ func writeError(w http.ResponseWriter, status int, message string) {
 // statusForError maps engine errors to HTTP status codes.
 func statusForError(err error) int {
 	switch {
-	case errors.Is(err, engine.ErrFlowNotFound), errors.Is(err, engine.ErrSubflowNotFound):
+	case errors.Is(err, engine.ErrFlowNotFound), errors.Is(err, engine.ErrSubflowNotFound),
+		errors.Is(err, engine.ErrNodeNotFound):
 		return http.StatusNotFound
 	case errors.Is(err, engine.ErrFlowExists), errors.Is(err, engine.ErrSubflowExists),
 		errors.Is(err, engine.ErrSubflowInUse):
 		return http.StatusConflict
 	case errors.Is(err, engine.ErrFlowNotDeployed), errors.Is(err, engine.ErrConflict):
 		return http.StatusConflict
-	case errors.Is(err, engine.ErrInvalidFlowID):
+	case errors.Is(err, engine.ErrInvalidFlowID), errors.Is(err, engine.ErrUnknownContextStore):
 		return http.StatusBadRequest
 	case errors.Is(err, engine.ErrInvalidFlow), errors.Is(err, engine.ErrNodeInit),
 		errors.Is(err, engine.ErrInvalidSubflow):

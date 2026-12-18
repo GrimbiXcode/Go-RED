@@ -56,6 +56,10 @@ var (
 	// ErrInvalidSubflow means the subflow definition failed validation,
 	// including instances that would nest it in itself.
 	ErrInvalidSubflow = errors.New("invalid subflow")
+	// ErrUnknownContextStore means no context store has that name.
+	ErrUnknownContextStore = errors.New("unknown context store")
+	// ErrNodeNotFound means no flow holds a node with that ID.
+	ErrNodeNotFound = errors.New("node not found")
 )
 
 // flowIDPattern is the only shape a flow ID may have. IDs end up in file

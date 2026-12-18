@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"log/slog"
 	"sort"
 
@@ -71,6 +72,56 @@ func (e *FlowEngine) contextStorage(name string) registry.ContextStorage {
 	return e.defaultContext
 }
 
+// OpenContext returns a context outside of any deploy, for reading and
+// changing it through the admin API: the global context, a flow's (id is
+// the flow ID) or a node's (id is the ID of a node at the top level of a
+// flow; the flow is found by it). store "" is the default store; a name
+// that is not configured is ErrUnknownContextStore, an unknown flow
+// ErrFlowNotFound, an unknown node ErrNodeNotFound. The context is the one
+// the running nodes use.
+func (e *FlowEngine) OpenContext(store string, scope ContextScope, id string) (registry.ContextStore, error) {
+	storage := e.defaultContext
+	if store != "" {
+		s, ok := e.contexts[store]
+		if !ok {
+			return nil, fmt.Errorf("%w: %s", ErrUnknownContextStore, store)
+		}
+		storage = s
+	}
+	switch scope {
+	case ContextScopeGlobal:
+		return storage.Open(ContextScopeGlobal, ""), nil
+	case ContextScopeFlow:
+		e.mu.RLock()
+		_, ok := e.flows[id]
+		e.mu.RUnlock()
+		if !ok {
+			return nil, fmt.Errorf("%w: %s", ErrFlowNotFound, id)
+		}
+		return storage.Open(ContextScopeFlow, id), nil
+	case ContextScopeNode:
+		e.mu.RLock()
+		flowID := ""
+		ids := make([]string, 0, len(e.flows))
+		for fid := range e.flows {
+			ids = append(ids, fid)
+		}
+		sort.Strings(ids)
+		for _, fid := range ids {
+			if _, ok := e.flows[fid].Nodes[id]; ok {
+				flowID = fid
+				break
+			}
+		}
+		e.mu.RUnlock()
+		if flowID == "" {
+			return nil, fmt.Errorf("%w: %s", ErrNodeNotFound, id)
+		}
+		return storage.Open(ContextScopeNode, nodeContextID(flowID, id)), nil
+	}
+	return nil, fmt.Errorf("unknown context scope %q", scope)
+}
+
 // DefaultContextStore is the name of the default context store.
 func (e *FlowEngine) DefaultContextStore() string { return e.defaultContextName }
 
@@ -82,6 +133,34 @@ func (e *FlowEngine) ContextStoreNames() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// DistinctContextStores lists the configured store names like
+// ContextStoreNames, without "default" when it only names another store
+// ("default: file"), so that every store appears once.
+func (e *FlowEngine) DistinctContextStores() []string {
+	names := make([]string, 0, len(e.contexts))
+	for n, storage := range e.contexts {
+		if !e.isAlias(n, storage) {
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// isAlias reports whether name only names a storage that another name
+// also holds (the "default: file" form); the other name is the real one.
+func (e *FlowEngine) isAlias(name string, storage registry.ContextStorage) bool {
+	if name != "default" {
+		return false
+	}
+	for other, s := range e.contexts {
+		if other != name && s == storage {
+			return true
+		}
+	}
+	return false
 }
 
 // storages returns every configured storage once (an alias such as

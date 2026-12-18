@@ -362,6 +362,17 @@ updates the same flows; two IDs that collide that way are `400`.
 | `GET /nodes`, `GET /nodes/{module}`, `GET /nodes/{module}/{set}` | – | Node-RED's node sets, one per node type, in the module `go-red` (`{id: "go-red/inject", name, types: ["inject"], enabled: true, module, version, local: false, user: false}`), always as JSON |
 | `POST /nodes`, `PUT`/`DELETE /nodes/{module}…` | – | `400 {code: "not_supported"}`: the nodes are built in |
 | `GET /settings` | – | `{httpNodeRoot: "/", version, context: {default, stores}, flowEncryptionType: "user", user?: {username, permissions}}` |
+| `GET /context/global`, `GET /context/flow/{id}`, `GET /context/node/{id}` | `?store=` (optional) | every key of every store (or of `store`): `{<store>: {<key>: {msg, format}}}`; a `default` that only names another store is left out |
+| `GET /context/global/{key}`, `GET /context/flow/{id}/{key}`, `GET /context/node/{id}/{key}` | `?store=` (default: the default store) | `{msg, format}`, plus `store` when it is not the default; a missing key is `{msg: "(undefined)", format: "undefined"}` |
+| `DELETE /context/global/{key}`, `DELETE /context/flow/{id}/{key}`, `DELETE /context/node/{id}/{key}` | `?store=` | `204`; the key is gone for the running nodes too |
+
+Context values are shown as Node-RED's debug sidebar shows them: `msg` is
+always a string, `format` its type: `string[<length>]` (cut at 1000
+characters with `...`), `number`, `boolean`, `null`, `array[<length>]` and
+`Object` (as JSON), `buffer[<length>]` (hex). `{id}` of a flow is its ID
+(old-style IDs as above), of a node the ID of a node on a flow's top level;
+an unknown flow or node is `404`, an unknown store `400`. Only top-level
+keys are read or deleted (`a.b` is the key `a.b`).
 
 Writes through this API reach open editors like any other change. The
 flow's own settings (environment, concurrency) are Go-RED's and are kept
