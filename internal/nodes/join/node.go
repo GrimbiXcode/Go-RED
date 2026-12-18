@@ -3,7 +3,10 @@
 // Join is Split's counterpart: it accumulates messages sharing the same
 // msg.parts.id (see internal/nodes/split's package doc for that
 // convention) until parts.count of them have arrived, then emits one
-// combined message and forgets the group. Messages are held in memory
+// combined message and forgets the group. Like Node-RED's join in
+// automatic mode, each part's value is read from - and the combined value
+// written to - the msg property recorded in msg.parts.property (msg.payload
+// when it is absent, as in sequences from older flows). Messages are held in memory
 // per group id; there is no timeout to flush an incomplete group (a
 // documented scope cut - see docs/NODE_PALETTE_PLAN.md, Phase 4), so a
 // group whose parts never all arrive stays buffered for the life of the
@@ -18,12 +21,14 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
+	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
 )
 
 type group struct {
 	partType  string
 	count     int
 	separator string
+	property  string
 	values    map[int]interface{}
 	keys      map[int]string
 }
@@ -50,6 +55,12 @@ func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[
 	index, _ := base.ToInt(info["index"])
 	count, _ := base.ToInt(info["count"])
 	partType, _ := info["type"].(string)
+	property, _ := info["property"].(string)
+	if property == "" {
+		property = "payload"
+	}
+	_, propResolver := base.Resolvers(ctx, input)
+	value, _ := typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: property}.Get(propResolver)
 
 	n.mu.Lock()
 	if n.groups == nil {
@@ -57,10 +68,10 @@ func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[
 	}
 	g := n.groups[id]
 	if g == nil {
-		g = &group{partType: partType, count: count, values: make(map[int]interface{}), keys: make(map[int]string)}
+		g = &group{partType: partType, count: count, property: property, values: make(map[int]interface{}), keys: make(map[int]string)}
 		n.groups[id] = g
 	}
-	g.values[index] = input["payload"]
+	g.values[index] = value
 	if partType == "object" {
 		key, _ := info["key"].(string)
 		g.keys[index] = key
@@ -92,20 +103,20 @@ func assemble(g *group, sample map[string]interface{}) map[string]interface{} {
 		for i := 0; i < g.count; i++ {
 			pieces[i] = fmt.Sprintf("%v", g.values[i])
 		}
-		out["payload"] = strings.Join(pieces, g.separator)
+		base.SetMsgPathCopy(out, g.property, strings.Join(pieces, g.separator))
 	case "object":
 		obj := make(map[string]interface{}, g.count)
 		for i := 0; i < g.count; i++ {
 			obj[g.keys[i]] = g.values[i]
 		}
-		out["payload"] = obj
+		base.SetMsgPathCopy(out, g.property, obj)
 		delete(out, "topic")
 	default: // "array" and anything else defaults to array reassembly
 		arr := make([]interface{}, g.count)
 		for i := 0; i < g.count; i++ {
 			arr[i] = g.values[i]
 		}
-		out["payload"] = arr
+		base.SetMsgPathCopy(out, g.property, arr)
 	}
 	return out
 }
@@ -154,7 +165,7 @@ func init() {
 			{ID: "output", Name: "Output", Description: "The reassembled message, once every part has arrived", Required: true},
 		},
 		ConfigSchema: registry.Schema{},
-		Help:         "**Joins a sequence of messages** produced by a `split` node back into one message, using the `msg.parts` information the split node adds.",
+		Help:         "**Joins a sequence of messages** produced by a `split` node back into one message, using the `msg.parts` information the split node adds. The parts are read from, and the result written to, the property the split node recorded in `msg.parts.property` (`msg.payload` by default).",
 		Icon:         "merge",
 		Tags:         []string{"flow-control", "join", "sequence"},
 	})

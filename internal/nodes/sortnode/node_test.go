@@ -5,6 +5,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/join"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/split"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
 	"github.com/stretchr/testify/assert"
@@ -142,4 +144,45 @@ func TestNode_ExecuteMulti_ConcurrentAccessIsSafe(t *testing.T) {
 
 func groupName(i int) string {
 	return "concurrent-group-" + string(rune('a'+i))
+}
+
+// A sequence split from msg.payload.items, sorted by that property and
+// joined again comes back as the sorted array in msg.payload.items:
+// Sort keeps parts.property, which Join reads.
+func TestNode_SplitSortJoin_OnNestedProperty(t *testing.T) {
+	var fromSplit []map[string]interface{}
+	splitRT := registry.NewNodeRuntime("f1", "split-1", "split", nil, nil, nil, func(_ string, p map[string]interface{}) {
+		fromSplit = append(fromSplit, p)
+	}, nil)
+	items := typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload.items"}
+	out, err := (&split.Node{Property: items}).ExecuteMulti(registry.WithRuntime(context.Background(), splitRT),
+		map[string]interface{}{"payload": map[string]interface{}{"items": []interface{}{3.0, 1.0, 2.0}, "id": "x"}})
+	require.NoError(t, err)
+	fromSplit = append([]map[string]interface{}{out["output"]}, fromSplit...)
+
+	sorter := &Node{Property: items}
+	ctx, submitted := collectSubmits()
+	var sorted []map[string]interface{}
+	for _, p := range fromSplit {
+		res, err := sorter.ExecuteMulti(ctx, p)
+		require.NoError(t, err)
+		if r, ok := res["output"]; ok {
+			sorted = append(sorted, r)
+		}
+	}
+	sorted = append(sorted, *submitted...)
+	require.Len(t, sorted, 3)
+
+	j := &join.Node{}
+	var joined map[string]interface{}
+	for _, p := range sorted {
+		assert.Equal(t, "payload.items", p["parts"].(map[string]interface{})["property"])
+		res, err := j.ExecuteMulti(context.Background(), p)
+		require.NoError(t, err)
+		if r, ok := res["output"]; ok {
+			joined = r
+		}
+	}
+	require.NotNil(t, joined)
+	assert.Equal(t, map[string]interface{}{"items": []interface{}{1.0, 2.0, 3.0}, "id": "x"}, joined["payload"])
 }
