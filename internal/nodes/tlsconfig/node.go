@@ -20,6 +20,7 @@
 package tlsconfig
 
 import (
+	"bytes"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
@@ -46,6 +47,8 @@ type Node struct {
 	// ServerName overrides the TLS ServerName (SNI) sent to the peer;
 	// empty uses the connection's own target host.
 	ServerName string
+	// Passphrase decrypts an encrypted private key (a secret property).
+	Passphrase string
 	// VerifyServerCert, if false, sets InsecureSkipVerify - only for
 	// testing against a self-signed peer, never recommended in production.
 	VerifyServerCert bool
@@ -67,6 +70,13 @@ func (n *Node) TLSConfig() (*tls.Config, error) {
 		return nil, err
 	}
 
+	if n.Passphrase != "" {
+		if keyPEM, err = decryptKey(keyPEM, n.Passphrase); err != nil {
+			return nil, err
+		}
+	} else if bytes.Contains(keyPEM, []byte("ENCRYPTED")) {
+		return nil, fmt.Errorf("tls-config: the private key is encrypted; set the passphrase")
+	}
 	if len(certPEM) > 0 || len(keyPEM) > 0 {
 		cert, err := tls.X509KeyPair(certPEM, keyPEM)
 		if err != nil {
@@ -145,6 +155,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 	if v, ok := config["ca"].(string); ok {
 		n.CA = v
 	}
+	n.Passphrase, _ = config["passphrase"].(string)
 	if v, ok := config["servername"].(string); ok {
 		n.ServerName = v
 	}
@@ -201,13 +212,21 @@ func init() {
 					Order:       4,
 					Widget:      "textarea",
 				},
+				"passphrase": {
+					Type:        "string",
+					Description: "Passphrase of an encrypted private key (PKCS#8 with PBES2/AES, or a legacy encrypted PEM key)",
+					Default:     "",
+					Label:       "Passphrase",
+					Order:       5,
+					Widget:      "credential",
+				},
 				"servername": {
 					Type:        "string",
 					Description: "Override the TLS ServerName (SNI) sent to the peer",
 					Default:     "",
 					Label:       "Server name",
 					Placeholder: "as in the certificate",
-					Order:       5,
+					Order:       6,
 					Widget:      "text",
 				},
 				"verifyServerCert": {
@@ -215,7 +234,7 @@ func init() {
 					Description: "Verify the peer's certificate (disable only for testing against a self-signed peer)",
 					Default:     true,
 					Label:       "Verify server certificate",
-					Order:       6,
+					Order:       7,
 					Widget:      "boolean",
 				},
 			},

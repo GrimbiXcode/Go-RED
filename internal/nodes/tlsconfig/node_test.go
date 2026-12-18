@@ -15,6 +15,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
 // generateSelfSignedPEM returns a fresh self-signed cert/key pair as PEM
@@ -120,4 +122,32 @@ func TestNode_TLSConfig_EnvMode(t *testing.T) {
 	cfg, err := n.TLSConfig()
 	require.NoError(t, err)
 	require.Len(t, cfg.Certificates, 1)
+}
+
+func TestNode_TLSConfig_EncryptedKey(t *testing.T) {
+	for _, key := range []string{"pbes2-sha256-aes256.key", "pbes2-sha1-aes128.key", "legacy-aes256.key"} {
+		t.Run(key, func(t *testing.T) {
+			n := &Node{CertType: "files", Cert: "testdata/cert.pem", Key: "testdata/" + key, Passphrase: "secret"}
+			cfg, err := n.TLSConfig()
+			require.NoError(t, err)
+			require.Len(t, cfg.Certificates, 1)
+
+			n.Passphrase = "wrong"
+			_, err = n.TLSConfig()
+			assert.Error(t, err)
+
+			n.Passphrase = ""
+			_, err = n.TLSConfig()
+			assert.ErrorContains(t, err, "passphrase")
+		})
+	}
+}
+
+func TestNode_PassphraseIsSecret(t *testing.T) {
+	meta, err := registry.GetGlobalRegistry().GetMetadata("tls-config")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"passphrase"}, meta.SecretFields())
+	n := &Node{}
+	require.NoError(t, n.SetConfig(map[string]interface{}{"passphrase": "p"}))
+	assert.Equal(t, "p", n.Passphrase)
 }
