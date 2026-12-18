@@ -10,6 +10,7 @@ route, payload and WebSocket message) is in `docs/PROTOCOL.md`.
 |---|---|
 | `main.go` | `main` (config → logging → registry → flow store (`openFlowStore`: flow files plus the encrypted credential store) → context stores → engine → hub → `http.Server`; SIGINT/SIGTERM shutdown with a 30 s deadline), `newRouter`, the REST handlers, `webHandler`/`spaHandler`/`editorNotBuiltHandler`, `sanitizeString`, `writeJSON`/`writeError`/`writeEngineError`/`statusForError`, `decodeJSON` |
 | `config.go` | `Config`, `defaultConfig`, `loadConfig`, `applyEnv`, `loadConfigFile`, `validate` |
+| `contextimport.go` | `importNodeREDContext` (`-import-context`: a Node-RED context directory into a `localfilesystem` store, flows matched by node IDs, then exit), `fileStoreName` |
 | `contextstorage.go` | `ContextStoreConfig` (YAML object or alias string), `parseContextStorage`/`formatContextStorage` (flag and env form), `validateContextStorage`, `openContextStores` (builds the engine's `ContextStores`) |
 | `auth.go` | `validateToken`, `tokenFromRequest`, `isProtectedPath`, `requireAuth`, `originAllowed`, `corsMiddleware`, `rateLimiter` |
 | `ops.go` | `handleVersion` (`GET /api/version`), `handleMetrics` (`GET /metrics`, Prometheus text format written by hand) |
@@ -100,7 +101,9 @@ levels, malformed tokens (`^[A-Za-z0-9._~-]{16,}$`) and origins that are not
 Keys: port, dataDir, webDir, maxInflight, maxMessages, logLevel,
 authToken, allowedOrigins, rateLimit, backupKeep, backupInterval,
 credentialSecret, contextStorage, contextFlushInterval (table in
-the root README). A new setting touches `Config`, `defaultConfig`,
+the root README). `-import-context`, `-import-context-flows` and
+`-import-context-store` are flags only (`yaml:"-"`): they turn the run
+into a one-off context import that exits. A new setting touches `Config`, `defaultConfig`,
 `applyEnv`, the flag list, `validate`, `config_test.go` and that table.
 
 ## The editor

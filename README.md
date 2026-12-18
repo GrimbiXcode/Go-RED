@@ -125,6 +125,7 @@ the file are an error.
 | `-credential-secret` | `GORED_CREDENTIAL_SECRET` | generated | key that encrypts node credentials in `<dataDir>/credentials.json`; without it a random key is kept in `<dataDir>/.credential-secret` (with a warning) |
 | `-context-storage` | `GORED_CONTEXT_STORAGE` | `default=memory` | named context stores as `name=module` (`memory`, `localfilesystem`), e.g. `default=memory,file=localfilesystem`; `default=<name>` makes another store the default (YAML: `contextStorage`, see below) |
 | `-context-flush-interval` | `GORED_CONTEXT_FLUSH_INTERVAL` | `30s` | how often `localfilesystem` stores write changed context (also on undeploy and shutdown) |
+| `-import-context <dir>` | – | – | one-off: copy a Node-RED `localfilesystem` context directory (`<userDir>/context`) into a `localfilesystem` store (`-import-context-store`, default `default`) and exit; run it with the server stopped, after importing the flows. Flows are matched by their node IDs, using the installation's `flows.json` next to the directory (or `-import-context-flows`) |
 | `-web-dir` | `GORED_WEB_DIR` | embedded | serve the editor from a directory (development) |
 | `-log-level` | `GORED_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 

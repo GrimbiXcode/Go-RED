@@ -58,6 +58,14 @@ type Config struct {
 	// ContextFlushInterval is how often localfilesystem context stores
 	// write changes, unless a store sets its own flushInterval.
 	ContextFlushInterval time.Duration `yaml:"contextFlushInterval"`
+
+	// ImportContext, set only on the command line, makes the server copy a
+	// Node-RED context directory into a context store and exit
+	// (importNodeREDContext). ImportContextFlows is that installation's
+	// flows.json, ImportContextStore the store to write to.
+	ImportContext      string `yaml:"-"`
+	ImportContextFlows string `yaml:"-"`
+	ImportContextStore string `yaml:"-"`
 }
 
 // defaultConfig is the configuration without any file, env or flag.
@@ -117,6 +125,9 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	fs.StringVar(&cfg.CredentialSecret, "credential-secret", cfg.CredentialSecret, "Key that encrypts node credentials in credentials.json (empty: a generated key kept in the data directory)")
 	contextStorage := fs.String("context-storage", formatContextStorage(cfg.ContextStorage), "Context stores as name=module pairs (memory, localfilesystem), e.g. default=memory,file=localfilesystem; default=<name> makes another store the default")
 	fs.DurationVar(&cfg.ContextFlushInterval, "context-flush-interval", cfg.ContextFlushInterval, "How often localfilesystem context stores write changes")
+	fs.StringVar(&cfg.ImportContext, "import-context", "", "Copy a Node-RED localfilesystem context directory (<userDir>/context) into a context store and exit; run it with the server stopped, after importing the flows")
+	fs.StringVar(&cfg.ImportContextFlows, "import-context-flows", "", "The Node-RED flows.json that -import-context matches flows by (default: flows.json next to the context directory)")
+	fs.StringVar(&cfg.ImportContextStore, "import-context-store", "", "The localfilesystem context store -import-context writes to (default: default)")
 	showVersion := fs.Bool("version", false, "Print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return cfg, false, err

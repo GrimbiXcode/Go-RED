@@ -199,6 +199,15 @@ shutdown. Every deploy of a flow removes, in every store, the context of
 nodes and subflow instances the flow no longer has, also what they left in
 files while the server was down (Node-RED's `context.clean`).
 
+`go-red -import-context <userDir>/context` copies the context of a
+Node-RED `localfilesystem` store (`global/global.json`,
+`<tab>/flow.json`, `<tab>/<node>.json`) into a `localfilesystem` store and
+exits. The flows must be imported first: tab IDs change on import, node
+IDs stay, so a node's context goes to the flow with that node and a tab's
+context to the flow with most of the tab's nodes (from the installation's
+`flows.json`). Keys present in both are overwritten; what finds no flow
+(also the nodes inside subflow instances) is listed as skipped.
+
 Flows are persisted one file per flow under `<dataDir>/flows/<id>.json`:
 the flow's JSON object plus a top-level `schemaVersion` (currently 5; files
 without it count as version 1 and are migrated on load). Version 5 added

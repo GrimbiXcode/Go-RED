@@ -95,6 +95,18 @@ func main() {
 		os.Exit(0)
 	}
 	setupLogging(config.LogLevel)
+	if config.ImportContext != "" {
+		report, err := importNodeREDContext(config)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "go-red: import context:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("imported context: %d global keys, %d flows, %d nodes\n", report.Global, report.Flows, report.Nodes)
+		for _, s := range report.Skipped {
+			fmt.Println("skipped:", s)
+		}
+		os.Exit(0)
+	}
 	slog.Info("starting Go-RED", "version", version, "port", config.Port, "dataDir", config.DataDir, "webDir", config.WebUIDir,
 		"auth", config.AuthToken != "", "allowedOrigins", config.AllowedOrigins, "rateLimit", config.RateLimit)
 
