@@ -200,6 +200,13 @@ func openFlowStore(config Config, reg *registry.NodeRegistry) (*state.Credential
 		slog.Warn("credentials are encrypted with a generated key stored in the data directory; " +
 			"set credentialSecret (-credential-secret, GORED_CREDENTIAL_SECRET) to keep the key elsewhere")
 	}
+	// Once per data directory: backups and quarantined files from before
+	// the credential store lose their secrets to it.
+	if n, err := state.ScrubSecrets(data, creds, reg.SecretFields); err != nil {
+		slog.Error("failed to move secrets out of backups; trying again at the next start", "cleaned", n, "err", err)
+	} else if n > 0 {
+		slog.Info("moved secrets from backups and quarantined files into the credential store", "files", n)
+	}
 	return state.NewCredentialFlowStore(flows, creds, reg.SecretFields), state.NewCredentialSubflowStore(subflows, creds, reg.SecretFields), nil
 }
 

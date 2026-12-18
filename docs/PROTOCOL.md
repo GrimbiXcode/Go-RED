@@ -178,8 +178,12 @@ removes the generated key; a `credentialSecret` that cannot decrypt the
 file stops the server instead of discarding the secrets. Flow files
 written before this store existed may hold secrets in the clear: loading
 moves them into `credentials.json` and rewrites the flow file without them
-(no backup of the old content is made; earlier backups keep theirs, delete
-them by hand if that matters). This needs no schema version.
+(no backup of the old content is made). Backups and quarantined files are
+cleaned once, at the first start of a server that can: their secrets go
+into `credentials.json` where it holds none for that node yet, the files
+are rewritten in place, and `<dataDir>/.secrets-scrubbed` records the run.
+A quarantined file that is not JSON is left as it is, with a warning. This
+needs no schema version.
 
 `contextStorage` maps store names to `{module: memory | localfilesystem,
 flushInterval}`; the entry `default` may instead name another store

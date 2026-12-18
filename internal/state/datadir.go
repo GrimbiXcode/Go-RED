@@ -17,6 +17,7 @@ import (
 //	context/<store>/...                  FileContextStorage: persistent context
 //	credentials.json                     CredentialStore: encrypted secrets (0600)
 //	.credential-secret                   CredentialStore: generated key without credentialSecret (0600)
+//	.secrets-scrubbed                    ScrubSecrets: backups and quarantine are clean
 //
 // A new store gets its own entry here rather than a path of its own
 // choosing.

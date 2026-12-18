@@ -22,7 +22,7 @@ type SecretFields func(nodeType string) []string
 // the clear. Loading such a file moves them into the credential store and
 // rewrites the file without them (and without a backup of the old content),
 // so no flow file migration (schemaVersion) is needed. Backups made before
-// that keep their secrets; see docs/PROTOCOL.md.
+// that are cleaned once by ScrubSecrets; see docs/PROTOCOL.md.
 type CredentialFlowStore struct {
 	flows   *FlowStore
 	creds   *CredentialStore

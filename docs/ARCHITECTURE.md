@@ -217,7 +217,8 @@ engine's definitions for deploy, but leave the engine only masked
 (`"__PWRD__"`) or not at all (exports). `state.CredentialFlowStore`, the
 engine's flow store, moves them out of every flow it saves into the
 AES-256-GCM encrypted `credentials.json` and back in on load; flow files
-that still hold secrets in the clear are cleaned on load.
+that still hold secrets in the clear are cleaned on load, backups and
+quarantined files once at startup (`state.ScrubSecrets`).
 
 **Context.** Node, flow and global context live in named context stores
 (`EngineConfig.ContextStores`, configured like Node-RED's `contextStorage`):

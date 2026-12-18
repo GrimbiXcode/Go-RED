@@ -43,6 +43,7 @@ writes through `WriteFileAtomic`. They do not grow `engine.FlowStore`:
 | `docstore.go` | `docStore[T]`: path check, `save`/`write` (backup optional), `load`, `decode` (migrate + fill), `loadAll` with quarantine, `remove`, backup naming, rotation and pruning |
 | `context.go` | `FileContextStorage`, `NewFileContextStorage`, `DefaultContextFlushInterval` |
 | `credentials.go` | `CredentialStore`, `OpenCredentialStore`, `CredentialOptions`, `Credentials`, `ErrCredentialSecret` |
+| `scrub.go` | `ScrubSecrets`: one-off removal of clear-text secrets from backups and quarantine |
 | `credflowstore.go` | `CredentialFlowStore`, `NewCredentialFlowStore`, `CredentialSubflowStore` (secrets under `subflow:<id>`), `NewCredentialSubflowStore`, `SecretFields` |
 | `flowstore.go` | `Options`, `DefaultOptions`, `FlowStore`, `NewFlowStore`, `NewFlowStoreWithOptions`, `SaveFlow`, `LoadFlow`, `LoadAllFlows`, `DeleteFlow`, `Backups`, `ErrCorruptFlowFile`, `ErrSchemaVersionTooNew` |
 | `subflowstore.go` | `SubflowStore`, `NewSubflowStore`, `SaveSubflow`, `LoadAllSubflows`, `DeleteSubflow` |
@@ -61,6 +62,7 @@ writes through `WriteFileAtomic`. They do not grow `engine.FlowStore`:
 ├── quarantine/subflows/<id>.<UTC stamp>.json
 ├── credentials.json                        CredentialStore, encrypted (0600); flows by ID, subflows as subflow:<id>
 ├── .credential-secret                      generated key when no credentialSecret is set (0600)
+├── .secrets-scrubbed                       ScrubSecrets has cleaned backups and quarantine
 └── context/<store>/                        FileContextStorage (dirs 0700, files 0600)
     ├── global.json
     ├── flow/<flowID>.json                  subflow instances: "<flowID>/<instance>", encoded
@@ -180,8 +182,16 @@ dropped) and merges them back on `LoadFlow`/`LoadAllFlows`. A loaded flow
 file that still holds secrets in the clear (written before this store
 existed) has them moved into the credential store and is rewritten without
 them through `saveFlow(flow, false)`, without a backup, so no schema
-migration is needed. Older backups keep what they had. `DeleteFlow` drops
-the flow's secrets too.
+migration is needed. `DeleteFlow` drops the flow's secrets too.
+
+`ScrubSecrets` (`scrub.go`) does the same once for `backups/`,
+`quarantine/` and their `subflows/` parts, which the stores never load:
+`cmd/go-red` calls it at startup; it works on the raw JSON (any schema
+version), moves a secret into the credential store only where that holds
+none for the node yet (the ID comes from the file name), rewrites the file
+atomically under its name and writes `.secrets-scrubbed` after a run
+without errors, so later starts skip it. Files that are not JSON objects
+are logged and left.
 
 ## Locking
 
