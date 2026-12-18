@@ -192,6 +192,7 @@ func TestMoreNodesKeepTheirSecrets(t *testing.T) {
 			"url": map[string]interface{}{"type": "str", "value": "http://localhost"}, "authType": "basic", "user": "u", "password": "s3cret-http",
 		}},
 		"t": {ID: "t", Type: "tls-config", Config: map[string]interface{}{"certType": "files", "passphrase": "s3cret-tls"}},
+		"p": {ID: "p", Type: "tls-config", Config: map[string]interface{}{"certType": "pem", "cert": "CERT", "keyPem": "s3cret-pem-key"}},
 	}
 	dataDir := t.TempDir()
 	_, h := credentialServer(t, dataDir)
@@ -208,6 +209,8 @@ func TestMoreNodesKeepTheirSecrets(t *testing.T) {
 	assert.Equal(t, registry.SecretPlaceholder, got.Nodes["h"].Config["password"])
 	assert.Equal(t, "u", got.Nodes["h"].Config["user"], "the user name is no secret")
 	assert.Equal(t, registry.SecretPlaceholder, got.Nodes["t"].Config["passphrase"])
+	assert.Equal(t, registry.SecretPlaceholder, got.Nodes["p"].Config["keyPem"])
+	assert.Equal(t, "CERT", got.Nodes["p"].Config["cert"], "the certificate is no secret")
 
 	for _, target := range []string{url, url + "/export", url + "/export?format=node-red", "/api/flows"} {
 		w = do(t, h, http.MethodGet, target, nil)

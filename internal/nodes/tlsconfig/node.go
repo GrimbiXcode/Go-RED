@@ -16,7 +16,10 @@
 // format most deployments don't use) - see docs/NODE_PALETTE_PLAN.md for
 // the documented scope cut. CertType "files"/"pem"/"env" cover the same
 // three ways Node-RED lets a cert/key/CA reach this node (a path on disk,
-// inline PEM text, or an env var holding PEM text).
+// inline PEM text, or an env var holding PEM text). Inline, the private key
+// is the secret property keyPem, so it lives in the credential store and
+// never in a flow file; the "key" property only holds a path or an env var
+// name.
 package tlsconfig
 
 import (
@@ -42,8 +45,11 @@ type Node struct {
 	// environment variables holding PEM text). Default "files".
 	CertType string
 	Cert     string
-	Key      string
-	CA       string
+	// Key is the private key's path ("files") or env var name ("env").
+	Key string
+	// KeyPEM is the private key as PEM text ("pem"), a secret property.
+	KeyPEM string
+	CA     string
 	// ServerName overrides the TLS ServerName (SNI) sent to the peer;
 	// empty uses the connection's own target host.
 	ServerName string
@@ -109,7 +115,7 @@ func (n *Node) loadMaterial() (certPEM, keyPEM, caPEM []byte, err error) {
 		}
 		return certPEM, keyPEM, caPEM, nil
 	case "pem":
-		return []byte(n.Cert), []byte(n.Key), []byte(n.CA), nil
+		return []byte(n.Cert), []byte(n.KeyPEM), []byte(n.CA), nil
 	case "env":
 		return []byte(os.Getenv(n.Cert)), []byte(os.Getenv(n.Key)), []byte(os.Getenv(n.CA)), nil
 	default:
@@ -155,6 +161,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 	if v, ok := config["ca"].(string); ok {
 		n.CA = v
 	}
+	n.KeyPEM, _ = config["keyPem"].(string)
 	n.Passphrase, _ = config["passphrase"].(string)
 	if v, ok := config["servername"].(string); ok {
 		n.ServerName = v
@@ -198,18 +205,29 @@ func init() {
 				},
 				"key": {
 					Type:        "string",
-					Description: "Client private key: path, PEM text, or env var name depending on certType",
+					Description: "Client private key: path or env var name depending on certType",
 					Default:     "",
 					Label:       "Private key",
 					Order:       3,
-					Widget:      "textarea",
+					Widget:      "text",
+					VisibleWhen: &registry.Condition{Property: "certType", Values: []string{"files", "env"}},
+				},
+				"keyPem": {
+					Type:        "string",
+					Description: "Client private key as PEM text; kept in the credential store, never in flow files",
+					Default:     "",
+					Label:       "Private key",
+					Order:       4,
+					Widget:      "credential",
+					Multiline:   true,
+					VisibleWhen: &registry.Condition{Property: "certType", Values: []string{"pem"}},
 				},
 				"ca": {
 					Type:        "string",
 					Description: "CA certificate: path, PEM text, or env var name depending on certType",
 					Default:     "",
 					Label:       "CA certificate",
-					Order:       4,
+					Order:       5,
 					Widget:      "textarea",
 				},
 				"passphrase": {
@@ -217,7 +235,7 @@ func init() {
 					Description: "Passphrase of an encrypted private key (PKCS#8 with PBES2/AES, or a legacy encrypted PEM key)",
 					Default:     "",
 					Label:       "Passphrase",
-					Order:       5,
+					Order:       6,
 					Widget:      "credential",
 				},
 				"servername": {
@@ -226,7 +244,7 @@ func init() {
 					Default:     "",
 					Label:       "Server name",
 					Placeholder: "as in the certificate",
-					Order:       6,
+					Order:       7,
 					Widget:      "text",
 				},
 				"verifyServerCert": {
@@ -234,7 +252,7 @@ func init() {
 					Description: "Verify the peer's certificate (disable only for testing against a self-signed peer)",
 					Default:     true,
 					Label:       "Verify server certificate",
-					Order:       7,
+					Order:       8,
 					Widget:      "boolean",
 				},
 			},

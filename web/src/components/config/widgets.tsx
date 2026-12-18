@@ -79,17 +79,36 @@ function CredentialWidget({ id, property, value, onChange, error }: WidgetProps)
   // A stored secret is never sent to the editor: the field stays empty and
   // says so; typing replaces the secret, clearing the field removes it.
   const stored = value === SECRET_PLACEHOLDER;
+  const shown = stored || value === undefined || value === null ? '' : String(value);
+  const placeholder = stored ? t('widgets.secretStored') : property.placeholder || '';
+  // A multi-line secret (a PEM key) needs a textarea, which has no password
+  // type: hidden, its characters are drawn as discs.
+  const field = property.multiline ? (
+    <textarea
+      id={id}
+      className={`${fieldClass(error)} font-mono ${show ? '' : '[-webkit-text-security:disc]'}`}
+      rows={4}
+      value={shown}
+      onChange={(event) => onChange(event.target.value)}
+      placeholder={placeholder}
+      autoComplete="off"
+      spellCheck={false}
+      data-masked={show ? undefined : 'true'}
+    />
+  ) : (
+    <input
+      id={id}
+      type={show ? 'text' : 'password'}
+      className={fieldClass(error)}
+      value={shown}
+      onChange={(event) => onChange(event.target.value)}
+      placeholder={placeholder}
+      autoComplete="off"
+    />
+  );
   return (
     <div className="flex gap-1">
-      <input
-        id={id}
-        type={show ? 'text' : 'password'}
-        className={fieldClass(error)}
-        value={stored || value === undefined || value === null ? '' : String(value)}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={stored ? t('widgets.secretStored') : property.placeholder || ''}
-        autoComplete="off"
-      />
+      {field}
       <button type="button" className={smallButtonClass} onClick={() => setShow((s) => !s)} aria-label={show ? t('widgets.hide') : t('widgets.show')}>
         {show ? '🙈' : '👁'}
       </button>

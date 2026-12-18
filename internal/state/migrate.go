@@ -28,7 +28,9 @@ const schemaVersionKey = "schemaVersion"
 //	5  flows may hold groups and subflow instances, and subflow files exist
 //	   (subflows/<id>.json, same versioning); the step is empty, the bump
 //	   keeps older builds from loading and rewriting such files without them
-var currentSchemaVersion = 5
+//	6  a tls-config node with certType "pem" keeps its private key in the
+//	   secret property keyPem instead of key (see migrateV5)
+var currentSchemaVersion = 6
 
 // migrations maps a schema version v to the function that upgrades a raw
 // flow object (the decoded JSON, mutated in place) from v to v+1. Loading a
@@ -40,6 +42,7 @@ var migrations = map[int]func(map[string]any) error{
 	2: migrateV2,
 	3: migrateV3,
 	4: migrateV4,
+	5: migrateV5,
 }
 
 // migrateV1 upgrades a version 1 flow to version 2. Version 1 files carry
@@ -113,6 +116,33 @@ func migrateV3(raw map[string]any) error {
 // what version 4 files cannot contain (groups, subflow instances, subflow
 // files), so there is nothing to convert.
 func migrateV4(map[string]any) error { return nil }
+
+// migrateV5 upgrades a version 5 flow or subflow to version 6. A tls-config
+// node with certType "pem" held its private key as PEM text in the plain
+// property key; it moves to keyPem, a secret property, so the credential
+// store takes it over (CredentialFlowStore moves it out of the file on load,
+// ScrubSecrets out of backups). In the other modes key stays a path or an
+// env var name.
+func migrateV5(raw map[string]any) error {
+	nodes, _ := raw["nodes"].(map[string]any)
+	for _, value := range nodes {
+		node, ok := value.(map[string]any)
+		if !ok || node["type"] != "tls-config" {
+			continue
+		}
+		config, _ := node["config"].(map[string]any)
+		if config == nil || config["certType"] != "pem" {
+			continue
+		}
+		if key, ok := config["key"]; ok {
+			if _, has := config["keyPem"]; !has && key != "" {
+				config["keyPem"] = key
+			}
+			delete(config, "key")
+		}
+	}
+	return nil
+}
 
 // CurrentSchemaVersion is the schema version this build writes into flow
 // files and Go-RED exports.

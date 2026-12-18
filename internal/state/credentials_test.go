@@ -94,8 +94,11 @@ func TestCredentialStoreRejectsBrokenFile(t *testing.T) {
 }
 
 func secretsOf(nodeType string) []string {
-	if nodeType == "mqtt-broker" {
+	switch nodeType {
+	case "mqtt-broker":
 		return []string{"password"}
+	case "tls-config":
+		return []string{"keyPem", "passphrase"}
 	}
 	return nil
 }
@@ -206,4 +209,29 @@ func TestCredentialSubflowStoreKeepsSecretsOutOfSubflowFiles(t *testing.T) {
 	assert.Equal(t, "legacy-pw", creds.Flow("subflow:sf1")["b"]["password"])
 	require.NoError(t, s.DeleteSubflow("sf1"))
 	assert.Nil(t, creds.Flow("subflow:sf1"))
+}
+
+// TestCredentialFlowStoreTakesOverTheTLSKey: a version 5 flow file holds a
+// tls-config PEM key in the plain property key; loading migrates it to the
+// secret keyPem and moves it into the credential store.
+func TestCredentialFlowStoreTakesOverTheTLSKey(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "flows"), 0o755))
+	writeRawFlowFile(t, dir, "f1", tlsFile("f1", "PRIVATE-KEY"))
+	writeRawFlowFile(t, dir, "f2", `{"schemaVersion": 5, "id": "f2", "name": "x", "nodes": {"t": {"id": "t", "type": "tls-config",
+		"config": {"certType": "files", "key": "/etc/tls/client.key"}}}}`)
+
+	s := newCredFlowStore(t, dir)
+	all, err := s.LoadAllFlows()
+	require.NoError(t, err)
+	require.Len(t, all, 2)
+	byID := map[string]*engine.Flow{all[0].ID: all[0], all[1].ID: all[1]}
+	assert.Equal(t, "PRIVATE-KEY", byID["f1"].Nodes["t"].Config["keyPem"])
+	assert.NotContains(t, byID["f1"].Nodes["t"].Config, "key")
+	assert.Equal(t, "/etc/tls/client.key", byID["f2"].Nodes["t"].Config["key"], "a path stays a path")
+
+	raw, err := os.ReadFile(filepath.Join(dir, "flows", "f1.json"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "PRIVATE-KEY")
+	assert.Equal(t, "PRIVATE-KEY", s.creds.Flow("f1")["t"]["keyPem"])
 }

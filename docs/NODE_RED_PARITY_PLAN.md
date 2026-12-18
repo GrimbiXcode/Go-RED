@@ -361,14 +361,17 @@ Abweichungen von Node-RED und vom Plan:
 - TLS-Config entschlüsselt nur PBES2 mit AES-CBC (PBKDF2, HMAC-SHA1/-SHA256) und die alte
   PEM-Verschlüsselung, nicht PBES1 (DES/RC2).
 - Node-REDs hochgeladene Zertifikate in TLS-Config (`certdata`, `keydata`, `cadata`) werden
-  nicht übernommen; der Import warnt.
+  zu `certType: "pem"`; daneben gesetzte Dateipfade fallen weg (Warnung), denn Go-RED hat eine
+  Quelle für alle drei (Nachtrag 2026-12-18).
 - Der Kontext-Import überspringt Nodes in Subflow-Instanzen (ihre IDs sind in Node-RED
   generiert) und meldet sie wie jede andere nicht zuordenbare Datei.
 - Fällt eine Cron-Zeit in die Lücke der Sommerzeitumstellung, überspringt Go-RED sie;
   cronosjs feuert zur ersten gültigen Zeit danach.
 
-Neue Lücke: Bei TLS-Config im Modus `pem` steht der private Schlüssel im Klartext in der
-Flow-Datei. Er gehört als eigenes geheimes Feld in den Credential-Store (noch nicht eingeplant).
+Nachtrag (2026-12-18): Bei TLS-Config im Modus `pem` stand der private Schlüssel im Klartext in
+der Flow-Datei. Er ist jetzt das geheime Feld `keyPem` (mehrzeilig, maskiert); Schema-Version 6
+verschiebt ihn aus `key`, das Laden bringt ihn in den Credential-Store, und `ScrubSecrets` läuft
+dafür noch einmal über Backups und Quarantäne (die Markierung trägt jetzt eine Versionsnummer).
 
 ### Phase 4 — Ausdrücke und Typed Values (L4, L11)
 

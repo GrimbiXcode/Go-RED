@@ -139,6 +139,9 @@ All errors from this package are wrapped with `%w`, so callers use `errors.Is`.
   (it used to mean the legacy mode, now `true` is the default).
 - `migrateV4`: no-op. Version 5 adds `groups` to flows and the subflow
   files; older files simply have neither.
+- `migrateV5`: a `tls-config` with `certType: "pem"` moves its PEM key from
+  `config.key` to the secret `config.keyPem` (an existing `keyPem` wins);
+  `CredentialFlowStore` then moves it out of the file on load.
 - `Migrate(raw)` runs the same chain for a Go-RED export at import
   (`cmd/go-red`, `decodeGoREDExport`); `CurrentSchemaVersion()` is stamped into
   exports. Migrations may only touch keys the flow file and the export share
@@ -186,12 +189,14 @@ migration is needed. `DeleteFlow` drops the flow's secrets too.
 
 `ScrubSecrets` (`scrub.go`) does the same once for `backups/`,
 `quarantine/` and their `subflows/` parts, which the stores never load:
-`cmd/go-red` calls it at startup; it works on the raw JSON (any schema
-version), moves a secret into the credential store only where that holds
-none for the node yet (the ID comes from the file name), rewrites the file
-atomically under its name and writes `.secrets-scrubbed` after a run
-without errors, so later starts skip it. Files that are not JSON objects
-are logged and left.
+`cmd/go-red` calls it at startup; it migrates the raw JSON to the current
+schema version (so `migrateV5`'s `keyPem` counts), moves a secret into the
+credential store only where that holds none for the node yet (the ID comes
+from the file name), rewrites the file atomically under its name and writes
+`scrubVersion` into `.secrets-scrubbed` after a run without errors, so later
+starts skip it until a build raises `scrubVersion` (do that whenever a
+property becomes secret that files may already hold in the clear). Files
+that are not JSON objects, or too new to migrate, are logged and left.
 
 ## Locking
 

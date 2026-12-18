@@ -8,14 +8,36 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
 // scrubbedMarker is the file in the data directory that records that
-// ScrubSecrets has run to the end.
+// ScrubSecrets has run to the end, and for which scrubVersion.
 const scrubbedMarker = ".secrets-scrubbed"
+
+// scrubVersion counts the times a property became secret after files could
+// already hold it in the clear. Raise it with such a change: ScrubSecrets
+// then runs once more over data directories scrubbed by an older build.
+//
+//	1  the first run (passwords of mqtt-broker, http proxy, ...)
+//	2  the inline private key of tls-config (keyPem, schema version 6)
+const scrubVersion = 2
+
+// scrubbedVersion reads the version a marker records. The first marker
+// held a sentence instead of a number; it counts as version 1.
+func scrubbedVersion(marker string) int {
+	data, err := os.ReadFile(marker)
+	if err != nil {
+		return 0
+	}
+	if v, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+		return v
+	}
+	return 1
+}
 
 // ScrubSecrets removes secrets kept in the clear from the flow and subflow
 // files under backups/ and quarantine/, which predate the credential store
@@ -25,13 +47,19 @@ const scrubbedMarker = ".secrets-scrubbed"
 // flow ID, or "subflow:<id>" for a subflow), and the file is rewritten
 // without it, atomically and under its old name.
 //
-// It runs once per data directory: after a run without errors it writes a
-// marker file and later calls return at once. A file that is not a JSON
-// object (a quarantined file can be anything) is left alone and logged; it
+// Each file is migrated to the current schema version first, so a property
+// that a migration turned into a secret (a tls-config PEM key moving to
+// keyPem) is found too; a rewritten file is therefore at the current
+// version, which a restore loads unchanged.
+//
+// It runs once per data directory and scrubVersion: after a run without
+// errors it writes a marker file and later calls return at once. A file
+// that is not a JSON object (a quarantined file can be anything) or that a
+// migration rejects (written by a newer build) is left alone and logged; it
 // does not stop the marker. The result is the number of files rewritten.
 func ScrubSecrets(data DataDir, creds *CredentialStore, secrets SecretFields) (int, error) {
 	marker := filepath.Join(data.Base(), scrubbedMarker)
-	if _, err := os.Stat(marker); err == nil {
+	if scrubbedVersion(marker) >= scrubVersion {
 		return 0, nil
 	}
 	type dir struct {
@@ -79,7 +107,7 @@ func ScrubSecrets(data DataDir, creds *CredentialStore, secrets SecretFields) (i
 	if len(errs) > 0 {
 		return cleaned, errors.Join(errs...)
 	}
-	if err := WriteFileAtomic(marker, []byte("secrets in backups and quarantine moved to credentials.json\n"), 0o600); err != nil {
+	if err := WriteFileAtomic(marker, []byte(strconv.Itoa(scrubVersion)+"\n"), 0o600); err != nil {
 		return cleaned, err
 	}
 	return cleaned, nil
@@ -96,6 +124,10 @@ func scrubFile(path, key string, creds *CredentialStore, secrets SecretFields) (
 	var doc map[string]any
 	if err := dec.Decode(&doc); err != nil || doc == nil {
 		slog.Warn("cannot look for secrets in a file that is not a JSON object; check it by hand", "file", path)
+		return false, nil
+	}
+	if _, err := migrate(doc); err != nil {
+		slog.Warn("cannot look for secrets in a file this build cannot migrate; check it by hand", "file", path, "err", err)
 		return false, nil
 	}
 	nodes, _ := doc["nodes"].(map[string]any)

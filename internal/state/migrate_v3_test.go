@@ -43,3 +43,21 @@ func TestMigrateV3_WithoutNodes(t *testing.T) {
 	require.NoError(t, migrateV3(raw))
 	assert.Equal(t, map[string]any{"id": "a"}, raw)
 }
+
+func TestMigrateV5_TLSKey(t *testing.T) {
+	raw := map[string]any{"nodes": map[string]any{
+		"pem":   map[string]any{"type": "tls-config", "config": map[string]any{"certType": "pem", "key": "KEY"}},
+		"empty": map[string]any{"type": "tls-config", "config": map[string]any{"certType": "pem", "key": ""}},
+		"both":  map[string]any{"type": "tls-config", "config": map[string]any{"certType": "pem", "key": "OLD", "keyPem": "NEW"}},
+		"files": map[string]any{"type": "tls-config", "config": map[string]any{"certType": "files", "key": "/k"}},
+		"other": map[string]any{"type": "debug", "config": map[string]any{"certType": "pem", "key": "x"}},
+	}}
+	require.NoError(t, migrateV5(raw))
+	nodes := raw["nodes"].(map[string]any)
+	cfg := func(id string) map[string]any { return nodes[id].(map[string]any)["config"].(map[string]any) }
+	assert.Equal(t, map[string]any{"certType": "pem", "keyPem": "KEY"}, cfg("pem"))
+	assert.Equal(t, map[string]any{"certType": "pem"}, cfg("empty"))
+	assert.Equal(t, map[string]any{"certType": "pem", "keyPem": "NEW"}, cfg("both"))
+	assert.Equal(t, map[string]any{"certType": "files", "key": "/k"}, cfg("files"))
+	assert.Equal(t, map[string]any{"certType": "pem", "key": "x"}, cfg("other"))
+}

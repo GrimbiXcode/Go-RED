@@ -92,8 +92,10 @@ looked up one level further out.
 
 **Secrets.** Config properties whose schema widget is `credential` (the
 passwords of MQTT broker, HTTP proxy and HTTP request, whose `password` is
-also the bearer token, and the passphrase of a TLS config) are secrets.
-User names are not. Every response that
+also the bearer token, and the passphrase and inline private key `keyPem`
+of a TLS config) are secrets. User names and certificates are not. A
+secret with `multiline: true` in its schema (`keyPem`) is edited in a
+masked multi-line field. Every response that
 carries a flow (`GET /api/flows/{id}`, the `PUT` response, `flow:get`,
 `state:sync`) returns a secret that is set as the placeholder `"__PWRD__"`
 and an unset one as missing or `""`. A `PUT` that sends `"__PWRD__"` back
@@ -183,9 +185,12 @@ moves them into `credentials.json` and rewrites the flow file without them
 (no backup of the old content is made). Backups and quarantined files are
 cleaned once, at the first start of a server that can: their secrets go
 into `credentials.json` where it holds none for that node yet, the files
-are rewritten in place, and `<dataDir>/.secrets-scrubbed` records the run.
-A quarantined file that is not JSON is left as it is, with a warning. This
-needs no schema version.
+are rewritten in place (migrated to the current schema version first, so
+a property a migration made secret is found too), and
+`<dataDir>/.secrets-scrubbed` records the run with a number; a build that
+knows more secret properties raises it and cleans once more. A quarantined
+file that is not JSON, or that is newer than the build, is left as it is,
+with a warning.
 
 `contextStorage` maps store names to `{module: memory | localfilesystem,
 flushInterval}`; the entry `default` may instead name another store
@@ -209,8 +214,12 @@ context to the flow with most of the tab's nodes (from the installation's
 (also the nodes inside subflow instances) is listed as skipped.
 
 Flows are persisted one file per flow under `<dataDir>/flows/<id>.json`:
-the flow's JSON object plus a top-level `schemaVersion` (currently 5; files
-without it count as version 1 and are migrated on load). Version 5 added
+the flow's JSON object plus a top-level `schemaVersion` (currently 6; files
+without it count as version 1 and are migrated on load). Version 6 moved
+the inline private key of a `tls-config` with `certType: "pem"` from the
+plain `key` to the secret `keyPem` (which loading then moves into
+`credentials.json`); in the modes `files` and `env`, `key` stays the path
+or variable name. Version 5 added
 `groups` to flows and the subflow files below; its migration changes
 nothing in older files. Version 4 gave
 the Function node numbered output ports (`"0"`, `"1"`, …, formerly one
@@ -258,7 +267,7 @@ the file and the secret for a Node-RED export.
 | `env` entries | `EnvVar {name, type, value}`; types other than `str`, `num`, `bool`, `json`, `env` (e.g. `cred`, `jsonata`) become `str` with a warning |
 | known types (inject, debug, function, switch, change, template, delay, trigger, exec, range, rbe, batch, split, join, link in/out/call, catch, status, complete, comment, sort, csv, html, json, xml, yaml, file, file in, watch, http in/request/response, mqtt in/out, tcp in/out/request, udp in/out, websocket in/out, junction) | properties are mapped field by field (`mapping.go`), e.g. `payload`/`payloadType` → typed `payload`; value types `str`, `num`, `bool`, `json`, `bin`, `re`, `date`, `jsonata`, `env`, `msg`, `flow`, `global` carry over; inject `props` → literal values in the `payload` message and the other types (`date`, `jsonata`, `bin`, `env`, `flow`, `global`) in `props` (export writes `props` plus the legacy `payload`/`payloadType`/`topic`), switch `propertyType` `jsonata`/`env` and the `jsonata_exp` operator, join `mode: reduce` with `reduceExp`/`reduceInit`/`reduceInitType`/`reduceRight`/`reduceFixup` (manual mode becomes automatic, with a warning), sort `seqKey`/`seqKeyType` (`msg` or `jsonata`; sorting an array inside a message is not supported, with a warning), inject `repeat`/`crontab`/`once`/`onceDelay` → `repeat` (`interval`, `time` for the *at a specific time* crontab `MM HH * * days`, `between` for `*/N H1-H2 * * days`, `cron` for anything else) with `interval`/`at`/`days`/`betweenEvery`/`betweenStart`/`betweenEnd`/`crontab`/`injectOnce`/`onceDelay` (export writes the same crontab shapes, weekday ranges expanded to lists), function `func`/`outputs`/`initialize`/`finalize`/`timeout` → `code`/`outputs`/`initialize`/`finalize`/`timeout` (`libs` is dropped with a warning), switch `rules[].t/v/vt` → `operator/value{type,value}`; an unsupported switch operator stays in place so the ports keep lining up, with a warning |
 | link targets (`link out` `links`, `link call` `links[0]`) | a target on the same tab stays a node ID; a target on another tab becomes `flowId:nodeId` with the new flow ID of that tab (Node-RED IDs are global, Go-RED's per flow); a target missing from the export is kept with a warning. `link out` `mode` (`link`/`return`), `link call` `linkType` (`static`/`dynamic`) and `timeout` (seconds, default 30) carry over; the export drops the flow part again |
-| `credentials` on a node (an export made with credentials) | `mqtt-broker` `user`/`password` and `http proxy` `username`/`password` → `username`/`password`, `http request` `user`/`password` → `user`/`password`, `tls-config` `passphrase` → `passphrase` (secrets go to the credential store); other credentials (such as the uploaded `certdata`/`keydata` of a TLS config) are dropped with a warning. `http request` `authType` (`basic`, `digest`, `bearer`) carries over; without one a user means `basic`, as in older Node-RED. The export writes the user name back as `credentials.user` (`username` for `http proxy`), never a password |
+| `credentials` on a node (an export made with credentials) | `mqtt-broker` `user`/`password` and `http proxy` `username`/`password` → `username`/`password`, `http request` `user`/`password` → `user`/`password`, `tls-config` `passphrase` → `passphrase` (secrets go to the credential store); the files uploaded to a TLS config (`certdata`, `keydata`, `cadata`) become `certType: "pem"` with `cert`, the secret `keyPem` and `ca` (paths set beside them are dropped with a warning), and the export gives `certdata`/`cadata` back, never the key; other credentials are dropped with a warning. `http request` `authType` (`basic`, `digest`, `bearer`) carries over; without one a user means `basic`, as in older Node-RED. The export writes the user name back as `credentials.user` (`username` for `http proxy`), never a password |
 | unknown types | kept with their raw properties (minus `id`, `type`, `z`, `x`, `y`, `wires`) and reported in `warnings`; the flow cannot deploy until they are replaced |
 
 Warnings are de-duplicated with a count and returned by the import; the

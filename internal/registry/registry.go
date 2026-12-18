@@ -57,6 +57,8 @@ type Property struct {
 	CrossFlow bool `json:"crossFlow,omitempty"`
 	// VisibleWhen hides the field unless another property has one of the given values.
 	VisibleWhen *Condition `json:"visibleWhen,omitempty"`
+	// Multiline makes a WidgetCredential field span several lines (a PEM key).
+	Multiline bool `json:"multiline,omitempty"`
 }
 
 // Schema defines the configuration schema for a node.

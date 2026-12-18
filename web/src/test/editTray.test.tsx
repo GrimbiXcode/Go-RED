@@ -246,4 +246,26 @@ describe('NodeEditTray credentials', () => {
     fireEvent.click(screen.getByTestId('config-done'));
     expect(onSave.mock.calls[0][0].config.password).toBe('new-secret');
   });
+
+  it('takes a multi-line secret such as a PEM key in a masked text area', () => {
+    const tlsType: NodeMetadata = {
+      ...brokerType,
+      id: 'tls-config',
+      type: 'tls-config',
+      configSchema: { properties: { keyPem: prop({ label: 'Private key', order: 1, widget: 'credential', multiline: true }) }, required: [] },
+    };
+    const tls: FlowNode = { id: 't9', type: 'tls-config', position: { x: 0, y: 0 }, config: { keyPem: '__PWRD__' }, disabled: false };
+    useFlowStore.setState({ flow: { ...flow, nodes: { ...flow.nodes, t9: tls } } });
+    useNodeTypesStore.setState({ nodeTypes: [tlsType] });
+    const { onSave } = renderTray(tls);
+    const area = within(screen.getByTestId('field-keyPem')).getByPlaceholderText('Stored - type to replace');
+    expect(area.tagName).toBe('TEXTAREA');
+    expect(area).toHaveAttribute('data-masked', 'true');
+    const key = '-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----';
+    fireEvent.change(area, { target: { value: key } });
+    fireEvent.click(screen.getByRole('button', { name: 'Show' }));
+    expect(area).not.toHaveAttribute('data-masked');
+    fireEvent.click(screen.getByTestId('config-done'));
+    expect(onSave.mock.calls[0][0].config.keyPem).toBe(key);
+  });
 });

@@ -20,7 +20,9 @@ var credentialFields = map[string]map[string]string{
 	"mqtt-broker":  {"user": "username", "password": "password"},
 	"http proxy":   {"username": "username", "password": "password"},
 	"http request": {"user": "user", "password": "password"},
-	"tls-config":   {"passphrase": "passphrase"},
+	// Files uploaded in Node-RED's editor arrive as certdata/keydata/cadata;
+	// Go-RED keeps them inline (certType "pem"), the key as a secret.
+	"tls-config": {"passphrase": "passphrase", "certdata": "cert", "keydata": "keyPem", "cadata": "ca"},
 }
 
 // importCredentials copies the known credentials of a node into c and warns
@@ -407,6 +409,16 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		c["cert"] = str(raw["cert"])
 		c["key"] = str(raw["key"])
 		c["ca"] = str(raw["ca"])
+		if creds, _ := raw["credentials"].(map[string]interface{}); str(creds["certdata"]) != "" || str(creds["keydata"]) != "" || str(creds["cadata"]) != "" {
+			// Uploaded files win over paths, as in Node-RED; Go-RED has one
+			// source for all three, so the paths go.
+			if str(raw["cert"]) != "" || str(raw["key"]) != "" || str(raw["ca"]) != "" {
+				w.add("tls-config: uploaded certificates and file paths are mixed; only the uploaded ones were imported")
+			}
+			c["certType"] = "pem"
+			c["cert"], c["ca"] = "", ""
+			delete(c, "key")
+		}
 		c["servername"] = str(raw["servername"])
 		c["verifyServerCert"] = str(raw["verifyservercert"]) != "false"
 	case "http proxy":
@@ -732,9 +744,25 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 	case "websocket-client":
 		out["path"] = str(c["url"])
 	case "tls-config":
-		out["cert"] = str(c["cert"])
-		out["key"] = str(c["key"])
-		out["ca"] = str(c["ca"])
+		if c["certType"] == "pem" {
+			// Node-RED keeps inline material as uploaded files; the key is
+			// a secret and never part of an export.
+			creds := map[string]interface{}{}
+			if cert := str(c["cert"]); cert != "" {
+				creds["certdata"] = cert
+			}
+			if ca := str(c["ca"]); ca != "" {
+				creds["cadata"] = ca
+			}
+			out["cert"], out["key"], out["ca"] = "", "", ""
+			if len(creds) > 0 {
+				out["credentials"] = creds
+			}
+		} else {
+			out["cert"] = str(c["cert"])
+			out["key"] = str(c["key"])
+			out["ca"] = str(c["ca"])
+		}
 		out["servername"] = str(c["servername"])
 		out["verifyservercert"] = c["verifyServerCert"] != false
 	case "http proxy":

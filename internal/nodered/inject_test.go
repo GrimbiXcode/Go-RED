@@ -130,3 +130,43 @@ func TestImportHTTPRequestAndTLSCredentials(t *testing.T) {
 		}
 	}
 }
+
+// TestImportTLSUploadedFiles: certificates uploaded in Node-RED's editor
+// arrive as credentials certdata/keydata/cadata and become inline PEM, the
+// key a secret; the export gives cert and CA back the same way, never the key.
+func TestImportTLSUploadedFiles(t *testing.T) {
+	data := `[
+ {"id":"tab","type":"tab","label":"T"},
+ {"id":"up","type":"tls-config","cert":"","key":"","ca":"","credentials":{"certdata":"CERT","keydata":"KEY","cadata":"CA"}},
+ {"id":"mix","type":"tls-config","cert":"","key":"/k.pem","ca":"","credentials":{"certdata":"CERT"}},
+ {"id":"files","type":"tls-config","cert":"/c.pem","key":"/k.pem","ca":"/ca.pem"},
+ {"id":"h1","type":"http request","z":"tab","url":"https://x","tls":"up","wires":[[]]},
+ {"id":"h2","type":"http request","z":"tab","url":"https://x","tls":"mix","wires":[[]]},
+ {"id":"h3","type":"http request","z":"tab","url":"https://x","tls":"files","wires":[[]]}
+]`
+	result, err := Import([]byte(data))
+	require.NoError(t, err)
+	flow := result.Flows[0]
+	up := flow.Nodes["up"].Config
+	assert.Equal(t, "pem", up["certType"])
+	assert.Equal(t, "CERT", up["cert"])
+	assert.Equal(t, "KEY", up["keyPem"])
+	assert.Equal(t, "CA", up["ca"])
+	assert.NotContains(t, up, "key")
+	assert.Equal(t, "pem", flow.Nodes["mix"].Config["certType"])
+	assert.Equal(t, "files", flow.Nodes["files"].Config["certType"])
+	assert.Equal(t, "/k.pem", flow.Nodes["files"].Config["key"])
+	require.Len(t, result.Warnings, 1)
+	assert.Contains(t, result.Warnings[0], "mixed")
+
+	for _, n := range Export(flow, nil) {
+		switch n["id"] {
+		case "up":
+			assert.Equal(t, map[string]interface{}{"certdata": "CERT", "cadata": "CA"}, n["credentials"])
+			assert.Equal(t, "", n["key"])
+		case "files":
+			assert.Equal(t, "/k.pem", n["key"])
+			assert.NotContains(t, n, "credentials")
+		}
+	}
+}

@@ -248,6 +248,7 @@ export interface Property {
   multiple?: boolean;
   crossFlow?: boolean;
   visibleWhen?: Condition;
+  multiline?: boolean;
 }
 
 export interface Schema {

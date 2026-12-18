@@ -3,6 +3,7 @@ package state
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -64,7 +65,8 @@ func TestScrubSecretsCleansBackupsAndQuarantine(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(dir, "backups/f1.20250101T000000Z.json"))
 	require.NoError(t, err)
 	assert.True(t, strings.Contains(string(raw), `"not a secret"`), "only schema secrets go")
-	assert.True(t, strings.Contains(string(raw), `"schemaVersion": 3`), "the rest of the file stays")
+	assert.True(t, strings.Contains(string(raw), `"broker": "localhost"`), "the rest of the file stays")
+	assert.True(t, strings.Contains(string(raw), `"schemaVersion": `+strconv.Itoa(currentSchemaVersion)), "a rewritten file is migrated")
 
 	assert.Equal(t, "current-pw", creds.Flow("f1")["b"]["password"], "what the store holds wins")
 	assert.Equal(t, "old-pw-2", creds.Flow("f1")["gone"]["password"])
@@ -91,4 +93,43 @@ func TestScrubSecretsWithoutBackups(t *testing.T) {
 	assert.Zero(t, n)
 	_, err = os.Stat(filepath.Join(dir, scrubbedMarker))
 	assert.NoError(t, err)
+}
+
+// tlsFile is a schema version 5 file with a tls-config node whose PEM key
+// sits in the plain property key.
+func tlsFile(id, key string) string {
+	return `{"schemaVersion": 5, "id": "` + id + `", "name": "x", "nodes": {"t": {"id": "t", "type": "tls-config",` +
+		`"config": {"certType": "pem", "cert": "CERT", "key": "` + key + `"}}}}`
+}
+
+func TestScrubSecretsRunsAgainForTheTLSKey(t *testing.T) {
+	dir := t.TempDir()
+	data, err := OpenDataDir(dir)
+	require.NoError(t, err)
+	creds, _ := openCreds(t, dir, "secret")
+	// A data directory an older build scrubbed already.
+	writeFile(t, filepath.Join(dir, scrubbedMarker), "secrets in backups and quarantine moved to credentials.json\n")
+	writeFile(t, filepath.Join(dir, "backups/f1.20250101T000000Z.json"), tlsFile("f1", "PRIVATE-KEY-1"))
+	writeFile(t, filepath.Join(dir, "backups/f2.20250101T000000Z.json"), `{"schemaVersion": 999, "id": "f2", "nodes": {}}`)
+
+	n, err := ScrubSecrets(data, creds, secretsOf)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	raw, err := os.ReadFile(filepath.Join(dir, "backups/f1.20250101T000000Z.json"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "PRIVATE-KEY-1")
+	assert.Contains(t, string(raw), `"cert": "CERT"`)
+	assert.Equal(t, "PRIVATE-KEY-1", creds.Flow("f1")["t"]["keyPem"])
+	assert.Equal(t, strconv.Itoa(scrubVersion)+"\n", readString(t, filepath.Join(dir, scrubbedMarker)))
+
+	n, err = ScrubSecrets(data, creds, secretsOf)
+	require.NoError(t, err)
+	assert.Zero(t, n, "the new marker stops the next run")
+}
+
+func readString(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return string(raw)
 }
