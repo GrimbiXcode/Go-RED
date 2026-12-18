@@ -17,8 +17,10 @@ var structuralKeys = map[string]bool{"id": true, "type": true, "z": true, "g": t
 // properties, per node type. The password ones are secret properties
 // (registry.WidgetCredential) and end up in the encrypted credential store.
 var credentialFields = map[string]map[string]string{
-	"mqtt-broker": {"user": "username", "password": "password"},
-	"http proxy":  {"username": "username", "password": "password"},
+	"mqtt-broker":  {"user": "username", "password": "password"},
+	"http proxy":   {"username": "username", "password": "password"},
+	"http request": {"user": "user", "password": "password"},
+	"tls-config":   {"passphrase": "passphrase"},
 }
 
 // importCredentials copies the known credentials of a node into c and warns
@@ -325,6 +327,17 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		}
 		if proxy := str(raw["proxy"]); proxy != "" {
 			c["proxy"] = proxy
+		}
+		// Node-RED flows from before authType had basic whenever a user
+		// was set.
+		c["authType"] = "none"
+		switch auth := str(raw["authType"]); auth {
+		case "basic", "digest", "bearer":
+			c["authType"] = auth
+		case "":
+			if creds, _ := raw["credentials"].(map[string]interface{}); str(creds["user"]) != "" {
+				c["authType"] = "basic"
+			}
 		}
 		headers := map[string]interface{}{}
 		if list, ok := raw["headers"].([]interface{}); ok {
@@ -649,6 +662,14 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 			headers = []interface{}{}
 		}
 		out["headers"] = headers
+		if auth := str(c["authType"]); auth != "" && auth != "none" {
+			out["authType"] = auth
+		} else {
+			out["authType"] = ""
+		}
+		if user := str(c["user"]); user != "" {
+			out["credentials"] = map[string]interface{}{"user": user}
+		}
 	case "http response":
 		out["statusCode"] = str(num(c["statusCode"]))
 	case "mqtt in":

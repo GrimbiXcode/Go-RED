@@ -181,3 +181,42 @@ func TestOpenFlowStoreWrongSecret(t *testing.T) {
 	_, _, err := openFlowStore(cfg, registry.GetGlobalRegistry())
 	assert.Error(t, err, "a wrong credentialSecret refuses to start instead of losing the secrets")
 }
+
+// TestMoreNodesKeepTheirSecrets covers the secret properties added after
+// the MQTT broker: masked in REST answers, absent from exports and files.
+func TestMoreNodesKeepTheirSecrets(t *testing.T) {
+	nodes := map[string]dto.Node{
+		"h": {ID: "h", Type: "http request", Config: map[string]interface{}{
+			"url": map[string]interface{}{"type": "str", "value": "http://localhost"}, "authType": "basic", "user": "u", "password": "s3cret-http",
+		}},
+		"t": {ID: "t", Type: "tls-config", Config: map[string]interface{}{"certType": "files", "passphrase": "s3cret-tls"}},
+	}
+	dataDir := t.TempDir()
+	_, h := credentialServer(t, dataDir)
+	w := do(t, h, http.MethodPost, "/api/flows", dto.FlowCreateRequest{Name: "More secrets"})
+	require.Equal(t, http.StatusCreated, w.Code)
+	var created dto.Flow
+	decodeBody(t, w, &created)
+	url := "/api/flows/" + created.ID
+
+	w = do(t, h, http.MethodPut, url, dto.FlowUpdateRequest{Nodes: nodes})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var got dto.Flow
+	decodeBody(t, do(t, h, http.MethodGet, url, nil), &got)
+	assert.Equal(t, registry.SecretPlaceholder, got.Nodes["h"].Config["password"])
+	assert.Equal(t, "u", got.Nodes["h"].Config["user"], "the user name is no secret")
+	assert.Equal(t, registry.SecretPlaceholder, got.Nodes["t"].Config["passphrase"])
+
+	for _, target := range []string{url, url + "/export", url + "/export?format=node-red", "/api/flows"} {
+		w = do(t, h, http.MethodGet, target, nil)
+		require.Equal(t, http.StatusOK, w.Code, target)
+		assert.NotContains(t, w.Body.String(), "s3cret", target)
+	}
+	_ = filepath.Walk(dataDir, func(path string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() {
+			raw, _ := os.ReadFile(path)
+			assert.NotContains(t, string(raw), "s3cret", path)
+		}
+		return nil
+	})
+}

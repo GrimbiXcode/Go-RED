@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestImportInjectSchedule(t *testing.T) {
@@ -88,6 +89,44 @@ func TestImportCredentials(t *testing.T) {
 		if n["id"] == "b" {
 			assert.Equal(t, map[string]interface{}{"user": "u"}, n["credentials"])
 			assert.NotContains(t, n, "password")
+		}
+	}
+}
+
+func TestImportHTTPRequestAndTLSCredentials(t *testing.T) {
+	data := `[
+ {"id":"tab","type":"tab","label":"T"},
+ {"id":"tls","type":"tls-config","cert":"/c.pem","key":"/k.pem","credentials":{"passphrase":"pp"}},
+ {"id":"h1","type":"http request","z":"tab","method":"GET","url":"http://x","authType":"digest","tls":"tls","credentials":{"user":"u","password":"pw"},"wires":[[]]},
+ {"id":"h2","type":"http request","z":"tab","method":"GET","url":"http://x","credentials":{"user":"old"},"wires":[[]]},
+ {"id":"h3","type":"http request","z":"tab","method":"GET","url":"http://x","authType":"bearer","credentials":{"password":"tok"},"wires":[[]]},
+ {"id":"h4","type":"http request","z":"tab","method":"GET","url":"http://x","wires":[[]]}
+]`
+	result, err := Import([]byte(data))
+	require.NoError(t, err)
+	flow := result.Flows[0]
+	assert.Equal(t, "pp", flow.Nodes["tls"].Config["passphrase"])
+	h1 := flow.Nodes["h1"].Config
+	assert.Equal(t, "digest", h1["authType"])
+	assert.Equal(t, "u", h1["user"])
+	assert.Equal(t, "pw", h1["password"])
+	assert.Equal(t, "basic", flow.Nodes["h2"].Config["authType"], "a user without authType is basic, as in older Node-RED")
+	assert.Equal(t, "bearer", flow.Nodes["h3"].Config["authType"])
+	assert.Equal(t, "tok", flow.Nodes["h3"].Config["password"])
+	assert.Equal(t, "none", flow.Nodes["h4"].Config["authType"])
+	assert.Empty(t, result.Warnings)
+
+	for _, n := range Export(flow, nil) {
+		switch n["id"] {
+		case "h1":
+			assert.Equal(t, "digest", n["authType"])
+			assert.Equal(t, map[string]interface{}{"user": "u"}, n["credentials"])
+		case "h4":
+			assert.Equal(t, "", n["authType"])
+			assert.NotContains(t, n, "credentials")
+		case "tls":
+			assert.NotContains(t, n, "credentials")
+			assert.NotContains(t, n, "passphrase")
 		}
 	}
 }

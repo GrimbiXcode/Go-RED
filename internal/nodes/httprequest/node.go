@@ -33,6 +33,10 @@
 //   - TLS certificate verification is on by default; InsecureSkipVerify
 //     must be explicitly set (or a referenced tls-config node's own
 //     VerifyServerCert explicitly false) to disable it.
+//
+// AuthType adds authentication as Node-RED does: basic (User/Password),
+// digest (answering the server's 401 challenge once, MD5 or SHA-256) or
+// bearer (Password is the token). Password is a secret property.
 package httprequest
 
 import (
@@ -79,6 +83,13 @@ type Node struct {
 	// not set. Ignored if TLS is set (the referenced tls-config node's own
 	// VerifyServerCert controls that instead).
 	InsecureSkipVerify bool
+	// AuthType is AuthNone (also ""), AuthBasic, AuthDigest or AuthBearer.
+	AuthType string
+	// User is the user name of basic and digest authentication.
+	User string
+	// Password is the password of basic and digest authentication and the
+	// token of bearer authentication.
+	Password string
 }
 
 // Receive resolves Url, issues the request (with msg.payload as the body
@@ -126,6 +137,7 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 	for k, v := range n.Headers {
 		req.Header.Set(k, v)
 	}
+	n.authorize(req)
 
 	client, err := n.buildClient(rt)
 	if err != nil {
@@ -139,6 +151,18 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("http request: %w", err)
+	}
+	retry, err := n.digestRetry(req, resp)
+	if err != nil {
+		resp.Body.Close()
+		return fmt.Errorf("http request: %w", err)
+	}
+	if retry != nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBytes))
+		resp.Body.Close()
+		if resp, err = client.Do(retry); err != nil {
+			return fmt.Errorf("http request: %w", err)
+		}
 	}
 	defer resp.Body.Close()
 
@@ -263,6 +287,11 @@ func (n *Node) Validate() error {
 	if n.TimeoutMs < 0 {
 		return fmt.Errorf("http request: timeoutMs cannot be negative")
 	}
+	switch n.AuthType {
+	case "", AuthNone, AuthBasic, AuthDigest, AuthBearer:
+	default:
+		return fmt.Errorf("http request: unknown authType %q", n.AuthType)
+	}
 	return nil
 }
 
@@ -297,6 +326,9 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 	if v, ok := config["insecureSkipVerify"].(bool); ok {
 		n.InsecureSkipVerify = v
 	}
+	n.AuthType, _ = config["authType"].(string)
+	n.User, _ = config["user"].(string)
+	n.Password, _ = config["password"].(string)
 	return n.Validate()
 }
 
@@ -396,6 +428,39 @@ func init() {
 					Group:       "Connection",
 					Order:       8,
 					Widget:      "boolean",
+				},
+				"authType": {
+					Type:        "string",
+					Description: "Authentication: none, basic (user and password), digest (answers the server's challenge) or bearer (the password field holds the token)",
+					Default:     AuthNone,
+					Label:       "Authentication",
+					Group:       "Authentication",
+					Order:       9,
+					Widget:      "select",
+					Options: []registry.Option{
+						{Value: AuthNone, Label: "none"}, {Value: AuthBasic, Label: "basic"},
+						{Value: AuthDigest, Label: "digest"}, {Value: AuthBearer, Label: "bearer token"},
+					},
+				},
+				"user": {
+					Type:        "string",
+					Description: "User name",
+					Default:     "",
+					Label:       "User",
+					Group:       "Authentication",
+					Order:       10,
+					Widget:      "text",
+					VisibleWhen: &registry.Condition{Property: "authType", Values: []string{AuthBasic, AuthDigest}},
+				},
+				"password": {
+					Type:        "string",
+					Description: "Password, or the token for bearer authentication; stored encrypted",
+					Default:     "",
+					Label:       "Password / token",
+					Group:       "Authentication",
+					Order:       11,
+					Widget:      "credential",
+					VisibleWhen: &registry.Condition{Property: "authType", Values: []string{AuthBasic, AuthDigest, AuthBearer}},
 				},
 			},
 			Required: []string{"url"},
