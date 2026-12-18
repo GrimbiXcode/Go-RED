@@ -189,7 +189,9 @@ variable it is written `default=memory,file=localfilesystem`. Context
 `<dataDir>/context/<store>/global.json`, `flow/<flowID>.json` and
 `node/<flowID>/<nodeID>.json` (mode 0600; IDs outside `[A-Za-z0-9_-]` are
 written as `~` plus hex), written every flush interval, on undeploy and on
-shutdown.
+shutdown. Every deploy of a flow removes, in every store, the context of
+nodes and subflow instances the flow no longer has, also what they left in
+files while the server was down (Node-RED's `context.clean`).
 
 Flows are persisted one file per flow under `<dataDir>/flows/<id>.json`:
 the flow's JSON object plus a top-level `schemaVersion` (currently 5; files

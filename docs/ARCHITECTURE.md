@@ -225,7 +225,10 @@ that still hold secrets in the clear are cleaned on load.
 (`state.FileContextStorage`, JSON files under `context/<store>/`, written in
 the background every `flushInterval` and on undeploy and shutdown). A store
 hands out the same context per scope instance, so context survives a
-redeploy; deleting a flow, or removing a node and redeploying, deletes it.
+redeploy; deleting a flow, or removing a node and redeploying, deletes it:
+each deploy calls `ContextStorage.Clean` with the node IDs of the new
+definition, and `localfilesystem` looks at its files too, so context of
+nodes removed while the server was down goes as well.
 Nodes pick a store per access: `flow.get(key, "file")` in the Function node,
 `#:(file)::key` in typed values (Change, Switch, ...).
 

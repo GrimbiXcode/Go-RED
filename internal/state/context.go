@@ -106,6 +106,19 @@ func fileName(id string) string {
 	return "~" + hex.EncodeToString([]byte(id))
 }
 
+// idOfFileName is the inverse of fileName; ok is false for names
+// fileName cannot produce.
+func idOfFileName(name string) (string, bool) {
+	if !strings.HasPrefix(name, "~") {
+		return name, engine.ValidateFlowID(name) == nil
+	}
+	raw, err := hex.DecodeString(name[1:])
+	if err != nil {
+		return "", false
+	}
+	return string(raw), true
+}
+
 // path is the file of one scope instance.
 func (s *FileContextStorage) path(scope registry.ContextScope, id string) string {
 	switch scope {
@@ -172,6 +185,53 @@ func (s *FileContextStorage) Delete(scope registry.ContextScope, id string) {
 		// Drop the flow's node directory once it is empty.
 		_ = os.Remove(filepath.Dir(path))
 	}
+}
+
+// Clean implements registry.ContextStorage. Besides the opened scope
+// instances it looks at the files of the flow on disk, so context left by
+// nodes removed while the server was down goes too.
+func (s *FileContextStorage) Clean(flowID string, keep func(scope registry.ContextScope, id string) bool) {
+	type scoped struct {
+		scope registry.ContextScope
+		id    string
+	}
+	found := map[scoped]bool{}
+	s.mu.Lock()
+	for key := range s.stores {
+		scope, id, _ := strings.Cut(key, "/")
+		found[scoped{registry.ContextScope(scope), id}] = true
+	}
+	s.mu.Unlock()
+	for _, name := range jsonFiles(filepath.Join(s.dir, "node", fileName(flowID))) {
+		if nodeID, ok := idOfFileName(name); ok {
+			found[scoped{registry.ContextScopeNode, flowID + "/" + nodeID}] = true
+		}
+	}
+	for _, name := range jsonFiles(filepath.Join(s.dir, "flow")) {
+		if id, ok := idOfFileName(name); ok {
+			found[scoped{registry.ContextScopeFlow, id}] = true
+		}
+	}
+	for c := range found {
+		if registry.CleanCandidate(c.scope, c.id, flowID) && !keep(c.scope, c.id) {
+			s.Delete(c.scope, c.id)
+		}
+	}
+}
+
+// jsonFiles lists the names, without ".json", of the JSON files in dir.
+func jsonFiles(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, e := range entries {
+		if name, ok := strings.CutSuffix(e.Name(), ".json"); ok && e.Type().IsRegular() {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // Flush implements registry.ContextStorage: every changed scope instance

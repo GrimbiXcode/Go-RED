@@ -73,8 +73,10 @@ Context (`context.go`): the default storage backs every node's
 `NodeContext`/`FlowContext`/`GlobalContext`, `NodeRuntime.Context(scope,
 store)` opens a named one (unknown names fall back to the default, logged
 once). Storages hand out the same store per scope instance, so context
-survives redeploy and undeploy; a redeploy deletes the node context of nodes
-that are gone, `DeleteFlow` the flow's and its nodes' context. `Undeploy`
+survives redeploy and undeploy; every deploy (full or nodes) calls
+`cleanContexts`, which has each storage `Clean` the node contexts and
+subflow-instance flow contexts that `contextIDs` no longer lists (on disk
+too), and `DeleteFlow` removes the flow's and all its nodes' context. `Undeploy`
 flushes every storage, `Stop` closes them after the flows stopped.
 
 Sentinel errors: `ErrFlowNotFound`, `ErrFlowExists`, `ErrFlowNotDeployed`,

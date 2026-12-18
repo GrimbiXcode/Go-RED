@@ -30,6 +30,17 @@ func (s *spyStorage) Delete(scope registry.ContextScope, id string) {
 	s.mu.Unlock()
 	s.MemoryStorage.Delete(scope, id)
 }
+func (s *spyStorage) Clean(flowID string, keep func(registry.ContextScope, string) bool) {
+	s.MemoryStorage.Clean(flowID, func(scope registry.ContextScope, id string) bool {
+		if keep(scope, id) {
+			return true
+		}
+		s.mu.Lock()
+		s.deleted = append(s.deleted, string(scope)+":"+id)
+		s.mu.Unlock()
+		return false
+	})
+}
 func (s *spyStorage) Flush() error { s.flushes.Add(1); return nil }
 func (s *spyStorage) Close() error { s.closes.Add(1); return nil }
 
@@ -117,7 +128,7 @@ func TestContextCleanedForRemovedNodesAndDeletedFlows(t *testing.T) {
 	assert.Equal(t, []string{"node:f/q"}, spy.deletedKeys())
 
 	require.NoError(t, e.DeleteFlow("f"))
-	assert.ElementsMatch(t, []string{"node:f/q", "flow:f", "node:f/p", "node:f/p"}, spy.deletedKeys())
+	assert.ElementsMatch(t, []string{"node:f/q", "flow:f", "node:f/p"}, spy.deletedKeys())
 }
 
 func TestNamedContextStores(t *testing.T) {

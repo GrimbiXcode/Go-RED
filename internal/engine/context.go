@@ -101,6 +101,22 @@ func (e *FlowEngine) deleteContexts(scope ContextScope, id string) {
 	}
 }
 
+// cleanContexts removes from every store the node contexts of flowID and
+// the flow contexts of its subflow instances that are not in nodes or
+// flows, the ids contextIDs gives for what the flow deploys now (nil for
+// none, when the flow goes).
+func (e *FlowEngine) cleanContexts(flowID string, nodes, flows map[string]bool) {
+	keep := func(scope ContextScope, id string) bool {
+		if scope == ContextScopeNode {
+			return nodes[id]
+		}
+		return flows[id]
+	}
+	for _, s := range e.storages() {
+		s.Clean(flowID, keep)
+	}
+}
+
 // flushContexts writes pending context changes of every store; failures
 // are logged.
 func (e *FlowEngine) flushContexts() {

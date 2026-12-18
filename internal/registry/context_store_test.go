@@ -83,3 +83,21 @@ func TestMemoryStorage(t *testing.T) {
 	assert.NoError(t, m.Flush())
 	assert.NoError(t, m.Close())
 }
+
+func TestMemoryStorageClean(t *testing.T) {
+	m := NewMemoryStorage()
+	for _, k := range []struct {
+		scope ContextScope
+		id    string
+	}{{ContextScopeGlobal, ""}, {ContextScopeFlow, "f"}, {ContextScopeFlow, "f/sf"}, {ContextScopeNode, "f/a"}, {ContextScopeNode, "f/b"}, {ContextScopeNode, "fx/a"}} {
+		m.Open(k.scope, k.id).Set("v", 1)
+	}
+	m.Clean("f", func(scope ContextScope, id string) bool { return id == "f/a" })
+	has := func(scope ContextScope, id string) bool { _, ok := m.Open(scope, id).Get("v"); return ok }
+	assert.True(t, has(ContextScopeGlobal, ""))
+	assert.True(t, has(ContextScopeFlow, "f"), "the flow's own context stays")
+	assert.False(t, has(ContextScopeFlow, "f/sf"))
+	assert.True(t, has(ContextScopeNode, "f/a"))
+	assert.False(t, has(ContextScopeNode, "f/b"))
+	assert.True(t, has(ContextScopeNode, "fx/a"), "a flow whose ID starts alike is not touched")
+}

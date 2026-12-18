@@ -334,23 +334,14 @@ func (e *FlowEngine) deployLocked(def *Flow) error {
 	if old, running := e.active[def.ID]; running {
 		slog.Info("redeploying flow", "flow", def.ID)
 		e.stopRuntimeLocked(old)
-		// Context lives on across a redeploy, except that of nodes that are
-		// gone, as Node-RED cleans it.
-		// Inside subflow instances that means full IDs, and the flow
-		// context of instances that are gone.
-		oldNodes, oldFlows := contextIDs(old.def, old.subflows)
-		newNodes, newFlows := contextIDs(def, e.collectSubflowsLocked(def.Nodes))
-		for id := range oldNodes {
-			if !newNodes[id] {
-				e.deleteContexts(ContextScopeNode, id)
-			}
-		}
-		for id := range oldFlows {
-			if !newFlows[id] {
-				e.deleteContexts(ContextScopeFlow, id)
-			}
-		}
 	}
+	// Context lives on across a redeploy, except that of nodes that are
+	// gone, as Node-RED cleans it on every deploy: inside subflow
+	// instances that means full IDs, and the flow context of instances
+	// that are gone. Stores that persist also drop what nodes removed
+	// while the server was down left behind.
+	nodes, flows := contextIDs(def, e.collectSubflowsLocked(def.Nodes))
+	e.cleanContexts(def.ID, nodes, flows)
 	// A fresh runtime starts without statuses from the previous one.
 	e.clearNodeStatus(def.ID)
 
@@ -637,7 +628,7 @@ func (e *FlowEngine) DeleteFlow(flowID string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	def, known := e.flows[flowID]
+	_, known := e.flows[flowID]
 	fr, running := e.active[flowID]
 	if !known && !running {
 		return fmt.Errorf("%w: %s", ErrFlowNotFound, flowID)
@@ -647,21 +638,7 @@ func (e *FlowEngine) DeleteFlow(flowID string) error {
 		e.stopRuntimeLocked(fr)
 	}
 	e.deleteContexts(ContextScopeFlow, flowID)
-	forget := func(def *Flow, subflows map[string]*Subflow) {
-		nodes, flows := contextIDs(def, subflows)
-		for id := range nodes {
-			e.deleteContexts(ContextScopeNode, id)
-		}
-		for id := range flows {
-			e.deleteContexts(ContextScopeFlow, id)
-		}
-	}
-	if known {
-		forget(def, e.collectSubflowsLocked(def.Nodes))
-	}
-	if running {
-		forget(fr.def, fr.subflows)
-	}
+	e.cleanContexts(flowID, nil, nil)
 	delete(e.flows, flowID)
 	e.clearNodeStatus(flowID)
 	e.ClearDebugLog(flowID)

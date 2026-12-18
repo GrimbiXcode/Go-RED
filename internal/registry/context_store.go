@@ -1,6 +1,9 @@
 package registry
 
-import "sync"
+import (
+	"strings"
+	"sync"
+)
 
 // ContextStore is one scope of Node-RED style context: a node's own context,
 // a flow's context or the global context. The engine decides which
@@ -39,9 +42,16 @@ const (
 // removes it, so context outlives a redeploy as in Node-RED. Flush writes
 // pending changes of a persistent storage now; Close flushes and releases
 // it. Implementations must be safe for concurrent use.
+//
+// Clean removes, like Node-RED's context.clean, every node context of the
+// flow flowID ("<flowID>/<nodeID>") and every flow context below it
+// ("<flowID>/<instanceID>", subflow instances) for which keep returns
+// false, including those the storage holds from earlier runs and has not
+// opened since. The flow's own context (id flowID) is never touched.
 type ContextStorage interface {
 	Open(scope ContextScope, id string) ContextStore
 	Delete(scope ContextScope, id string)
+	Clean(flowID string, keep func(scope ContextScope, id string) bool)
 	Flush() error
 	Close() error
 }
@@ -76,6 +86,28 @@ func (m *MemoryStorage) Delete(scope ContextScope, id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.stores, string(scope)+"/"+id)
+}
+
+// Clean implements ContextStorage.
+func (m *MemoryStorage) Clean(flowID string, keep func(scope ContextScope, id string) bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for key := range m.stores {
+		scope, id, _ := strings.Cut(key, "/")
+		if CleanCandidate(ContextScope(scope), id, flowID) && !keep(ContextScope(scope), id) {
+			delete(m.stores, key)
+		}
+	}
+}
+
+// CleanCandidate reports whether a scope instance belongs to the flow
+// flowID in the sense of ContextStorage.Clean: a node context of the flow
+// or a flow context below it.
+func CleanCandidate(scope ContextScope, id, flowID string) bool {
+	if scope != ContextScopeNode && scope != ContextScopeFlow {
+		return false
+	}
+	return strings.HasPrefix(id, flowID+"/") && len(id) > len(flowID)+1
 }
 
 // Flush implements ContextStorage; there is nothing to write.

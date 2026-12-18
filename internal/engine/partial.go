@@ -133,9 +133,10 @@ func (e *FlowEngine) redeployNodesLocked(fr *flowRuntime, def *Flow) error {
 		e.clearNodeStatusOf(fr.id, id)
 		if _, kept := next[id]; !kept {
 			removed++
-			e.deleteContexts(ContextScopeNode, nodeContextID(fr.id, id))
 		}
 	}
+	nodes, flows := contextIDs(snapshot, nil)
+	e.cleanContexts(fr.id, nodes, flows)
 	fr.wire(next, g.nodes, g.wires)
 	fr.nodeSet.Store(&next)
 	fr.startNodes(fresh)

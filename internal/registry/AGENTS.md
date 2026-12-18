@@ -83,8 +83,10 @@ interfaces.
 `contextStorage`): `Open(scope, id)` hands out the `ContextStore` of a scope
 instance (`ContextScopeGlobal` with id `""`, `ContextScopeFlow` with the flow
 ID, `ContextScopeNode` with `"<flowID>/<nodeID>"`) and returns the same store
-until `Delete`, which is how context outlives a redeploy; `Flush` and `Close`
-are for persistent stores. `MemoryStorage` is the `memory` module;
+until `Delete`, which is how context outlives a redeploy; `Clean(flowID,
+keep)` removes the node contexts of a flow and the flow contexts below it
+(`CleanCandidate`) that `keep` refuses, also ones not opened since a
+restart; `Flush` and `Close` are for persistent stores. `MemoryStorage` is the `memory` module;
 `state.FileContextStorage` is `localfilesystem`. The engine holds the
 configured storages (`EngineConfig.ContextStores`) and fills
 `NodeRuntime.NodeContext/FlowContext/GlobalContext` from the default one;

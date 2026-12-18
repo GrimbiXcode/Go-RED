@@ -1,6 +1,7 @@
 package state
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sync"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/GrimbiXcode/Go-RED/internal/engine"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
@@ -158,4 +160,85 @@ func TestFileContextRejectsBadName(t *testing.T) {
 	require.NoError(t, err)
 	_, err = NewFileContextStorage(d, "../x", 0)
 	assert.Error(t, err)
+}
+
+func TestFileContextClean(t *testing.T) {
+	dir := t.TempDir()
+	s := openContextStorage(t, dir)
+	s.Open(registry.ContextScopeGlobal, "").Set("g", 1.0)
+	s.Open(registry.ContextScopeFlow, "f").Set("own", 1.0)
+	s.Open(registry.ContextScopeFlow, "f/sf1").Set("instance", 1.0)
+	s.Open(registry.ContextScopeFlow, "f/sf2").Set("instance", 1.0)
+	s.Open(registry.ContextScopeFlow, "other").Set("x", 1.0)
+	s.Open(registry.ContextScopeNode, "f/keep").Set("k", 1.0)
+	s.Open(registry.ContextScopeNode, "f/gone.1").Set("k", 1.0)
+	s.Open(registry.ContextScopeNode, "other/gone").Set("k", 1.0)
+	require.NoError(t, s.Close())
+
+	// A new storage has opened nothing: Clean finds the files on disk.
+	s = openContextStorage(t, dir)
+	defer s.Close()
+	s.Clean("f", func(scope registry.ContextScope, id string) bool {
+		return id == "f/keep" || id == "f/sf1"
+	})
+	for p, want := range map[string]bool{
+		"global.json":                            true,
+		"flow/f.json":                            true,
+		"flow/" + fileName("f/sf1") + ".json":    true,
+		"flow/" + fileName("f/sf2") + ".json":    false,
+		"flow/other.json":                        true,
+		"node/f/keep.json":                       true,
+		"node/f/" + fileName("gone.1") + ".json": false,
+		"node/other/gone.json":                   true,
+	} {
+		_, err := os.Stat(filepath.Join(dir, "context/file", p))
+		assert.Equal(t, want, err == nil, p)
+	}
+}
+
+// ctxNode is a node that does nothing; its context is set from outside.
+type ctxNode struct{}
+
+func (ctxNode) SetConfig(map[string]any) error { return nil }
+func (ctxNode) Start(ctx context.Context, _ registry.Output) error {
+	<-ctx.Done()
+	return nil
+}
+
+// TestContextOfNodesRemovedWhileDownGoesOnDeploy is the case Node-RED's
+// context.clean covers: a node is deleted, the server restarts, the flow
+// is deployed; the context file of the node is gone, the others stay.
+func TestContextOfNodesRemovedWhileDownGoesOnDeploy(t *testing.T) {
+	dir := t.TempDir()
+	reg := registry.NewNodeRegistry()
+	require.NoError(t, reg.RegisterFactory("ctx", func() registry.Node { return ctxNode{} }, registry.NodeMetadata{Type: "ctx"}))
+	flow := engine.NewFlow("f", "f")
+	flow.Nodes["a"] = &engine.Node{ID: "a", Type: "ctx"}
+	flow.Nodes["b"] = &engine.Node{ID: "b", Type: "ctx"}
+
+	run := func(deploy *engine.Flow) {
+		s := openContextStorage(t, dir)
+		e := engine.NewFlowEngine(engine.EngineConfig{ContextStores: map[string]registry.ContextStorage{"default": s}}, reg)
+		require.NoError(t, e.Start())
+		if deploy != nil {
+			require.NoError(t, e.Deploy(deploy))
+		}
+		s.Open(registry.ContextScopeNode, "f/a").Set("n", 1.0)
+		if deploy == flow {
+			s.Open(registry.ContextScopeNode, "f/b").Set("n", 1.0)
+		}
+		require.NoError(t, e.Stop())
+	}
+	run(flow)
+	b := filepath.Join(dir, "context/file/node/f/b.json")
+	_, err := os.Stat(b)
+	require.NoError(t, err)
+
+	smaller := flow.Clone()
+	delete(smaller.Nodes, "b")
+	run(smaller)
+	_, err = os.Stat(b)
+	assert.True(t, os.IsNotExist(err), "the context of the removed node is gone")
+	_, err = os.Stat(filepath.Join(dir, "context/file/node/f/a.json"))
+	assert.NoError(t, err, "the context of the other node stays")
 }
