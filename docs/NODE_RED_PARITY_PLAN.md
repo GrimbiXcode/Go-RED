@@ -280,7 +280,7 @@ Abweichungen von Node-RED und vom Plan:
   Node-RED).
 - `EngineConfig.NewContext` gibt es nicht mehr (Breaking Change der Engine-API).
 
-Offene Punkte: eingeplant in Phase 3.1 (unten), Phase 6 (Admin-API `/context`), Phase 8
+Offene Punkte: eingeplant in Phase 3.1 (unten, umgesetzt), Phase 6 (Admin-API `/context`), Phase 8
 (Kontext-Tab, Editor für Zeitpläne) und in der Zusammenführung mit Phase 2 (Abschnitt 3).
 
 Zusammenführung mit Phase 2 (2026-12-08, auf `claude/fervent-davinci-repg5i`):
@@ -333,6 +333,42 @@ Commit mit Tests. Kann parallel zu Phase 4 laufen.
   `context/`-Verzeichnisses (`localfilesystem`) in einen Go-RED-Store, per Kommandozeile
   (`go-red -import-context <dir> -store file`), mit Zuordnung der Node-RED-IDs über die
   importierten Flows.
+
+**Status: umgesetzt** (2026-12-18, Branch `claude/fervent-davinci-repg5i`). Alle sechs Pakete,
+je ein Commit mit Tests:
+
+- Backups und Quarantäne werden beim ersten Start einmal bereinigt (`state.ScrubSecrets`,
+  Markierung `.secrets-scrubbed`); ein Wert geht nur in den Store, wenn dort für Node und Feld
+  noch keiner liegt.
+- `ContextStorage.Clean` läuft bei jedem Deploy, beim Teil-Deploy eines Flows und beim Löschen
+  eines Flows; `FileContextStorage` sieht auch Dateien auf der Platte, die seit dem Start nicht
+  geöffnet wurden.
+- Import von `flows_cred.json` (Klartext oder verschlüsselt) per REST-Umschlag
+  `{flows, credentials, credentialSecret}` und im Import-Dialog; Testdaten aus Node-RED 4.1.20.
+- HTTP Request: `authType` basic/digest (MD5, SHA-256, `-sess`, qop `auth`)/bearer;
+  TLS-Config: `passphrase` für verschlüsselte Schlüssel (PKCS#8 PBES2 und alte PEM-Verschlüsselung).
+- Inject-Cron folgt cronosjs 1.7.1: `L`, `LW`, `nW`, `xL`, `x#n`, Bereiche über das Feldende,
+  Jahresfeld, `@yearly` usw.; Tag-des-Monats und Wochentag werden wie dort vereinigt.
+  43 Tabellenfälle mit Zeiten, die cronosjs berechnet hat.
+- `go-red -import-context <userDir>/context -import-context-flows <userDir>/flows.json`
+  übernimmt Global-, Flow- und Node-Kontext aus `localfilesystem` in den Datei-Store.
+
+Abweichungen von Node-RED und vom Plan:
+
+- Benutzernamen (MQTT-Broker, HTTP-Proxy, HTTP Request) bleiben normale Konfiguration und
+  werden nicht maskiert; Node-RED führt sie als Credential ohne Maskierung. Import und Export
+  setzen sie in Node-REDs `credentials.user`.
+- TLS-Config entschlüsselt nur PBES2 mit AES-CBC (PBKDF2, HMAC-SHA1/-SHA256) und die alte
+  PEM-Verschlüsselung, nicht PBES1 (DES/RC2).
+- Node-REDs hochgeladene Zertifikate in TLS-Config (`certdata`, `keydata`, `cadata`) werden
+  nicht übernommen; der Import warnt.
+- Der Kontext-Import überspringt Nodes in Subflow-Instanzen (ihre IDs sind in Node-RED
+  generiert) und meldet sie wie jede andere nicht zuordenbare Datei.
+- Fällt eine Cron-Zeit in die Lücke der Sommerzeitumstellung, überspringt Go-RED sie;
+  cronosjs feuert zur ersten gültigen Zeit danach.
+
+Neue Lücke: Bei TLS-Config im Modus `pem` steht der private Schlüssel im Klartext in der
+Flow-Datei. Er gehört als eigenes geheimes Feld in den Credential-Store (noch nicht eingeplant).
 
 ### Phase 4 — Ausdrücke und Typed Values (L4, L11)
 
