@@ -565,6 +565,46 @@ Abweichungen von Node-RED und vom Plan:
   `/flows` maskiert (`credentials: {has_password: true}` wie Node-RED).
 - `adminAuth`: Benutzer mit bcrypt-Passwörtern, Rollen `read`/`*`, Tokens; optional OIDC.
 
+**Status: umgesetzt** (2026-12-18, Branch `claude/fervent-davinci-repg5i`).
+
+- **Benutzer:** `adminAuth` in der YAML-Konfiguration wie in Node-REDs `settings.js`
+  (`type: credentials`, `users` mit bcrypt-Hash und `permissions`, `default` für Anonyme,
+  `sessionExpiryTime`). Hashes aus Node-RED (`$2a$`/`$2b$`) gelten unverändert;
+  `go-red -hash-password` erzeugt neue. Anmeldung über `POST /auth/token` (Node-REDs
+  Password-Grant, Clients `node-red-editor` und `node-red-admin`), Abmelden über
+  `/auth/revoke`. Tokens liegen nur als SHA-256-Hash in `<dataDir>/.sessions.json` und
+  überstehen einen Neustart. Ein `read`-Benutzer darf nur lesen (`403` sonst); das statische
+  Token bleibt daneben gültig und hat volle Rechte.
+- **Editor:** Anmeldedialog mit Benutzername und Passwort, wenn der Server Benutzer kennt
+  (sonst wie bisher das Token); im Menü „Angemeldet als …“ und „Abmelden“. Ein
+  Playwright-Test läuft gegen einen zweiten Server mit Benutzern.
+- **Admin-API:** `GET`/`POST /flows` (v1 und v2 mit `rev`, `Node-RED-Deployment-Type`
+  `full`, `flows`, `nodes`, `reload`), `GET`/`POST`/`PUT`/`DELETE /flow/:id`, `GET /nodes`
+  (JSON), `GET /settings`, alles hinter derselben Middleware. Gespeicherte Geheimnisse
+  erscheinen als `credentials.has_<feld>` und bleiben erhalten, wenn ein Client sie nicht
+  mitschickt. Ein Browser-Aufruf von `/flow/:id` bekommt weiterhin den Editor.
+- **Kontext:** `GET /context/global|flow/:id|node/:id[/:key]` mit `?store=` und `DELETE` eines
+  Schlüssels, Werte als `{msg, format}` wie Node-RED. Die Engine öffnet dafür dieselben Stores,
+  die die Nodes benutzen (`OpenContext`); eine Auflistung der Scopes im Store war nicht nötig.
+
+Abweichungen von Node-RED und vom Plan:
+
+- **Kein OIDC und keine eigenen Strategien** (`adminAuth.type: strategy`, Passport); nur
+  Benutzer aus der Konfiguration. Kein `tokens`-Callback für eigene Token-Prüfung.
+- **Nur die Rechte `*` und `read`.** Feinere Scopes wie `flows.read` werden beim Start
+  abgelehnt, statt still ignoriert zu werden.
+- **Kein `httpAdminRoot`:** Die Admin-API liegt immer an der Wurzel.
+- **`/nodes`** antwortet nur mit JSON; Module installieren, aktivieren oder entfernen geht
+  nicht (`400 not_supported`), Node-REDs Editor-HTML gibt es nicht. `PUT /flow/global` fehlt.
+- **Deaktivierter Tab = gestoppter Flow.** Go-RED kennt keine deaktivierten Flows; ein Tab mit
+  `disabled: true` wird gespeichert, aber nicht gestartet.
+- **Alte IDs mit Punkt** (`1a2b.3c4d`) werden zu Flow-IDs mit `-`, weil Flow-IDs keinen Punkt
+  erlauben; die Zuordnung ist stabil.
+- **Kontext:** nur Schlüssel der obersten Ebene (`a.b` ist der Schlüssel `a.b`); Nodes in
+  Subflow-Instanzen sind nicht erreichbar.
+- **`POST /flows` ist nicht atomar:** Scheitert der Deploy eines Flows, sind die übrigen
+  schon gespeichert und deployt; die Antwort ist dann `400 deploy_failed`.
+
 ### Phase 7 — Erweiterbarkeit und Nodes (L5, L13)
 
 - Entscheidung Erweiterungsmodell: Go-Plugins (eingeschränkt), externe Prozesse über ein
