@@ -12,7 +12,8 @@ route, payload and WebSocket message) is in `docs/PROTOCOL.md`.
 | `config.go` | `Config`, `defaultConfig`, `loadConfig`, `applyEnv`, `loadConfigFile`, `validate` |
 | `contextimport.go` | `importNodeREDContext` (`-import-context`: a Node-RED context directory into a `localfilesystem` store, flows matched by node IDs, then exit), `fileStoreName` |
 | `contextstorage.go` | `ContextStoreConfig` (YAML object or alias string), `parseContextStorage`/`formatContextStorage` (flag and env form), `validateContextStorage`, `openContextStores` (builds the engine's `ContextStores`) |
-| `auth.go` | `validateToken`, `tokenFromRequest`, `isProtectedPath`, `requireAuth`, `originAllowed`, `corsMiddleware`, `rateLimiter` |
+| `auth.go` | `validateToken`, `tokenFromRequest`, `isPublicPath`/`isProtectedPath`, `authenticator` (static token, user sessions, anonymous permission; `middleware` answers 401/403 and puts an `identity` into the request context, `identityOf`), `originAllowed`, `corsMiddleware`, `rateLimiter` |
+| `login.go` | `GET /auth/login`, `POST /auth/token`, `POST /auth/revoke` (Node-RED's login endpoints), `openAdminAuth` (users and `.sessions.json` from `adminAuth`), `hashPasswordFromStdin` (`-hash-password`) |
 | `ops.go` | `handleVersion` (`GET /api/version`), `handleMetrics` (`GET /metrics`, Prometheus text format written by hand) |
 | `websocket/hub.go` | `Hub`, `Client`, `WebSocketMessage`, the `MessageType` constants and `AllMessageTypes`, read/write pumps, per-client subscriptions |
 | `websocket/integration.go` | `WebSocketHandler`: forwards engine events to clients, answers client queries, `FlowChanged`/`FlowDeleted` |
@@ -48,6 +49,9 @@ PUT    /api/subflows/{id}         dto.Subflow (full replace) → dto.Subflow
 DELETE /api/subflows/{id}         409 while placed anywhere
 GET    /api/nodes                 []registry.NodeMetadata
 GET    /api/nodes/{type}
+GET    /auth/login                public; login prompts or {}
+POST   /auth/token                public, rate limited; user name + password → access token
+POST   /auth/revoke               public; ends a token
 GET    /ws                        only when a WebSocketHandler was passed
 /                                 the editor (SPA fallback)
 ```
@@ -100,10 +104,11 @@ levels, malformed tokens (`^[A-Za-z0-9._~-]{16,}$`) and origins that are not
 
 Keys: port, dataDir, webDir, maxInflight, maxMessages, logLevel,
 authToken, allowedOrigins, rateLimit, backupKeep, backupInterval,
-credentialSecret, contextStorage, contextFlushInterval (table in
-the root README). `-import-context`, `-import-context-flows` and
+credentialSecret, contextStorage, contextFlushInterval, adminAuth (table in
+the root README; `adminAuth` is file only, checked by
+`AdminAuthConfig.users`). `-import-context`, `-import-context-flows` and
 `-import-context-store` are flags only (`yaml:"-"`): they turn the run
-into a one-off context import that exits. A new setting touches `Config`, `defaultConfig`,
+into a one-off context import that exits; so does `-hash-password`. A new setting touches `Config`, `defaultConfig`,
 `applyEnv`, the flag list, `validate`, `config_test.go` and that table.
 
 ## The editor

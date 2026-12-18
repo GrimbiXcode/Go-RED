@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
 )
 
 // Config holds the server configuration. Values come from, in rising
@@ -58,6 +60,10 @@ type Config struct {
 	// ContextFlushInterval is how often localfilesystem context stores
 	// write changes, unless a store sets its own flushInterval.
 	ContextFlushInterval time.Duration `yaml:"contextFlushInterval"`
+	// AdminAuth configures users who log in to the editor and the admin
+	// API, as Node-RED's adminAuth setting does; only the config file sets
+	// it.
+	AdminAuth *AdminAuthConfig `yaml:"adminAuth"`
 
 	// ImportContext, set only on the command line, makes the server copy a
 	// Node-RED context directory into a context store and exit
@@ -66,6 +72,78 @@ type Config struct {
 	ImportContext      string `yaml:"-"`
 	ImportContextFlows string `yaml:"-"`
 	ImportContextStore string `yaml:"-"`
+	// HashPassword, set only on the command line, makes the server read a
+	// password from standard input, print its bcrypt hash for adminAuth and
+	// exit.
+	HashPassword bool `yaml:"-"`
+}
+
+// AdminAuthConfig is Node-RED's adminAuth setting in YAML:
+//
+//	adminAuth:
+//	  type: credentials
+//	  sessionExpiryTime: 604800   # seconds, default 7 days
+//	  users:
+//	    - username: admin
+//	      password: "$2a$08$..."  # bcrypt, see -hash-password
+//	      permissions: "*"        # or read
+//	  default:
+//	    permissions: read         # what requests without a login may do
+type AdminAuthConfig struct {
+	Type              string            `yaml:"type"`
+	SessionExpiryTime int               `yaml:"sessionExpiryTime"`
+	Users             []AdminUserConfig `yaml:"users"`
+	Default           *struct {
+		Permissions any `yaml:"permissions"`
+	} `yaml:"default"`
+}
+
+// AdminUserConfig is one user of AdminAuthConfig.
+type AdminUserConfig struct {
+	Username    string `yaml:"username"`
+	Password    string `yaml:"password"`
+	Permissions any    `yaml:"permissions"`
+}
+
+// users checks the users and returns them, with the permission of
+// requests that carry no login.
+func (a *AdminAuthConfig) users() (*adminauth.Users, adminauth.Permission, error) {
+	if a.Type != "" && a.Type != "credentials" {
+		return nil, "", fmt.Errorf("adminAuth: type %q is not supported (only credentials)", a.Type)
+	}
+	if a.SessionExpiryTime < 0 {
+		return nil, "", errors.New("adminAuth: sessionExpiryTime must not be negative")
+	}
+	if len(a.Users) == 0 {
+		return nil, "", errors.New("adminAuth: no users")
+	}
+	list := make([]adminauth.User, 0, len(a.Users))
+	for _, u := range a.Users {
+		p, err := adminauth.ParsePermission(u.Permissions)
+		if err != nil {
+			return nil, "", fmt.Errorf("adminAuth: user %q: %w", u.Username, err)
+		}
+		list = append(list, adminauth.User{Username: u.Username, PasswordHash: u.Password, Permission: p})
+	}
+	users, err := adminauth.NewUsers(list)
+	if err != nil {
+		return nil, "", err
+	}
+	anonymous := adminauth.PermissionNone
+	if a.Default != nil {
+		if anonymous, err = adminauth.ParsePermission(a.Default.Permissions); err != nil {
+			return nil, "", fmt.Errorf("adminAuth: default: %w", err)
+		}
+	}
+	return users, anonymous, nil
+}
+
+// sessionExpiry is how long a login lasts.
+func (a *AdminAuthConfig) sessionExpiry() time.Duration {
+	if a.SessionExpiryTime == 0 {
+		return adminauth.DefaultExpiry
+	}
+	return time.Duration(a.SessionExpiryTime) * time.Second
 }
 
 // defaultConfig is the configuration without any file, env or flag.
@@ -110,7 +188,7 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	// keeps what file and environment said.
 	fs := flag.NewFlagSet("go-red", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	fs.String("config", file, "YAML config file (keys: port, dataDir, webDir, maxInflight, maxMessages, logLevel, authToken, allowedOrigins, rateLimit, backupKeep, backupInterval, credentialSecret, contextStorage, contextFlushInterval)")
+	fs.String("config", file, "YAML config file (keys: port, dataDir, webDir, maxInflight, maxMessages, logLevel, authToken, allowedOrigins, rateLimit, backupKeep, backupInterval, credentialSecret, contextStorage, contextFlushInterval, adminAuth)")
 	fs.IntVar(&cfg.Port, "port", cfg.Port, "Port to listen on")
 	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "Directory for flow data")
 	fs.StringVar(&cfg.WebUIDir, "web-dir", cfg.WebUIDir, "Serve the editor from this directory instead of the embedded build (development)")
@@ -128,6 +206,7 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	fs.StringVar(&cfg.ImportContext, "import-context", "", "Copy a Node-RED localfilesystem context directory (<userDir>/context) into a context store and exit; run it with the server stopped, after importing the flows")
 	fs.StringVar(&cfg.ImportContextFlows, "import-context-flows", "", "The Node-RED flows.json that -import-context matches flows by (default: flows.json next to the context directory)")
 	fs.StringVar(&cfg.ImportContextStore, "import-context-store", "", "The localfilesystem context store -import-context writes to (default: default)")
+	fs.BoolVar(&cfg.HashPassword, "hash-password", false, "Read a password from standard input, print its bcrypt hash for adminAuth in the config file and exit")
 	showVersion := fs.Bool("version", false, "Print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return cfg, false, err
@@ -284,6 +363,11 @@ func (c Config) validate() error {
 	}
 	if err := validateToken(c.AuthToken); err != nil {
 		return err
+	}
+	if c.AdminAuth != nil {
+		if _, _, err := c.AdminAuth.users(); err != nil {
+			return err
+		}
 	}
 	for _, origin := range c.AllowedOrigins {
 		if origin == "*" {

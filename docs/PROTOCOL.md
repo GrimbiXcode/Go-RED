@@ -138,6 +138,48 @@ A missing or wrong token is `401` with `WWW-Authenticate: Bearer`. The
 editor stores the token in `localStorage` (`go-red.token`) after asking for
 it once, and sends it on every request and handshake.
 
+### Users
+
+`adminAuth` in the config file (YAML only) adds users, as Node-RED's
+setting of the same name does:
+
+```yaml
+adminAuth:
+  type: credentials          # the only type
+  sessionExpiryTime: 604800  # seconds a login lasts, default 7 days
+  users:
+    - username: admin
+      password: "$2a$08$..." # bcrypt; `go-red -hash-password` reads a password on stdin and prints one
+      permissions: "*"       # everything
+    - username: viewer
+      password: "$2a$08$..."
+      permissions: read      # GET requests and the WebSocket only
+  default:
+    permissions: read        # optional: what requests without a login may do
+```
+
+Hashes from Node-RED's settings (`node-red admin hash-pw`, `$2a$`/`$2b$`)
+work unchanged. Permissions are `"*"` or `read` (or a list of them);
+Node-RED's finer scopes such as `flows.read` are refused at startup.
+
+| Endpoint | Request | Response |
+|---|---|---|
+| `GET /auth/login` | – | `{type: "credentials", prompts: [{id: "username", type: "text", label: "user.username"}, {id: "password", type: "password", label: "user.password"}]}`; `{}` without users |
+| `POST /auth/token` | form (`application/x-www-form-urlencoded`) or JSON: `client_id` (`node-red-editor` or `node-red-admin`), `grant_type: "password"`, `scope` (`*` default, or `read`), `username`, `password` | `200 {access_token, expires_in, token_type: "Bearer"}`; `403` for a wrong name or password, `400` for another client, grant or scope, `404` without users. Rate limited like import and deploy |
+| `POST /auth/revoke` | form or JSON `token` (default: the request's own bearer token) | `200 {}`; the token stops working |
+
+These three are public. The token is presented like the static one
+(header, WebSocket subprotocol, `access_token`). Its permission is the
+user's, narrowed to the requested scope. A request with `read` permission
+that is not `GET`, `HEAD` or `OPTIONS` is `403 permission denied`; a
+request without a token gets the `default` permission if one is set (a
+wrong or expired token is still `401`). `-auth-token` keeps working beside
+users, with full permission (Node-RED's `tokens` setting). Tokens are
+random 256-bit values; `<dataDir>/.sessions.json` (mode 0600) keeps only
+their SHA-256 hashes with user, permission and expiry, so a restart keeps
+the logins. At startup the sessions of users removed from the config, or
+whose permission shrank, end.
+
 Import and deploy are rate limited per client address: `-rate-limit N`
 requests per minute (default 60, burst of a quarter of that, `0` disables);
 over the limit the answer is `429` with `Retry-After: 1`.
@@ -162,7 +204,7 @@ Server configuration comes from, in rising precedence, the defaults, a YAML
 file (`-config go-red.yaml` or `GORED_CONFIG`; keys `port`, `dataDir`,
 `webDir`, `maxInflight`, `maxMessages`, `logLevel`,
 `authToken`, `allowedOrigins`, `rateLimit`, `backupKeep`, `backupInterval`,
-`credentialSecret`, `contextStorage`, `contextFlushInterval`; unknown keys are an error), `GORED_*` environment variables
+`credentialSecret`, `contextStorage`, `contextFlushInterval`, `adminAuth`; unknown keys are an error), `GORED_*` environment variables
 (`GORED_PORT`, `GORED_DATA_DIR`, `GORED_WEB_DIR`, `GORED_MAX_INFLIGHT`,
 `GORED_MAX_MESSAGES`, `GORED_LOG_LEVEL`,
 `GORED_AUTH_TOKEN`, `GORED_ALLOWED_ORIGINS`, `GORED_RATE_LIMIT`,

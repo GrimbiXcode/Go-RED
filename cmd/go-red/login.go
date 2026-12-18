@@ -1,0 +1,180 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"mime"
+	"net/http"
+	"path/filepath"
+	"strings"
+
+	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
+)
+
+// The login endpoints follow Node-RED's (docs/PROTOCOL.md, "Users"):
+// GET /auth/login says how to log in, POST /auth/token trades a user name
+// and password for an access token (OAuth 2 password grant), POST
+// /auth/revoke ends a token. They are public; the token is then sent as
+// "Authorization: Bearer <token>" like the static -auth-token.
+
+// loginClients are the client_id values Node-RED accepts.
+var loginClients = map[string]bool{"node-red-editor": true, "node-red-admin": true}
+
+// handleLogin answers GET /auth/login: the prompts of the credentials
+// login when users are configured, an empty object when there are none
+// (Node-RED's answer for "no login needed"; a static token is then asked
+// for only when a request is refused).
+func (a *authenticator) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if a == nil || a.users == nil {
+		writeJSON(w, http.StatusOK, map[string]any{})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"type": "credentials",
+		"prompts": []map[string]string{
+			{"id": "username", "type": "text", "label": "user.username"},
+			{"id": "password", "type": "password", "label": "user.password"},
+		},
+	})
+}
+
+// loginForm reads the fields of a token or revoke request, sent as a form
+// (as Node-RED's clients do) or as a JSON object.
+func loginForm(w http.ResponseWriter, r *http.Request) (map[string]string, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	fields := map[string]string{}
+	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if mediaType == "application/json" {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			return nil, false
+		}
+		for k, v := range body {
+			if s, ok := v.(string); ok {
+				fields[k] = s
+			}
+		}
+		return fields, true
+	}
+	if err := r.ParseForm(); err != nil {
+		return nil, false
+	}
+	for k := range r.PostForm {
+		fields[k] = r.PostForm.Get(k)
+	}
+	return fields, true
+}
+
+// handleToken answers POST /auth/token with
+// {access_token, expires_in, token_type} for a valid user name and password.
+// The token's permission is the user's, narrowed to the requested scope
+// ("read" asks for less).
+func (a *authenticator) handleToken(w http.ResponseWriter, r *http.Request) {
+	if a == nil || a.users == nil {
+		writeError(w, http.StatusNotFound, "no users are configured")
+		return
+	}
+	fields, ok := loginForm(w, r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if !loginClients[fields["client_id"]] {
+		writeError(w, http.StatusBadRequest, "unknown client_id")
+		return
+	}
+	if fields["grant_type"] != "password" {
+		writeError(w, http.StatusBadRequest, "unsupported grant_type")
+		return
+	}
+	scope := adminauth.PermissionAll
+	if s := strings.TrimSpace(fields["scope"]); s != "" {
+		p, err := adminauth.ParsePermission(s)
+		if err != nil || p == adminauth.PermissionNone {
+			writeError(w, http.StatusBadRequest, "unsupported scope")
+			return
+		}
+		scope = p
+	}
+	user, ok := a.users.Authenticate(fields["username"], fields["password"])
+	if !ok {
+		slog.Warn("login failed", "user", sanitizeString(fields["username"]), "client", clientKey(r))
+		writeError(w, http.StatusForbidden, "invalid user name or password")
+		return
+	}
+	token, expiry, err := a.sessions.Create(user.Username, user.Permission.Narrow(scope))
+	if err != nil {
+		slog.Error("failed to create a session", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	slog.Info("login", "user", user.Username)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"access_token": token,
+		"expires_in":   int(expiry.Seconds()),
+		"token_type":   "Bearer",
+	})
+}
+
+// handleRevoke answers POST /auth/revoke: the token in the body (or, if
+// there is none, the one the request is sent with) stops working.
+func (a *authenticator) handleRevoke(w http.ResponseWriter, r *http.Request) {
+	if a == nil || a.sessions == nil {
+		writeJSON(w, http.StatusOK, map[string]any{})
+		return
+	}
+	fields, ok := loginForm(w, r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	token := fields["token"]
+	if token == "" {
+		token = tokenFromRequest(r)
+	}
+	if err := a.sessions.Revoke(token); err != nil {
+		slog.Error("failed to revoke a session", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{})
+}
+
+// sessionsFile is where the logins live, in the data directory (Node-RED
+// keeps them in .sessions.json of its user directory too).
+const sessionsFile = ".sessions.json"
+
+// openAdminAuth builds the users and their sessions from the adminAuth
+// configuration; all nil without one. Sessions of users removed from the
+// configuration, or whose permission shrank, end here.
+func openAdminAuth(config Config) (*adminauth.Users, *adminauth.Sessions, adminauth.Permission, error) {
+	if config.AdminAuth == nil {
+		return nil, nil, adminauth.PermissionNone, nil
+	}
+	users, anonymous, err := config.AdminAuth.users()
+	if err != nil {
+		return nil, nil, "", err
+	}
+	sessions, err := adminauth.OpenSessions(filepath.Join(config.DataDir, sessionsFile), config.AdminAuth.sessionExpiry())
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if err := sessions.RevokeUsersExcept(users); err != nil {
+		return nil, nil, "", err
+	}
+	slog.Info("users configured", "users", users.Len(), "anonymous", string(anonymous))
+	return users, sessions, anonymous, nil
+}
+
+// hashPasswordFromStdin reads one line and returns its bcrypt hash
+// (-hash-password); the password never appears on the command line.
+func hashPasswordFromStdin(in io.Reader) (string, error) {
+	line, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	return adminauth.HashPassword(strings.TrimRight(line, "\r\n"))
+}

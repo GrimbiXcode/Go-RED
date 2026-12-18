@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/subtle"
 	"errors"
 	"net"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
 )
 
 // The security baseline (docs/NEXT_LEVEL_PLAN.md, Phase 6):
@@ -66,11 +69,21 @@ func tokenFromRequest(r *http.Request) string {
 	return r.URL.Query().Get("access_token")
 }
 
+// isPublicPath lists the endpoints anyone may call: health and version
+// for probes, and the login endpoints.
+func isPublicPath(p string) bool {
+	switch p {
+	case "/api/health", "/api/version", "/auth/login", "/auth/token", "/auth/revoke":
+		return true
+	}
+	return false
+}
+
 // isProtectedPath says which paths the token guards. Health and version
 // stay public for probes, and the editor itself is static content.
 func isProtectedPath(p string) bool {
 	switch {
-	case p == "/api/health", p == "/api/version":
+	case isPublicPath(p):
 		return false
 	case strings.HasPrefix(p, "/api/"), p == "/ws", p == "/metrics":
 		return true
@@ -78,23 +91,97 @@ func isProtectedPath(p string) bool {
 	return false
 }
 
-// requireAuth answers protected requests without the token with 401.
-func requireAuth(token string, next http.Handler) http.Handler {
+// identity is who a request comes from and what it may do.
+type identity struct {
+	// Username is the logged-in user; empty for the static token and for
+	// requests without a login.
+	Username   string
+	Permission adminauth.Permission
+}
+
+type identityKey struct{}
+
+// identityOf returns the identity the middleware attached to r.
+func identityOf(r *http.Request) (identity, bool) {
+	id, ok := r.Context().Value(identityKey{}).(identity)
+	return id, ok
+}
+
+// authenticator guards the protected paths. A request is let through with
+// the static token (-auth-token, full permission), with the token of a
+// user session (adminAuth) or, without any token, with the anonymous
+// permission (adminAuth default). A user who may only read gets 403 for
+// anything but GET, HEAD and OPTIONS.
+type authenticator struct {
+	static    []byte
+	users     *adminauth.Users
+	sessions  *adminauth.Sessions
+	anonymous adminauth.Permission
+}
+
+// newAuthenticator returns nil when neither a token nor users are set.
+func newAuthenticator(opts routerOptions) *authenticator {
+	if opts.AuthToken == "" && opts.Users == nil {
+		return nil
+	}
+	a := &authenticator{users: opts.Users, sessions: opts.Sessions, anonymous: opts.AnonymousPermission}
+	if opts.AuthToken != "" {
+		a.static = []byte(opts.AuthToken)
+	}
+	if a.users != nil && a.sessions == nil {
+		a.sessions, _ = adminauth.OpenSessions("", 0)
+	}
+	return a
+}
+
+// identify works out who r comes from; ok is false for a token that is
+// not valid, or no token where a login is needed.
+func (a *authenticator) identify(r *http.Request) (identity, bool) {
+	token := tokenFromRequest(r)
 	if token == "" {
+		if a.anonymous.CanRead() {
+			return identity{Permission: a.anonymous}, true
+		}
+		return identity{}, false
+	}
+	if a.static != nil && subtle.ConstantTimeCompare([]byte(token), a.static) == 1 {
+		return identity{Permission: adminauth.PermissionAll}, true
+	}
+	if a.sessions != nil {
+		if sess, ok := a.sessions.Lookup(token); ok {
+			return identity{Username: sess.Username, Permission: sess.Permission}, true
+		}
+	}
+	return identity{}, false
+}
+
+// readOnlyMethod reports whether a request with this method changes nothing.
+func readOnlyMethod(method string) bool {
+	return method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
+}
+
+// middleware answers protected requests without a valid login with 401,
+// and writes by a reader with 403.
+func (a *authenticator) middleware(next http.Handler) http.Handler {
+	if a == nil {
 		return next
 	}
-	expected := []byte(token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !isProtectedPath(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if subtle.ConstantTimeCompare([]byte(tokenFromRequest(r)), expected) != 1 {
+		id, ok := a.identify(r)
+		if !ok {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="go-red"`)
 			writeError(w, http.StatusUnauthorized, "authentication required")
 			return
 		}
-		next.ServeHTTP(w, r)
+		if !readOnlyMethod(r.Method) && !id.Permission.CanWrite() {
+			writeError(w, http.StatusForbidden, "permission denied")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), identityKey{}, id)))
 	})
 }
 

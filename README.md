@@ -126,6 +126,7 @@ the file are an error.
 | `-context-storage` | `GORED_CONTEXT_STORAGE` | `default=memory` | named context stores as `name=module` (`memory`, `localfilesystem`), e.g. `default=memory,file=localfilesystem`; `default=<name>` makes another store the default (YAML: `contextStorage`, see below) |
 | `-context-flush-interval` | `GORED_CONTEXT_FLUSH_INTERVAL` | `30s` | how often `localfilesystem` stores write changed context (also on undeploy and shutdown) |
 | `-import-context <dir>` | – | – | one-off: copy a Node-RED `localfilesystem` context directory (`<userDir>/context`) into a `localfilesystem` store (`-import-context-store`, default `default`) and exit; run it with the server stopped, after importing the flows. Flows are matched by their node IDs, using the installation's `flows.json` next to the directory (or `-import-context-flows`) |
+| `-hash-password` | – | – | one-off: read a password from standard input, print its bcrypt hash for `adminAuth` and exit |
 | `-web-dir` | `GORED_WEB_DIR` | embedded | serve the editor from a directory (development) |
 | `-log-level` | `GORED_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 
@@ -138,7 +139,16 @@ rateLimit: 30
 contextStorage:            # like Node-RED's contextStorage
   default: { module: memory }
   file: { module: localfilesystem, flushInterval: 10s }
+adminAuth:                 # like Node-RED's adminAuth (file only)
+  users:
+    - username: admin
+      password: "$2a$10$..." # echo -n secret | go-red -hash-password
+      permissions: "*"       # or read
 ```
+
+With `adminAuth` the editor asks for a user name and password and the API
+accepts the tokens of `POST /auth/token`; `docs/PROTOCOL.md` (*Users*) has
+the details.
 
 Nodes pick a context store per access: `flow.get("count", "file")` in a
 Function node, `#:(file)::count` as a flow/global key in Change, Switch and

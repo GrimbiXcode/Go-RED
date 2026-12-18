@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/GrimbiXcode/Go-RED/cmd/go-red/websocket"
+	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
 	"github.com/GrimbiXcode/Go-RED/internal/nodered"
@@ -95,6 +96,15 @@ func main() {
 		os.Exit(0)
 	}
 	setupLogging(config.LogLevel)
+	if config.HashPassword {
+		hash, err := hashPasswordFromStdin(os.Stdin)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "go-red: hash password:", err)
+			os.Exit(1)
+		}
+		fmt.Println(hash)
+		os.Exit(0)
+	}
 	if config.ImportContext != "" {
 		report, err := importNodeREDContext(config)
 		if err != nil {
@@ -108,7 +118,7 @@ func main() {
 		os.Exit(0)
 	}
 	slog.Info("starting Go-RED", "version", version, "port", config.Port, "dataDir", config.DataDir, "webDir", config.WebUIDir,
-		"auth", config.AuthToken != "", "allowedOrigins", config.AllowedOrigins, "rateLimit", config.RateLimit)
+		"auth", config.AuthToken != "", "users", config.AdminAuth != nil, "allowedOrigins", config.AllowedOrigins, "rateLimit", config.RateLimit)
 
 	nodeRegistry := registry.GetGlobalRegistry()
 	slog.Info("node registry initialized", "nodeTypes", len(nodeRegistry.GetAllNodes()))
@@ -116,6 +126,12 @@ func main() {
 	flowStore, subflowStore, err := openFlowStore(config, nodeRegistry)
 	if err != nil {
 		slog.Error("failed to open the flow store", "err", err)
+		os.Exit(1)
+	}
+
+	users, sessions, anonymous, err := openAdminAuth(config)
+	if err != nil {
+		slog.Error("failed to set up the users", "err", err)
 		os.Exit(1)
 	}
 
@@ -156,10 +172,13 @@ func main() {
 	server := &http.Server{
 		Addr: ":" + strconv.Itoa(config.Port),
 		Handler: newRouter(flowEngine, nodeRegistry, wsHandler, routerOptions{
-			WebDir:             config.WebUIDir,
-			AuthToken:          config.AuthToken,
-			AllowedOrigins:     config.AllowedOrigins,
-			RateLimitPerMinute: config.RateLimit,
+			WebDir:              config.WebUIDir,
+			AuthToken:           config.AuthToken,
+			AllowedOrigins:      config.AllowedOrigins,
+			RateLimitPerMinute:  config.RateLimit,
+			Users:               users,
+			Sessions:            sessions,
+			AnonymousPermission: anonymous,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -270,6 +289,11 @@ type routerOptions struct {
 	AuthToken          string
 	AllowedOrigins     []string
 	RateLimitPerMinute int
+	// Users, Sessions and AnonymousPermission come from adminAuth; Users
+	// nil means no user logins.
+	Users               *adminauth.Users
+	Sessions            *adminauth.Sessions
+	AnonymousPermission adminauth.Permission
 }
 
 // newRouter wires every REST route, the WebSocket endpoint (when ws is not
@@ -282,6 +306,8 @@ func newRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.W
 	}
 	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now()}
 	limiter := newRateLimiter(opts.RateLimitPerMinute)
+	auth := newAuthenticator(opts)
+	logins := newRateLimiter(opts.RateLimitPerMinute)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.handleHealth)
@@ -305,11 +331,14 @@ func newRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.W
 	mux.HandleFunc("GET /api/links", s.handleGetLinks)
 	mux.HandleFunc("GET /api/nodes", s.handleGetNodes)
 	mux.HandleFunc("GET /api/nodes/{type}", s.handleGetNode)
+	mux.HandleFunc("GET /auth/login", auth.handleLogin)
+	mux.HandleFunc("POST /auth/token", logins.limit(auth.handleToken))
+	mux.HandleFunc("POST /auth/revoke", auth.handleRevoke)
 	if ws != nil {
 		mux.HandleFunc("GET /ws", ws.ServeWebSocket)
 	}
 	mux.Handle("/", webHandler(opts.WebDir))
-	return corsMiddleware(opts.AllowedOrigins, requireAuth(opts.AuthToken, mux))
+	return corsMiddleware(opts.AllowedOrigins, auth.middleware(mux))
 }
 
 // webHandler serves the editor: from dir when one is configured (-web-dir,
