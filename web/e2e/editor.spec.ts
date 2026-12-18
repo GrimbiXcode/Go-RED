@@ -77,7 +77,9 @@ test.describe('flow editor', () => {
   });
 
   test('a flow URL survives a reload and the SPA fallback serves the app', async ({ page, request }) => {
-    const response = await request.get(`/flow/${FLOW_ID}`);
+    // A browser navigation gets the editor; without text/html the same path
+    // is Node-RED's admin API.
+    const response = await request.get(`/flow/${FLOW_ID}`, { headers: { Accept: 'text/html' } });
     expect(response.status()).toBe(200);
     expect(await response.text()).toContain('<div id="root">');
 
