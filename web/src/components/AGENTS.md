@@ -48,7 +48,7 @@ path. Components export only named symbols (no default exports).
 | `SubflowPropertiesTray.tsx`, `GroupEditTray.tsx` | Trays for a subflow's description, category, color and env defaults, and a group's name and env (Done applies; group tray can ungroup). Both use `SideTray.tsx` (shell) and `EnvFields.tsx` (env list through the schema `list` widget). |
 | `NodeEditTray.tsx` | Slide-in tray for `editorStore.configNodeId` with tabs `properties`, `description`, `appearance`; renders `PropertyFields` from `configSchema`, validates on every change (`validateConfig`), Done (`config-done`) only while valid; `onSave(patch: NodePatch)` (`NodePatch` from `lib/flowDocument`). For a subflow instance `onEditSubflow` adds a link to the definition; the env overrides come from the instance type's schema. |
 | `ExportModal.tsx` | Download as Go-RED JSON or Node-RED `flows.json` (`api.exportFlow`). |
-| `ImportModal.tsx` | File picker with preview (`previewNodeRed` lists unsupported types against `nodeTypesStore`), then `flowStore.importFlow`, which also refreshes the flow list (and the subflows when the file had any; a file with only subflows opens no flow). |
+| `ImportModal.tsx` | File picker with preview (`previewNodeRed` lists unsupported types against `nodeTypesStore`); for a Node-RED export a second picker for `flows_cred.json` and the `credentialSecret` (sent together as one body by `api.importFlow`), then `flowStore.importFlow`, which also refreshes the flow list (and the subflows when the file had any; a file with only subflows opens no flow). |
 | `ShortcutHelp.tsx` | Keyboard reference opened with `?` (`shortcut-help`). |
 | `JsonTree.tsx` | Collapsible JSON view used by debug entries. |
 

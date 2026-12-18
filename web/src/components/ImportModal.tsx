@@ -47,7 +47,10 @@ export function ImportModal({ isOpen, onClose, onFlowImported }: ImportModalProp
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState<string>('');
+  const [credentialsFile, setCredentialsFile] = useState<File | null>(null);
+  const [credentialSecret, setCredentialSecret] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const credentialsInputRef = useRef<HTMLInputElement>(null);
 
   const handleFileChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
@@ -103,7 +106,11 @@ export function ImportModal({ isOpen, onClose, onFlowImported }: ImportModalProp
     try {
       setIsImporting(true);
       setError('');
-      const result = await useFlowStore.getState().importFlow(selectedFile);
+      const importFlow = useFlowStore.getState().importFlow;
+      const result =
+        preview?.format === 'node-red' && credentialsFile
+          ? await importFlow(selectedFile, { file: credentialsFile, secret: credentialSecret })
+          : await importFlow(selectedFile);
       if (result.format === 'node-red') notify('success', t('import.successMany', { count: result.flows.length }));
       else notify('success', t('import.success', { name: result.name }));
       if (result.warnings.length > 0) {
@@ -118,13 +125,16 @@ export function ImportModal({ isOpen, onClose, onFlowImported }: ImportModalProp
     } finally {
       setIsImporting(false);
     }
-  }, [selectedFile, onClose, onFlowImported, t]);
+  }, [selectedFile, preview, credentialsFile, credentialSecret, onClose, onFlowImported, t]);
 
   const handleReset = useCallback(() => {
     setSelectedFile(null);
     setPreview(null);
     setError('');
+    setCredentialsFile(null);
+    setCredentialSecret('');
     if (fileInputRef.current) fileInputRef.current.value = '';
+    if (credentialsInputRef.current) credentialsInputRef.current.value = '';
   }, []);
 
   if (!isOpen) {
@@ -145,9 +155,11 @@ export function ImportModal({ isOpen, onClose, onFlowImported }: ImportModalProp
           <p className="text-sm text-muted mb-4">{t('import.text')}</p>
 
           <div className="mb-4">
-            <label className="block text-xs font-medium text-fg mb-2">{t('import.fileLabel')}</label>
+            <label className="block text-xs font-medium text-fg mb-2" htmlFor="import-flow-file">
+              {t('import.fileLabel')}
+            </label>
             <div className="flex gap-2">
-              <input type="file" ref={fileInputRef} onChange={handleFileChange} accept=".json" className="flex-1 text-xs" disabled={isImporting} />
+              <input id="import-flow-file" type="file" ref={fileInputRef} onChange={handleFileChange} accept=".json" className="flex-1 text-xs" disabled={isImporting} />
               <button
                 className="px-3 py-1.5 bg-sunken text-fg rounded hover:bg-line text-xs"
                 onClick={() => fileInputRef.current?.click()}
@@ -157,6 +169,40 @@ export function ImportModal({ isOpen, onClose, onFlowImported }: ImportModalProp
               </button>
             </div>
           </div>
+
+          {preview?.format === 'node-red' && (
+            <div className="mb-4 space-y-2" data-testid="import-credentials">
+              <label className="block text-xs font-medium text-fg" htmlFor="import-credentials-file">
+                {t('import.credentialsLabel')}
+              </label>
+              <input
+                id="import-credentials-file"
+                type="file"
+                ref={credentialsInputRef}
+                accept=".json"
+                className="w-full text-xs"
+                disabled={isImporting}
+                onChange={(event) => setCredentialsFile(event.target.files?.[0] ?? null)}
+              />
+              {credentialsFile && (
+                <>
+                  <label className="block text-xs font-medium text-fg" htmlFor="import-credential-secret">
+                    {t('import.credentialSecretLabel')}
+                  </label>
+                  <input
+                    id="import-credential-secret"
+                    type="password"
+                    autoComplete="off"
+                    className="w-full px-2 py-1 text-xs bg-panel text-fg border border-line rounded"
+                    value={credentialSecret}
+                    onChange={(event) => setCredentialSecret(event.target.value)}
+                    disabled={isImporting}
+                  />
+                  <p className="text-xs text-muted">{t('import.credentialSecretHint')}</p>
+                </>
+              )}
+            </div>
+          )}
 
           {error && <div className="bg-danger-soft text-danger-text p-3 rounded mb-4 text-xs">{t('import.errorPrefix', { message: error })}</div>}
 

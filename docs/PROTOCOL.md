@@ -33,7 +33,7 @@ the server log).
 | `GET /metrics` | – | Prometheus text format | see *Operations*; guarded by the token like the API |
 | `GET /api/flows` | – | `FlowSummary[]` | every known flow, running or not |
 | `POST /api/flows` | `FlowCreateRequest {id?, name, description?}` | `201 Flow` | `id` is optional; it must be a safe file name |
-| `POST /api/flows/import` | `Flow` (a Go-RED export) **or** a Node-RED `flows.json` array | `201 {status: "imported", format, flowId?, originalId?, name?, flows: [{flowId, originalId, name}], subflows: [{subflowId, originalId, name}], warnings: string[], message}` | `format` is `go-red` or `node-red`; every imported flow gets a fresh id, `originalId` echoes the file's; a Node-RED array yields one flow per tab (`flows`, first one in `flowId`) and `warnings` lists what could not be mapped (see *Node-RED import and export*). Rate limited (`429`, see *Authentication and origins*) |
+| `POST /api/flows/import` | `Flow` (a Go-RED export) **or** a Node-RED `flows.json` array **or** `{flows: <flows.json array>, credentials?: <flows_cred.json>, credentialSecret?: string}` | `201 {status: "imported", format, flowId?, originalId?, name?, flows: [{flowId, originalId, name}], subflows: [{subflowId, originalId, name}], warnings: string[], message}` | `format` is `go-red` or `node-red`; every imported flow gets a fresh id, `originalId` echoes the file's; a Node-RED array yields one flow per tab (`flows`, first one in `flowId`) and `warnings` lists what could not be mapped (see *Node-RED import and export*). Rate limited (`429`, see *Authentication and origins*) |
 | `GET /api/flows/{id}` | – | `Flow` | the **draft definition**, including `deployedAt` |
 | `PUT /api/flows/{id}` | `FlowUpdateRequest {name?, description?, nodes?, connections?, groups?, config?, order?, baseRevision?}` | `Flow` | saves the draft only; a running instance is untouched until the next deploy. A body with only `order` moves the tab and does not count as an edit (`updatedAt` and `revision` stay). With `baseRevision` (the `revision` of the `Flow` the change was made on) an update of a flow changed since is refused with `409`; without it there is no check |
 | `DELETE /api/flows/{id}` | – | `{status: "deleted", flowId}` | stops the flow first |
@@ -222,7 +222,19 @@ quarantined files in `<dataDir>/quarantine/subflows/`.
 
 `internal/nodered` converts between Node-RED's `flows.json` (a flat array of
 objects with `type`, `z`, `x`, `y`, `wires`) and Go-RED flows, in both
-directions. The import is detected by the body's first byte (`[`).
+directions. The import is detected by the body's first byte (`[`), or by
+an object whose `flows` is such an array.
+
+That object brings Node-RED's credentials along: `credentials` is the
+content of `flows_cred.json`, either in the clear (`credentialSecret:
+false` in Node-RED) or encrypted as `{"$": "<32 hex digits IV><base64>"}`
+(AES-256-CTR, key the SHA-256 of the secret). `credentialSecret` is the one
+from `settings.js`, or `_credentialSecret` from `.config.runtime.json` when
+Node-RED generated it. Each node's entry is mapped like the `credentials`
+of an export (table below), so secrets end up in the credential store.
+Without the secret, or with a wrong one, the flows are imported without
+secrets and the first warning says so. The editor's import dialog offers
+the file and the secret for a Node-RED export.
 
 | Node-RED | Go-RED |
 |---|---|

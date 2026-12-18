@@ -707,7 +707,14 @@ func (s *server) handleImportFlow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if nodered.IsExport(body) {
-		s.importNodeRED(w, body)
+		result, err := nodered.Import(body)
+		s.importNodeRED(w, result, err)
+		return
+	}
+	if env, ok := nodered.ParseEnvelope(body); ok {
+		// A Node-RED export with its flows_cred.json.
+		result, err := nodered.ImportEnvelope(env)
+		s.importNodeRED(w, result, err)
 		return
 	}
 
@@ -798,9 +805,8 @@ func decodeGoREDExport(body []byte, out *goREDExport) error {
 	return json.Unmarshal(upgraded, out)
 }
 
-// importNodeRED imports every tab of a Node-RED export as its own flow.
-func (s *server) importNodeRED(w http.ResponseWriter, body []byte) {
-	result, err := nodered.Import(body)
+// importNodeRED adds every tab of a parsed Node-RED export as its own flow.
+func (s *server) importNodeRED(w http.ResponseWriter, result *nodered.ImportResult, err error) {
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

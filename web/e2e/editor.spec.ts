@@ -1,3 +1,5 @@
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 
 /**
@@ -529,6 +531,29 @@ test.describe('flow editor', () => {
     expect(items.find((item) => item.id === 'n1')).toMatchObject({ type: 'inject', z: main!.id, payload: 'tick', payloadType: 'str', wires: [['n2']] });
     expect(items.find((item) => item.id === 'n2')).toMatchObject({ type: 'function', func: 'msg.count = 1;\nreturn msg;', wires: [['n3']] });
     expect(items.find((item) => item.id === 'n4')).toBeUndefined();
+  });
+  test('a Node-RED export imports with its encrypted flows_cred.json', async ({ page, request }) => {
+    const testdata = fileURLToPath(new URL('../../internal/nodered/testdata', import.meta.url));
+    await deleteOtherFlows(request);
+    await page.goto(`/flow/${FLOW_ID}`);
+    await page.getByRole('button', { name: 'Main menu' }).click();
+    await page.getByRole('menuitem', { name: 'Import…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Import flow' });
+    await dialog.getByLabel('Flow file').setInputFiles(path.join(testdata, 'nodered4-flows.json'));
+    await dialog.getByLabel('Credentials (flows_cred.json, optional)').setInputFiles(path.join(testdata, 'nodered4-flows_cred.json'));
+    await dialog.getByLabel('credentialSecret of the Node-RED installation').fill('go-red-test-secret');
+    await dialog.getByRole('button', { name: 'Import', exact: true }).click();
+    await expect(page.getByText('1 flow imported from Node-RED')).toBeVisible();
+    await expect(page.getByText(/Import finished with/)).toHaveCount(0);
+
+    const flows: { id: string; name: string }[] = await (await request.get('/api/flows')).json();
+    const imported = flows.find((f) => f.name === 'Credentials');
+    expect(imported).toBeTruthy();
+    const flow = await (await request.get(`/api/flows/${imported!.id}`)).json();
+    expect(flow.nodes.b0b0b0b0b0b0b0b0.config.username).toBe('mqtt-user');
+    expect(flow.nodes.b0b0b0b0b0b0b0b0.config.password).toBe('__PWRD__');
+    expect(flow.nodes.d2d2d2d2d2d2d2d2.config.authType).toBe('digest');
+    expect(flow.nodes.d2d2d2d2d2d2d2d2.config.password).toBe('__PWRD__');
   });
   test('a change rule set to a JSONata expression computes the value when the flow runs', async ({ page, request }) => {
     await seedFlow(

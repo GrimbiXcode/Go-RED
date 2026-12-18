@@ -87,9 +87,33 @@ func (w *warnings) list() []string {
 // connections, groups become groups, config nodes are copied into each
 // flow or subflow that references them.
 func Import(data []byte) (*ImportResult, error) {
+	return ImportWithCredentials(data, nil)
+}
+
+// ImportWithCredentials is Import with the credentials Node-RED keeps apart
+// in flows_cred.json (DecryptCredentials): each node gets its entry as
+// "credentials", as in an export made with credentials, and they are
+// mapped from there.
+func ImportWithCredentials(data []byte, creds Credentials) (*ImportResult, error) {
 	var raws []Raw
 	if err := json.Unmarshal(data, &raws); err != nil {
 		return nil, fmt.Errorf("not a Node-RED export: %w", err)
+	}
+	for _, raw := range raws {
+		fields, ok := creds[str(raw["id"])]
+		if !ok {
+			continue
+		}
+		merged, _ := raw["credentials"].(map[string]interface{})
+		if merged == nil {
+			merged = map[string]interface{}{}
+		}
+		for k, v := range fields {
+			if _, set := merged[k]; !set {
+				merged[k] = v
+			}
+		}
+		raw["credentials"] = merged
 	}
 
 	im := &importer{w: &warnings{}, configs: map[string]Raw{}, groups: map[string][]Raw{}}

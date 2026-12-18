@@ -206,10 +206,21 @@ export interface ImportResult {
   message: string;
 }
 
-// Import a flow file: a Go-RED flow object or a Node-RED export array (one flow per tab).
-export const importFlow = async (file: File): Promise<ImportResult> => {
+/** Node-RED's flows_cred.json and the credentialSecret that decrypts it, imported with a Node-RED export. */
+export interface ImportCredentials {
+  file: File;
+  secret: string;
+}
+
+// Import a flow file: a Go-RED flow object or a Node-RED export array (one flow per tab),
+// optionally with Node-RED's credentials file.
+export const importFlow = async (file: File, credentials?: ImportCredentials): Promise<ImportResult> => {
   const content = await file.text();
-  const data: unknown = JSON.parse(content);
+  let data: unknown = JSON.parse(content);
+  if (credentials && Array.isArray(data)) {
+    const creds: unknown = JSON.parse(await credentials.file.text());
+    data = { flows: data, credentials: creds, credentialSecret: credentials.secret || undefined };
+  }
 
   const response = await apiRequest<ImportResult, unknown>('POST', '/flows/import', data);
   if (!response) {

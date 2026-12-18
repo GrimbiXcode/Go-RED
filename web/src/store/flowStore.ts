@@ -4,7 +4,7 @@ import type { Flow, FlowNode, NodeConnection } from '../types/flow';
 import type { FlowSummary } from '../types/api';
 import type { DeployResponse, FlowStatusEvent, Subflow } from '../types/generated';
 import * as api from '../utils/api';
-import type { DeployMode, ImportResult } from '../utils/api';
+import type { DeployMode, ImportCredentials, ImportResult } from '../utils/api';
 import { errorMessage } from '../utils/errors';
 import { generateId } from '../utils/id';
 import * as ops from '../lib/flowDocument';
@@ -92,7 +92,7 @@ export interface FlowState {
   createFlow: (name: string, description?: string) => Promise<Flow>;
   deleteFlow: (flowId: string) => Promise<void>;
   /** Imports a Go-RED or Node-RED file and refreshes the flow list. */
-  importFlow: (file: File) => Promise<ImportResult>;
+  importFlow: (file: File, credentials?: ImportCredentials) => Promise<ImportResult>;
   renameFlow: (name: string, description?: string) => void;
   /** Renames any flow, open or not. */
   renameFlowById: (flowId: string, name: string) => Promise<void>;
@@ -387,8 +387,8 @@ export const useFlowStore = create<FlowState>((set, get) => {
       get().applyFlowDeleted(flowId);
     },
 
-    importFlow: async (file) => {
-      const result = await api.importFlow(file);
+    importFlow: async (file, credentials) => {
+      const result = credentials ? await api.importFlow(file, credentials) : await api.importFlow(file);
       await get().loadFlows();
       if (result.subflows.length > 0) await useSubflowStore.getState().loadSubflows();
       return result;

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
+	"github.com/GrimbiXcode/Go-RED/internal/nodered"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/state"
 )
@@ -219,4 +221,48 @@ func TestMoreNodesKeepTheirSecrets(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// TestImportNodeREDWithCredentials imports flows.json and flows_cred.json
+// written by Node-RED 4: the MQTT broker password ends up in the
+// credential store (and so in the deployed node), masked in the API.
+func TestImportNodeREDWithCredentials(t *testing.T) {
+	read := func(name string) json.RawMessage {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "internal", "nodered", "testdata", name))
+		require.NoError(t, err)
+		return raw
+	}
+	dataDir := t.TempDir()
+	_, h := credentialServer(t, dataDir)
+	w := do(t, h, http.MethodPost, "/api/flows/import", nodered.Envelope{
+		Flows: read("nodered4-flows.json"), Credentials: read("nodered4-flows_cred.json"), CredentialSecret: "go-red-test-secret",
+	})
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	assert.NotContains(t, w.Body.String(), "mqtt-pass")
+	var resp struct {
+		FlowID   string   `json:"flowId"`
+		Warnings []string `json:"warnings"`
+	}
+	decodeBody(t, w, &resp)
+	assert.Empty(t, resp.Warnings)
+
+	var got dto.Flow
+	decodeBody(t, do(t, h, http.MethodGet, "/api/flows/"+resp.FlowID, nil), &got)
+	assert.Equal(t, registry.SecretPlaceholder, got.Nodes["b0b0b0b0b0b0b0b0"].Config["password"])
+	assert.Equal(t, "mqtt-user", got.Nodes["b0b0b0b0b0b0b0b0"].Config["username"])
+	data, err := state.OpenDataDir(dataDir)
+	require.NoError(t, err)
+	creds, _, err := state.OpenCredentialStore(data, state.CredentialOptions{Secret: "test-secret"})
+	require.NoError(t, err)
+	assert.Equal(t, "mqtt-pass", creds.Flow(resp.FlowID)["b0b0b0b0b0b0b0b0"]["password"], "the password is in the credential store")
+	assert.Equal(t, "http-pass", creds.Flow(resp.FlowID)["d2d2d2d2d2d2d2d2"]["password"])
+
+	// Without the secret: imported, without secrets, with a warning.
+	w = do(t, h, http.MethodPost, "/api/flows/import", nodered.Envelope{
+		Flows: read("nodered4-flows.json"), Credentials: read("nodered4-flows_cred.json"),
+	})
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	decodeBody(t, w, &resp)
+	require.NotEmpty(t, resp.Warnings)
+	assert.Contains(t, resp.Warnings[0], "credentialSecret")
 }
