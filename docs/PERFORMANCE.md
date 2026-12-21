@@ -50,6 +50,20 @@ messages per second per core. The old README claim of "> 100,000
 messages/second" is therefore true for simple Go-node flows and false for
 flows with a function node on one core; the table is what to quote.
 
+## Extensions
+
+Nodes in another process (`docs/EXTENSIONS.md`), small messages, source →
+extension node → sink (2026-12-21, 4 vCPU, `-count 3`):
+
+```bash
+go test ./internal/extension -run '^$' -bench . -benchtime 20000x -count 3
+```
+
+| Extension | Many messages in flight | One at a time |
+|---|---|---|
+| Go | 65 000 – 72 000 msg/s | 115 – 132 µs per message |
+| Node.js | 67 000 – 72 000 msg/s | 124 – 139 µs per message |
+
 ## JSONata
 
 Seit Parity-Phase 4.1 ist `internal/jsonata` eine Go-Portierung der

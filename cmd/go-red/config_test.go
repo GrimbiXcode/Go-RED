@@ -153,3 +153,22 @@ func TestOpenContextStores(t *testing.T) {
 	assert.Equal(t, "disk", def, "a single store is the default")
 	require.NoError(t, stores["disk"].Close())
 }
+
+func TestExtensionsFromConfigFile(t *testing.T) {
+	load := func(yaml string) (Config, error) {
+		file := filepath.Join(t.TempDir(), "c.yaml")
+		require.NoError(t, os.WriteFile(file, []byte(yaml), 0o600))
+		cfg, _, err := loadConfig([]string{"-config", file}, func(string) string { return "" })
+		return cfg, err
+	}
+	cfg, err := load("extensions:\n  - name: a\n    command: [node, a.js]\n    env: {X: \"1\"}\n")
+	require.NoError(t, err)
+	require.Len(t, cfg.Extensions, 1)
+	assert.Equal(t, []string{"node", "a.js"}, cfg.Extensions[0].Command)
+	assert.Equal(t, "1", cfg.Extensions[0].Env["X"])
+
+	_, err = load("extensions:\n  - name: a\n")
+	assert.ErrorContains(t, err, "no command")
+	_, err = load("extensions:\n  - {name: a, command: [x]}\n  - {name: a, command: [y]}\n")
+	assert.ErrorContains(t, err, "two extensions")
+}

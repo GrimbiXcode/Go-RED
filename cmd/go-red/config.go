@@ -15,6 +15,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
+	"github.com/GrimbiXcode/Go-RED/internal/extension"
 )
 
 // Config holds the server configuration. Values come from, in rising
@@ -64,6 +65,9 @@ type Config struct {
 	// API, as Node-RED's adminAuth setting does; only the config file sets
 	// it.
 	AdminAuth *AdminAuthConfig `yaml:"adminAuth"`
+	// Extensions are processes that provide more node types
+	// (docs/EXTENSIONS.md); only the config file sets them.
+	Extensions []extension.Config `yaml:"extensions"`
 
 	// ImportContext, set only on the command line, makes the server copy a
 	// Node-RED context directory into a context store and exit
@@ -188,7 +192,7 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	// keeps what file and environment said.
 	fs := flag.NewFlagSet("go-red", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	fs.String("config", file, "YAML config file (keys: port, dataDir, webDir, maxInflight, maxMessages, logLevel, authToken, allowedOrigins, rateLimit, backupKeep, backupInterval, credentialSecret, contextStorage, contextFlushInterval, adminAuth)")
+	fs.String("config", file, "YAML config file (keys: port, dataDir, webDir, maxInflight, maxMessages, logLevel, authToken, allowedOrigins, rateLimit, backupKeep, backupInterval, credentialSecret, contextStorage, contextFlushInterval, adminAuth, extensions)")
 	fs.IntVar(&cfg.Port, "port", cfg.Port, "Port to listen on")
 	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "Directory for flow data")
 	fs.StringVar(&cfg.WebUIDir, "web-dir", cfg.WebUIDir, "Serve the editor from this directory instead of the embedded build (development)")
@@ -340,6 +344,16 @@ func splitList(s string) []string {
 func (c Config) validate() error {
 	if c.Port < 1 || c.Port > 65535 {
 		return fmt.Errorf("port must be between 1 and 65535, got %d", c.Port)
+	}
+	names := map[string]bool{}
+	for _, x := range c.Extensions {
+		if err := x.Check(); err != nil {
+			return err
+		}
+		if names[x.Name] {
+			return fmt.Errorf("two extensions are named %q", x.Name)
+		}
+		names[x.Name] = true
 	}
 	if c.MaxInflight < 1 {
 		return fmt.Errorf("max-inflight must be at least 1, got %d", c.MaxInflight)

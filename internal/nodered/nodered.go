@@ -383,7 +383,7 @@ func convertNode(raw Raw, w *warnings) *engine.Node {
 		node.Name = "Comment"
 	}
 	config, known := convertConfig(typ, raw, w)
-	if !known {
+	if _, extension := extensionProperties(typ); !known && !extension {
 		w.add("node type %q is not available in Go-RED; the node was kept and drops its messages", typ)
 	}
 	if _, hasWires := raw["wires"]; !known && !hasWires {

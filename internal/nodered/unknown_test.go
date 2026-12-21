@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
 const contribFlow = `[
@@ -50,4 +52,14 @@ func TestUnknownConfigNodesMayReferToEachOther(t *testing.T) {
 	result, err := Import([]byte(`[{"id":"t","type":"tab"},{"id":"n","type":"x-in","z":"t","cfg":"a","wires":[[]]},{"id":"a","type":"x-a","b":"b"},{"id":"b","type":"x-b","a":"a"}]`))
 	require.NoError(t, err)
 	assert.Len(t, result.Flows[0].Nodes, 3)
+}
+
+func TestExtensionTypesImportWithTheirCredentials(t *testing.T) {
+	require.NoError(t, registry.GetGlobalRegistry().RegisterFactory("ext-test", func() registry.Node { return nil }, registry.NodeMetadata{
+		Type: "ext-test", ConfigSchema: registry.Schema{Properties: map[string]registry.Property{"token": {Widget: registry.WidgetCredential}}},
+	}))
+	result, err := Import([]byte(`[{"id":"t","type":"tab"},{"id":"n","type":"ext-test","z":"t","url":"u","credentials":{"token":"s","other":"x"},"wires":[[]]}]`))
+	require.NoError(t, err)
+	assert.Empty(t, result.Warnings)
+	assert.Equal(t, map[string]any{"url": "u", "token": "s"}, result.Flows[0].Nodes["n"].Config)
 }

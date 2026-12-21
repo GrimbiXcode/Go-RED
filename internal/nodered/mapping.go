@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
 // Everything Node-RED puts on a node besides its configuration.
@@ -23,6 +24,14 @@ var credentialFields = map[string]map[string]string{
 	// Files uploaded in Node-RED's editor arrive as certdata/keydata/cadata;
 	// Go-RED keeps them inline (certType "pem"), the key as a secret.
 	"tls-config": {"passphrase": "passphrase", "certdata": "cert", "keydata": "keyPem", "cadata": "ca"},
+}
+
+// extensionProperties returns the config properties of a type that
+// convertConfig has no mapping for but that is registered: an extension
+// provides it, with Node-RED's own property names.
+func extensionProperties(typ string) (map[string]registry.Property, bool) {
+	meta, err := registry.GetGlobalRegistry().GetMetadata(typ)
+	return meta.ConfigSchema.Properties, err == nil
 }
 
 // importCredentials copies the known credentials of a node into c and warns
@@ -432,6 +441,15 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 			if !structuralKeys[k] {
 				c[k] = v
 			}
+		}
+		if props, ok := extensionProperties(typ); ok {
+			creds, _ := raw["credentials"].(map[string]interface{})
+			for k, v := range creds {
+				if _, defined := props[k]; defined && !isCredentialMarker(k) {
+					c[k] = v
+				}
+			}
+			return c, false
 		}
 		importCredentials(typ, raw, c, w)
 		return c, false

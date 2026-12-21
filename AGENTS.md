@@ -16,6 +16,8 @@ cmd/gentypes/          go generate: Go DTOs -> web/src/types/generated.ts
 internal/engine/       flows, per-flow dispatch, runtime events, benchmarks
 internal/registry/     node types, schema v2, NodeRuntime, context stores
 internal/nodes/*/      48 built-in nodes, one package each; base/ = shared helpers
+internal/extension/    node types from other processes (JSON lines over stdin/stdout)
+extensions/            example extension and the host for Node-RED contrib nodes (JS)
 internal/nodered/      Node-RED flows.json import and export
 internal/state/        data directory layout, flow store (schemaVersion, backups, quarantine)
 internal/dto/          wire types for REST and WebSocket (source of generated.ts)
@@ -88,6 +90,7 @@ docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, pl
 - `docs/PROTOCOL.md` - REST, WebSocket, schemas, auth, config, persistence format
 - `docs/ARCHITECTURE.md` - components, dispatch, lifecycle, events, editor
 - `docs/NODE_DEVELOPMENT.md` - writing a node, `internal/nodes/base`, cancellation
+- `docs/EXTENSIONS.md` - extension protocol, Node-RED contrib nodes
 - `docs/PERFORMANCE.md` - benchmark results and how to read them
 - `docs/NEXT_LEVEL_PLAN.md` - the phased plan and what each phase changed
 - `docs/NODE_RED_PARITY_PLAN.md` - what is missing for Node-RED parity, phased

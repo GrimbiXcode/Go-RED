@@ -93,7 +93,7 @@ measured are in [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
 | Editor | React, embedded in the binary | bundled with the runtime |
 | Built-in nodes | 48, close to the Node-RED core palette | core palette |
 | Function node | JavaScript (goja): `msg`, several outputs, `node.send`/`done`/`status`, context, `env`, timers, `await`, On Start/On Stop; no npm modules | JavaScript (V8), the same API, npm modules |
-| Additional nodes | Go packages compiled in | npm packages installed at run time |
+| Additional nodes | Go packages compiled in, or extension processes in any language (prototype), which can also host many Node-RED contrib nodes (`docs/EXTENSIONS.md`) | npm packages installed at run time |
 | Subflows, groups | yes: nested subflows with instance env, groups with env; edited on the canvas, imported and exported (no subflow status output) | yes |
 | JSONata | yes: a Go port of the reference that passes its official test suite, in Change, Switch, Inject, Join (reduce) and Sort; a few µs per evaluation (`docs/PERFORMANCE.md`) | yes |
 | Links | link out, link in and link call (with return and timeout), within a flow and across flows | yes |
@@ -139,6 +139,9 @@ rateLimit: 30
 contextStorage:            # like Node-RED's contextStorage
   default: { module: memory }
   file: { module: localfilesystem, flushInterval: 10s }
+extensions:                # processes that provide node types (file only), see docs/EXTENSIONS.md
+  - name: upper
+    command: [node, extensions/example/upper.js]
 adminAuth:                 # like Node-RED's adminAuth (file only)
   users:
     - username: admin

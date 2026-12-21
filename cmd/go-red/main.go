@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
+	"github.com/GrimbiXcode/Go-RED/internal/extension"
 	"github.com/GrimbiXcode/Go-RED/internal/nodered"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/state"
@@ -122,6 +124,8 @@ func main() {
 		"auth", config.AuthToken != "", "users", config.AdminAuth != nil, "allowedOrigins", config.AllowedOrigins, "rateLimit", config.RateLimit)
 
 	nodeRegistry := registry.GetGlobalRegistry()
+	// Before anything reads the flows: the types say which fields are secret.
+	extensions := startExtensions(config.Extensions, nodeRegistry)
 	slog.Info("node registry initialized", "nodeTypes", len(nodeRegistry.GetAllNodes()))
 
 	flowStore, subflowStore, err := openFlowStore(config, nodeRegistry)
@@ -204,7 +208,32 @@ func main() {
 		slog.Warn("http server shutdown", "err", err)
 	}
 	flowEngine.Stop()
+	for _, x := range extensions {
+		x.Close()
+	}
 	slog.Info("shutdown complete")
+}
+
+// startExtensions starts the configured extensions, all at once. One that
+// fails is logged and left out; its nodes run as placeholders.
+func startExtensions(configs []extension.Config, reg *registry.NodeRegistry) []*extension.Extension {
+	started := make([]*extension.Extension, len(configs))
+	var wg sync.WaitGroup
+	for i, cfg := range configs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			x, err := extension.Start(cfg, reg)
+			if err != nil {
+				slog.Error("extension is not available", "err", err)
+				return
+			}
+			slog.Info("extension started", "extension", cfg.Name, "nodeTypes", x.Types())
+			started[i] = x
+		}()
+	}
+	wg.Wait()
+	return slices.DeleteFunc(started, func(x *extension.Extension) bool { return x == nil })
 }
 
 // openFlowStore opens the flow and subflow files and the encrypted
