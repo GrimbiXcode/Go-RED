@@ -133,6 +133,7 @@ const en = {
     expand: 'Expand',
   },
   canvas: {
+    missingType: 'The node type "{{type}}" is not available in Go-RED. The flow runs, but this node drops its messages.',
     selectFlow: 'Select a flow to edit',
     loading: 'Loading flow…',
     inject: 'Inject a message now',

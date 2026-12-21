@@ -261,17 +261,17 @@ func TestDeployErrors(t *testing.T) {
 		assert.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
 	})
 
-	t.Run("unknown node type is 422", func(t *testing.T) {
-		w := do(t, h, http.MethodPost, "/api/flows", dto.FlowCreateRequest{ID: "unknowntype", Name: "Unknown"})
+	t.Run("a node that refuses its configuration is 422", func(t *testing.T) {
+		w := do(t, h, http.MethodPost, "/api/flows", dto.FlowCreateRequest{ID: "badconfig", Name: "Bad"})
 		require.Equal(t, http.StatusCreated, w.Code)
-		w = do(t, h, http.MethodPut, "/api/flows/unknowntype", dto.FlowUpdateRequest{
-			Nodes: map[string]dto.Node{"n1": {ID: "n1", Type: "does-not-exist", Config: map[string]interface{}{}}},
+		w = do(t, h, http.MethodPut, "/api/flows/badconfig", dto.FlowUpdateRequest{
+			Nodes: map[string]dto.Node{"n1": {ID: "n1", Type: "switch", Config: map[string]interface{}{"rules": []interface{}{map[string]interface{}{"operator": "no-such-operator"}}}}},
 		})
 		require.Equal(t, http.StatusOK, w.Code)
-		w = do(t, h, http.MethodPost, "/api/flows/unknowntype/deploy", nil)
+		w = do(t, h, http.MethodPost, "/api/flows/badconfig/deploy", nil)
 		assert.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
 
-		w = do(t, h, http.MethodGet, "/api/flows/unknowntype", nil)
+		w = do(t, h, http.MethodGet, "/api/flows/badconfig", nil)
 		var flow dto.Flow
 		decodeBody(t, w, &flow)
 		assert.Equal(t, dto.FlowStatusError, flow.Status)

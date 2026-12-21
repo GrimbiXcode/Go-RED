@@ -37,6 +37,23 @@ describe('flowNodeToCanvasNode', () => {
   });
 });
 
+describe('a node of a type the server lacks', () => {
+  const connections = [{ id: 'c', sourceNode: 'x', targetNode: 'a', sourcePort: '2', targetPort: 'input' }];
+
+  it('is marked and gets an output for every port its connections use', () => {
+    const { data } = flowNodeToCanvasNode(node('x', { type: 'ui_chart' }), registry, 'f', connections, true);
+    expect(data.missing).toBe(true);
+    expect(data.outputs.map((port) => port.id)).toEqual(['output', '1', '2']);
+    expect(flowNodeToCanvasNode(node('y', { type: 'ui_chart' }), registry, 'f', connections, true).data.outputs.map((port) => port.id)).toEqual(['output']);
+  });
+
+  it('is not claimed while the types load, for known types or for subflow instances', () => {
+    expect(flowNodeToCanvasNode(node('x', { type: 'ui_chart' }), registry, 'f', connections).data.missing).toBe(false);
+    expect(flowNodeToCanvasNode(node('x'), registry, 'f', connections, true).data.missing).toBe(false);
+    expect(flowNodeToCanvasNode(node('x', { type: 'subflow:s' }), registry, 'f', connections, true).data.missing).toBe(false);
+  });
+});
+
 describe('connectionToEdge', () => {
   it('maps ports to handles', () => {
     expect(connectionToEdge({ id: 'c', sourceNode: 'a', targetNode: 'b', sourcePort: '1', targetPort: 'input' })).toEqual({

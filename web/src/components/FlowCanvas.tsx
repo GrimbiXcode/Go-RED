@@ -72,7 +72,7 @@ import { QuickAdd } from './QuickAdd';
 import type { CanvasNode } from './canvasTypes';
 import { GroupNode, groupCanvasId, isGroupCanvasId, type GroupCanvasNode } from './GroupNode';
 import { isPseudoNode, subflowIdOf } from '../lib/subflows';
-import { outputPortsFor } from '../schema/ports';
+import { isMissingType, missingNodeType, outputPortsFor } from '../schema/ports';
 import { getCategoryColor } from '../utils/nodeCategories';
 
 const nodeTypeComponents: NodeTypes = {
@@ -87,9 +87,10 @@ type AnyCanvasNode = CanvasNode | GroupCanvasNode;
 
 const isGroupNode = (node: AnyCanvasNode): node is GroupCanvasNode => node.type === 'gr-group';
 
-export function flowNodeToCanvasNode(flowNode: FlowNode, nodeTypes: NodeRegistry, flowId?: string): CanvasNode {
+export function flowNodeToCanvasNode(flowNode: FlowNode, nodeTypes: NodeRegistry, flowId?: string, connections: NodeConnection[] = [], typesLoaded = false): CanvasNode {
   const position = flowNode.position || { x: 0, y: 0 };
   const metadata: NodeMetadata | null = nodeTypes[flowNode.type] || null;
+  const missing = isMissingType(flowNode.type, metadata, typesLoaded);
   const registered = flowNode.type in nodeTypeComponents;
 
   return {
@@ -102,7 +103,8 @@ export function flowNodeToCanvasNode(flowNode: FlowNode, nodeTypes: NodeRegistry
       label: flowNode.name || metadata?.name || flowNode.type,
       node: flowNode,
       metadata,
-      outputs: outputPortsFor(metadata, flowNode.config),
+      outputs: outputPortsFor(missing ? missingNodeType(flowNode, connections) : metadata, flowNode.config),
+      missing,
       flowId,
     },
   };
@@ -229,6 +231,7 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
   const [quickAdd, setQuickAdd] = useState<{ x: number; y: number } | null>(null);
 
   const nodeTypes = useNodeTypesStore((state) => state.nodeTypes);
+  const typesLoaded = useNodeTypesStore((state) => state.serverTypes.length > 0);
   const addNode = useFlowStore((state) => state.addNode);
   const moveNodes = useFlowStore((state) => state.moveNodes);
   const nudgeNodes = useFlowStore((state) => state.nudgeNodes);
@@ -253,8 +256,8 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
 
   const flowNodes = useMemo((): AnyCanvasNode[] => {
     if (!flow) return [];
-    return [...groupsToCanvasNodes(flow.groups), ...Object.values(flow.nodes || {}).map((node) => flowNodeToCanvasNode(node, nodeRegistry, flow.id))];
-  }, [flow, nodeRegistry]);
+    return [...groupsToCanvasNodes(flow.groups), ...Object.values(flow.nodes || {}).map((node) => flowNodeToCanvasNode(node, nodeRegistry, flow.id, flow.connections, typesLoaded))];
+  }, [flow, nodeRegistry, typesLoaded]);
 
   // Wires pulse briefly when flow:metrics reports that their source node
   // handled new messages.

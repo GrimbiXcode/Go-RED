@@ -135,6 +135,7 @@ const de: TranslationResource = {
     expand: 'Ausklappen',
   },
   canvas: {
+    missingType: 'Den Node-Typ „{{type}}“ gibt es in Go-RED nicht. Der Flow läuft, aber dieser Node verwirft seine Nachrichten.',
     selectFlow: 'Flow auswählen, um ihn zu bearbeiten',
     loading: 'Flow wird geladen…',
     inject: 'Jetzt eine Nachricht injizieren',

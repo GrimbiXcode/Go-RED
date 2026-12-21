@@ -4,6 +4,7 @@ import type { FlowNode } from '../types/flow';
 import { getCategoryColor } from '../utils/nodeCategories';
 import { renderMarkdown } from '../utils/markdown';
 import { useFlowStore } from '../store/flowStore';
+import { isMissingType } from '../schema/ports';
 import { useNodeTypesStore } from '../store/nodeTypesStore';
 import type { NodePatch } from '../lib/flowDocument';
 import { withDefaults } from '../schema/properties';
@@ -35,6 +36,7 @@ const tabClass = (active: boolean) =>
 export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }: NodeEditTrayProps) {
   const { t } = useTranslation();
   const nodeTypes = useNodeTypesStore((state) => state.nodeTypes);
+  const typesLoaded = useNodeTypesStore((state) => state.serverTypes.length > 0);
   const flow = useFlowStore((state) => state.flow);
 
   const metadata = useMemo(() => nodeTypes.find((nt) => nt.type === node.type) || null, [nodeTypes, node.type]);
@@ -143,7 +145,13 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
             <PropertyFields schema={schema} config={config} onChange={handleChange} errors={errors} context={context} setInvalid={setInvalid} />
           ) : (
             <div className="space-y-2">
-              <div className="text-xs text-muted">{t('config.noSchema')}</div>
+              {isMissingType(node.type, metadata, typesLoaded) ? (
+                <div className="text-xs text-danger-text bg-danger-soft rounded p-2" data-testid="missing-type">
+                  {t('canvas.missingType', { type: node.type })}
+                </div>
+              ) : (
+                <div className="text-xs text-muted">{t('config.noSchema')}</div>
+              )}
               <label className="block text-xs font-medium text-muted">{t('config.customJson')}</label>
               <JsonWidget
                 id="config"

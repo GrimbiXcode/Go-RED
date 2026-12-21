@@ -64,6 +64,37 @@ export function outputPortIds(metadata: NodeMetadata | null | undefined, config:
   return noPortsDefined ? ['output'] : outputs.map((port) => port.id);
 }
 
+/**
+ * Whether a node's type is one the server lacks. Subflow instances are not
+ * meant: their types come from the subflow list.
+ */
+export function isMissingType(type: string, metadata: NodeMetadata | null | undefined, typesLoaded: boolean): boolean {
+  return typesLoaded && !metadata && !type.startsWith('subflow:');
+}
+
+/**
+ * Stand-in metadata for a node whose type the server does not have (a
+ * Node-RED contrib node from an import): one input, and an output for every
+ * port its connections use, at least one.
+ */
+export function missingNodeType(node: { id: string; type: string }, connections: NodeConnection[]): NodeMetadata {
+  const port = (id: string): Port => ({ id, name: '', description: '', required: false });
+  const numbers = connections.filter((c) => c.sourceNode === node.id && /^\d{1,3}$/.test(c.sourcePort || '')).map((c) => Number(c.sourcePort));
+  const count = Math.max(1, ...numbers.map((n) => n + 1));
+  return {
+    id: node.type,
+    type: node.type,
+    name: node.type,
+    description: '',
+    category: 'custom',
+    inputs: [port('input')],
+    outputs: Array.from({ length: count }, (_, index) => ({ ...port(index === 0 ? 'output' : String(index)), name: count > 1 ? String(index + 1) : '' })),
+    configSchema: { properties: {}, required: [] },
+    icon: '',
+    tags: [],
+  };
+}
+
 /** Connections leaving a node from a port it no longer has. */
 export function connectionsOnMissingPorts(connections: NodeConnection[], nodeId: string, portIds: string[]): NodeConnection[] {
   const known = new Set(portIds);

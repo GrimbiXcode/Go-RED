@@ -776,7 +776,7 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		}
 	default:
 		for k, v := range c {
-			if !structuralKeys[k] {
+			if !structuralKeys[k] && k != unknownConfigKey {
 				out[k] = v
 			}
 		}

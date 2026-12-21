@@ -171,7 +171,7 @@ func TestRuntimeEvents_FailedDeployIsReported(t *testing.T) {
 	defer engine.SubscribeEvents(rec.record)()
 
 	flow := NewFlow("ev-bad", "Bad")
-	flow.Nodes["n1"] = &Node{ID: "n1", Type: "no-such-type"}
+	flow.Nodes["n1"] = &Node{ID: "n1", Type: "switch", Config: map[string]interface{}{"rules": []interface{}{map[string]interface{}{"operator": "no-such-operator"}}}}
 	assert.Error(t, engine.Deploy(flow))
 
 	assert.Eventually(t, func() bool {

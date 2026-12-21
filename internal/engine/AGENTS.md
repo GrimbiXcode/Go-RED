@@ -83,6 +83,11 @@ nodes use (a node is found by its ID among the flows' top-level nodes;
 `ErrUnknownContextStore`, `ErrFlowNotFound`, `ErrNodeNotFound`);
 `DistinctContextStores` lists the store names without a `default` alias.
 
+Unknown node types (`missing.go`): a node whose type is not registered
+runs as a `missingNode`, which drops its messages with one warning, shows
+the status `unknown type: <type>` and never completes a message. Its wires
+are left out, since its ports are unknown.
+
 Sentinel errors: `ErrFlowNotFound`, `ErrFlowExists`, `ErrFlowNotDeployed`,
 `ErrInvalidFlowID`, `ErrInvalidFlow`, `ErrNodeInit`, `ErrPersist`,
 `ErrSubflowNotFound`, `ErrSubflowExists`, `ErrSubflowInUse`,

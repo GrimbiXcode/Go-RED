@@ -58,6 +58,21 @@ var configTypes = map[string]bool{
 	"mqtt-broker": true, "tls-config": true, "websocket-listener": true, "websocket-client": true, "http proxy": true,
 }
 
+// unknownConfigKey marks, in the config of a node of an unknown type, that
+// it was a config node in Node-RED (no wires, no place on the canvas), so
+// that it is exported as one.
+const unknownConfigKey = "_configNode"
+
+// maxUnknownOutputs bounds the outputs an export gives a node of an unknown
+// type, whose count comes from its connections.
+const maxUnknownOutputs = 1000
+
+// knownType reports whether convertConfig maps typ.
+func knownType(typ string) bool {
+	_, known := convertConfig(typ, Raw{}, &warnings{})
+	return known
+}
+
 // referenceProperties name the config properties that hold a config node id.
 var referenceProperties = []string{"broker", "server", "tls", "proxy"}
 
@@ -242,6 +257,9 @@ func (im *importer) container(raws []Raw, disabled bool) (map[string]*engine.Nod
 				refs[ref] = true
 			}
 		}
+		if !knownType(node.Type) {
+			im.unknownRefs(node.Config, refs)
+		}
 	}
 	conns := []engine.NodeConnection{}
 	for _, raw := range raws {
@@ -253,11 +271,39 @@ func (im *importer) container(raws []Raw, disabled bool) (map[string]*engine.Nod
 			im.w.add("config node %q is referenced but not part of the export", ref)
 			continue
 		}
-		if _, exists := nodes[ref]; !exists {
-			nodes[ref] = convertNode(cfg, im.w)
-		}
+		im.addConfig(cfg, nodes)
 	}
 	return nodes, conns
+}
+
+// addConfig adds a config node to nodes and, for a type Go-RED does not
+// know, the config nodes it refers to in turn (a dashboard group its tab).
+func (im *importer) addConfig(cfg Raw, nodes map[string]*engine.Node) {
+	id := str(cfg["id"])
+	if _, exists := nodes[id]; exists {
+		return
+	}
+	node := convertNode(cfg, im.w)
+	nodes[id] = node
+	if knownType(node.Type) {
+		return
+	}
+	refs := map[string]bool{}
+	im.unknownRefs(node.Config, refs)
+	for ref := range refs {
+		im.addConfig(im.configs[ref], nodes)
+	}
+}
+
+// unknownRefs adds the config nodes that an unknown type's properties name
+// to refs. Which properties are references is not known, so every text that
+// is the ID of a config node in the export counts.
+func (im *importer) unknownRefs(config map[string]interface{}, refs map[string]bool) {
+	for _, v := range config {
+		if id, ok := v.(string); ok && im.configs[id] != nil {
+			refs[id] = true
+		}
+	}
 }
 
 // Export renders a flow as a Node-RED export: the definitions of the
@@ -305,7 +351,7 @@ func exportNodes(z string, nodes map[string]*engine.Node, conns []engine.NodeCon
 		for k, v := range exportConfig(node.Type, node.Config) {
 			raw[k] = v
 		}
-		if !configTypes[node.Type] {
+		if !configTypes[node.Type] && !boolean(node.Config[unknownConfigKey]) {
 			raw["z"] = z
 			raw["x"] = node.X + offsetX
 			raw["y"] = node.Y + offsetY
@@ -338,7 +384,10 @@ func convertNode(raw Raw, w *warnings) *engine.Node {
 	}
 	config, known := convertConfig(typ, raw, w)
 	if !known {
-		w.add("node type %q is not available in Go-RED; the node was kept but cannot run", typ)
+		w.add("node type %q is not available in Go-RED; the node was kept and drops its messages", typ)
+	}
+	if _, hasWires := raw["wires"]; !known && !hasWires {
+		config[unknownConfigKey] = true
 	}
 	node.Config = config
 	if info := str(raw["info"]); info != "" && typ != "comment" {
@@ -390,6 +439,9 @@ func outputPort(nodeType string, index int) string {
 	if index == 0 {
 		return "output"
 	}
+	if !knownType(nodeType) {
+		return strconv.Itoa(index) // how many outputs it has is not known
+	}
 	return ""
 }
 
@@ -425,6 +477,14 @@ func wiresOf(node *engine.Node, conns []engine.NodeConnection, subflowOutputs ma
 			outputs = 0
 		}
 	}
+	unknown := !knownType(node.Type)
+	if unknown {
+		for _, conn := range conns {
+			if n, err := strconv.Atoi(conn.SourcePort); err == nil && conn.SourceNode == node.ID && n >= outputs && n < maxUnknownOutputs {
+				outputs = n + 1
+			}
+		}
+	}
 	wires := make([][]string, outputs)
 	for i := range wires {
 		wires[i] = []string{}
@@ -434,7 +494,7 @@ func wiresOf(node *engine.Node, conns []engine.NodeConnection, subflowOutputs ma
 			continue
 		}
 		index := 0
-		if numberedPorts(node.Type) {
+		if numberedPorts(node.Type) || unknown {
 			index, _ = strconv.Atoi(conn.SourcePort)
 		}
 		if index < 0 || index >= len(wires) {

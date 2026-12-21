@@ -161,7 +161,7 @@ func (fr *flowRuntime) nodes() map[string]*nodeInstance {
 
 // newInstance creates and configures the node of spec. It starts nothing.
 func (fr *flowRuntime) newInstance(def *Flow, spec *nodeSpec) (*nodeInstance, error) {
-	node, err := fr.engine.registry.InitializeNode(spec.typ, spec.config)
+	node, err := fr.engine.newNode(fr.id, spec)
 	if err != nil {
 		return nil, err
 	}
@@ -184,6 +184,9 @@ func (fr *flowRuntime) wire(nodes map[string]*nodeInstance, specs []nodeSpec, wi
 		out[spec.id] = make([][]*nodeInstance, len(portIDs[spec.id]))
 	}
 	for _, w := range wires {
+		if _, missing := nodes[w.source].node.(*missingNode); missing {
+			continue // sends nothing, and its ports are unknown
+		}
 		dst := nodes[w.target]
 		if dst.input == nil {
 			slog.Warn("wire to a node without input ignored", "flow", fr.id, "node", w.target, "type", dst.typ)

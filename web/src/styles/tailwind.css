@@ -205,6 +205,10 @@
     opacity: 0.55;
     background-image: repeating-linear-gradient(135deg, transparent 0 6px, rgba(0, 0, 0, 0.22) 6px 9px);
   }
+  .gr-node--missing:not(.gr-node--selected) {
+    outline: 2px dashed var(--danger);
+    outline-offset: 1px;
+  }
   .gr-node__well {
     width: var(--gr-node-well);
     align-self: stretch;
