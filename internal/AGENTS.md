@@ -10,6 +10,7 @@ The root `AGENTS.md` still applies.
 internal/
 ├── dto/         wire types for REST/WebSocket; source of web/src/types/generated.ts
 ├── engine/      flow definitions, per-flow runtime, routing, runtime events
+├── extension/   node types from other processes (JSON lines over stdin/stdout)
 ├── nodered/     Node-RED flows.json import/export (engine.Flow <-> Node-RED arrays; ExportAll/AdminID for the admin API)
 ├── nodes/       one package per built-in node type, plus nodes/base helpers
 ├── registry/    the node API (Node, InputNode, Starter, Output), NodeMetadata/schema, NodeRuntime
@@ -31,8 +32,10 @@ dto          -> engine
 nodes/base   -> registry, typedvalue
 nodes/<x>    -> registry, nodes/base, typedvalue, and at most a sibling node package
                 (httprequest -> httpproxy, tlsconfig; httpresponse, websocketlistener -> httpin;
-                 mqttin, mqttout -> mqttbroker)
-cmd/go-red   -> engine, registry, state, dto, nodered, webui, nodes/* (blank imports)
+                 mqttin, mqttout -> mqttbroker; sqlitenode -> sqlitedb;
+                 serialin, serialout, serialrequest -> serialport; emailin, emailout -> mailutil)
+extension    -> registry
+cmd/go-red   -> engine, registry, state, dto, nodered, extension, webui, nodes/* (blank imports)
 cmd/gentypes -> dto, registry, cmd/go-red/websocket
 ```
 

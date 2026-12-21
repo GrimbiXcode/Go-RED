@@ -23,7 +23,7 @@ flowchart LR
         WebUI["internal/webui<br/>embedded editor build"]
         Engine["internal/engine<br/>flows, dispatch, events"]
         Registry["internal/registry<br/>node types, schemas, NodeRuntime"]
-        Nodes["internal/nodes/*<br/>48 built-in nodes, shared base helpers"]
+        Nodes["internal/nodes/*<br/>57 built-in nodes, shared base helpers"]
         NodeRED["internal/nodered<br/>flows.json import/export"]
         State["internal/state<br/>flow files, backups, quarantine"]
     end

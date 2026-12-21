@@ -56,6 +56,7 @@ const (
 // configTypes are Node-RED config nodes (no wires, shared by reference).
 var configTypes = map[string]bool{
 	"mqtt-broker": true, "tls-config": true, "websocket-listener": true, "websocket-client": true, "http proxy": true,
+	"sqlitedb": true, "serial-port": true,
 }
 
 // unknownConfigKey marks, in the config of a node of an unknown type, that
@@ -74,7 +75,7 @@ func knownType(typ string) bool {
 }
 
 // referenceProperties name the config properties that hold a config node id.
-var referenceProperties = []string{"broker", "server", "tls", "proxy"}
+var referenceProperties = []string{"broker", "server", "tls", "proxy", "mydb", "serial"}
 
 // IsExport reports whether data looks like a Node-RED export (a JSON array).
 func IsExport(data []byte) bool {
@@ -253,6 +254,9 @@ func (im *importer) container(raws []Raw, disabled bool) (map[string]*engine.Nod
 		}
 		nodes[node.ID] = node
 		for _, prop := range referenceProperties {
+			if prop == "server" && sameProperties[node.Type] {
+				continue // the e-mail nodes' "server" is a host name
+			}
 			if ref, ok := node.Config[prop].(string); ok && ref != "" {
 				refs[ref] = true
 			}
@@ -351,6 +355,9 @@ func exportNodes(z string, nodes map[string]*engine.Node, conns []engine.NodeCon
 		for k, v := range exportConfig(node.Type, node.Config) {
 			raw[k] = v
 		}
+		if node.Type == "e-mail" {
+			raw["dname"] = node.Name
+		}
 		if !configTypes[node.Type] && !boolean(node.Config[unknownConfigKey]) {
 			raw["z"] = z
 			raw["x"] = node.X + offsetX
@@ -381,6 +388,9 @@ func convertNode(raw Raw, w *warnings) *engine.Node {
 	}
 	if typ == "comment" && node.Name == "" {
 		node.Name = "Comment"
+	}
+	if typ == "e-mail" {
+		node.Name = str(raw["dname"]) // "name" is the recipient there
 	}
 	config, known := convertConfig(typ, raw, w)
 	if _, extension := extensionProperties(typ); !known && !extension {

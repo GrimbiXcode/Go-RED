@@ -15,7 +15,7 @@ cmd/go-red/            server: main.go (wiring), config.go (flags/env/YAML),
 cmd/gentypes/          go generate: Go DTOs -> web/src/types/generated.ts
 internal/engine/       flows, per-flow dispatch, runtime events, benchmarks
 internal/registry/     node types, schema v2, NodeRuntime, context stores
-internal/nodes/*/      48 built-in nodes, one package each; base/ = shared helpers
+internal/nodes/*/      57 built-in nodes, one package each; base/ = shared helpers
 internal/extension/    node types from other processes (JSON lines over stdin/stdout)
 extensions/            example extension and the host for Node-RED contrib nodes (JS)
 internal/nodered/      Node-RED flows.json import and export

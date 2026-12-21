@@ -16,7 +16,10 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/csvnode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/debug"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/delay"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/emailin"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/emailout"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/execnode"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/feedparse"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/file"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/filein"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/function"
@@ -37,8 +40,14 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/mqttout"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/rangenode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/rbe"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/serialin"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/serialout"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/serialport"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/serialrequest"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/sortnode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/split"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/sqlitedb"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/sqlitenode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/status"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/switchnode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/tcpin"
@@ -64,7 +73,7 @@ import (
 // order, and every node has help text.
 func TestEveryNodeSchemaIsWellFormed(t *testing.T) {
 	all := registry.GetGlobalRegistry().GetAllNodes()
-	require.GreaterOrEqual(t, len(all), 47, "all built-in nodes are registered")
+	require.GreaterOrEqual(t, len(all), 57, "all built-in nodes are registered")
 
 	for _, meta := range all {
 		t.Run(meta.Type, func(t *testing.T) {

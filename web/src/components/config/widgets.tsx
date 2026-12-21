@@ -127,10 +127,10 @@ function bestUnit(ms: number, stored: string): string {
   return 'ms';
 }
 
-/** Number plus a unit picker; the value is stored in the schema's unit (ms or s). */
+/** Number plus a unit picker; the value is stored in the schema's unit (ms, s or min). */
 function DurationWidget({ id, property, value, onChange, error }: WidgetProps) {
   const { t } = useTranslation();
-  const storedUnit = property.unit === 's' ? 's' : 'ms';
+  const storedUnit = property.unit === 's' || property.unit === 'min' ? property.unit : 'ms';
   const storedMs = typeof value === 'number' && !Number.isNaN(value) ? value * UNIT_FACTORS[storedUnit] : undefined;
   const [unit, setUnit] = useState(() => bestUnit(storedMs ?? 0, storedUnit));
   const shown = storedMs === undefined ? '' : storedMs / UNIT_FACTORS[unit];

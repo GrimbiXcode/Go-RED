@@ -57,7 +57,7 @@ var (
 		WidgetStringList: true, WidgetNodeSelect: true,
 	}
 	knownLanguages  = map[string]bool{"javascript": true, "json": true, "mustache": true, "text": true}
-	knownUnits      = map[string]bool{"ms": true, "s": true}
+	knownUnits      = map[string]bool{"ms": true, "s": true, "min": true}
 	knownTypedTypes = map[string]bool{
 		TypedMsg: true, TypedFlow: true, TypedGlobal: true, TypedString: true,
 		TypedNumber: true, TypedBool: true, TypedJSON: true, TypedEnv: true,

@@ -32,7 +32,7 @@ func TestSchemaCheck(t *testing.T) {
 	}{
 		{"unknown widget", Schema{Properties: map[string]Property{"x": {Widget: "slider"}}}, "unknown widget"},
 		{"unknown language", Schema{Properties: map[string]Property{"x": {Widget: WidgetCode, Language: "cobol"}}}, "unknown language"},
-		{"unknown unit", Schema{Properties: map[string]Property{"x": {Widget: WidgetDuration, Unit: "min"}}}, "unknown unit"},
+		{"unknown unit", Schema{Properties: map[string]Property{"x": {Widget: WidgetDuration, Unit: "week"}}}, "unknown unit"},
 		{"list without items", Schema{Properties: map[string]Property{"x": {Widget: WidgetList}}}, "needs Items"},
 		{"typed input without types", Schema{Properties: map[string]Property{"x": {Widget: WidgetTypedInput}}}, "needs TypedInput.Types"},
 		{"typed input unknown type", Schema{Properties: map[string]Property{"x": {Widget: WidgetTypedInput, TypedInput: &TypedInputOptions{Types: []string{"cron"}}}}}, "unknown typed input type"},

@@ -612,15 +612,37 @@ Abweichungen von Node-RED und vom Plan:
 - Nodes: `link call` (Phase 5), E-Mail, Serial, SQLite, Feed; Dashboard als eigener Plan.
 - Unbekannte Typen: als Platzhalter deploybar machen (Nachrichten verwerfen, Warnung).
 
-**Status: in Arbeit** (2026-12-21, Branch `claude/fervent-davinci-repg5i`).
+**Status: umgesetzt** (2026-12-21, Branch `claude/fervent-davinci-repg5i`); das
+Erweiterungsmodell ist ein Prototyp.
 
 - **Unbekannte Typen: umgesetzt.** Solche Nodes laufen als Platzhalter (`missingNode` in der
   Engine): Nachrichten werden verworfen, einmal gewarnt, Complete-Nodes feuern nicht. Import
   und Export erhalten alle Ausgänge und die Config-Nodes, auf die sie verweisen; Credentials
   unbekannter Typen werden weiterhin nicht übernommen. Node-RED startet Flows mit fehlenden
   Typen dagegen gar nicht.
-- **Offen:** Entscheidung zum Erweiterungsmodell (mit Prototyp), Nodes E-Mail, Serial,
-  SQLite, Feed.
+- **Erweiterungsmodell: externe Prozesse** (`internal/extension`, `docs/EXTENSIONS.md`).
+  JSON-Zeilen über stdin/stdout, in jeder Sprache, nur über die Konfigurationsdatei
+  einzuschalten; ein abgestürzter Prozess wird neu gestartet und reisst den Server nicht mit.
+  Messwerte in `docs/PERFORMANCE.md`: rund 70 000 Nachrichten/s, 0,12 bis 0,14 ms für eine
+  einzelne. Damit ist die Geschwindigkeit kein Grund für Go-Plugins oder goja.
+- **Contrib-Nodes aus npm** laufen in `extensions/node-red-host/host.js` (Node.js). Erprobt
+  mit `node-red-contrib-moment`, `node-red-node-random` und `node-red-node-feedparser`.
+  Grenzen des Prototyps: generiertes Formular statt des eigenen Dialogs, kein
+  `RED.httpNode`/`httpAdmin` (also kein Dashboard), eigener flüchtiger Kontext, keine
+  eingebauten Config-Nodes, feste Anzahl Ausgänge. Module installiert man selbst mit npm.
+- **Nodes E-Mail, Serial, SQLite, Feed: eingebaut**, mit den Typ- und Feldnamen von Node-RED
+  (`e-mail`, `e-mail in`, `serial-port`, `serial in`, `serial out`, `serial request`,
+  `sqlitedb`, `sqlite`, `feedparse`), Import und Export inbegriffen. Abweichungen:
+  - E-Mail: kein `e-mail mta` (eigener Mailserver); Anhänge nur mit Inhalt, nicht als `path`;
+    das Passwort geht nur verschlüsselt an den SMTP-Server (ausser localhost); `e-mail in`
+    hat immer einen Eingang; Absender und Empfänger in `msg.header` sind Text, keine Objekte.
+  - Serial: kein `serial control`, kein `msg.count`; CTS und DSR sind Eingänge und nicht
+    setzbar; die Liste der vorhandenen Anschlüsse fehlt im Editor. Getestet mit einem
+    Pseudo-Terminal, nicht mit echter Hardware.
+  - SQLite: keine ladbaren Erweiterungen (`msg.extension`); Text in `DATE`-, `DATETIME`- und
+    `TIMESTAMP`-Spalten kommt als `YYYY-MM-DD HH:MM:SS` zurück.
+  - Das Programm wächst dadurch von 25 auf 31 MB (`-s -w`), vor allem durch SQLite.
+- **Offen:** Dashboard (eigener Plan).
 
 ### Phase 8 — Editor-Parität (L16–L18)
 

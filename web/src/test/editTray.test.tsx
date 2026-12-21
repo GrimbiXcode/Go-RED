@@ -180,6 +180,18 @@ describe('NodeEditTray', () => {
     expect(onSave.mock.calls[0][0].config).toEqual({ method: 'POST', path: '/e2e', responseTimeoutMs: 5000, broker: 'b1' });
   });
 
+  it('converts a duration stored in minutes', () => {
+    const interval = prop({ type: 'number', default: 90, label: 'Interval', order: 1, widget: 'duration', unit: 'min' });
+    useNodeTypesStore.setState({ nodeTypes: [{ ...functionType, configSchema: { properties: { interval }, required: [] } }] });
+    const { onSave } = renderTray({ ...flow.nodes.fn, config: { interval: 90 } });
+    const duration = screen.getByTestId('duration-interval');
+    expect(within(duration).getByRole('spinbutton')).toHaveValue(90);
+    expect(within(duration).getByRole('combobox')).toHaveValue('min');
+    fireEvent.change(within(duration).getByRole('combobox'), { target: { value: 'h' } });
+    fireEvent.click(screen.getByTestId('config-done'));
+    expect(onSave.mock.calls[0][0].config).toEqual({ interval: 5400 });
+  });
+
   it('edits code in CodeMirror and keeps description and enabled state on their tabs', () => {
     const { onSave } = renderTray(flow.nodes.fn);
     const editor = screen.getByTestId('code-editor');

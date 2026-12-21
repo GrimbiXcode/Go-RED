@@ -21,9 +21,90 @@ var credentialFields = map[string]map[string]string{
 	"mqtt-broker":  {"user": "username", "password": "password"},
 	"http proxy":   {"username": "username", "password": "password"},
 	"http request": {"user": "user", "password": "password"},
+	"e-mail":       {"userid": "userid", "password": "password"},
+	"e-mail in":    {"userid": "userid", "password": "password"},
 	// Files uploaded in Node-RED's editor arrive as certdata/keydata/cadata;
 	// Go-RED keeps them inline (certType "pem"), the key as a secret.
 	"tls-config": {"passphrase": "passphrase", "certdata": "cert", "keydata": "keyPem", "cadata": "ca"},
+}
+
+// sameProperties are built-in types whose config properties have Node-RED's
+// names: importing and exporting them only converts the value types, as the
+// node's schema says.
+var sameProperties = map[string]bool{
+	"sqlitedb": true, "sqlite": true, "feedparse": true, "e-mail": true, "e-mail in": true,
+	"serial-port": true, "serial in": true, "serial out": true, "serial request": true,
+}
+
+// importSame copies the properties of a sameProperties type.
+func importSame(typ string, raw Raw, c map[string]interface{}, w *warnings) {
+	properties, _ := extensionProperties(typ)
+	for name, property := range properties {
+		value, ok := raw[name]
+		if !ok || property.Widget == registry.WidgetCredential {
+			continue
+		}
+		switch property.Type {
+		case "number":
+			if str(value) != "" {
+				c[name] = num(value)
+			}
+		case "boolean":
+			c[name] = boolean(value)
+		default:
+			c[name] = str(value)
+		}
+	}
+	switch typ {
+	case "sqlitedb":
+		if boolean(raw["ext"]) {
+			w.add("sqlitedb: loading SQLite extensions is not supported")
+		}
+	case "serial-port":
+		for _, pin := range []string{"cts", "dsr"} {
+			if v := str(raw[pin]); v != "" && v != "none" {
+				w.add("serial-port: %s is an input of the port and cannot be set", strings.ToUpper(pin))
+			}
+		}
+	case "e-mail":
+		c["to"] = str(raw["name"])
+	case "e-mail in":
+		c["checkOn"] = "interval"
+		if num(raw["inputs"]) > 0 {
+			c["checkOn"] = "input"
+		}
+	}
+}
+
+// exportSame is the reverse of importSame. Numbers become text, as
+// Node-RED's editor stores them.
+func exportSame(typ string, c map[string]interface{}, out Raw) {
+	properties, _ := extensionProperties(typ)
+	for name, property := range properties {
+		value, ok := c[name]
+		if !ok || property.Widget == registry.WidgetCredential {
+			continue
+		}
+		if property.Type == "number" {
+			value = str(num(value))
+		}
+		out[name] = value
+	}
+	if user := str(c["userid"]); user != "" {
+		delete(out, "userid")
+		out["credentials"] = map[string]interface{}{"userid": user}
+	}
+	switch typ {
+	case "e-mail":
+		out["name"] = str(c["to"])
+		delete(out, "to")
+	case "e-mail in":
+		out["inputs"] = 0.0
+		if c["checkOn"] == "input" {
+			out["inputs"] = 1.0
+		}
+		delete(out, "checkOn")
+	}
 }
 
 // extensionProperties returns the config properties of a type that
@@ -71,6 +152,11 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		if env := convertEnv(raw["env"], w); len(env) > 0 {
 			c["env"] = envConfig(env)
 		}
+		return c, true
+	}
+	if sameProperties[typ] {
+		importSame(typ, raw, c, w)
+		importCredentials(typ, raw, c, w)
 		return c, true
 	}
 	switch typ {
@@ -461,6 +547,10 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 // exportConfig maps a Go-RED config back to Node-RED properties.
 func exportConfig(typ string, c map[string]interface{}) Raw {
 	out := Raw{}
+	if sameProperties[typ] {
+		exportSame(typ, c, out)
+		return out
+	}
 	switch typ {
 	case "inject":
 		exportInjectProps(c, out)

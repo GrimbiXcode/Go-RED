@@ -52,7 +52,7 @@ double-click, dropping a node onto a wire to insert it, keyboard shortcuts
 and German. Node settings are edited in a tray generated from each node's
 schema, with validation.
 
-**Nodes.** 48 built-in node types, compiled in:
+**Nodes.** 57 built-in node types, compiled in:
 
 | Category | Nodes |
 |---|---|
@@ -60,9 +60,9 @@ schema, with validation.
 | function | function (JavaScript), switch, change, range, template, delay, trigger, filter (rbe), exec |
 | sequence | split, join, sort, batch |
 | parser | json, xml, yaml, csv, html |
-| storage | file, file in, watch |
-| network | http in, http response, http request, mqtt in/out, websocket in/out, tcp in/out, tcp request, udp in/out |
-| config | mqtt-broker, tls-config, http proxy, websocket-listener, websocket-client |
+| storage | file, file in, watch, sqlite |
+| network | http in, http response, http request, mqtt in/out, websocket in/out, tcp in/out, tcp request, udp in/out, e-mail (SMTP), e-mail in (IMAP, POP3), serial in/out, serial request, feed (RSS, Atom) |
+| config | mqtt-broker, tls-config, http proxy, websocket-listener, websocket-client, sqlitedb, serial-port |
 
 **Runtime.** Every deployed flow has its own message queue and a bounded
 number of concurrent node executions. Nodes send asynchronously and on any
@@ -91,7 +91,7 @@ measured are in [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
 |---|---|---|
 | Runtime | one Go binary | Node.js |
 | Editor | React, embedded in the binary | bundled with the runtime |
-| Built-in nodes | 48, close to the Node-RED core palette | core palette |
+| Built-in nodes | 57: close to the Node-RED core palette, plus e-mail, serial port, SQLite and feed | core palette; the others as npm packages |
 | Function node | JavaScript (goja): `msg`, several outputs, `node.send`/`done`/`status`, context, `env`, timers, `await`, On Start/On Stop; no npm modules | JavaScript (V8), the same API, npm modules |
 | Additional nodes | Go packages compiled in, or extension processes in any language (prototype), which can also host many Node-RED contrib nodes (`docs/EXTENSIONS.md`) | npm packages installed at run time |
 | Subflows, groups | yes: nested subflows with instance env, groups with env; edited on the canvas, imported and exported (no subflow status output) | yes |
