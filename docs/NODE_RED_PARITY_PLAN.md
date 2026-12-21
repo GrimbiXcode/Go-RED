@@ -612,6 +612,16 @@ Abweichungen von Node-RED und vom Plan:
 - Nodes: `link call` (Phase 5), E-Mail, Serial, SQLite, Feed; Dashboard als eigener Plan.
 - Unbekannte Typen: als Platzhalter deploybar machen (Nachrichten verwerfen, Warnung).
 
+**Status: in Arbeit** (2026-12-21, Branch `claude/fervent-davinci-repg5i`).
+
+- **Unbekannte Typen: umgesetzt.** Solche Nodes laufen als Platzhalter (`missingNode` in der
+  Engine): Nachrichten werden verworfen, einmal gewarnt, Complete-Nodes feuern nicht. Import
+  und Export erhalten alle Ausgänge und die Config-Nodes, auf die sie verweisen; Credentials
+  unbekannter Typen werden weiterhin nicht übernommen. Node-RED startet Flows mit fehlenden
+  Typen dagegen gar nicht.
+- **Offen:** Entscheidung zum Erweiterungsmodell (mit Prototyp), Nodes E-Mail, Serial,
+  SQLite, Feed.
+
 ### Phase 8 — Editor-Parität (L16–L18)
 
 - Kontext-Tab (Node, Flow, Global, je Store; Aktualisieren und Löschen von Schlüsseln) auf der
