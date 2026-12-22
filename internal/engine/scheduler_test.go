@@ -216,7 +216,12 @@ func TestScheduler_OverflowDropLosesVisibly(t *testing.T) {
 
 func TestScheduler_UndeployFreesAWaitingSourceAndCountsWhatWaited(t *testing.T) {
 	result := make(chan error, 1)
-	block := func(ctx context.Context, _ registry.Msg, _ registry.Output) error { <-ctx.Done(); return nil }
+	started := make(chan struct{}, 100)
+	block := func(ctx context.Context, _ registry.Msg, _ registry.Output) error {
+		started <- struct{}{}
+		<-ctx.Done()
+		return nil
+	}
 	e := schedEngine(t, 10, nil, func(ctx context.Context, out registry.Output) {
 		var err error
 		for i := 0; err == nil; i++ {
@@ -224,12 +229,14 @@ func TestScheduler_UndeployFreesAWaitingSourceAndCountsWhatWaited(t *testing.T) 
 		}
 		result <- err
 	}, block)
+	<-started
 	require.Eventually(t, func() bool { return e.QueuedMessages()["f"] == 10 }, 2*time.Second, time.Millisecond)
 	start := time.Now()
 	require.NoError(t, e.Undeploy("f"))
 	assert.Less(t, time.Since(start), time.Second)
 	assert.ErrorIs(t, <-result, context.Canceled)
 	assert.EqualValues(t, 10, e.MessagesDropped())
+	assert.Empty(t, started, "no message starts once the flow stops")
 }
 
 // waits answers the later messages first.
@@ -395,4 +402,23 @@ func TestFifo(t *testing.T) {
 		want++
 	}
 	assert.Equal(t, next, want)
+}
+
+// Stopping the engine cancels every node at once; what waited must not run
+// into the cancelled context uncounted.
+func TestScheduler_StoppingTheEngineCountsWhatWaited(t *testing.T) {
+	started := make(chan struct{}, 100)
+	e := schedEngine(t, 10, nil, func(ctx context.Context, out registry.Output) {
+		for registry.SendWait(ctx, out, 0, registry.Msg{}) == nil {
+		}
+	}, func(ctx context.Context, _ registry.Msg, _ registry.Output) error {
+		started <- struct{}{}
+		<-ctx.Done()
+		return nil
+	})
+	<-started
+	require.Eventually(t, func() bool { return e.QueuedMessages()["f"] == 10 }, 2*time.Second, time.Millisecond)
+	require.NoError(t, e.Stop())
+	assert.EqualValues(t, 10, e.MessagesDropped())
+	assert.Empty(t, started)
 }

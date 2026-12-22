@@ -499,6 +499,10 @@ func (fr *flowRuntime) execute(d delivery, t *turn) (held bool) {
 		return false
 	}
 	defer inst.leave()
+	if inst.ctx.Err() != nil {
+		fr.lose(inst, 1) // the engine is stopping: the node would give up at once
+		return false
+	}
 	inst.messages.Add(1)
 
 	// Completion handlers (Catch, Complete) get the message as it arrived.
@@ -612,8 +616,10 @@ func (fr *flowRuntime) fail(inst *nodeInstance, msg registry.Msg, err error) {
 // waits for Start goroutines and for running Receive calls, for at most
 // timeout in all, and closes every node. It always terminates, also when a node ignores its context.
 func (fr *flowRuntime) stop(timeout time.Duration) {
-	fr.cancel()
+	// In this order: a message that ends because of the cancellation must not
+	// let the next one start.
 	fr.sched.stop()
+	fr.cancel()
 	fr.discardQueued()
 	deadline := time.Now().Add(timeout)
 	if !waitTimeout(&fr.wg, timeout) {
