@@ -477,6 +477,11 @@ const de: TranslationResource = {
     rangeHint: 'Die Skala des Balkens auf einem Dashboard.',
     expectedEvery: 'Wert erwartet alle (Sekunden)',
     expectedHint: 'Kommt keiner, zeigt das Dashboard den Wert als veraltet. Leer: nie.',
+    history: 'Verlauf aufbewahren',
+    historyOff: 'Aus',
+    historyDays_one: '{{count}} Tag',
+    historyDays_other: '{{count}} Tage',
+    historyHint: 'Breite und große Kacheln zeigen dann den Verlauf. Nach dem Ausschalten bleibt Vorhandenes, bis es zu alt ist; mit dem Datenpunkt wird es gelöscht.',
     control: {
       title: 'Bedienung',
       none: 'Nur anzeigen',

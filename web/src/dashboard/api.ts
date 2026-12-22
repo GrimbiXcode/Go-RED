@@ -1,5 +1,5 @@
 import { authHeaders, authRequired } from '../lib/auth';
-import type { Dashboard, DashboardImport, DashboardRequest, DashboardSummary, PointState } from '../types/generated';
+import type { Dashboard, DashboardImport, DashboardRequest, DashboardSummary, PointHistory, PointState } from '../types/generated';
 
 /** The requests of the dashboard page besides its live connection (live.ts). */
 
@@ -32,6 +32,12 @@ export const publishDashboard = (id: string, body: DashboardRequest) => request<
 export const createDashboard = (name: string) => request<Dashboard>('POST', '/api/dashboards', { name, revision: 0, sections: [] } satisfies DashboardRequest);
 export const deleteDashboard = (id: string) => request<void>('DELETE', url(id));
 export const importDashboard = (content: unknown) => request<DashboardImport>('POST', '/api/dashboards/import', content);
+
+/** The history of a point, through a dashboard that shows it or (null) of any point. */
+export function fetchHistory(dashboardId: string | null, path: string, hours: number, buckets: number): Promise<PointHistory> {
+  const query = `hours=${hours}&buckets=${buckets}`;
+  return request<PointHistory>('GET', dashboardId === null ? `/api/point-history/${path.split('/').map(encodeURIComponent).join('/')}?${query}` : `${url(dashboardId)}/history?point=${encodeURIComponent(path)}&${query}`);
+}
 
 /** Saves the published dashboard and its points as a file. */
 export async function downloadDashboard(id: string): Promise<void> {

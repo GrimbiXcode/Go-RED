@@ -19,6 +19,8 @@ export interface PointSettingsProps {
 }
 
 const KINDS: PointKind[] = ['auto', 'number', 'boolean', 'text'];
+/** For how many days a history can be kept. */
+const HISTORY_DAYS = [1, 7, 30, 90, 366];
 const LIMITS: (keyof PointLimits)[] = ['alarmLow', 'warnLow', 'warnHigh', 'alarmHigh'];
 
 /** The settings of the data point a point node writes or a command node listens to: they belong to the point, not to the node. */
@@ -142,6 +144,25 @@ export function PointSettings({ path, flowId, edited, onEdit, error, operates = 
         {field('expectedEvery', t('point.expectedEvery'), number('expectedEvery', point.expectedEvery || undefined, (every) => edit({ expectedEvery: every ?? 0 }), '1', 0))}
         <div className="mt-1 text-2xs text-muted">{t('point.expectedHint')}</div>
       </div>
+      {kind !== 'text' && (
+        <div>
+          {field(
+            'history',
+            t('point.history'),
+            <select id="point-history" className={inputClass} value={point.history ?? 0} onChange={(event) => edit({ history: Number(event.target.value) })}>
+              <option value={0}>{t('point.historyOff')}</option>
+              {[...new Set([...HISTORY_DAYS, ...(point.history ? [point.history] : [])])]
+                .sort((a, b) => a - b)
+                .map((count) => (
+                  <option key={count} value={count}>
+                    {t('point.historyDays', { count })}
+                  </option>
+                ))}
+            </select>
+          )}
+          <div className="mt-1 text-2xs text-muted">{t('point.historyHint')}</div>
+        </div>
+      )}
       {error && (
         <div className="text-xs text-danger-text" role="alert">
           {error}

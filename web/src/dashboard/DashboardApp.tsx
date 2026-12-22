@@ -7,6 +7,8 @@ import type { DashboardSummary, DashboardTile, PointState } from '../types/gener
 import { dashboardHref, fetchDashboards, mayEdit } from './api';
 import { ageOf, formatAge, summarize } from './condition';
 import { Dialog } from './Dialog';
+import { HistoryView } from './History';
+import { hasHistory } from './historyData';
 import { firstOnSmall, loadDraft } from './draft';
 import type { EditorProps } from './Editor';
 import { connectDashboard, removeTile, useLiveStore } from './live';
@@ -63,6 +65,7 @@ function Details({ tile, point, dashboardId, now, online, onClose }: { tile: Das
         </p>
       )}
       {point.definition.control && !point.listening && online && <p className="db-status">{t('dashboard.notListening')}</p>}
+      {hasHistory(point) && <HistoryView point={point} />}
       <dl>
         <dt>{t('dashboard.point')}</dt>
         <dd>{point.path}</dd>

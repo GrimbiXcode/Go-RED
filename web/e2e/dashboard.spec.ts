@@ -232,6 +232,40 @@ test.describe('dashboard', () => {
     await expect(page.getByTestId('tile')).toHaveCount(1);
   });
 
+  test('a point keeps its history and a large tile draws it', async ({ page, request }) => {
+    expect((await request.post('/api/points', { data: { path: 'boiler', name: 'Boiler', kind: 'number', limits: { warnHigh: 80 } } })).ok()).toBeTruthy();
+    // Switched on in the editor, without a deploy.
+    await page.goto('/');
+    await page.getByTitle('Data points').click();
+    await page.getByRole('button', { name: 'Edit Boiler' }).click();
+    await page.getByLabel('Keep history').selectOption('30');
+    await page.getByTestId('point-tray-done').click();
+    await expect(page.getByTestId('point-tray')).toHaveCount(0);
+
+    const flow = { nodes: { i: { id: 'i', type: 'inject', name: 'Boiler', position: { x: 100, y: 100 }, config: { injectOnce: true, payload: { payload: 61.5 } }, disabled: false }, p: { id: 'p', type: 'point', name: 'Boiler', position: { x: 400, y: 100 }, config: { path: 'boiler' }, disabled: false } }, connections: [{ id: 'c', sourceNode: 'i', sourcePort: 'output', targetNode: 'p', targetPort: 'input' }] };
+    const { id } = (await (await request.post('/api/flows', { data: { name: 'History' } })).json()) as { id: string };
+    try {
+      expect((await request.put(`/api/flows/${id}`, { data: flow })).ok()).toBeTruthy();
+      expect((await request.post(`/api/flows/${id}/deploy`)).ok()).toBeTruthy();
+      expect((await request.post('/api/dashboards/home/tiles', { data: { point: 'boiler', section: 'Cellar', size: 'large' } })).ok()).toBeTruthy();
+      await expect.poll(async () => ((await (await request.get('/api/point-history/boiler')).json()) as { times: number[] }).times.length).toBeGreaterThan(0);
+
+      await page.goto('/d/home');
+      const chart = tile(page, 'Boiler').getByTestId('chart');
+      await expect(chart.locator('canvas')).toBeVisible();
+      await expect(chart).toHaveAttribute('aria-label', /last 24 h: from 61.5 to 61.5/);
+      await chart.focus();
+      await page.keyboard.press('ArrowLeft');
+      await expect(chart.locator('output')).toContainText('61.5');
+      await tile(page, 'Boiler').getByRole('button', { name: '30 days' }).click();
+      await expect(chart).toHaveAttribute('aria-label', /last 30 days/);
+      await page.reload();
+      await expect(chart).toHaveAttribute('aria-label', /last 30 days/);
+    } finally {
+      await request.delete(`/api/flows/${id}`);
+    }
+  });
+
   test('an unknown dashboard says so', async ({ page }) => {
     await page.goto('/d/nope');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('This dashboard does not exist');

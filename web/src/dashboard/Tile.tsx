@@ -4,6 +4,8 @@ import { Clock, OctagonAlert, TriangleAlert, Unplug } from 'lucide-react';
 import type { DashboardTile, PointState } from '../types/generated';
 import { conditionOf } from './condition';
 import { Control, PendingBar, useOperation, useOperationNote } from './controls';
+import { HistoryView, Spark } from './History';
+import { hasHistory } from './historyData';
 import { usePointTexts, Value } from './texts';
 import { scaleOf, viewOf } from './views';
 
@@ -49,6 +51,25 @@ function Bar({ point }: { point: PointState }) {
   );
 }
 
+/** A value, with as much of its history as the tile has room for. */
+function Reading({ tile, point, tone, any }: { tile: DashboardTile; point: PointState; tone: string; any: boolean }) {
+  if (tile.size === 'small' || !hasHistory(point)) return <Value point={point} />;
+  if (tile.size === 'large' || point.kind === 'boolean') {
+    return (
+      <>
+        <Value point={point} />
+        <HistoryView point={point} any={any} tone={tone} />
+      </>
+    );
+  }
+  return (
+    <span className="db-with-spark">
+      <Value point={point} />
+      <Spark point={point} any={any} />
+    </span>
+  );
+}
+
 export interface TileProps {
   tile: DashboardTile;
   point: PointState;
@@ -77,7 +98,7 @@ export function Tile({ tile, point, now, online, onOpen, tools, drag }: TileProp
         <button type="button" className="db-name" onClick={onOpen}>
           {point.name}
         </button>
-        {operable ? <Control point={point} operation={operation} online={online} /> : view === 'bar' ? <Bar point={point} /> : <Value point={point} />}
+        {operable ? <Control point={point} operation={operation} online={online} /> : view === 'bar' ? <Bar point={point} /> : <Reading tile={tile} point={point} tone={tone} any={!!tools} />}
         {text && (
           <span className="db-status" data-testid="tile-status">
             <StatusIcon point={point} now={now} /> {text}

@@ -476,6 +476,11 @@ const en = {
     rangeHint: 'The scale of the bar on a dashboard.',
     expectedEvery: 'Value expected every (seconds)',
     expectedHint: 'If none arrives, the dashboard shows the value as stale. Empty: never.',
+    history: 'Keep history',
+    historyOff: 'Off',
+    historyDays_one: '{{count}} day',
+    historyDays_other: '{{count}} days',
+    historyHint: 'Wide and large tiles then show how the value went. Turning it off keeps what is there until it is too old; deleting the point removes it.',
     control: {
       title: 'Operation',
       none: 'Only shows',
