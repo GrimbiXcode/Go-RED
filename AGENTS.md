@@ -95,5 +95,6 @@ docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, pl
 - `docs/PERFORMANCE.md` - benchmark results and how to read them
 - `docs/NEXT_LEVEL_PLAN.md` - the phased plan and what each phase changed
 - `docs/NODE_RED_PARITY_PLAN.md` - what is missing for Node-RED parity, phased
+- `docs/DASHBOARD_PLAN.md` - concept and phases of the dashboard (not built yet)
 
 Go 1.25+, Node 22 for building the editor (18+ runs the tests).
