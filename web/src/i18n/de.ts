@@ -615,6 +615,7 @@ const de: TranslationResource = {
     view: 'Ansicht',
     mine: 'Meine',
     theirs: 'Andere',
+    both: 'Beide',
     now: 'Aktuell',
     before: 'Vorher',
     allMine: 'Alle meine',

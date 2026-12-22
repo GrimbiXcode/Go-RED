@@ -127,7 +127,7 @@ func TestMerge(t *testing.T) {
 			ours:      flowOf(node("a", `"func":"A\nb"`), "", ""),
 			theirs:    flowOf(node("a", `"func":"B"`), "", ""),
 			want:      flowOf(node("a", `"func":"A\nb"`), "", ""),
-			conflicts: []Conflict{{Path: "/nodes/a/config/func", Text: true, Base: "a\nb", Ours: "A\nb", Theirs: "B"}}},
+			conflicts: []Conflict{{Path: "/nodes/a/config/func", Text: true, Hunks: []Hunk{{Conflict: true, Ours: "A\nb", Theirs: "B"}}, Base: "a\nb", Ours: "A\nb", Theirs: "B"}}},
 		{name: "setting removed and changed", kind: Flow,
 			base:      flowOf(node("a", `"x":1`), "", ""),
 			ours:      flowOf(node("a", ``), "", ""),
@@ -316,7 +316,7 @@ func TestMergeFile(t *testing.T) {
 			conflicts: []Conflict{{Text: true, Removed: Ours, Base: "a\n", Theirs: "c\n"}}},
 		{name: "removed, theirs", kind: Flow, base: []byte("{}"), ours: []byte(`{"id":1}`), resolutions: use{"": {Use: "theirs"}}},
 		{name: "not JSON", kind: Flow, base: []byte("{}\n"), ours: []byte("{\"id\":1}\n"), theirs: []byte(broken), want: []byte("{\"id\":1}\n"),
-			conflicts: []Conflict{{Text: true, Base: "{}\n", Ours: "{\"id\":1}\n", Theirs: broken}}},
+			conflicts: []Conflict{{Text: true, Hunks: []Hunk{{Conflict: true, Ours: "{\"id\":1}\n", Theirs: broken}}, Base: "{}\n", Ours: "{\"id\":1}\n", Theirs: broken}}},
 		{name: "a broken base does not matter", kind: Flow, base: []byte(broken), ours: []byte(`{"id":1}`), theirs: []byte(`{"name":2}`),
 			want: []byte("{\n  \"id\": 1,\n  \"name\": 2\n}\n")},
 	}
@@ -427,6 +427,17 @@ func TestMergeLines(t *testing.T) {
 		assert.Equal(t, tt.ok, ok, "%q %q %q", tt.base, tt.ours, tt.theirs)
 		assert.Equal(t, tt.want, got)
 	}
+}
+
+func TestTextHunks(t *testing.T) {
+	base := "a\nb\nc\nd\ne\nf\n"
+	assert.Equal(t, []Hunk{
+		{Text: "A\nb\n"},
+		{Conflict: true, Ours: "1\n", Theirs: "2\n"},
+		{Text: "d\ne\nF\n"},
+	}, textHunks(base, "A\nb\n1\nd\ne\nf\n", "a\nb\n2\nd\ne\nF\n"), "both sides' other changes are in it")
+	assert.Equal(t, []Hunk{{Text: "a\n"}, {Conflict: true, Theirs: "b\n"}, {Text: "c\n"}}, textHunks(nil, "a\nc\n", "a\nb\nc\n"))
+	assert.Nil(t, textHunks("a\n", nil, "b\n"))
 }
 
 func TestDiffRebuildsTheText(t *testing.T) {

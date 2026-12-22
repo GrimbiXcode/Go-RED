@@ -186,6 +186,30 @@ describe('ProjectDialog', () => {
     );
   });
 
+  it('settles a text place by place', async () => {
+    const conflicts: ProjectConflict[] = [
+      {
+        key: 'code', kind: 'flow', id: 'f', name: 'Main', itemKind: 'node', itemId: 'a', itemName: 'Calc', nodeType: 'function', property: 'code', text: true, ours: '-', theirs: '-',
+        hunks: [{ text: 'start\n' }, { conflict: true, ours: 'one\n', theirs: 'two\n' }, { text: 'middle\n' }, { conflict: true, ours: 'end', theirs: 'last' }],
+      },
+    ];
+    api.fetchProject.mockResolvedValue(status({ changes: 0, branches: [{ name: 'main', head: 'h2' }, { name: 'test', head: 'h1' }] }));
+    api.mergeProject.mockImplementation(async ({ preview }) => ({ conflicts: preview ? conflicts : [], before: content.h1, after: content.h2, version: preview ? undefined : versions[0] }));
+    render(<ProjectDialog onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByTestId('project-branch'));
+    fireEvent.click(screen.getByRole('button', { name: 'Merge "test" into "main"' }));
+    const places = within(await screen.findByTestId('conflict-hunks')).getAllByRole('radiogroup');
+    expect(places).toHaveLength(2);
+    const done = screen.getByTestId('project-merge-done');
+    fireEvent.click(within(places[0]).getByRole('radio', { name: /test/ }));
+    expect(done).toBeDisabled();
+    fireEvent.click(within(places[1]).getByRole('radio', { name: 'Both' }));
+    expect(done).toBeEnabled();
+    fireEvent.click(done);
+    await waitFor(() => expect(screen.queryByTestId('project-merge')).not.toBeInTheDocument());
+    expect(api.mergeProject).toHaveBeenLastCalledWith(expect.objectContaining({ resolutions: { code: { use: 'custom', value: 'start\ntwo\nmiddle\nend\nlast' } } }));
+  });
+
   it('connects a Git server and says in own words what is wrong', async () => {
     api.setRemote.mockRejectedValueOnce(new ApiError('login refused', 502, 'auth'));
     render(<ProjectDialog onClose={vi.fn()} />);

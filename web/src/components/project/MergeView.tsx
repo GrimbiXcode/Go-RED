@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ArrowRight, GitMerge, Undo2 } from 'lucide-react';
 import { useEscape } from '../../hooks/useEscape';
-import { stoppedFlows, type Resolutions } from '../../lib/project';
+import { conflictPlaces, stoppedFlows, takeSide, type Resolutions } from '../../lib/project';
 import { compareContent } from '../../lib/versionDiff';
 import { useFlowStore } from '../../store/flowStore';
 import { useNodeTypesStore } from '../../store/nodeTypesStore';
@@ -42,7 +42,7 @@ export function MergeView({ offer, branch, busy }: { offer: PendingOffer; branch
         ? { ours: t('project.mine'), theirs: t('project.theirs') }
         : { ours: branch, theirs: name }
       : { ours: t('project.now'), theirs: kind === 'revert' ? t('project.before') : name };
-  const all = (use: 'ours' | 'theirs') => setResolutions(Object.fromEntries(conflicts.map(({ key }) => [key, { use }])));
+  const all = (use: 'ours' | 'theirs') => setResolutions(Object.fromEntries(conflicts.map((conflict) => [conflict.key, takeSide(conflict, use)])));
   const verb = { merge: t('project.merge'), revert: t('project.revert'), pick: t('project.pickNow'), reset: t('project.resetNow') }[kind];
   const decide = (conflict: ProjectConflict) => (resolution: Resolutions[string]) => setResolutions((current) => ({ ...current, [conflict.key]: resolution }));
 
@@ -74,7 +74,7 @@ export function MergeView({ offer, branch, busy }: { offer: PendingOffer; branch
         </h4>
         {conflicts.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-            {conflicts.length > 1 && (
+            {(conflicts.length > 1 || conflicts.some((conflict) => conflictPlaces(conflict).length > 1)) && (
               <>
                 <button className={plainButton} onClick={() => all('ours')} disabled={busy}>
                   {remote ? t('project.allMine') : t('project.allOf', { name: sides.ours })}

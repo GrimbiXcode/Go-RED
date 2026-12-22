@@ -204,7 +204,8 @@ that contains itself) is refused with `422` and changes nothing.
 **Merging** (`internal/flowmerge`) compares content, not lines: nodes, single
 settings, wires, groups, sections, tiles, points. Only the same setting
 changed differently on both sides is a conflict; texts of several lines
-merge by lines; positions never conflict. `POST /api/project/merge` with
+merge by lines, and where both changed the same lines, `hunks` has the parts
+to choose from; positions never conflict. `POST /api/project/merge` with
 open conflicts (or `preview`) changes nothing and lists them, with `before`
 and `after`; the same request with `resolutions` by conflict `key`
 (`ours`, `theirs`, `custom` with `value`) finishes it. `head` must be the

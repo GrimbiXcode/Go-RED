@@ -1,6 +1,9 @@
 package flowmerge
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Bounds of a comparison of two texts. Beyond them the part that differs
 // counts as one change, which can only make a merge more careful.
@@ -12,31 +15,93 @@ const (
 // change replaces the lines [from, to) of the base by [newFrom, newTo).
 type change struct{ from, to, newFrom, newTo int }
 
-// mergeLines is a three-way merge by lines. Changes that overlap or touch
-// make it fail unless they are the same, as in Git.
+// Hunk is a part of a text that both sides changed: either Text, where the
+// merge is clear, or the lines of both sides to choose from.
+type Hunk struct {
+	Text         string
+	Conflict     bool
+	Ours, Theirs string
+}
+
+// mergeLines is a three-way merge by lines; it fails if there is something
+// to choose.
 func mergeLines(base, ours, theirs string) (string, bool) {
-	numbers := map[string]int{}
-	split := func(s string) (lines []string, ids []int) {
-		lines = strings.SplitAfter(s, "\n")
-		if lines[len(lines)-1] == "" {
-			lines = lines[:len(lines)-1]
+	var out strings.Builder
+	for _, h := range mergeHunks(base, ours, theirs) {
+		if h.Conflict {
+			return "", false
 		}
-		ids = make([]int, len(lines))
-		for i, line := range lines {
-			if _, ok := numbers[line]; !ok {
-				numbers[line] = len(numbers)
-			}
-			ids[i] = numbers[line]
-		}
-		return lines, ids
+		out.WriteString(h.Text)
 	}
-	b, bIDs := split(base)
-	o, oIDs := split(ours)
-	t, tIDs := split(theirs)
+	return out.String(), true
+}
+
+// textHunks are the hunks of a conflict. Without a base every difference is
+// something to choose.
+func textHunks(b, o, t any) []Hunk {
+	ours, hasOurs := o.(string)
+	theirs, hasTheirs := t.(string)
+	if !hasOurs || !hasTheirs {
+		return nil
+	}
+	if base, ok := b.(string); ok {
+		return mergeHunks(base, ours, theirs)
+	}
+	numbers := map[string]int{}
+	lines, ids := splitLines(ours, numbers)
+	others, otherIDs := splitLines(theirs, numbers)
+	var out hunks
+	at := 0
+	for _, c := range diff(ids, otherIDs) {
+		out.text(lines[at:c.from])
+		out = append(out, Hunk{Conflict: true, Ours: strings.Join(lines[c.from:c.to], ""), Theirs: strings.Join(others[c.newFrom:c.newTo], "")})
+		at = c.to
+	}
+	out.text(lines[at:])
+	return out
+}
+
+type hunks []Hunk
+
+func (h *hunks) text(lines []string) {
+	text := strings.Join(lines, "")
+	if text == "" {
+		return
+	}
+	if n := len(*h); n > 0 && !(*h)[n-1].Conflict {
+		(*h)[n-1].Text += text
+		return
+	}
+	*h = append(*h, Hunk{Text: text})
+}
+
+// splitLines splits after line breaks; equal lines get equal numbers.
+func splitLines(s string, numbers map[string]int) (lines []string, ids []int) {
+	lines = strings.SplitAfter(s, "\n")
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	ids = make([]int, len(lines))
+	for i, line := range lines {
+		if _, ok := numbers[line]; !ok {
+			numbers[line] = len(numbers)
+		}
+		ids[i] = numbers[line]
+	}
+	return lines, ids
+}
+
+// mergeHunks compares both sides with the base. Changes that overlap or
+// touch are a conflict unless they are the same, as in Git.
+func mergeHunks(base, ours, theirs string) []Hunk {
+	numbers := map[string]int{}
+	b, bIDs := splitLines(base, numbers)
+	o, oIDs := splitLines(ours, numbers)
+	t, tIDs := splitLines(theirs, numbers)
 	a := cursor{lines: o, changes: diff(bIDs, oIDs)}
 	c := cursor{lines: t, changes: diff(bIDs, tIDs)}
 
-	var out strings.Builder
+	var out hunks
 	at := 0
 	for a.more() || c.more() {
 		from := len(b)
@@ -56,20 +121,20 @@ func mergeLines(base, ours, theirs string) (string, bool) {
 				break
 			}
 		}
-		oursPart := strings.Join(a.lines[aFrom:to+a.shift], "")
-		theirsPart := strings.Join(c.lines[cFrom:to+c.shift], "")
-		if aChanged && cChanged && oursPart != theirsPart {
-			return "", false
+		oursPart, theirsPart := a.lines[aFrom:to+a.shift], c.lines[cFrom:to+c.shift]
+		out.text(b[at:from])
+		switch {
+		case !aChanged:
+			out.text(theirsPart)
+		case cChanged && !slices.Equal(oursPart, theirsPart):
+			out = append(out, Hunk{Conflict: true, Ours: strings.Join(oursPart, ""), Theirs: strings.Join(theirsPart, "")})
+		default:
+			out.text(oursPart)
 		}
-		if !aChanged {
-			oursPart = theirsPart
-		}
-		out.WriteString(strings.Join(b[at:from], ""))
-		out.WriteString(oursPart)
 		at = to
 	}
-	out.WriteString(strings.Join(b[at:], ""))
-	return out.String(), true
+	out.text(b[at:])
+	return out
 }
 
 // cursor walks through the changes of one side.

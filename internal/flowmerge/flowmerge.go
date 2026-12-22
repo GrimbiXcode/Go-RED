@@ -46,6 +46,9 @@ type Conflict struct {
 	Path string
 	// Text says that Base, Ours and Theirs are texts of several lines.
 	Text bool
+	// Hunks are the parts of such a text, with those to choose from. The
+	// resolution is the whole text put together, as a custom value.
+	Hunks []Hunk
 	// Removed is the side that removed the item, if one did.
 	Removed            Side
 	Base, Ours, Theirs any
@@ -98,6 +101,9 @@ func (m *merger) file(kind Kind, b, o, t file) []byte {
 		}
 		c.Base, c.Ours, c.Theirs = b.text(), o.text(), t.text()
 		c.Text = isMultiline(c.Base, c.Ours, c.Theirs)
+		if c.Text {
+			c.Hunks = textHunks(c.Base, c.Ours, c.Theirs)
+		}
 	}
 	switch chosen := m.conflict(c, o, t).(type) {
 	case file:

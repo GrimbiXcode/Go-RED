@@ -5,7 +5,36 @@ import { dashboardTitle } from './versionDiff';
 
 /** What the project mode (branches, merges, Git server) decides and shows, as pure functions. */
 
-export type Resolutions = Record<string, ProjectResolution>;
+/** What to take where both changed the same lines. */
+export type HunkPick = 'ours' | 'theirs' | 'both';
+/** A decision; hunks are the picks (one per place) its text was put together from. */
+export type Decision = ProjectResolution & { hunks?: HunkPick[] };
+export type Resolutions = Record<string, Decision>;
+
+/** Texts whose conflict is settled place by place. */
+export const conflictPlaces = (conflict: ProjectConflict) => (conflict.removed ? [] : (conflict.hunks || []).filter((hunk) => hunk.conflict));
+
+const withBreak = (text: string) => (!text || text.endsWith('\n') ? text : `${text}\n`);
+
+/** The text of a conflict with what was picked; our side where nothing was. */
+export function joinHunks(conflict: ProjectConflict, picks: (HunkPick | undefined)[]): string {
+  let place = 0;
+  return (conflict.hunks || []).reduce((text, hunk) => {
+    const { ours = '', theirs = '' } = hunk;
+    const pick = hunk.conflict ? picks[place++] : undefined;
+    const next = !hunk.conflict ? hunk.text || '' : pick === 'both' ? withBreak(ours) + theirs : pick === 'theirs' ? theirs : ours;
+    return next ? withBreak(text) + next : text;
+  }, '');
+}
+
+/** The decision for a conflict from picks that are complete. */
+export const decideHunks = (conflict: ProjectConflict, hunks: HunkPick[]): Decision => ({ use: 'custom', value: joinHunks(conflict, hunks), hunks });
+
+/** One side everywhere: in a text only where both changed the same lines. */
+export function takeSide(conflict: ProjectConflict, use: 'ours' | 'theirs'): Decision {
+  const places = conflictPlaces(conflict);
+  return places.length > 0 ? decideHunks(conflict, places.map(() => use)) : { use };
+}
 
 /** Own words for what the server calls by a code, else its message. */
 export function projectError(error: unknown): string {

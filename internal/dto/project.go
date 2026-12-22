@@ -142,11 +142,23 @@ type ProjectConflict struct {
 	Property string `json:"property,omitempty"`
 	// Text says that all values are text of several lines.
 	Text bool `json:"text,omitempty"`
+	// Hunks are the parts of such a text. Put together with one or both
+	// sides where there is a conflict, they are the custom resolution.
+	Hunks []ProjectHunk `json:"hunks,omitempty"`
 	// Removed is the side that removed the item: "ours" or "theirs".
 	Removed string `json:"removed,omitempty"`
 	Base    any    `json:"base,omitempty"`
 	Ours    any    `json:"ours,omitempty"`
 	Theirs  any    `json:"theirs,omitempty"`
+}
+
+// ProjectHunk is a part of a merged text: Text, or the lines of both sides
+// where they changed the same place.
+type ProjectHunk struct {
+	Text     string `json:"text,omitempty"`
+	Conflict bool   `json:"conflict,omitempty"`
+	Ours     string `json:"ours,omitempty"`
+	Theirs   string `json:"theirs,omitempty"`
 }
 
 // RestoreRequest is the body of POST /api/project/restore: the flow or

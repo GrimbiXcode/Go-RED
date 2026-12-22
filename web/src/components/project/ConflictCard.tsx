@@ -2,20 +2,21 @@ import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, ChevronRight, Pencil } from 'lucide-react';
 import { diffFlows, diffLines, type DiffLine, type FlowVersion } from '../../lib/flowDiff';
-import { conflictPlace, conflictSchema, conflictValue } from '../../lib/project';
+import { conflictPlace, conflictPlaces, conflictSchema, conflictValue, joinHunks, type Decision } from '../../lib/project';
 import { useNodeTypesStore } from '../../store/nodeTypesStore';
 import type { FlowNode } from '../../types/flow';
-import type { ProjectConflict, ProjectResolution } from '../../types/generated';
+import type { ProjectConflict } from '../../types/generated';
 import { CodeEditor, type CodeLanguage } from '../config/CodeEditor';
 import { NodeChanges } from '../DiffChange';
 import { FlowDiffView } from '../FlowDiffView';
+import { HunkPicker } from './HunkPicker';
 
 export interface ConflictCardProps {
   conflict: ProjectConflict;
   /** What the two sides are called. */
   sides: { ours: string; theirs: string };
-  resolution?: ProjectResolution;
-  onChange: (resolution: ProjectResolution) => void;
+  resolution?: Decision;
+  onChange: (resolution: Decision) => void;
   disabled?: boolean;
 }
 
@@ -67,10 +68,11 @@ export function ConflictCard({ conflict, sides, resolution, onChange, disabled }
   const values = { ours: conflictValue(conflict.ours, conflict, nodeTypes), theirs: conflictValue(conflict.theirs, conflict, nodeTypes) };
   const long = values.ours.includes('\n') || values.theirs.includes('\n');
   const lines = useMemo(() => (long ? diffLines(values.ours, values.theirs) : []), [long, values.ours, values.theirs]);
-  const custom = resolution?.use === 'custom';
+  const byPlace = conflictPlaces(conflict).length > 0;
+  const custom = resolution?.use === 'custom' && !resolution.hunks;
 
   const edit = () => {
-    const start = conflict[resolution?.use === 'theirs' ? 'theirs' : 'ours'];
+    const start = byPlace ? (resolution?.value ?? joinHunks(conflict, [])) : conflict[resolution?.use === 'theirs' ? 'theirs' : 'ours'];
     onChange({ use: 'custom', value: typeof start === 'string' ? start : '' });
   };
 
@@ -115,10 +117,14 @@ export function ConflictCard({ conflict, sides, resolution, onChange, disabled }
           </span>
         ))}
       </h4>
-      <div className="grid sm:grid-cols-2 gap-2" role="radiogroup" aria-label={place.join(', ')}>
-        {option('ours')}
-        {option('theirs')}
-      </div>
+      {byPlace ? (
+        !custom && <HunkPicker conflict={conflict} sides={sides} picks={resolution?.hunks} onChange={onChange} disabled={disabled} label={place.join(', ')} />
+      ) : (
+        <div className="grid sm:grid-cols-2 gap-2" role="radiogroup" aria-label={place.join(', ')}>
+          {option('ours')}
+          {option('theirs')}
+        </div>
+      )}
       {conflict.text && !conflict.removed && (
         <div className="mt-2">
           {custom ? (

@@ -78,13 +78,38 @@ test.describe('project', () => {
 
     await page.getByTestId('project-branch').click();
     await page.getByRole('button', { name: `Merge "e2e/test" into "${main}"` }).click();
-    await conflict.getByTestId('conflict-theirs').click();
+    await conflict.getByTestId('hunk-theirs').click();
     await merge.getByTestId('project-merge-done').click();
     await expect(dialog.getByTestId('version').first()).toContainText('Merged "e2e/test"');
     expect(await codeOf(request)).toContain('a = 2');
 
     await dialog.getByRole('button', { name: 'Close' }).click();
     await expect(page.locator('.react-flow__node[data-id="pa-keep"]')).toContainText('Renamed');
+  });
+
+  test('code changed on both sides is merged line by line', async ({ page, request }) => {
+    const code = (a: number, b: number, c: number) => `const a = ${a};\n// one\nconst b = ${b};\n// two\nconst c = ${c};\nreturn msg;`;
+    await save(request, code(1, 1, 1));
+    await version(request, 'start');
+    await request.post('/api/project/branches', { data: { name: 'e2e/test' } });
+    await save(request, code(1, 2, 2));
+    await version(request, 'theirs');
+    await request.post('/api/project/switch', { data: { name: main } });
+    await save(request, code(3, 3, 1));
+    await version(request, 'ours');
+
+    await page.goto(`/flow/${FLOW}`);
+    await openProject(page);
+    await page.getByTestId('project-branch').click();
+    await page.getByRole('button', { name: `Merge "e2e/test" into "${main}"` }).click();
+    const merge = page.getByTestId('project-merge');
+    // Only the line both changed is asked about.
+    await expect(merge.getByTestId('hunk-ours')).toHaveCount(1);
+    await expect(merge.getByTestId('hunk-ours')).toContainText('const b = 3;');
+    await merge.getByTestId('hunk-both').click();
+    await merge.getByTestId('project-merge-done').click();
+    await expect(merge).toBeHidden();
+    expect(await codeOf(request)).toBe('const a = 3;\n// one\nconst b = 3;\nconst b = 2;\n// two\nconst c = 2;\nreturn msg;');
   });
 
   test('a version is reverted', async ({ page, request }) => {

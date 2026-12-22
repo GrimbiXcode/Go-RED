@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import i18n from '../i18n';
 import * as api from '../utils/api';
-import type { ProjectMergeRequest, ProjectMergeResult, ProjectRemoteRequest, ProjectStatus, ProjectVersion } from '../types/generated';
+import type { ProjectConflict, ProjectMergeRequest, ProjectMergeResult, ProjectRemoteRequest, ProjectStatus, ProjectVersion } from '../types/generated';
 import { changedNames, compareContent } from '../lib/versionDiff';
 import { projectError, stoppedFlows, type Resolutions } from '../lib/project';
 import { useFlowStore } from './flowStore';
@@ -140,6 +140,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
   /** Asks with a preview (always with review, else only when there is something to decide) and merges. */
   const bringIn = async (request: MergeRequest, review: boolean, decide: Decide): Promise<ProjectMergeResult | null> => {
     let resolutions: Resolutions = {};
+    let decidedOn: ProjectConflict[] = [];
     let error: string | undefined;
     let ask = review;
     for (let round = 0; ; round++) {
@@ -148,10 +149,14 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         const preview = await api.mergeProject({ ...body, preview: true });
         if (preview.upToDate) return preview;
         const conflicts = preview.conflicts || [];
+        // Decisions about values that are others by now do not count any more.
+        const known = new Map(decidedOn.map((conflict) => [conflict.key, JSON.stringify(conflict)]));
+        for (const conflict of conflicts) if (known.has(conflict.key) && known.get(conflict.key) !== JSON.stringify(conflict)) delete resolutions[conflict.key];
+        decidedOn = conflicts;
         if (ask || conflicts.length > 0 || stoppedFlows(useFlowStore.getState().flows, preview.after).length > 0) {
           const decided = await decide({ request, result: { ...preview, conflicts }, resolutions, error });
           if (!decided) return null;
-          resolutions = decided;
+          resolutions = { ...decided };
           ask = true;
         }
       } catch (reason) {
@@ -161,7 +166,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
       }
       error = undefined;
       try {
-        const result = await api.mergeProject({ ...body, message: request.message, resolutions });
+        const result = await api.mergeProject({ ...body, message: request.message, resolutions: Object.fromEntries(Object.entries(resolutions).map(([key, { use, value }]) => [key, { use, value }])) });
         if (result.version) await reloadDrafts();
         if (result.version || result.upToDate) return result;
         ask = true; // conflicts are left

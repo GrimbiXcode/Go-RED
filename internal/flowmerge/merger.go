@@ -69,7 +69,9 @@ func (m *merger) conflict(c Conflict, ours, theirs any) any {
 
 func (m *merger) valueConflict(path string, removed Side, b, o, t any) any {
 	c := Conflict{Path: path, Removed: removed, Base: visible(b), Ours: visible(o), Theirs: visible(t)}
-	c.Text = isMultiline(b, o, t)
+	if c.Text = isMultiline(b, o, t); c.Text {
+		c.Hunks = textHunks(b, o, t)
+	}
 	return m.conflict(c, o, t)
 }
 

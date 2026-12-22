@@ -320,6 +320,9 @@ func describeConflicts(path string, conflicts []flowmerge.Conflict, ours, theirs
 			Key: path + "#" + c.Path, Kind: string(kind), ID: id, Name: name,
 			Text: c.Text, Removed: string(c.Removed), Base: c.Base, Ours: c.Ours, Theirs: c.Theirs,
 		}
+		for _, h := range c.Hunks {
+			wire.Hunks = append(wire.Hunks, dto.ProjectHunk(h))
+		}
 		parts := pointerParts(c.Path)
 		if len(parts) > 1 && kind != flowmerge.Other {
 			item := func(kind string, n int, find func(map[string]any) map[string]any, fields ...string) {

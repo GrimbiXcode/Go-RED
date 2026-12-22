@@ -675,7 +675,7 @@ Branches und Remotes.
   keine Remotes (Push und Pull gehen mit dem Git-Programm im Ordner), kein Zusammenführen.
   Das Programm wächst dadurch von 31 auf 35 MB (`-s -w`).
 
-### Phase 9 — Projektmodus (L16)
+### Phase 9 — Projektmodus (L16) — fertig
 
 Versionen gibt es seit Phase 8. Jetzt kommen Branches, Zusammenführen und der Abgleich mit
 einem Git-Server dazu, alles im Editor und ohne installiertes Git.
@@ -683,7 +683,8 @@ einem Git-Server dazu, alles im Editor und ohne installiertes Git.
 - **Zusammenführen nach Inhalt, nicht nach Zeilen** (`internal/flowmerge`): Verglichen werden
   Nodes, einzelne Einstellungen, Verbindungen, Gruppen und Kacheln. Ein Konflikt entsteht nur,
   wenn beide Seiten dieselbe Einstellung verschieden ändern. Mehrzeilige Texte (Function-Code)
-  werden zeilenweise zusammengeführt. Verschobene Nodes sind nie ein Konflikt.
+  werden zeilenweise zusammengeführt; haben beide dieselben Zeilen geändert, wählt man je Stelle
+  meine, andere oder beide. Verschobene Nodes sind nie ein Konflikt.
 - **Ein Knopf „Synchronisieren“:** speichern, holen, zusammenführen, senden. Nachgefragt wird
   nur bei Konflikten: meine, andere oder selbst schreiben.
 - **Branches** anlegen, wechseln, zusammenführen, löschen. Einzelne Versionen rückgängig machen
@@ -692,7 +693,8 @@ einem Git-Server dazu, alles im Editor und ohne installiertes Git.
 - **Nichts geht verloren:** Geheimnisse, Verläufe der Datenpunkte und Rechte der Geräte
   überstehen einen Branch-Wechsel. Laufende Flows ändern sich erst beim Deploy; nur ein Flow,
   den es im anderen Branch nicht gibt, wird gestoppt, nach Rückfrage.
-- **Nicht dabei:** mehrere Projekte je Server, SSH, Tags.
+- **Nicht dabei:** mehrere Projekte je Server, SSH, Tags. Der Flow-Kontext eines Flows, den der
+  andere Branch nicht hat, geht beim Wechsel verloren.
 
 ---
 

@@ -356,6 +356,13 @@ export interface ProjectMergeRequest {
   resolutions?: Record<string, ProjectResolution>;
 }
 
+export interface ProjectHunk {
+  text?: string;
+  conflict?: boolean;
+  ours?: string;
+  theirs?: string;
+}
+
 export interface ProjectConflict {
   key: string;
   kind: string;
@@ -367,6 +374,7 @@ export interface ProjectConflict {
   nodeType?: string;
   property?: string;
   text?: boolean;
+  hunks?: ProjectHunk[];
   removed?: string;
   base?: any;
   ours?: any;

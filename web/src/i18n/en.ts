@@ -614,6 +614,7 @@ const en = {
     view: 'View',
     mine: 'Mine',
     theirs: 'Theirs',
+    both: 'Both',
     now: 'Current',
     before: 'Before',
     allMine: 'All mine',
