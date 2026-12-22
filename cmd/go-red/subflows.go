@@ -66,6 +66,9 @@ func (s *server) handleUpdateSubflow(w http.ResponseWriter, r *http.Request) {
 	next := dto.SubflowFromWire(request)
 	sanitizeSubflow(next)
 	updated, err := s.engine.UpdateSubflow(r.PathValue("id"), func(sf *engine.Subflow) error {
+		if request.Revision != "" && request.Revision != sf.Revision() {
+			return engine.ErrConflict
+		}
 		dto.ReplaceSubflow(sf, next)
 		return nil
 	})
