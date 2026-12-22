@@ -8,6 +8,7 @@ import { useNodeTypesStore } from '../store/nodeTypesStore';
 import { useFlowStore } from '../store/flowStore';
 import { useSubflowStore } from '../store/subflowStore';
 import { useEditorStore } from '../store/editorStore';
+import { inDialog, isEditableTarget } from '../lib/keyboard';
 import { placeableTypes, subflowIdOf } from '../lib/subflows';
 
 const COLLAPSED_KEY = 'go-red.palette.collapsed';
@@ -68,12 +69,6 @@ function writeCollapsed(collapsed: Set<string>): void {
   } catch {
     // Not remembered, still applied for this session.
   }
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
 }
 
 /** What the palette can do with subflows; FlowEditor wires it to the router and the stores. */
@@ -223,6 +218,7 @@ export function NodePalette(props: NodePaletteProps) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (inDialog(event)) return;
       const mod = event.ctrlKey || event.metaKey;
       const slash = event.key === '/' && !mod && !event.altKey && !isEditableTarget(event.target);
       const find = mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f';
