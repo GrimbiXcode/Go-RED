@@ -1,6 +1,6 @@
 # Go-RED: Plan für das Dashboard
 
-Stand: 2026-12-22, Basis `63180e2`. **Status: D0 freigegeben, D1 fertig.**
+Stand: 2026-12-22, Basis `63180e2`. **Status: D0 freigegeben, D1 und D2 fertig.**
 Alles unter „Konzept“ beschreibt Absichten; was gebaut ist, steht bei den Phasen und in
 `docs/PROTOCOL.md`.
 
@@ -257,6 +257,23 @@ Entscheidungen und Abweichungen vom Konzept:
 - Soll/Ist, Node `command`, Schalter, Taster, Regler, Auswahl; Zeitablauf, Sperren, Halten.
 - **Abnahme:** Tests für Bestätigung, ausbleibende Rückmeldung, zwei Clients gleichzeitig,
   Verbindungsabriss während des Befehls, gestoppten Flow.
+
+**Stand:** fertig. Die Abnahmefälle stehen in `internal/points/command_test.go`,
+`cmd/go-red/dashboards_test.go` und `web/e2e/dashboard.spec.ts`.
+
+Entscheidungen und Abweichungen vom Konzept:
+- Das Bedienelement gehört zum Punkt, nicht zur Kachel. Eingestellt wird es im Dialog von
+  `command` oder `point`; andere Darstellungen desselben Punkts kommen mit D3.
+- Befehle gehen über das Dashboard (`POST /api/dashboards/{id}/commands`), und nur für Punkte,
+  die es zeigt. So lassen sich die Rechte aus D5 pro Dashboard prüfen.
+- Derselbe Befehl zweimal, während der erste läuft, wird abgelehnt: Doppeltippen oder zwei
+  Personen lösen ein Gerät nicht doppelt aus. Ein anderer Wert ersetzt den laufenden Befehl.
+- Ein Befehl, der mehr als 10 s nach dem Tippen ankommt, wird verworfen. Browser halten
+  Anfragen bei Funklöchern zurück; das Tor soll nicht Minuten später aufgehen.
+- Ein Taster hat keinen Sollwert. Bestätigt ist er, wenn sich der Wert des Punkts ändert.
+- Eine späte Rückmeldung macht aus „nicht bestätigt“ doch noch „bestätigt“.
+- „Nochmal tippen“ und „Halten“ sind Schutz vor Versehen im Browser, keine Zugriffskontrolle.
+- Sichtbar ist der jeweils letzte Befehl mit Benutzer und Ergebnis; das Protokoll folgt in D5.
 
 ### D3 — Dashboard-Editor
 - Ziehen, Größen, Abschnitte, Tastatur, Undo, Entwurf/Veröffentlichen, mehrere Dashboards,

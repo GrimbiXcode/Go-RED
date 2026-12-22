@@ -183,6 +183,9 @@ func main() {
 	// Property, Schema, ...) so they don't need to be listed individually.
 	g.registerEnum(reflect.TypeOf(points.Kind("")), "PointKind", points.Kinds)
 	g.registerEnum(reflect.TypeOf(points.Level("")), "PointLevel", points.Levels)
+	g.registerEnum(reflect.TypeOf(points.ControlKind("")), "ControlKind", points.ControlKinds)
+	g.registerEnum(reflect.TypeOf(points.Guard("")), "ControlGuard", points.Guards)
+	g.registerEnum(reflect.TypeOf(points.CommandStatus("")), "CommandStatus", points.CommandStatuses)
 	g.registerEnum(reflect.TypeOf(dashboard.Size("")), "TileSize", dashboard.Sizes)
 	g.registerEnum(reflect.TypeOf(dto.LiveMessageType("")), "LiveMessageType", dto.LiveMessageTypes)
 	g.ensureStruct(reflect.TypeOf(dto.Flow{}))
@@ -204,6 +207,7 @@ func main() {
 	g.ensureStruct(reflect.TypeOf(dto.LiveMessage{}))
 	g.ensureStruct(reflect.TypeOf(dto.DashboardSummary{}))
 	g.ensureStruct(reflect.TypeOf(dto.AddTileRequest{}))
+	g.ensureStruct(reflect.TypeOf(dto.CommandRequest{}))
 	g.ensureStruct(reflect.TypeOf(dto.DeployResponse{}))
 	g.ensureStruct(reflect.TypeOf(dto.DeployRequest{}))
 	g.ensureStruct(reflect.TypeOf(dto.DeployAllResponse{}))

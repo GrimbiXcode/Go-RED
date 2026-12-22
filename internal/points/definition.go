@@ -58,6 +58,8 @@ type Definition struct {
 	// ExpectedEvery is the period in seconds in which a new value should
 	// arrive; 0 means there is none, and the value never goes stale.
 	ExpectedEvery int `json:"expectedEvery,omitempty"`
+	// Control makes the point operable; nil means that it only shows.
+	Control *Control `json:"control,omitempty"`
 }
 
 // Errors of this package.
@@ -66,6 +68,11 @@ var (
 	ErrInvalid  = errors.New("invalid point")
 	ErrNotFound = errors.New("point not found")
 	ErrExists   = errors.New("a point with this path exists already")
+	// ErrNoControl, ErrValue, ErrNoListener and ErrPending refuse a command.
+	ErrNoControl  = errors.New("this point cannot be operated")
+	ErrValue      = errors.New("this value does not fit the control")
+	ErrNoListener = errors.New("no running flow takes commands for this point")
+	ErrPending    = errors.New("the same command is still being carried out")
 )
 
 const (
@@ -140,7 +147,7 @@ func (d *Definition) Validate() error {
 		}
 		last = *l
 	}
-	return nil
+	return d.validateControl(bad)
 }
 
 // Label is the name to show.

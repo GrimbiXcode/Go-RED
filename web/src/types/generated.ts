@@ -10,6 +10,12 @@ export type PointKind = 'auto' | 'number' | 'boolean' | 'text';
 
 export type PointLevel = 'normal' | 'warning' | 'alarm';
 
+export type ControlKind = 'switch' | 'button' | 'slider' | 'select';
+
+export type ControlGuard = '' | 'confirm' | 'hold';
+
+export type CommandStatus = 'pending' | 'confirmed' | 'unconfirmed' | 'sent';
+
 export type TileSize = 'small' | 'wide' | 'large';
 
 export type LiveMessageType = 'snapshot' | 'points' | 'alive';
@@ -246,6 +252,23 @@ export interface PointLimits {
   alarmHigh?: number;
 }
 
+export interface PointOption {
+  value: string;
+  label?: string;
+}
+
+export interface PointControl {
+  kind: ControlKind;
+  label?: string;
+  min?: number;
+  max?: number;
+  step?: number;
+  options?: PointOption[];
+  noFeedback?: boolean;
+  timeout?: number;
+  guard?: ControlGuard;
+}
+
 export interface PointDefinition {
   path: string;
   name?: string;
@@ -256,6 +279,16 @@ export interface PointDefinition {
   falseText?: string;
   limits: PointLimits;
   expectedEvery?: number;
+  control?: PointControl;
+}
+
+export interface PointCommand {
+  id: number;
+  value: any;
+  user?: string;
+  at: string;
+  status: CommandStatus;
+  timeout: number;
 }
 
 export interface PointState {
@@ -272,6 +305,8 @@ export interface PointState {
   source?: PointSource;
   defined: boolean;
   definition: PointDefinition;
+  listening?: boolean;
+  command?: PointCommand;
 }
 
 export interface LiveMessage {
@@ -291,6 +326,12 @@ export interface AddTileRequest {
   point: string;
   section: string;
   size?: TileSize;
+}
+
+export interface CommandRequest {
+  point: string;
+  value?: any;
+  issuedAt?: string;
 }
 
 export interface DeployResponse {

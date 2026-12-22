@@ -68,6 +68,7 @@ the server log).
 | `GET /api/dashboards/{id}` | – | `Dashboard` | |
 | `POST /api/dashboards/{id}/tiles` | `AddTileRequest` | `Dashboard` | a point the dashboard shows already gets no second tile |
 | `DELETE /api/dashboards/{id}/tiles/{tile}` | – | `204` | |
+| `POST /api/dashboards/{id}/commands` | `CommandRequest` | `202 PointState` | operates a point the dashboard shows, see [Commands](#commands) |
 | `GET /api/dashboards/{id}/live` | – | WebSocket | see [Live values](#live-values) |
 | `GET /api/nodes` | – | `NodeMetadata[]` | palette and config schemas |
 | `GET /api/nodes/{type}` | – | `NodeMetadata` | |
@@ -174,7 +175,7 @@ A **data point** is a named value on the server, for example
 show it. Paths have up to six parts and 160 characters.
 
 - The definition (`PointDefinition`: name, kind, unit, decimals, texts for
-  true and false, limits, `expectedEvery` in seconds) is in
+  true and false, limits, `expectedEvery` in seconds, `control`) is in
   `<dataDir>/points.json` and applies at once, without a deploy. A point
   that a node writes without a definition exists too (`defined: false`).
 - The **value** is a number, a boolean or a text and lives in memory only.
@@ -184,7 +185,8 @@ show it. Paths have up to six parts and 160 characters.
   (Catch nodes see it) and leaves the point as it was.
 - The server compares numbers with the limits: `level` is `normal`,
   `warning` or `alarm`, `limit` and `limitHigh` say which limit was reached.
-- `active` is false when no running node writes the point. `staleAfter` is
+- `active` is false when no running node writes the point (or, for a point
+  without feedback, takes its commands). `staleAfter` is
   1.5 × `expectedEvery`; an older value is stale. 0 means never.
 
 A **dashboard** is one file `<dataDir>/dashboards/<id>.json`: sections of
@@ -195,6 +197,37 @@ goes to `quarantine/`, as with flows.
 There are no rights per dashboard yet: whoever may read the API may see
 every dashboard, and the other way round. Do not hand out a dashboard to
 someone who must not see the editor.
+
+#### Commands
+
+A point with a `control` can be operated. The control says how: `switch`
+(point kind `boolean`), `slider` (`number`, with `min`, `max`, `step`),
+`select` (`text`, with `options`) or `button` (any kind; the value is always
+`true`). `guard` makes the dashboard ask again (`confirm`) or want a long
+press (`hold`); the server cannot check that.
+
+`POST /api/dashboards/{id}/commands` hands the wanted value to every running
+`command` node with this path. The point keeps its value until a `point`
+node reports the new one: writing a point never causes a command, so there
+are no loops. `command` in `PointState` is the last command since the server
+started:
+
+| `status` | Meaning |
+|---|---|
+| `pending` | waits for the report, up to `timeout` seconds after `at` (default 5) |
+| `confirmed` | the point reported the wanted value (a slider allows half a step); for a button: the value changed |
+| `unconfirmed` | no such report in time; a late one still confirms |
+| `sent` | `noFeedback`: a flow took the command, and its value became the value of the point |
+
+Another value replaces a pending command. These are refused and never kept
+for later:
+
+| Status | When |
+|---|---|
+| `400` | the point has no control, or the value does not fit it |
+| `403` | the user may only read |
+| `404` | the dashboard does not show the point |
+| `409` | no running flow takes commands; the same command is still pending (a double tap, a second person); `issuedAt` is more than 10 s ago, so a request a browser held back while offline does not move a device later |
 
 #### Live values
 

@@ -27,19 +27,35 @@ type DebugOutput struct {
 	Level string
 }
 
-// PointSource is the node that writes to a data point.
+// PointCommand is what somebody operated on a dashboard: the value a data
+// point shall get.
+type PointCommand struct {
+	ID    uint64
+	Path  string
+	Name  string
+	Value any // bool, float64 or string
+	User  string
+	At    time.Time
+}
+
+// PointSource is the node that writes to a data point, or takes its
+// commands.
 type PointSource struct {
 	FlowID, NodeID, NodeName string
 }
 
-// PointSink takes the values of data points (internal/points), which
-// dashboards show.
+// PointSink connects nodes with the data points (internal/points), which
+// dashboards show and operate.
 type PointSink interface {
 	// AttachPoint says that a running node writes to path, until detach is
 	// called.
 	AttachPoint(path string, src PointSource) (detach func())
 	// WritePoint sets the value of the point.
 	WritePoint(path string, value any, src PointSource) error
+	// ListenPoint calls take for every command of the point until detach
+	// is called. take must not block; it returns false when the command
+	// did not get into the flow.
+	ListenPoint(path string, src PointSource, take func(PointCommand) bool) (detach func())
 }
 
 // RuntimeOptions are the services the engine wires into a NodeRuntime. Every
@@ -202,6 +218,16 @@ func (r *NodeRuntime) AttachPoint(path string) (detach func()) {
 		return func() {}
 	}
 	return r.opts.Points.AttachPoint(path, r.pointSource())
+}
+
+// ListenPoint takes the commands of the data point path for as long as the
+// node runs: call it from Start and detach when Start returns. take must not
+// block. Writing a point never causes a command, so there are no loops.
+func (r *NodeRuntime) ListenPoint(path string, take func(PointCommand) bool) (detach func()) {
+	if r == nil || r.opts.Points == nil {
+		return func() {}
+	}
+	return r.opts.Points.ListenPoint(path, r.pointSource(), take)
 }
 
 // WritePoint sets the value of the data point path, for the dashboards.

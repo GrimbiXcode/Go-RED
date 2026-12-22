@@ -15,7 +15,7 @@ cmd/go-red/            server: main.go (wiring), config.go (flags/env/YAML),
 cmd/gentypes/          go generate: Go DTOs -> web/src/types/generated.ts
 internal/engine/       flows, per-flow dispatch, runtime events, benchmarks
 internal/registry/     node types, schema v2, NodeRuntime, context stores
-internal/nodes/*/      58 built-in nodes, one package each; base/ = shared helpers
+internal/nodes/*/      59 built-in nodes, one package each; base/ = shared helpers
 internal/extension/    node types from other processes (JSON lines over stdin/stdout)
 extensions/            example extension and the host for Node-RED contrib nodes (JS)
 internal/nodered/      Node-RED flows.json import and export
@@ -97,6 +97,6 @@ docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, pl
 - `docs/PERFORMANCE.md` - benchmark results and how to read them
 - `docs/NEXT_LEVEL_PLAN.md` - the phased plan and what each phase changed
 - `docs/NODE_RED_PARITY_PLAN.md` - what is missing for Node-RED parity, phased
-- `docs/DASHBOARD_PLAN.md` - concept and phases of the dashboard (D1 built: data points and a read-only view)
+- `docs/DASHBOARD_PLAN.md` - concept and phases of the dashboard (D1 and D2 built: data points, view, controls)
 
 Go 1.25+, Node 22 for building the editor (18+ runs the tests).

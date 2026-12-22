@@ -23,7 +23,7 @@ flowchart LR
         WebUI["internal/webui<br/>embedded editor build"]
         Engine["internal/engine<br/>flows, dispatch, events"]
         Registry["internal/registry<br/>node types, schemas, NodeRuntime"]
-        Nodes["internal/nodes/*<br/>58 built-in nodes, shared base helpers"]
+        Nodes["internal/nodes/*<br/>59 built-in nodes, shared base helpers"]
         NodeRED["internal/nodered<br/>flows.json import/export"]
         State["internal/state<br/>flow files, backups, quarantine"]
     end
@@ -376,6 +376,12 @@ marks it in the subscriptions that watch it, so a slow browser never holds
 up a flow: the goroutine of its socket (`cmd/go-red/dashboards.go`) takes the
 newest values when it is ready. While the node runs it is attached to the
 point (`AttachPoint`), which is how a dashboard knows that a source stopped.
+
+Commands go the other way: `Manager.Operate` hands the wanted value to the
+`command` nodes that listen (`NodeRuntime.ListenPoint`) and marks it as
+pending; the next matching write confirms it, a timer ends the wait. Wanted
+and actual value are separate all the way to the browser, so no page claims
+a state the device has not reported.
 
 The dashboard page (`web/src/dashboard/`) is a second Vite entry
 (`dashboard.html`, served for `/d/...`) without the editor's code. "Show on

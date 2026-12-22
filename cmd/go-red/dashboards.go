@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,9 +31,9 @@ func writeDashboardError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, points.ErrNotFound), errors.Is(err, dashboard.ErrNotFound), errors.Is(err, dashboard.ErrTile):
 		writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, points.ErrExists):
+	case errors.Is(err, points.ErrExists), errors.Is(err, points.ErrNoListener), errors.Is(err, points.ErrPending):
 		writeError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, points.ErrPath), errors.Is(err, points.ErrInvalid), errors.Is(err, dashboard.ErrInvalid), errors.Is(err, dashboard.ErrFull):
+	case errors.Is(err, points.ErrPath), errors.Is(err, points.ErrInvalid), errors.Is(err, points.ErrNoControl), errors.Is(err, points.ErrValue), errors.Is(err, dashboard.ErrInvalid), errors.Is(err, dashboard.ErrFull):
 		writeError(w, http.StatusBadRequest, err.Error())
 	default:
 		slog.Error("dashboard request failed", "err", err)
@@ -75,6 +76,13 @@ func decodePoint(w http.ResponseWriter, r *http.Request) (points.Definition, boo
 	}
 	for _, f := range []*string{&body.Name, &body.Unit, &body.TrueText, &body.FalseText} {
 		*f = strings.TrimSpace(sanitizeString(*f))
+	}
+	if c := body.Control; c != nil {
+		c.Label = strings.TrimSpace(sanitizeString(c.Label))
+		for i := range c.Options {
+			c.Options[i].Value = strings.TrimSpace(sanitizeString(c.Options[i].Value))
+			c.Options[i].Label = strings.TrimSpace(sanitizeString(c.Options[i].Label))
+		}
 	}
 	return dto.PointFromWire(body), true
 }
@@ -177,6 +185,51 @@ func (s *server) handleRemoveTile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// commandMaxAge is how old a command may be when it arrives. A browser that
+// loses its network can hold a request back and deliver it much later, when
+// nobody expects the device to move any more.
+const commandMaxAge = 10 * time.Second
+
+// handleCommand operates a point. Only a point that the dashboard shows can
+// be operated through it, so rights can be given per dashboard.
+func (s *server) handleCommand(w http.ResponseWriter, r *http.Request) {
+	if !s.hasDashboards(w) {
+		return
+	}
+	var body dto.CommandRequest
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	d, err := s.dashboards.Get(r.PathValue("id"))
+	if err != nil {
+		writeDashboardError(w, err)
+		return
+	}
+	if !slices.Contains(d.Points(), body.Point) {
+		writeDashboardError(w, points.ErrNotFound)
+		return
+	}
+	if body.IssuedAt != "" {
+		at, err := time.Parse(time.RFC3339Nano, body.IssuedAt)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "issuedAt must be an RFC 3339 time")
+			return
+		}
+		if time.Since(at) > commandMaxAge {
+			writeError(w, http.StatusConflict, "the command arrived too late and was not carried out")
+			return
+		}
+	}
+	id, _ := identityOf(r)
+	p, err := s.points.Operate(body.Point, body.Value, id.Username)
+	if err != nil {
+		writeDashboardError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, dto.PointToWire(p, s.engine.FlowName))
 }
 
 const (

@@ -38,6 +38,7 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/batch"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/catch"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/change"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/command"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/comment"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/complete"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/csvnode"
@@ -431,6 +432,7 @@ func newRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.W
 	mux.HandleFunc("GET /api/dashboards", s.handleListDashboards)
 	mux.HandleFunc("GET /api/dashboards/{id}", s.handleGetDashboard)
 	mux.HandleFunc("GET /api/dashboards/{id}/live", s.handleLive)
+	mux.HandleFunc("POST /api/dashboards/{id}/commands", s.handleCommand)
 	mux.HandleFunc("POST /api/dashboards/{id}/tiles", s.handleAddTile)
 	mux.HandleFunc("DELETE /api/dashboards/{id}/tiles/{tile}", s.handleRemoveTile)
 	mux.HandleFunc("GET /api/nodes", s.handleGetNodes)

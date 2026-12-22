@@ -204,3 +204,64 @@ func TestDashboardPage(t *testing.T) {
 		assert.Equal(t, want, w.Body.String(), path)
 	}
 }
+
+func TestOperate(t *testing.T) {
+	e, h := newTestServerWith(t, dashboardOptions(t))
+	server := httptest.NewServer(h)
+	defer server.Close()
+	createFlow(t, h, "house", "House")
+	putFlow(t, h, "house", map[string]any{
+		"c": map[string]any{"id": "c", "type": "command", "name": "Lamp", "config": map[string]any{"path": "lamp"}},
+		"p": map[string]any{"id": "p", "type": "point", "name": "Report", "config": map[string]any{"path": "lamp"}},
+	})
+	operate := func(body map[string]any) *httptest.ResponseRecorder {
+		return do(t, h, "POST", "/api/dashboards/home/commands", body)
+	}
+	on := map[string]any{"point": "lamp", "value": true}
+	assert.Equal(t, http.StatusNotFound, operate(on).Code, "not on this dashboard")
+	require.Equal(t, http.StatusCreated, do(t, h, "POST", "/api/points", map[string]any{"path": "lamp", "control": map[string]any{"kind": "switch", "timeout": 60}}).Code)
+	require.Equal(t, http.StatusOK, do(t, h, "POST", "/api/dashboards/home/tiles", dto.AddTileRequest{Point: "lamp"}).Code)
+	assert.Equal(t, http.StatusConflict, operate(on).Code, "the flow does not run")
+
+	require.NoError(t, e.DeployFlow("house"))
+	state := func() (p dto.PointState) {
+		decodeBody(t, do(t, h, "GET", "/api/points/lamp", nil), &p)
+		return p
+	}
+	require.Eventually(t, func() bool { return state().Listening }, 2*time.Second, 5*time.Millisecond)
+
+	assert.Equal(t, http.StatusBadRequest, operate(map[string]any{"point": "lamp", "value": 3}).Code)
+	assert.Equal(t, http.StatusBadRequest, operate(map[string]any{"point": "lamp", "value": true, "issuedAt": "now"}).Code)
+	late := time.Now().Add(-time.Minute).Format(time.RFC3339Nano)
+	assert.Equal(t, http.StatusConflict, operate(map[string]any{"point": "lamp", "value": true, "issuedAt": late}).Code)
+	assert.Nil(t, state().Command, "nothing refused was carried out")
+
+	// Two dashboards see the same command, also when the one that sent it
+	// loses its connection meanwhile.
+	first, _, err := dialLive(t, server, "home", nil)
+	require.NoError(t, err)
+	readLive(t, first)
+	second, _, err := dialLive(t, server, "home", nil)
+	require.NoError(t, err)
+	readLive(t, second)
+	w := operate(map[string]any{"point": "lamp", "value": true, "issuedAt": time.Now().Format(time.RFC3339Nano)})
+	require.Equal(t, http.StatusAccepted, w.Code, w.Body.String())
+	assert.Equal(t, http.StatusConflict, operate(on).Code, "already under way")
+	first.Close()
+	next := func(conn *websocket.Conn, want points.CommandStatus) dto.PointState {
+		for {
+			m := readLive(t, conn)
+			if len(m.Points) == 1 && m.Points[0].Command != nil && m.Points[0].Command.Status == want {
+				return m.Points[0]
+			}
+		}
+	}
+	p := next(second, points.CommandPending)
+	assert.Nil(t, p.Value)
+	assert.Equal(t, 60, p.Command.Timeout)
+	require.NoError(t, e.InjectMessage("house", "p", registry.Msg{"payload": true}))
+	assert.Equal(t, true, next(second, points.CommandConfirmed).Value)
+
+	require.NoError(t, e.Undeploy("house"))
+	assert.Equal(t, http.StatusConflict, operate(map[string]any{"point": "lamp", "value": false}).Code)
+}

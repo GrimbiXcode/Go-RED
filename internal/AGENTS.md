@@ -11,7 +11,7 @@ internal/
 ├── dto/         wire types for REST/WebSocket; source of web/src/types/generated.ts
 ├── engine/      flow definitions, per-flow runtime, routing, runtime events
 ├── extension/   node types from other processes (JSON lines over stdin/stdout)
-├── points/      data points (definitions in points.json, values in memory), implements registry.PointSink
+├── points/      data points (definitions in points.json, values and commands in memory), implements registry.PointSink
 ├── dashboard/   dashboards/<id>.json: sections of tiles that show points
 ├── nodered/     Node-RED flows.json import/export (engine.Flow <-> Node-RED arrays; ExportAll/AdminID for the admin API)
 ├── nodes/       one package per built-in node type, plus nodes/base helpers
@@ -38,7 +38,7 @@ nodes/<x>    -> registry, nodes/base, typedvalue, and at most a sibling node pac
                 (httprequest -> httpproxy, tlsconfig; httpresponse, websocketlistener -> httpin;
                  mqttin, mqttout -> mqttbroker; sqlitenode -> sqlitedb;
                  serialin, serialout, serialrequest -> serialport; emailin, emailout -> mailutil;
-                 point -> internal/points for the path check)
+                 point, command -> internal/points for the path check)
 extension    -> registry
 cmd/go-red   -> engine, registry, state, dto, points, dashboard, nodered, extension, webui, nodes/* (blank imports)
 cmd/gentypes -> dto, registry, cmd/go-red/websocket

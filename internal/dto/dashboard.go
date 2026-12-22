@@ -1,6 +1,8 @@
 package dto
 
 import (
+	"time"
+
 	"github.com/GrimbiXcode/Go-RED/internal/dashboard"
 	"github.com/GrimbiXcode/Go-RED/internal/points"
 )
@@ -25,6 +27,53 @@ type PointDefinition struct {
 	FalseText     string      `json:"falseText,omitempty"`
 	Limits        PointLimits `json:"limits"`
 	ExpectedEvery int         `json:"expectedEvery,omitempty"`
+	// Control makes the point operable.
+	Control *PointControl `json:"control,omitempty"`
+}
+
+// PointOption is one choice of a select control.
+type PointOption struct {
+	Value string `json:"value"`
+	Label string `json:"label,omitempty"`
+}
+
+// PointControl is how a point is operated. A switch needs a boolean, a
+// slider a number, a select a text; a button goes with any kind.
+type PointControl struct {
+	Kind    points.ControlKind `json:"kind"`
+	Label   string             `json:"label,omitempty"`
+	Min     float64            `json:"min,omitempty"`
+	Max     float64            `json:"max,omitempty"`
+	Step    float64            `json:"step,omitempty"`
+	Options []PointOption      `json:"options,omitempty"`
+	// NoFeedback: a command becomes the value as soon as a flow took it.
+	NoFeedback bool `json:"noFeedback,omitempty"`
+	// Timeout is how many seconds the device has to confirm; 0 means 5.
+	Timeout int `json:"timeout,omitempty"`
+	// Guard asks for a confirmation or a long press.
+	Guard points.Guard `json:"guard,omitempty"`
+}
+
+// PointCommand is the last command of a point.
+type PointCommand struct {
+	ID     uint64               `json:"id"`
+	Value  any                  `json:"value"`
+	User   string               `json:"user,omitempty"`
+	At     string               `json:"at"`
+	Status points.CommandStatus `json:"status"`
+	// Timeout is how many seconds after At a pending command fails.
+	Timeout int `json:"timeout"`
+}
+
+// CommandRequest operates a point that the dashboard shows
+// (POST /api/dashboards/{id}/commands).
+type CommandRequest struct {
+	Point string `json:"point"`
+	// Value is what the point shall be; a button ignores it.
+	Value any `json:"value,omitempty"`
+	// IssuedAt is when the user acted, by the server's clock (serverTime of
+	// the live messages). The server refuses a command that arrives late.
+	IssuedAt string `json:"issuedAt,omitempty"`
 }
 
 // PointSource is the node that writes a data point.
@@ -61,6 +110,10 @@ type PointState struct {
 	// Defined is false for a point that a node writes without a definition.
 	Defined    bool            `json:"defined"`
 	Definition PointDefinition `json:"definition"`
+	// Listening says that a running flow takes commands for the point.
+	Listening bool `json:"listening,omitempty"`
+	// Command is the last command since the server started.
+	Command *PointCommand `json:"command,omitempty"`
 }
 
 // DashboardTile shows one data point.
@@ -150,6 +203,23 @@ func PointToWire(p points.Point, flowName func(id string) (string, bool)) PointS
 			FalseText: d.FalseText, Limits: PointLimits(d.Limits), ExpectedEvery: d.ExpectedEvery,
 		},
 	}
+	out.Listening = p.Listening
+	if c := d.Control; c != nil {
+		w := PointControl{
+			Kind: c.Kind, Label: c.Label, Min: c.Min, Max: c.Max, Step: c.Step,
+			NoFeedback: c.NoFeedback, Timeout: c.Timeout, Guard: c.Guard,
+		}
+		for _, o := range c.Options {
+			w.Options = append(w.Options, PointOption(o))
+		}
+		out.Definition.Control = &w
+		if cmd := p.Command; cmd != nil {
+			out.Command = &PointCommand{
+				ID: cmd.ID, Value: cmd.Value, User: cmd.User, At: cmd.At.Format(timeMillis),
+				Status: cmd.Status, Timeout: int(c.Wait() / time.Second),
+			}
+		}
+	}
 	out.Level, out.Limit, out.LimitHigh = d.Limits.Judge(p.Value)
 	if p.Value != nil {
 		out.UpdatedAt = p.UpdatedAt.Format(timeMillis)
@@ -163,10 +233,20 @@ func PointToWire(p points.Point, flowName func(id string) (string, bool)) PointS
 
 // PointFromWire converts a definition.
 func PointFromWire(d PointDefinition) points.Definition {
-	return points.Definition{
+	def := points.Definition{
 		Path: d.Path, Name: d.Name, Kind: d.Kind, Unit: d.Unit, Decimals: d.Decimals, TrueText: d.TrueText,
 		FalseText: d.FalseText, Limits: points.Limits(d.Limits), ExpectedEvery: d.ExpectedEvery,
 	}
+	if c := d.Control; c != nil {
+		def.Control = &points.Control{
+			Kind: c.Kind, Label: c.Label, Min: c.Min, Max: c.Max, Step: c.Step,
+			NoFeedback: c.NoFeedback, Timeout: c.Timeout, Guard: c.Guard,
+		}
+		for _, o := range c.Options {
+			def.Control.Options = append(def.Control.Options, points.Option(o))
+		}
+	}
+	return def
 }
 
 // timeMillis is RFC 3339 with milliseconds.

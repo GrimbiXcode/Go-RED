@@ -11,6 +11,7 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/batch"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/catch"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/change"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/command"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/comment"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/complete"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/csvnode"
@@ -74,7 +75,7 @@ import (
 // order, and every node has help text.
 func TestEveryNodeSchemaIsWellFormed(t *testing.T) {
 	all := registry.GetGlobalRegistry().GetAllNodes()
-	require.GreaterOrEqual(t, len(all), 58, "all built-in nodes are registered")
+	require.GreaterOrEqual(t, len(all), 59, "all built-in nodes are registered")
 
 	for _, meta := range all {
 		t.Run(meta.Type, func(t *testing.T) {

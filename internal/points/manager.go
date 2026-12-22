@@ -7,9 +7,11 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
@@ -17,7 +19,11 @@ import (
 )
 
 // schemaVersion of points.json. A change of the shape needs a migration.
-const schemaVersion = 1
+//
+//	1: definitions without controls
+//	2: Definition.Control; version 1 files are valid as they are, the number
+//	   keeps an older build from dropping the controls
+const schemaVersion = 2
 
 type file struct {
 	SchemaVersion int          `json:"schemaVersion"`
@@ -37,8 +43,13 @@ type Point struct {
 	UpdatedAt time.Time
 	// Source is who wrote the value last, or will write it.
 	Source registry.PointSource
-	// Active says a running node writes to the point.
+	// Active says a running node writes to the point, or takes the commands
+	// of a point without feedback, which then set its value.
 	Active bool
+	// Listening says a running node takes commands.
+	Listening bool
+	// Command is the last command since the server started, nil if none.
+	Command *Command
 }
 
 // entry is a point in the manager. Its lock is never held while taking
@@ -53,6 +64,19 @@ type entry struct {
 	source  registry.PointSource
 	writers int
 	subs    map[*Subscription]struct{}
+
+	listeners []*listener
+	// cmd is the last command. before is the value the point had then: a
+	// button is confirmed by a change.
+	cmd    *Command
+	before any
+	timer  *time.Timer
+}
+
+// listener is a node that takes the commands of a point.
+type listener struct {
+	src  registry.PointSource
+	take func(registry.PointCommand) bool
 }
 
 // Manager keeps the points. Writing a value takes only the lock of that
@@ -64,6 +88,8 @@ type Manager struct {
 
 	mu     sync.RWMutex
 	points map[string]*entry
+
+	lastCommand atomic.Uint64
 
 	// defMu serializes changes of the definitions with writing the file.
 	defMu sync.Mutex
@@ -108,7 +134,7 @@ func parse(raw []byte) ([]Definition, error) {
 	if err := json.Unmarshal(raw, &f); err != nil {
 		return nil, err
 	}
-	if f.SchemaVersion != schemaVersion {
+	if f.SchemaVersion < 1 || f.SchemaVersion > schemaVersion {
 		return nil, fmt.Errorf("schema version %d is not supported", f.SchemaVersion)
 	}
 	for i := range f.Points {
@@ -141,11 +167,24 @@ func (e *entry) snapshot() Point {
 	if p.Shows == "" {
 		p.Shows = e.def.Kind
 	}
+	p.Listening = len(e.listeners) > 0
+	if c := e.def.Control; c != nil && c.NoFeedback && p.Listening {
+		p.Active = true
+		if p.Source.FlowID == "" {
+			p.Source = e.listeners[0].src
+		}
+	}
+	if e.cmd != nil {
+		c := *e.cmd
+		p.Command = &c
+	}
 	return p
 }
 
 // known reports whether the entry is more than a subscriber's wish.
-func (e *entry) known() bool { return e.defined || e.writers > 0 || e.value != nil }
+func (e *entry) known() bool {
+	return e.defined || e.writers > 0 || e.value != nil || len(e.listeners) > 0
+}
 
 // changed tells the subscribers. The caller holds e.mu.
 func (e *entry) changed() {
@@ -190,6 +229,7 @@ func (m *Manager) WritePoint(path string, value any, src registry.PointSource) e
 		return err
 	}
 	e.value, e.shows, e.updated, e.source = v, shows, m.now().UTC(), src
+	e.confirm()
 	e.changed()
 	return nil
 }
@@ -254,6 +294,9 @@ func (m *Manager) define(d Definition, replace bool) error {
 	e := m.find(d.Path, true)
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if !reflect.DeepEqual(e.def.Control, d.Control) {
+		e.dropCommand()
+	}
 	e.def, e.defined = d, true
 	if e.value != nil {
 		// A value that does not fit the new kind is not shown any more.
@@ -288,6 +331,7 @@ func (m *Manager) Delete(path string) error {
 	defer e.mu.Unlock()
 	e.def, e.defined = Definition{Path: path, Kind: KindAuto}, false
 	e.value, e.shows, e.updated = nil, "", time.Time{}
+	e.dropCommand()
 	e.changed()
 	return nil
 }

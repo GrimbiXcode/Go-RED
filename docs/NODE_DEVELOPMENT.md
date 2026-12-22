@@ -105,6 +105,7 @@ no-op.
 | `FindLink(nameOrID)` | – | resolve a `link in` by ID or name, own scope first, then every running flow (dynamic link call) |
 | `GetNode(id)` | `RED.nodes.getNode` | a config node's live instance |
 | `AttachPoint(path)`, `WritePoint(path, value)` | – | data points of the dashboards: attach in `Start` and detach on stop, so a dashboard can tell a stopped source; `WritePoint` refuses values that do not fit the point |
+| `ListenPoint(path, take)` | – | commands for a data point (dashboard controls): listen in `Start`, detach on stop; `take` must not block |
 | `OnError`, `OnStatus`, `OnComplete` | – | flow-wide events (catch, status, complete) |
 
 Resolve config nodes with `GetNode` lazily in `Receive` or `Start`, never in
