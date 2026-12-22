@@ -102,7 +102,7 @@ docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, pl
 - `docs/EXTENSIONS.md` - extension protocol, Node-RED contrib nodes
 - `docs/PERFORMANCE.md` - benchmark results and how to read them
 - `docs/NEXT_LEVEL_PLAN.md` - the phased plan and what each phase changed
-- `docs/INDUSTRY_NODE_CATALOG.md` - catalogue of planned nodes and packages for industrial use (nothing in it is built yet)
+- `docs/INDUSTRY_NODE_CATALOG.md` - catalogue of planned nodes and packages for industrial use; what exists is marked there
 - `docs/NODE_RED_PARITY_PLAN.md` - what is missing for Node-RED parity, phased
 - `docs/DASHBOARD_PLAN.md` - concept and phases of the dashboard (D1 to D6 built: data points, view, controls, editor, history, rights and devices, notices, questions and custom tiles)
 

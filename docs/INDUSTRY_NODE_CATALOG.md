@@ -1,7 +1,8 @@
 # Katalog: Nodes und Pakete für den Industrieeinsatz
 
-Stand: 2026-12-22, Basis `main` (91c111f). Dies ist ein Planungsdokument: Nichts davon ist
-gebaut, solange es nicht ausdrücklich als vorhanden bezeichnet ist.
+Stand: 2026-12-22, Basis `main` (2c4415d) mit den Korrekturen zu F1 und F6. Dies ist ein
+Planungsdokument: Gebaut ist nur, was mit **✔** (vorhanden) oder **◐** (teilweise vorhanden)
+markiert ist.
 
 Der Katalog entstand in drei Schritten: eigene Analyse von Code und laufendem Server, davon
 unabhängige Marktrecherche, danach Abgleich ([Abschnitt 8](#8-abgleich-eigene-analyse-und-recherche)).
@@ -10,7 +11,8 @@ unabhängige Marktrecherche, danach Abgleich ([Abschnitt 8](#8-abgleich-eigene-a
 
 1. **Erst das Fundament, dann Protokolle.** Go-RED hat die Node-RED-Kernpalette. Für die
    Industrie fehlen zuerst Zusagen, auf die man sich verlassen kann: keine verlorenen
-   Nachrichten, stabile Reihenfolge, geschützte Zugangsdaten, sichere Voreinstellungen.
+   Nachrichten, stabile Reihenfolge, sichere Voreinstellungen. Zugangsdaten sind inzwischen
+   verschlüsselt abgelegt.
 2. **HTTP-Absicherung je Endpunkt ist die beste Chance, sich von Node-RED abzusetzen.** Node-RED kennt bis
    heute nur einen globalen Benutzer für alle Endpunkte. n8n und Ignition können es je
    Endpunkt.
@@ -20,7 +22,7 @@ unabhängige Marktrecherche, danach Abgleich ([Abschnitt 8](#8-abgleich-eigene-a
    Sparkplug B, Kafka und BACnet werden deutlich seltener genutzt, als ihr Ruf vermuten lässt.
 
 **Reihenfolge:** Fundament (F) → HTTP-Sicherheit (H) → Pufferung (Z), Modbus/SQL (G, D) und
-Alarme (A) → OPC UA/S7, Benutzer und Versionen (G, F, M) → Flotte und Bedienoberfläche (M, U).
+Alarme (A) → OPC UA/S7, Benutzer und Versionen (G, F, M) → Flotte (M).
 
 ### Lesehilfe
 
@@ -30,6 +32,7 @@ Alarme (A) → OPC UA/S7, Benutzer und Versionen (G, F, M) → Flotte und Bedien
 | **P1** | gehört in die erste Version, die man „industrietauglich“ nennt |
 | **P2** | zweite Welle |
 | **P3** | nur auf konkrete Nachfrage |
+| **✔** / **◐** | in `main` vorhanden / teilweise vorhanden, der Rest steht im Ziel |
 | **F, H, M, Z, G, D, A, U, B** + Nummer | Kennung eines Eintrags; die Buchstaben stehen in den Überschriften |
 | **S** | ein Node oder Paket, keine Änderung an der Engine |
 | **M** | mehrere Pakete, oder eine Änderung an Server oder Editor |
@@ -43,28 +46,28 @@ laufenden Server geprüft.
 
 | ID | Was | Heute | Ziel | Prio | Größe |
 |---|---|---|---|---|---|
-| F1 | **Function-Node: Laufzeitgrenze** | Der JavaScript-Code beachtet den Kontext der Ausführung nicht | Abbruch über `goja.Runtime.Interrupt` bei Timeout und Undeploy; ein einzelner Flow darf weder API noch Shutdown aufhalten | P0 | S |
-| F2 | **Function-Node: korrekte Laufzeitumgebung** | Eigenes `Math` ersetzt das eingebaute: `ceil(1.2)` ergibt `1`, `floor(-1.5)` ergibt `-1`; `sqrt`, `pow`, `PI` fehlen. `flow` und `global` fehlen, obwohl das README sie nennt | Natives `Math` von goja, dazu `flow`, `global`, `env`, `node.status/warn/error`, `Buffer` | P0 | S |
-| F3 | **Zustellung ohne stillen Verlust** | Volle Queue verwirft: Von 5000 Nachrichten in einem Schwung kamen 1001 an, der Flow blieb auf `running` | Je Flow wählbar: verwerfen, Rückstau zur Quelle oder auf Platte auslagern. Verlust wird Node-Status und Ereignis | P0 | L |
-| F4 | **Reihenfolge** | Jede Ausführung läuft in einer eigenen Goroutine: Bei 900 Nachrichten in einem Schwung gab es über drei Hops 414 Vertauschungen, bei 1 Nachricht/ms keine | Je Node wählbar: parallel, streng der Reihe nach, oder der Reihe nach je Schlüssel (z. B. `msg.topic`). Für Quellen und Stellbefehle ist „der Reihe nach“ voreingestellt | P0 | L |
-| F5 | **Secrets-Speicher** | Felder mit Widget `credential` sind nur maskiert; Flow-Datei, Backup, API-Antwort und Export enthalten den Klartext | Verschlüsselte Ablage getrennt vom Flow, im Flow nur `{type:"secret", ref}`. Anbieter: Datei (Docker/K8s-Secret), Umgebung, später Vault. API und Export geben nie Werte aus | P0 | L |
-| F6 | **Grenzen für Flows** | Wertetyp `env` liest jede Variable des Prozesses; `file` und `file in` kennen keine Pfadgrenze; `exec` hat nur einen Ein/Aus-Schalter | `env` nur für freigegebene Namen (Präfix oder Liste), nie `GORED_*`. Erlaubte Wurzelverzeichnisse, Befehlsliste für `exec`, Node-Typen je Instanz sperrbar | P0 | M |
-| F7 | **Sicher ab Werk** | Ohne `-auth-token` ist der Editor offen, auch wenn er im Netz lauscht. Kein TLS am Editor-Port | Ohne Zugangsschutz nur auf `localhost` lauschen; beim ersten Start Zugang anlegen; TLS eingebaut | P0 | M |
+| F1 ✔ | **Function-Node: Laufzeitgrenze** | Code wird bei Timeout und Undeploy unterbrochen; ein Node, der sich nicht unterbrechen lässt, hält Undeploy, API und Shutdown höchstens rund sechs Sekunden auf | Offen: ein solcher Node belegt noch bis zu einer Minute einen Prozessorkern; Grenze für den Speicherverbrauch | P0 | S |
+| F2 ◐ | **Function-Node: korrekte Laufzeitumgebung** | Natives `Math`, `flow`, `global`, `context`, `env`, `node.*`, Timer, mehrere Ausgänge | `Buffer` fehlt noch (siehe F11) | P1 | S |
+| F3 | **Zustellung ohne stillen Verlust** | Volle Queue verwirft: Von 5000 Nachrichten in einem Schwung kamen 1436 an. Verluste stehen in Log und `/metrics`, nicht am Flow | Je Flow wählbar: verwerfen, Rückstau zur Quelle oder auf Platte auslagern. Verlust wird Node-Status und Ereignis | P0 | L |
+| F4 | **Reihenfolge** | Jede Ausführung läuft in einer eigenen Goroutine: Bei 900 Nachrichten in einem Schwung gab es über drei Hops 451 Vertauschungen | Je Node wählbar: parallel, streng der Reihe nach, oder der Reihe nach je Schlüssel (z. B. `msg.topic`). Für Quellen und Stellbefehle ist „der Reihe nach“ voreingestellt | P0 | L |
+| F5 ◐ | **Secrets-Speicher** | Verschlüsselte `credentials.json` getrennt vom Flow; Export und API ohne Werte, alte Backups bereinigt | Weitere Anbieter: Datei (Docker/K8s-Secret), später Vault | P1 | M |
+| F6 ◐ | **Grenzen für Flows** | `GORED_*` und die Dateien mit Geheimnissen des Servers sind für Flows gesperrt. Sonst liest ein Flow jede Variable und jede Datei, die der Serverbenutzer lesen darf; `exec` hat nur einen Ein/Aus-Schalter | Erlaubte Wurzelverzeichnisse, Liste freigegebener Variablen, Befehlsliste für `exec`, Node-Typen je Instanz sperrbar | P0 | M |
+| F7 | **Sicher ab Werk** | Ohne `-auth-token` oder `adminAuth` ist der Editor offen, auch wenn er im Netz lauscht. Kein TLS am Editor-Port | Ohne Zugangsschutz nur auf `localhost` lauschen; beim ersten Start Zugang anlegen; TLS eingebaut | P0 | M |
 | F8 | **Globale Config-Nodes** | Config-Nodes gelten nur im eigenen Flow; der Import kopiert sie in jeden Flow. Jeder Flow baut also eigene Verbindungen auf | Instanzweite Verbindungen mit Verwendungsnachweis, von allen Flows nutzbar | P0 | L |
-| F9 | **Persistenter Kontext** | `flow` und `global` liegen nur im Speicher; ein Redeploy leert `flow` | Speicher je Schlüssel wählbar: RAM oder SQLite, später extern | P1 | M |
-| F10 | **Wiederholung und Fehlerablage** | `RetryPolicy`, `Timeout` und `Environment` des Flows werden gespeichert, aber nie ausgewertet | Auswerten, dazu Fehlerablage (Dead Letter) mit Ansehen und erneut Senden | P1 | M |
+| F9 ✔ | **Persistenter Kontext** | Benannte Speicher (`memory`, `localfilesystem`), Kontext überlebt Redeploy und Neustart | Später extern, siehe M15 | – | – |
+| F10 | **Wiederholung und Fehlerablage** | Fehler erreichen `catch`, werden aber nicht aufgehoben oder wiederholt | Fehlerablage (Dead Letter) mit Ansehen und erneut Senden, Wiederholung je Flow | P1 | M |
 | F11 | **Binärdaten als eigener Typ** | Je nach Node Base64-Text oder Go-String | `[]byte` durchgängig, in Debug und JSON eindeutig dargestellt. Voraussetzung für G1, G4 und G5 | P1 | M |
-| F12 | **Subflows, `link call`, Links über Flows** | Subflows werden beim Import übersprungen, Links wirken nur im selben Flow | Wiederverwendbare Bausteine mit Parametern | P1 | L |
-| F13 | **Benutzer, Rollen, OIDC** | Ein gemeinsames Token | Rollen: ansehen, bedienen, entwickeln, freigeben, verwalten; Rechte je Flow-Gruppe; MFA über den Identitätsanbieter | P1 | L |
-| F14 | **Audit-Log** | – | Wer hat wann was geändert, deployt, eingespeist; nur anfügbar, exportierbar | P1 | M |
-| F15 | **Pakete und Bauweise** | Alle Nodes sind fest einkompiliert | Pakete über Build-Tags, zwei fertige Varianten (`core`, `industrial`). Externe Nodes als eigener Prozess erst später, siehe [Abschnitt 9](#9-offene-entscheidungen) | P1 | M |
+| F12 ✔ | **Subflows, `link call`, Links über Flows** | Subflows mit Parametern, Gruppen, `link call`, Links zwischen Flows | – | – | – |
+| F13 ◐ | **Benutzer, Rollen, OIDC** | Benutzer mit Passwort; Rechte: alles, nur lesen, einzelne Dashboards ansehen oder bedienen; gekoppelte Geräte | OIDC (offener Pull Request #8) und darüber MFA; Rollen entwickeln und freigeben; Rechte je Flow-Gruppe | P1 | M |
+| F14 | **Audit-Log** | Nur Befehle an Datenpunkte werden mit Person festgehalten | Wer hat wann was geändert, deployt, eingespeist; nur anfügbar, exportierbar | P1 | M |
+| F15 ◐ | **Pakete und Bauweise** | Eingebaute Nodes sind fest einkompiliert; Erweiterungen laufen als eigener Prozess (Prototyp, [`EXTENSIONS.md`](EXTENSIONS.md)) | Pakete über Build-Tags, zwei fertige Varianten (`core`, `industrial`); Erweiterungsprotokoll stabil machen, siehe [Abschnitt 9](#9-entscheidungen) | P1 | M |
 
 ## 3. HTTP und Web-Endpunkte (H)
 
 ### 3.1 Was heute fehlt
 
 `http in` kennt Methode, Pfad und Timeout. Alle Endpunkte und WebSocket-Listener teilen sich
-Port 1880, ohne TLS und ohne Anmeldung. `-auth-token` schützt nur den Editor, nicht diesen Port.
+Port 1880, ohne TLS und ohne Anmeldung. `-auth-token` und `adminAuth` schützen nur den Editor, nicht diesen Port.
 Außerdem gilt:
 
 - Zwei Flows mit gleicher Methode und gleichem Pfad deployen beide erfolgreich; nur einer antwortet.
@@ -123,11 +126,11 @@ Der Flow erhält `msg.auth = {method, subject, scopes, claims}`. Geheimnisse wer
 | H3 | `http in` | erweitern | Listener- und Profilwahl, `HEAD`/`OPTIONS`, Uploads, Wildcards, JSON-Schema; doppelte Route ist ein Deploy-Fehler; zu große Bodys `413`; Schloss-Symbol am Node | P0 | M | H1, H2 |
 | H4 | `http response` | erweitern | Header und Cookies als Felder, Sicherheits-Header, Datei und Stream | P1 | S | – |
 | H5 | `websocket-listener` | erweitern | dieselben Listener und Profile, Herkunftsprüfung, Senden an einzelne Clients | P0 | S | H1, H2 |
-| H6 | `http request` | erweitern | Anmeldeprofil (Basic, Bearer, API-Key, OAuth2 Client Credentials, mTLS), Wiederholung mit Backoff, Paging; Zielregeln der Instanz gegen SSRF | P0 | M | F5, F6 |
+| H6 ◐ | `http request` | erweitern | Vorhanden: Basic, Digest, Bearer. Offen: wiederverwendbares Anmeldeprofil, API-Key, OAuth2 Client Credentials, Wiederholung mit Backoff, Paging; Zielregeln der Instanz gegen SSRF | P0 | M | F5, F6 |
 | H7 | `http-client` | neu, Config | Basis-URL, Anmeldung, Verbindungspool, Circuit Breaker gemeinsam für viele Requests | P1 | S | F8, H6 |
 | H8 | `openapi` | neu | Endpunkte aus einer Spezifikation erzeugen, bestehende als OpenAPI ausgeben | P2 | M | H3 |
 | H9 | `idempotency` | neu | Doppelte Anfragen anhand eines Schlüssels erkennen und die alte Antwort liefern | P2 | S | F9 |
-| H10 | `tls-config` | erweitern | auch für MQTT, TCP und Listener nutzbar (heute nur `http request`), PKCS#12, Warnung vor Ablauf | P0 | M | F5, F8 |
+| H10 ◐ | `tls-config` | erweitern | Vorhanden: Passphrase, privater Schlüssel im Secrets-Speicher. Offen: auch für MQTT, TCP und Listener nutzbar (heute nur `http request`), PKCS#12, Warnung vor Ablauf | P0 | M | F5, F8 |
 
 ## 4. Mehr-Instanz-Betrieb (M)
 
@@ -160,9 +163,9 @@ flowchart TB
 | ID | Was | Inhalt | Prio | Größe | Braucht |
 |---|---|---|---|---|---|
 | M1 | **Identität** | feste Instanz-ID, Name, Labels (`werk=a`, `linie=1`) in Metriken, Logs und Ereignissen | P1 | S | – |
-| M2 | **Versionen und Diff** | Stand je Deploy, visueller Vergleich, Rollback, Kommentar | P1 | L | F14 |
-| M3 | **Umgebungen** | Parameter je Instanz (Adressen, Grenzwerte, Secret-Verweise) statt Kopien des Flows | P1 | M | F5, F10 |
-| M4 | **Git-Abgleich** | Flows als lesbare Dateien, Export und Import über ein Repository | P1 | M | M2 |
+| M2 ◐ | **Versionen und Diff** | Vorhanden: Versionen mit Kommentar, visueller Vergleich, Wiederherstellen einzelner Flows. Offen: Stand je Deploy, laufende Version sichtbar, Rollback in einem Schritt | P1 | M | F14 |
+| M3 ◐ | **Umgebungen** | Vorhanden: Variablen je Flow, Gruppe und Subflow. Offen: Parametersatz je Instanz (Adressen, Grenzwerte, Secret-Verweise) statt Kopien des Flows | P1 | M | F5 |
+| M4 ✔ | **Git-Abgleich** | Branches, Zusammenführen mit Konfliktlösung, Holen und Senden zu einem Git-Server | – | – | – |
 | M5 | **Edge-Agent und Hub** | Registrierung mit Einmalcode, Zustand, Fernzugriff auf Logs und Debug | P2 | XL | F13, F14, M1–M3 |
 | M6 | **Gestaffelter Rollout** | Gruppen, erst 1, dann 10 %, dann alle; Abbruch und Rollback bei Fehlern; Freigabe durch zweite Person | P2 | L | M5 |
 | M7 | **Reserve-Instanz** | aktiv/passiv mit Lease bei einem unabhängigen Dritten (Hub oder Datenbank) | P2 | L | F9, M1 |
@@ -206,7 +209,7 @@ Funktion an echten Geräten.
 | G1 | **Modbus** | `modbus-client` (Config), `read`, `write`, `poll`, später `server` | [simonvetter/modbus](https://github.com/simonvetter/modbus), MIT | P1 | M | TCP, RTU, TLS; meistgenutztes Steuerungsprotokoll der Community |
 | G2 | **OPC UA** | `opcua-endpoint` (Config), `read`, `write`, `subscribe`, `browse`, `method` | [gopcua/opcua](https://github.com/gopcua/opcua), MIT | P1 | L | Zertifikatsverwaltung und Adressraum-Auswahl im Editor sind der Hauptaufwand; API noch v0. Server-Rolle erst P3 |
 | G3 | **Siemens S7** | `s7-plc` (Config), `read`, `write` | [robinson/gos7](https://github.com/robinson/gos7), BSD | P1 | M | keine Versionsstände; S7-1200/1500 brauchen laut Recherche PUT/GET-Freigabe und nicht optimierte Bausteine. Diese Schwächung der Steuerung offen dokumentieren und OPC UA empfehlen |
-| G4 | **Seriell** | `serial-port` (Config), `in`, `out`, `request` | [go.bug.st/serial](https://pkg.go.dev/go.bug.st/serial), BSD | P1 | S | auch Basis für Modbus RTU, Waagen, Scanner |
+| G4 ✔ | **Seriell** | `serial in`, `serial out`, `serial request` mit gemeinsamem Port | [go.bug.st/serial](https://pkg.go.dev/go.bug.st/serial), BSD | – | – | vorhanden; Basis für Modbus RTU, Waagen, Scanner |
 | G5 | **Bytes** | `buffer parser`, `buffer builder` | Standardbibliothek | P1 | S | Register in Zahlen wandeln: Bytefolge, Skalierung, Bitfelder. Braucht F11 |
 | G6 | **EtherNet/IP** | `read`, `write` | [danomagnum/gologix](https://github.com/danomagnum/gologix), MIT | P2 | M | ControlLogix, CompactLogix, Micro820; noch Beta |
 | G7 | **BACnet/IP** | `read`, `write`, `subscribe`, `discover` | [otfabric/go-bacnet](https://github.com/otfabric/go-bacnet), MIT | P2 | M | sehr jung; vorher an echtem Gerät erproben |
@@ -221,9 +224,9 @@ bis es jemand ausdrücklich freigibt, und wird im Audit-Log festgehalten.
 
 | ID | Paket | Nodes | Prio | Größe | Hinweis |
 |---|---|---|---|---|---|
-| D1 | **SQL** | `sql-connection` (Config), `query`, `insert batch` | P1 | M | PostgreSQL (auch TimescaleDB), SQL Server, MySQL/MariaDB, SQLite; später Oracle. Nur parametrisierte Abfragen. MySQL-Treiber ist MPL-2.0, alle anderen MIT/BSD |
+| D1 ◐ | **SQL** | `sql-connection` (Config), `query`, `insert batch` | P1 | M | SQLite ist vorhanden. Offen: PostgreSQL (auch TimescaleDB), SQL Server, MySQL/MariaDB; später Oracle. Nur parametrisierte Abfragen. MySQL-Treiber ist MPL-2.0, alle anderen MIT/BSD |
 | D2 | **InfluxDB** | `write` (gebündelt), `query` | P1 | S | v2-Client seit 2024 ohne neue Version; die HTTP-Schnittstelle direkt anzusprechen ist eine Alternative |
-| D3 | **E-Mail** | `email out`, später `in` | P1 | S | meistgeladenes Paket nach den Dashboards, zwei unplausibel hohe Werte ausgenommen |
+| D3 ✔ | **E-Mail** | `e-mail` ein- und ausgehend | – | – | vorhanden; meistgeladenes Paket nach den Dashboards, zwei unplausibel hohe Werte ausgenommen |
 | D4 | **MQTT** (erweitern) | Last Will, MQTT 5, TLS über `tls-config`, Bestätigung erst nach Verarbeitung, dauerhafte Sitzung | P0/P1 | M | TLS mit eigener CA und Client-Zertifikat ist P0: heute geht nur „an“ oder „ungeprüft“ |
 | D5 | **Dateitransfer** | `sftp`, `s3` | P2 | S | für ERP-Schnittstellen über Dateien |
 | D6 | **Kafka** | `consume`, `produce` | P2 | M | gute Bibliothek ([franz-go](https://github.com/twmb/franz-go)), wenig Nachfrage in dieser Community |
@@ -235,8 +238,8 @@ bis es jemand ausdrücklich freigibt, und wird im Audit-Log festgehalten.
 | ID | Node | Zweck | Prio | Größe | Braucht |
 |---|---|---|---|---|---|
 | A1 | `alarm` | Grenzwerte mit Hysterese und Verzögerung; Zustände aktiv, quittiert, zurückgestellt | P1 | M | F9 |
-| A2 | `notify` | Alarm an E-Mail, Teams, Slack, Webhook; Eskalation nach Zeit und Bereitschaft | P1 | M | A1, D3 |
-| A3 | `scheduler` | Cron, Zeitzone, Feiertage, Schichtplan (`inject` kann heute nur Intervalle) | P1 | S | – |
+| A2 ◐ | `notify` | Vorhanden: Hinweise und Rückfragen auf den Dashboards, E-Mail. Offen: Teams, Slack, Webhook; Eskalation nach Zeit und Bereitschaft | P1 | M | A1 |
+| A3 ◐ | `scheduler` | Vorhanden: Cron im `inject`. Offen: Zeitzone je Plan, Feiertage, Schichtplan | P2 | S | – |
 | A4 | `aggregate` | Mittel, Min, Max, Summe, Perzentil über Zeit- oder Zählfenster | P1 | S | F4 |
 | A5 | `state machine` | Zustände und Übergänge als Konfiguration, mit Dauer je Zustand | P2 | M | F9 |
 | A6 | `oee` | Verfügbarkeit, Leistung, Qualität mit Stillstandsgründen | P2 | M | A3, A5 |
@@ -249,14 +252,14 @@ Regelkreise und Sicherheitsfunktionen gehören in die Steuerung, nicht in Go-RED
 
 | ID | Was | Prio | Größe | Hinweis |
 |---|---|---|---|---|
-| U1 | **Bedienseiten**: Wert, Status, Verlauf, Tabelle, Knopf, Formular, Alarmliste | P2 | XL | Die Dashboards sind die meistgeladenen Zusatzpakete. Erst nach F13, weil Knöpfe Maschinen steuern |
-| U2 | **Übergang**: fertige Vorlagen für Grafana über D1/D2 | P1 | S | reicht für reine Anzeige |
+| U1 ✔ | **Bedienseiten** | – | – | Dashboards mit Datenpunkten, Bedienung, Verlauf, Tabellen, Formularen, Rechten und gekoppelten Geräten ([`DASHBOARD_PLAN.md`](DASHBOARD_PLAN.md)). Offen ist die Alarmliste, zusammen mit A1 |
+| U2 | **Grafana-Vorlagen** über D1/D2 | P2 | S | für Firmen, die Grafana schon einsetzen |
 
 ### 5.6 Beobachtbarkeit (B)
 
 | ID | Was | Prio | Größe |
 |---|---|---|---|
-| B1 | Laufzeit je Node als Histogramm, Queue-Füllstand und Verluste je Flow in `/metrics` | P1 | S |
+| B1 | Laufzeit je Node als Histogramm, Queue-Füllstand und Verluste je Flow in `/metrics` (heute nur Verluste insgesamt) | P1 | S |
 | B2 | OpenTelemetry: Spur einer Nachricht durch den Flow, Übergabe an HTTP und MQTT | P2 | M |
 | B3 | `health`-Node und `/api/ready`: Flow meldet sich selbst als gesund oder gestört | P1 | S |
 | B4 | Zertifikate, die bald ablaufen, als Metrik und Ereignis | P1 | S |
@@ -268,12 +271,12 @@ schon genannt:
 
 | Node | Ergänzung | Prio |
 |---|---|---|
-| `join` | Zeitlimit für unvollständige Gruppen (sie bleiben heute bis zum Undeploy im Speicher), manueller Modus | P0 |
+| `join` | Zeitlimit für unvollständige Gruppen (sie bleiben heute bis zum Undeploy im Speicher), manueller Modus. Falten mit JSONata ist vorhanden | P0 |
 | `tcp in` / `out` / `request` | TLS, freies Trennzeichen oder feste Länge, Antwort auf derselben Verbindung | P1 |
 | `file` / `file in` | Dateirotation; große Dateien stückweise lesen | P1 |
 | `trigger` | Zurücksetzen, Verlängern, getrennt je Topic | P1 |
 | `rbe` | Prozentuale Schwelle, `narrowband` | P1 |
-| `catch` | Nur unbehandelte Fehler; über mehrere Flows | P1 |
+| `catch` | Nur unbehandelte Fehler | P1 |
 | `batch` | Überlappende Fenster | P2 |
 | `watch` | Neue Unterordner automatisch mitnehmen | P2 |
 
@@ -281,11 +284,11 @@ schon genannt:
 
 | Etappe | Inhalt | Fertig, wenn |
 |---|---|---|
-| **1 – Verlässlich** | F1–F7, `join`-Zeitlimit | Endlosschleife blockiert nichts; Lasttest ohne unbemerkten Verlust und in Reihenfolge; kein Geheimnis in Datei, API oder Export |
+| **1 – Verlässlich** | F3, F4, F7, Rest von F6, `join`-Zeitlimit (F1 erledigt) | Hängender Code blockiert nichts dauerhaft; Lasttest ohne unbemerkten Verlust und in Reihenfolge; ohne Zugangsschutz ist der Server nur lokal erreichbar |
 | **2 – Absicherbar** | F8, H1–H3, H5, H6, H10, D4 (TLS) | Die vier Endpunkte aus 3.2 laufen in einer Instanz; ein Flow kann die Mindestregel nicht umgehen |
-| **3 – Erste Industrieversion** | F9–F11, F15, Z1–Z3, Z5, Z7, G1, G4, G5, D1–D3, D4 (Rest), H4, H7, A1–A4, A7, U2, B1, B3, B4, dazu P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
-| **4 – Firmentauglich** | F12–F14, M1–M4, M10, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
-| **5 – Flotte** | M5–M7, M12, M13, U1, übrige P2 | 50 Edge-Instanzen gestaffelt aktualisiert, eine absichtlich fehlerhafte Version rollt zurück |
+| **3 – Erste Industrieversion** | F10, F11, F15, Reste von F2 und F5, Z1–Z3, Z5, Z7, G1, G5, D1, D2, D4 (Rest), H4, H7, A1, A2, A4, A7, B1, B3, B4, dazu P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
+| **4 – Firmentauglich** | F13, F14, M1–M3, M10, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
+| **5 – Flotte** | M5–M7, M12, M13, übrige P2 | 50 Edge-Instanzen gestaffelt aktualisiert, eine absichtlich fehlerhafte Version rollt zurück |
 
 Begleitend ab Etappe 1, nach außen klein, für Kunden wichtig: SBOM je Release, signierte
 Artefakte und eine `SECURITY.md` mit Meldeweg.
@@ -304,7 +307,7 @@ Artefakte und eine `SECURITY.md` mit Meldeweg.
 | Hochverfügbarkeit | Leader-Wahl | Reserve plus Pufferung genügt meist | Nur aktiv/passiv, P2 |
 | E-Mail, Seriell, KNX | Kaum beachtet | Hohe Downloads | E-Mail und Seriell P1, KNX P2 |
 | SBOM, Meldeweg | Fehlte | Cyber Resilience Act | Aufgenommen |
-| Dashboard | Spät | Höchste Downloads, aber nur 5 % der Produktivnutzer nennen es als Verbesserungswunsch | P2, Grafana als Übergang |
+| Dashboard | Spät | Höchste Downloads, aber nur 5 % der Produktivnutzer nennen es als Verbesserungswunsch | Inzwischen in `main` gebaut |
 | KI-Nodes | Als Idee notiert | Nicht untersucht | Nicht aufgenommen, kein Beleg |
 
 ### Belege
@@ -367,20 +370,25 @@ Die FlowFuse-Berichte sind Herstellerangaben.
 - **IEC 62443-4-2** eignet sich als Prüfliste. Der Normtext lag nicht vor, nur das
   Inhaltsverzeichnis.
 
-## 9. Offene Entscheidungen
+## 9. Entscheidungen
 
-1. **Pakete einkompilieren oder nachladen?** Empfehlung: zunächst einkompilieren, mit zwei
-   Varianten. Das bleibt bei einer Datei und ist einfach zu prüfen. Preis: Drittanbieter brauchen
-   einen eigenen Build. Neun zentrale Bibliotheken ergaben in einem leeren Testprogramm 9,5 MB,
+**Entschieden am 2026-12-22**
+
+- **Alles bleibt frei**, auch Flottenverwaltung und Mehr-Instanz-Betrieb. Solange auch niemand
+  Support oder eine bezahlte Ausgabe anbietet, soll das Projekt nach dem Cyber Resilience Act
+  nicht als kommerzielle Tätigkeit gelten (Abschnitt 8); wer Go-RED in ein eigenes Produkt
+  einbaut, prüft das für sich. SBOM und Meldeweg bleiben im Plan.
+- **Sichere Voreinstellungen dürfen bestehende Installationen brechen** (F7, H2), mit neuer
+  Hauptversion, Migration und deutlicher Warnung vorab.
+
+**Offen**
+
+1. **Pakete einkompilieren oder als Erweiterung ausliefern?** Der Prototyp für Erweiterungen
+   besteht. Empfehlung für die Pakete aus diesem Katalog: einkompilieren, mit zwei Varianten. Das bleibt bei einer Datei und ist einfach zu prüfen. Drittanbieter
+   nutzen das Erweiterungsprotokoll. Neun zentrale Bibliotheken ergaben in einem leeren Testprogramm 9,5 MB,
    gegenüber 18,3 MB für Go-RED ohne eingebauten Editor; der echte Zuwachs dürfte höher liegen, weil dort nur
    importiert und nichts benutzt wurde.
-2. **Bleibt alles frei, oder wird die Flottenverwaltung bezahlt?** Davon hängt ab, welche
-   Pflichten der Cyber Resilience Act auslöst. Sicherheit (F, H) sollte in jedem Fall frei sein.
-3. **Sichere Voreinstellung (F7, H2) bricht bestehende Installationen.** Empfehlung: ja, mit
-   Hauptversion, Migration und deutlicher Warnung vorab.
-4. **Bedienoberfläche selbst bauen?** Empfehlung: erst nach Etappe 4 entscheiden; bis dahin
-   Grafana.
-5. **Zugang zu echten Geräten.** Modbus und OPC UA lassen sich simulieren. Für S7, EtherNet/IP
+2. **Zugang zu echten Geräten.** Modbus und OPC UA lassen sich simulieren. Für S7, EtherNet/IP
    und BACnet sollte ohne Test an echter Hardware nichts als stabil gelten.
 
 ## 10. Bewusst nicht im Katalog
