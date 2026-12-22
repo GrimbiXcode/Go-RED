@@ -6,11 +6,17 @@ export type MessageType = 'flow:list' | 'flow:get' | 'flow:delete' | 'flow:statu
 
 export type FlowStatus = 'draft' | 'running' | 'error';
 
-export type PointKind = 'auto' | 'number' | 'boolean' | 'text';
+export type PointKind = 'auto' | 'number' | 'boolean' | 'text' | 'table' | 'image';
 
 export type PointLevel = 'normal' | 'warning' | 'alarm';
 
-export type ControlKind = 'switch' | 'button' | 'slider' | 'select';
+export type NoticeLevel = 'info' | 'warning' | 'alarm';
+
+export type FormFieldKind = 'text' | 'number' | 'boolean' | 'select' | 'date';
+
+export type QuestionKind = 'yesno' | 'choice' | 'form';
+
+export type ControlKind = 'switch' | 'button' | 'slider' | 'select' | 'form';
 
 export type ControlGuard = '' | 'confirm' | 'hold';
 
@@ -20,7 +26,7 @@ export type TileView = '' | 'value' | 'bar';
 
 export type TileSize = 'small' | 'wide' | 'large';
 
-export type LiveMessageType = 'snapshot' | 'points' | 'alive';
+export type LiveMessageType = 'snapshot' | 'points' | 'alive' | 'notices';
 
 export interface Position {
   x: number;
@@ -205,12 +211,19 @@ export interface ProjectVersion {
   time: string;
 }
 
+export interface CustomTile {
+  name?: string;
+  html: string;
+  points: string[];
+}
+
 export interface DashboardTile {
   id: string;
   point: string;
   size: TileSize;
   view?: TileView;
   first?: boolean;
+  custom?: CustomTile;
 }
 
 export interface DashboardSection {
@@ -233,6 +246,11 @@ export interface PointLimits {
   alarmHigh?: number;
 }
 
+export interface PointColumn {
+  key: string;
+  label?: string;
+}
+
 export interface PointRange {
   min: number;
   max: number;
@@ -243,6 +261,14 @@ export interface PointOption {
   label?: string;
 }
 
+export interface FormField {
+  name: string;
+  label?: string;
+  kind: FormFieldKind;
+  required?: boolean;
+  options?: string[];
+}
+
 export interface PointControl {
   kind: ControlKind;
   label?: string;
@@ -250,6 +276,7 @@ export interface PointControl {
   max?: number;
   step?: number;
   options?: PointOption[];
+  fields?: FormField[];
   noFeedback?: boolean;
   timeout?: number;
   guard?: ControlGuard;
@@ -264,6 +291,7 @@ export interface PointDefinition {
   trueText?: string;
   falseText?: string;
   limits: PointLimits;
+  columns?: PointColumn[];
   range?: PointRange;
   expectedEvery?: number;
   history?: number;
@@ -322,11 +350,28 @@ export interface PointState {
   command?: PointCommand;
 }
 
+export interface Question {
+  kind: QuestionKind;
+  options?: string[];
+  fields?: FormField[];
+}
+
+export interface Notice {
+  id: string;
+  level: NoticeLevel;
+  title?: string;
+  text?: string;
+  at: string;
+  until?: string;
+  question?: Question;
+}
+
 export interface LiveMessage {
   type: LiveMessageType;
   serverTime: string;
   dashboard?: Dashboard;
   points: PointState[];
+  notices?: Notice[];
 }
 
 export interface DashboardSummary {
@@ -379,6 +424,11 @@ export interface PointUsage {
   path: string;
   nodes: PointNode[];
   dashboards: DashboardSummary[];
+}
+
+export interface AnswerRequest {
+  question: string;
+  value: any;
 }
 
 export interface PointSpan {

@@ -2,10 +2,11 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Clock, OctagonAlert, TriangleAlert, Unplug } from 'lucide-react';
 import type { DashboardTile, PointState } from '../types/generated';
-import { conditionOf } from './condition';
+import { conditionOf, triggers } from './condition';
 import { Control, PendingBar, useOperation, useOperationNote } from './controls';
 import { HistoryView, Spark } from './History';
 import { hasHistory } from './historyData';
+import { Content } from './rich';
 import { usePointTexts, Value } from './texts';
 import { scaleOf, viewOf } from './views';
 
@@ -53,7 +54,7 @@ function Bar({ point }: { point: PointState }) {
 
 /** A value, with as much of its history as the tile has room for. */
 function Reading({ tile, point, tone, any }: { tile: DashboardTile; point: PointState; tone: string; any: boolean }) {
-  if (tile.size === 'small' || !hasHistory(point)) return <Value point={point} />;
+  if (tile.size === 'small' || !hasHistory(point)) return <Content point={point} any={any} short={tile.size === 'small'} />;
   if (tile.size === 'large' || point.kind === 'boolean') {
     return (
       <>
@@ -93,8 +94,8 @@ export function Tile({ tile, point, now, online, locked = false, onOpen, tools, 
   const view = viewOf(tile, point);
   const { control } = point.definition;
   // Who may only look sees the value, not a control that does nothing. A
-  // button has nothing else to show.
-  const operable = !!control && view === '' && (!locked || control.kind === 'button');
+  // button or form has nothing else to show.
+  const operable = !!control && view === '' && (!locked || triggers(control));
   return (
     <div className="db-tile" data-size={tile.size} data-tone={tone} data-testid="tile" id={tileElementId(tile.id)} data-tile={tile.id} data-dragged={drag?.dragged || undefined} data-drop={drag?.drop}>
       {tools}

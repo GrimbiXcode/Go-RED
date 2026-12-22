@@ -22,6 +22,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/cmd/go-red/websocket"
 	"github.com/GrimbiXcode/Go-RED/internal/dashboard"
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
+	"github.com/GrimbiXcode/Go-RED/internal/notices"
 	"github.com/GrimbiXcode/Go-RED/internal/points"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
@@ -186,6 +187,9 @@ func main() {
 	// Property, Schema, ...) so they don't need to be listed individually.
 	g.registerEnum(reflect.TypeOf(points.Kind("")), "PointKind", points.Kinds)
 	g.registerEnum(reflect.TypeOf(points.Level("")), "PointLevel", points.Levels)
+	g.registerEnum(reflect.TypeOf(notices.Level("")), "NoticeLevel", notices.Levels)
+	g.registerEnum(reflect.TypeOf(registry.FormFieldKind("")), "FormFieldKind", registry.FormFieldKinds)
+	g.registerEnum(reflect.TypeOf(registry.QuestionKind("")), "QuestionKind", registry.QuestionKinds)
 	g.registerEnum(reflect.TypeOf(points.ControlKind("")), "ControlKind", points.ControlKinds)
 	g.registerEnum(reflect.TypeOf(points.Guard("")), "ControlGuard", points.Guards)
 	g.registerEnum(reflect.TypeOf(points.CommandStatus("")), "CommandStatus", points.CommandStatuses)
@@ -216,6 +220,7 @@ func main() {
 	g.ensureStruct(reflect.TypeOf(dto.DashboardExport{}))
 	g.ensureStruct(reflect.TypeOf(dto.DashboardImport{}))
 	g.ensureStruct(reflect.TypeOf(dto.PointUsage{}))
+	g.ensureStruct(reflect.TypeOf(dto.AnswerRequest{}))
 	g.ensureStruct(reflect.TypeOf(dto.PointHistory{}))
 	g.ensureStruct(reflect.TypeOf(dto.LoggedCommand{}))
 	g.ensureStruct(reflect.TypeOf(dto.Access{}))

@@ -23,7 +23,7 @@ flowchart LR
         WebUI["internal/webui<br/>embedded editor build"]
         Engine["internal/engine<br/>flows, dispatch, events"]
         Registry["internal/registry<br/>node types, schemas, NodeRuntime"]
-        Nodes["internal/nodes/*<br/>59 built-in nodes, shared base helpers"]
+        Nodes["internal/nodes/*<br/>61 built-in nodes, shared base helpers"]
         NodeRED["internal/nodered<br/>flows.json import/export"]
         State["internal/state<br/>flow files, backups, quarantine"]
     end
@@ -394,6 +394,14 @@ hands its value to a `Series`, which only touches memory; one goroutine
 writes to SQLite in batches, so no flow waits for the disk. A mark says when
 the last writer went, which is how a chart knows a gap. The chart
 (`web/src/dashboard/Chart.tsx`, uPlot) is a chunk that the first chart loads.
+
+`internal/notices` holds what `notify` and `ask` nodes put on the pages
+(`NodeRuntime.Notify`, `Ask`; the engine knows only `registry.NoticeSink`).
+`Ask` returns at once and calls back with the answer or when the time is up;
+meanwhile the `ask` node keeps its message open with `registry.Defer`. Pictures of points do not travel through the socket:
+it carries an ID, and the page fetches the picture when it is ready for one.
+Custom tiles run in a sandboxed iframe (`web/src/dashboard/sandbox.ts`); the
+page passes them the points they list and takes nothing back but a height.
 
 Rights are one string per login (`adminauth.Permission`); `allowed` in
 `cmd/go-red/auth.go` is the only place that decides, and closes everything it

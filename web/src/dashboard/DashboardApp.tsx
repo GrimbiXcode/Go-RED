@@ -7,15 +7,18 @@ import { DASHBOARD_URL, HOME_DASHBOARD } from '../lib/points';
 import type { Access, DashboardTile, PointState } from '../types/generated';
 import { dashboardHref } from './api';
 import { CommandLog } from './CommandLog';
-import { ageOf, formatAge, summarize } from './condition';
+import { ageOf, formatAge, pointsOf, summarize } from './condition';
+import { CustomTile } from './CustomTile';
 import { Dialog } from './Dialog';
 import { HistoryView } from './History';
 import { hasHistory } from './historyData';
 import { firstOnSmall, loadDraft } from './draft';
 import type { EditorProps } from './Editor';
 import { connectDashboard, removeTile, useLiveStore } from './live';
+import { Notices } from './Notices';
 import { Pairing } from './Pairing';
-import { usePointTexts, Value } from './texts';
+import { Content } from './rich';
+import { usePointTexts } from './texts';
 import { StatusIcon, Tile, tileElementId, toneOf } from './Tile';
 
 /** Below this width of the page a dashboard counts as shown on a small screen. */
@@ -61,7 +64,7 @@ function Details({ tile, point, dashboardId, now, online, mayEdit, onClose }: { 
 
   return (
     <Dialog title={point.name} onClose={onClose} testId="tile-details">
-      <Value point={point} />
+      <Content point={point} />
       {text && (
         <p className="db-status">
           <StatusIcon point={point} now={now} /> {text}
@@ -116,7 +119,7 @@ function jumpTo(tileId: string) {
   const element = document.getElementById(tileElementId(tileId));
   const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   element?.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
-  element?.querySelector('button')?.focus({ preventScroll: true });
+  element?.querySelector<HTMLElement>('.db-name, .db-frame')?.focus({ preventScroll: true });
 }
 
 /** One sentence that says how things are, with a way to every tile that needs a look. */
@@ -124,6 +127,10 @@ function Headline({ points, tiles, now }: { points: PointState[]; tiles: Dashboa
   const { t, i18n } = useTranslation();
   const status = useLiveStore((state) => state.status);
   const lastContact = useLiveStore((state) => state.lastContact);
+  const told = useLiveStore((state) => state.notices);
+  // A note is not something to look after; a question waits for somebody.
+  const urgent = told.filter((notice) => !notice.question && notice.level !== 'info').length;
+  const questions = told.filter((notice) => notice.question).length;
   const { notices, missing } = summarize(points, now);
 
   if (status !== 'live') {
@@ -134,13 +141,14 @@ function Headline({ points, tiles, now }: { points: PointState[]; tiles: Dashboa
       </div>
     );
   }
-  const title = notices.length > 0 ? t('dashboard.notices', { count: notices.length }) : missing.length > 0 ? t('dashboard.missing', { count: missing.length }) : t('dashboard.allGood');
+  const count = notices.length + urgent;
+  const title = count > 0 ? t('dashboard.notices', { count }) : questions > 0 ? t('dashboard.questions', { count: questions }) : missing.length > 0 ? t('dashboard.missing', { count: missing.length }) : t('dashboard.allGood');
   return (
     <div className="db-headline">
       <h1 aria-live="polite">{title}</h1>
-      {notices.length + missing.length === 0 && <p>{t('dashboard.values', { count: points.length })}</p>}
+      {count + missing.length === 0 && points.length > 0 && <p>{t('dashboard.values', { count: points.length })}</p>}
       {[...notices, ...missing].map((point) => (
-        <button key={point.path} type="button" className="db-jump" data-tone={toneOf(point, now)} onClick={() => jumpTo(tiles.find((tile) => tile.point === point.path)!.id)}>
+        <button key={point.path} type="button" className="db-jump" data-tone={toneOf(point, now)} onClick={() => jumpTo(tiles.find((tile) => pointsOf(tile).includes(point.path))!.id)}>
           <StatusIcon point={point} now={now} /> {point.name}
         </button>
       ))}
@@ -218,9 +226,9 @@ export function DashboardApp({ id }: { id: string }) {
     const all = dashboard?.sections ?? [];
     return (small ? firstOnSmall(all, t('dashboard.first')) : all).filter((section) => section.tiles.length > 0);
   }, [dashboard, small, t]);
-  const tiles = useMemo(() => sections.flatMap((section) => section.tiles).filter((tile) => points[tile.point]), [sections, points]);
-  const shown = useMemo(() => [...new Set(tiles.map((tile) => tile.point))].map((path) => points[path]), [tiles, points]);
-  const openTile = tiles.find((tile) => tile.id === open);
+  const tiles = useMemo(() => sections.flatMap((section) => section.tiles).filter((tile) => tile.custom || points[tile.point]), [sections, points]);
+  const shown = useMemo(() => [...new Set(tiles.flatMap(pointsOf))].map((path) => points[path]).filter(Boolean), [tiles, points]);
+  const openTile = tiles.find((tile) => tile.id === open && !tile.custom);
 
   const edit = async () => {
     setLoadFailed(false);
@@ -268,7 +276,10 @@ export function DashboardApp({ id }: { id: string }) {
       </nav>
       {loadFailed && <p role="alert">{t('dashboard.edit.loadFailed')}</p>}
       {editing && Editor && dashboard && status !== 'missing' && status !== 'forbidden' ? (
-        <Editor id={id} published={dashboard} now={now} online={online} onClose={() => setEditing(false)} />
+        <>
+          <Notices now={now} online={online} />
+          <Editor id={id} published={dashboard} now={now} online={online} onClose={() => setEditing(false)} />
+        </>
       ) : (
         <>
           {status === 'missing' ? (
@@ -295,12 +306,19 @@ export function DashboardApp({ id }: { id: string }) {
           ) : (
             <Headline points={shown} tiles={tiles} now={now} />
           )}
+          {status !== 'forbidden' && status !== 'missing' && <Notices now={now} online={online} />}
           <div className="db-sections">
             {status !== 'forbidden' && sections.map((section) => (
               <section key={section.id} aria-label={section.name || undefined}>
                 {section.name && <h2>{section.name}</h2>}
                 <div className="db-sheet">
-                  {section.tiles.map((tile) => points[tile.point] && <Tile key={tile.id} tile={tile} point={points[tile.point]} now={now} online={online} locked={locked} onOpen={() => setOpen(tile.id)} />)}
+                  {section.tiles.map((tile) =>
+                    tile.custom ? (
+                      <CustomTile key={tile.id} tile={tile} points={points} now={now} online={online} />
+                    ) : (
+                      points[tile.point] && <Tile key={tile.id} tile={tile} point={points[tile.point]} now={now} online={online} locked={locked} onOpen={() => setOpen(tile.id)} />
+                    )
+                  )}
                 </div>
               </section>
             ))}

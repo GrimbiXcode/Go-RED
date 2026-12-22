@@ -4,7 +4,9 @@ import (
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/dashboard"
+	"github.com/GrimbiXcode/Go-RED/internal/notices"
 	"github.com/GrimbiXcode/Go-RED/internal/points"
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/timeline"
 )
 
@@ -25,20 +27,38 @@ type PointRange struct {
 // PointDefinition describes a data point (POST /api/points,
 // PUT /api/points/{path}).
 type PointDefinition struct {
-	Path          string      `json:"path"`
-	Name          string      `json:"name,omitempty"`
-	Kind          points.Kind `json:"kind"`
-	Unit          string      `json:"unit,omitempty"`
-	Decimals      *int        `json:"decimals,omitempty"`
-	TrueText      string      `json:"trueText,omitempty"`
-	FalseText     string      `json:"falseText,omitempty"`
-	Limits        PointLimits `json:"limits"`
-	Range         *PointRange `json:"range,omitempty"`
-	ExpectedEvery int         `json:"expectedEvery,omitempty"`
+	Path      string      `json:"path"`
+	Name      string      `json:"name,omitempty"`
+	Kind      points.Kind `json:"kind"`
+	Unit      string      `json:"unit,omitempty"`
+	Decimals  *int        `json:"decimals,omitempty"`
+	TrueText  string      `json:"trueText,omitempty"`
+	FalseText string      `json:"falseText,omitempty"`
+	Limits    PointLimits `json:"limits"`
+	// Columns are the columns of a table in their order; without them every
+	// property of the rows is one.
+	Columns       []PointColumn `json:"columns,omitempty"`
+	Range         *PointRange   `json:"range,omitempty"`
+	ExpectedEvery int           `json:"expectedEvery,omitempty"`
 	// History is for how many days the values are kept, 0 for none.
 	History int `json:"history,omitempty"`
 	// Control makes the point operable.
 	Control *PointControl `json:"control,omitempty"`
+}
+
+// PointColumn is a column of a table.
+type PointColumn struct {
+	Key   string `json:"key"`
+	Label string `json:"label,omitempty"`
+}
+
+// FormField is a field of a form control or of a question.
+type FormField struct {
+	Name     string                 `json:"name"`
+	Label    string                 `json:"label,omitempty"`
+	Kind     registry.FormFieldKind `json:"kind"`
+	Required bool                   `json:"required,omitempty"`
+	Options  []string               `json:"options,omitempty"`
 }
 
 // PointOption is one choice of a select control.
@@ -48,7 +68,7 @@ type PointOption struct {
 }
 
 // PointControl is how a point is operated. A switch needs a boolean, a
-// slider a number, a select a text; a button goes with any kind.
+// slider a number, a select a text; a button or a form goes with any kind.
 type PointControl struct {
 	Kind    points.ControlKind `json:"kind"`
 	Label   string             `json:"label,omitempty"`
@@ -56,6 +76,7 @@ type PointControl struct {
 	Max     float64            `json:"max,omitempty"`
 	Step    float64            `json:"step,omitempty"`
 	Options []PointOption      `json:"options,omitempty"`
+	Fields  []FormField        `json:"fields,omitempty"`
 	// NoFeedback: a command becomes the value as soon as a flow took it.
 	NoFeedback bool `json:"noFeedback,omitempty"`
 	// Timeout is how many seconds the device has to confirm; 0 means 5.
@@ -79,7 +100,8 @@ type PointCommand struct {
 // (POST /api/dashboards/{id}/commands).
 type CommandRequest struct {
 	Point string `json:"point"`
-	// Value is what the point shall be; a button ignores it.
+	// Value is what the point shall be; a button ignores it, a form takes an
+	// object with its fields.
 	Value any `json:"value,omitempty"`
 	// IssuedAt is when the user acted, by the server's clock (serverTime of
 	// the live messages). The server refuses a command that arrives late.
@@ -102,7 +124,8 @@ type PointState struct {
 	// Kind is the kind of the current value, "auto" while there is none
 	// and the definition does not say.
 	Kind points.Kind `json:"kind"`
-	// Value is a number, a boolean or a text; null means there is none.
+	// Value is a number, a boolean, a text, the rows of a table or the ID of
+	// an image (GET /api/dashboards/{id}/image); null means there is none.
 	Value any `json:"value"`
 	// UpdatedAt is when the value was written, empty without a value.
 	UpdatedAt string `json:"updatedAt,omitempty"`
@@ -126,7 +149,15 @@ type PointState struct {
 	Command *PointCommand `json:"command,omitempty"`
 }
 
-// DashboardTile shows one data point.
+// CustomTile is the content of a tile that somebody wrote. Its HTML runs in
+// a sandbox and sees nothing but the values of Points.
+type CustomTile struct {
+	Name   string   `json:"name,omitempty"`
+	HTML   string   `json:"html"`
+	Points []string `json:"points"`
+}
+
+// DashboardTile shows one data point, or custom content; then Point is empty.
 type DashboardTile struct {
 	ID    string         `json:"id"`
 	Point string         `json:"point"`
@@ -134,7 +165,8 @@ type DashboardTile struct {
 	// View is how the point is shown: "" is its control, or else its value.
 	View dashboard.View `json:"view,omitempty"`
 	// First moves the tile to the top on a small screen.
-	First bool `json:"first,omitempty"`
+	First  bool        `json:"first,omitempty"`
+	Custom *CustomTile `json:"custom,omitempty"`
 }
 
 // DashboardSection is a titled group of tiles.
@@ -266,14 +298,15 @@ const (
 	LiveSnapshot LiveMessageType = "snapshot"
 	LivePoints   LiveMessageType = "points"
 	LiveAlive    LiveMessageType = "alive"
+	LiveNotices  LiveMessageType = "notices"
 )
 
 // LiveMessageTypes are all types, for the generated wire types.
-var LiveMessageTypes = []string{string(LiveSnapshot), string(LivePoints), string(LiveAlive)}
+var LiveMessageTypes = []string{string(LiveSnapshot), string(LivePoints), string(LiveAlive), string(LiveNotices)}
 
 // LiveMessage is what GET /api/dashboards/{id}/live sends: a snapshot with
 // the dashboard and all its points after connecting and whenever the
-// dashboard changes, the points that changed, and a sign of life every few
+// dashboard changes, the points that changed, the notices when they change, and a sign of life every few
 // seconds: a browser is not told when its network is gone.
 type LiveMessage struct {
 	Type LiveMessageType `json:"type"`
@@ -281,6 +314,58 @@ type LiveMessage struct {
 	ServerTime string       `json:"serverTime"`
 	Dashboard  *Dashboard   `json:"dashboard,omitempty"`
 	Points     []PointState `json:"points"`
+	// Notices are all notices and questions for this user, in a snapshot and
+	// a message of type notices; missing means none.
+	Notices []Notice `json:"notices,omitempty"`
+}
+
+// Question is how a notice is answered: yesno with true or false, choice
+// with one of Options, form with an object of Fields.
+type Question struct {
+	Kind    registry.QuestionKind `json:"kind"`
+	Options []string              `json:"options,omitempty"`
+	Fields  []FormField           `json:"fields,omitempty"`
+}
+
+// Notice is something a flow tells or, with Question, asks.
+type Notice struct {
+	ID    string        `json:"id"`
+	Level notices.Level `json:"level"`
+	Title string        `json:"title,omitempty"`
+	Text  string        `json:"text,omitempty"`
+	At    string        `json:"at"`
+	// Until is when it ends by itself, empty if it does not.
+	Until    string    `json:"until,omitempty"`
+	Question *Question `json:"question,omitempty"`
+}
+
+// AnswerRequest answers a question (POST /api/dashboards/{id}/answers).
+type AnswerRequest struct {
+	Question string `json:"question"`
+	Value    any    `json:"value"`
+}
+
+// NoticesToWire converts notices.
+func NoticesToWire(list []notices.Notice) []Notice {
+	out := make([]Notice, len(list))
+	for i, n := range list {
+		out[i] = Notice{ID: n.ID, Level: n.Level, Title: n.Title, Text: n.Text, At: n.At.Format(timeMillis)}
+		if !n.Until.IsZero() {
+			out[i].Until = n.Until.Format(timeMillis)
+		}
+		if q := n.Question; q != nil {
+			out[i].Question = &Question{Kind: q.Kind, Options: q.Options, Fields: fieldsToWire(q.Fields)}
+		}
+	}
+	return out
+}
+
+func fieldsToWire(in []registry.FormField) []FormField {
+	var out []FormField
+	for _, f := range in {
+		out = append(out, FormField(f))
+	}
+	return out
 }
 
 // DashboardToWire converts a dashboard.
@@ -289,7 +374,7 @@ func DashboardToWire(d dashboard.Dashboard) Dashboard {
 	for i, s := range d.Sections {
 		tiles := make([]DashboardTile, len(s.Tiles))
 		for j, t := range s.Tiles {
-			tiles[j] = DashboardTile(t)
+			tiles[j] = DashboardTile{ID: t.ID, Point: t.Point, Size: t.Size, View: t.View, First: t.First, Custom: (*CustomTile)(t.Custom)}
 		}
 		out.Sections[i] = DashboardSection{ID: s.ID, Name: s.Name, Tiles: tiles}
 	}
@@ -302,7 +387,7 @@ func SectionsFromWire(in []DashboardSection) []dashboard.Section {
 	for i, s := range in {
 		tiles := make([]dashboard.Tile, len(s.Tiles))
 		for j, t := range s.Tiles {
-			tiles[j] = dashboard.Tile(t)
+			tiles[j] = dashboard.Tile{ID: t.ID, Point: t.Point, Size: t.Size, View: t.View, First: t.First, Custom: (*dashboard.Custom)(t.Custom)}
 		}
 		out[i] = dashboard.Section{ID: s.ID, Name: s.Name, Tiles: tiles}
 	}
@@ -340,13 +425,16 @@ func DefinitionToWire(d points.Definition) PointDefinition {
 		Path: d.Path, Name: d.Name, Kind: d.Kind, Unit: d.Unit, Decimals: d.Decimals, TrueText: d.TrueText,
 		FalseText: d.FalseText, Limits: PointLimits(d.Limits), ExpectedEvery: d.ExpectedEvery, History: d.History,
 	}
+	for _, c := range d.Columns {
+		out.Columns = append(out.Columns, PointColumn(c))
+	}
 	if d.Range != nil {
 		out.Range = &PointRange{Min: d.Range.Min, Max: d.Range.Max}
 	}
 	if c := d.Control; c != nil {
 		w := PointControl{
 			Kind: c.Kind, Label: c.Label, Min: c.Min, Max: c.Max, Step: c.Step,
-			NoFeedback: c.NoFeedback, Timeout: c.Timeout, Guard: c.Guard,
+			NoFeedback: c.NoFeedback, Timeout: c.Timeout, Guard: c.Guard, Fields: fieldsToWire(c.Fields),
 		}
 		for _, o := range c.Options {
 			w.Options = append(w.Options, PointOption(o))
@@ -370,6 +458,12 @@ func PointFromWire(d PointDefinition) points.Definition {
 		for _, o := range c.Options {
 			def.Control.Options = append(def.Control.Options, points.Option(o))
 		}
+		for _, f := range c.Fields {
+			def.Control.Fields = append(def.Control.Fields, registry.FormField(f))
+		}
+	}
+	for _, c := range d.Columns {
+		def.Columns = append(def.Columns, points.Column(c))
 	}
 	if d.Range != nil {
 		def.Range = &points.Range{Min: d.Range.Min, Max: d.Range.Max}

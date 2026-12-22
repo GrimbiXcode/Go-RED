@@ -34,11 +34,16 @@ export function formatNumber(value: number, language: string, decimals?: number)
 export interface OnOff {
   on: string;
   off: string;
+  image: string;
+  rows: (count: number) => string;
 }
 
 /** The value of a point without its unit; null when it has none. */
 export function formatValue(point: PointState, language: string, words: OnOff): string | null {
   const { value, definition } = point;
+  if (Array.isArray(value)) return words.rows(value.length);
+  // The value of an image is only its ID.
+  if (point.kind === 'image' && typeof value === 'string') return words.image;
   if (typeof value === 'number') return formatNumber(value, language, definition.decimals);
   if (typeof value === 'boolean') return value ? definition.trueText || words.on : definition.falseText || words.off;
   return typeof value === 'string' ? value : null;

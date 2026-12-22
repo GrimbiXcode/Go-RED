@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowDown, ArrowUp, GripVertical, Plus, Redo2, Smartphone, Trash2, Undo2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, GripVertical, Pencil, Plus, Redo2, Smartphone, Trash2, Undo2, X } from 'lucide-react';
 import type { Dashboard, DashboardSection, DashboardTile, PointState, TileSize, TileView } from '../types/generated';
 import { fetchDashboard, fetchPoints, publishDashboard, RequestError } from './api';
 import { Dialog } from './Dialog';
+import { pointsOf } from './condition';
+import { CustomDialog } from './CustomDialog';
+import { CustomTile } from './CustomTile';
 import {
+  addCustom,
   addSection,
   addTile,
   changesOf,
@@ -120,6 +124,8 @@ export function Editor({ id, published, now, online, onClose }: EditorProps) {
   /** The published revision the draft is based on. */
   const [base, setBase] = useState(initial?.revision ?? published.revision);
   const [picker, setPicker] = useState<{ sectionId: string | null } | null>(null);
+  /** The custom tile being written: a new one for a section, or one that is there. */
+  const [writing, setWriting] = useState<{ sectionId: string | null; tile?: DashboardTile } | null>(null);
   const [more, setMore] = useState(false);
   const [asking, setAsking] = useState(false);
   const [sureDiscard, setSureDiscard] = useState(false);
@@ -155,6 +161,7 @@ export function Editor({ id, published, now, online, onClose }: EditorProps) {
   const allPoints = useMemo(() => polled?.map((point) => livePoints[point.path] ?? point) ?? null, [polled, livePoints]);
   const points = useMemo(() => ({ ...Object.fromEntries((polled ?? []).map((point) => [point.path, point])), ...livePoints }), [polled, livePoints]);
   const pointOf = (path: string): PointState => points[path] ?? unknownPoint(path);
+  const nameOf = (tile: DashboardTile): string => (tile.custom ? tile.custom.name || t('dashboard.customTile') : pointOf(tile.point).name);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -177,7 +184,7 @@ export function Editor({ id, published, now, online, onClose }: EditorProps) {
 
   const say = (next: Draft, tile: DashboardTile) => {
     const place = placeOf(next, tile.id);
-    if (place) setSaid(t('dashboard.edit.moved', { name: pointOf(tile.point).name, position: place.position, count: place.section.tiles.length, section: place.section.name || t('dashboard.edit.unnamed') }));
+    if (place) setSaid(t('dashboard.edit.moved', { name: nameOf(tile), position: place.position, count: place.section.tiles.length, section: place.section.name || t('dashboard.edit.unnamed') }));
   };
   const place = (tile: DashboardTile, next: Draft) => {
     if (next === draft) return;
@@ -219,7 +226,7 @@ export function Editor({ id, published, now, online, onClose }: EditorProps) {
     }
   };
 
-  const shownPoints = useMemo(() => new Set(draft.sections.flatMap((s) => s.tiles.map((tile) => tile.point))), [draft]);
+  const shownPoints = useMemo(() => new Set(draft.sections.flatMap((s) => s.tiles.flatMap(pointsOf))), [draft]);
 
   return (
     <div className="db-edit" data-testid="dashboard-editor">
@@ -266,31 +273,31 @@ export function Editor({ id, published, now, online, onClose }: EditorProps) {
             onMoved={(selectors) => (focusNext.current = selectors)}
           >
             {section.tiles.map((tile) => {
-              const point = pointOf(tile.point);
-              return (
-                <Tile
-                  key={tile.id}
-                  tile={tile}
-                  point={point}
-                  now={now}
-                  online={online}
-                  drag={{ dragged: drag.tileId === tile.id, drop: drag.target?.over === tile.id ? drag.target.edge : undefined }}
-                  tools={
+              const point = tile.custom ? undefined : pointOf(tile.point);
+              const name = nameOf(tile);
+              const common = {
+                tile,
+                now,
+                online,
+                drag: { dragged: drag.tileId === tile.id, drop: drag.target?.over === tile.id ? drag.target.edge : undefined },
+                tools: (
                     <TileTools
                       tile={tile}
+                      name={name}
                       point={point}
+                      onWrite={() => setWriting({ sectionId: section.id, tile })}
                       drag={drag}
                       onStep={(by) => place(tile, stepTile(draft, tile.id, by))}
                       onPatch={(patch) => change((d) => patchTile(d, tile.id, patch))}
                       onRemove={() => {
                         focusNext.current = [`[data-add="${section.id}"]`];
                         change((d) => removeTile(d, tile.id));
-                        setSaid(t('dashboard.edit.removed', { name: point.name }));
+                        setSaid(t('dashboard.edit.removed', { name }));
                       }}
                     />
-                  }
-                />
-              );
+                ),
+              };
+              return point ? <Tile key={tile.id} point={point} {...common} /> : <CustomTile key={tile.id} points={points} {...common} />;
             })}
           </SectionEditor>
         ))}
@@ -308,10 +315,29 @@ export function Editor({ id, published, now, online, onClose }: EditorProps) {
 
       {drag.tileId && (
         <div ref={drag.ghost} className="db-ghost" aria-hidden="true">
-          {pointOf(draft.sections.flatMap((s) => s.tiles).find((tile) => tile.id === drag.tileId)?.point ?? '').name}
+          {draft.sections.flatMap((s) => s.tiles.filter((tile) => tile.id === drag.tileId).map(nameOf))}
         </div>
       )}
-      {picker && <PointPicker points={allPoints} shown={shownPoints} onPick={(point) => change((d) => addTile(d, picker.sectionId, point))} onClose={() => setPicker(null)} />}
+      {picker && (
+        <PointPicker
+          points={allPoints}
+          shown={shownPoints}
+          onPick={(point) => change((d) => addTile(d, picker.sectionId, point))}
+          onWrite={() => {
+            setWriting({ sectionId: picker.sectionId });
+            setPicker(null);
+          }}
+          onClose={() => setPicker(null)}
+        />
+      )}
+      {writing && (
+        <CustomDialog
+          custom={writing.tile?.custom ?? null}
+          points={allPoints ?? []}
+          onSave={(custom) => change((d) => (writing.tile ? patchTile(d, writing.tile.id, { custom }) : addCustom(d, writing.sectionId, custom)))}
+          onClose={() => setWriting(null)}
+        />
+      )}
       {more && <MoreDialog id={id} onDeleted={() => storeDraft(id, null)} onClose={() => setMore(false)} />}
       {asking && (
         <Dialog title={t('dashboard.edit.conflictTitle')} onClose={() => setAsking(false)} testId="draft-conflict-dialog">
@@ -374,7 +400,10 @@ function SectionEditor({ section, first, last, drag, onChange, onAdd, onMoved, c
 
 interface TileToolsProps {
   tile: DashboardTile;
-  point: PointState;
+  name: string;
+  /** None for a custom tile. */
+  point?: PointState;
+  onWrite: () => void;
   drag: Drag;
   onStep: (by: -1 | 1) => void;
   onPatch: (patch: Partial<Pick<DashboardTile, 'size' | 'view' | 'first'>>) => void;
@@ -383,11 +412,10 @@ interface TileToolsProps {
 
 const STEPS: Record<string, -1 | 1> = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 };
 
-function TileTools({ tile, point, drag, onStep, onPatch, onRemove }: TileToolsProps) {
+function TileTools({ tile, name, point, onWrite, drag, onStep, onPatch, onRemove }: TileToolsProps) {
   const { t } = useTranslation();
-  const { name } = point;
-  const views = viewsFor(point);
-  const viewName = (view: TileView) => t(`dashboard.edit.views.${view || (point.definition.control ? 'control' : 'value')}`);
+  const views = point ? viewsFor(point) : [];
+  const viewName = (view: TileView) => t(`dashboard.edit.views.${view || (point?.definition.control ? 'control' : 'value')}`);
   return (
     <div className="db-tools">
       <button
@@ -413,7 +441,12 @@ function TileTools({ tile, point, drag, onStep, onPatch, onRemove }: TileToolsPr
           </option>
         ))}
       </select>
-      {views.length > 1 && (
+      {!point && (
+        <button type="button" className="db-tool" aria-label={t('dashboard.edit.custom.edit', { name })} title={t('dashboard.edit.custom.edit', { name })} onClick={onWrite}>
+          <Pencil className="db-icon" aria-hidden="true" />
+        </button>
+      )}
+      {point && views.length > 1 && (
         <select className="db-tool" aria-label={t('dashboard.edit.view', { name })} value={viewOf(tile, point)} onChange={(event) => onPatch({ view: event.target.value as TileView })}>
           {views.map((view) => (
             <option key={view} value={view}>

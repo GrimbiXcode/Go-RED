@@ -58,15 +58,18 @@ and versions of all flows in a local Git repository.
 appears at `/d/home`, on phones and large screens. Values come from data
 points, so a page can change without touching the flow. Limits colour a
 tile, and old values or a lost connection are never shown as current.
-Switches, buttons, sliders and selections send commands to a flow and show a
+Switches, buttons, sliders, selections and forms send commands to a flow and show a
 new state only when the device has confirmed it. Dashboards are edited in
 place, with real values: drag tiles, choose size and view, then publish.
+Tables and pictures
+have tiles too, and a tile of your own HTML runs in a sandbox. Flows show
+notices and ask questions, and go on with the answer.
 A point can keep its history for up to a
 year; charts survive a restart and show where nothing was recorded. Users can
 be limited to single dashboards, to look or to operate, and a tablet on the
 wall is paired with a code instead of a password.
 
-**Nodes.** 59 built-in node types, compiled in:
+**Nodes.** 61 built-in node types, compiled in:
 
 | Category | Nodes |
 |---|---|
@@ -76,7 +79,7 @@ wall is paired with a code instead of a password.
 | parser | json, xml, yaml, csv, html |
 | storage | file, file in, watch, sqlite |
 | network | http in, http response, http request, mqtt in/out, websocket in/out, tcp in/out, tcp request, udp in/out, e-mail (SMTP), e-mail in (IMAP, POP3), serial in/out, serial request, feed (RSS, Atom) |
-| dashboard | point, command |
+| dashboard | point, command, notify, ask |
 | config | mqtt-broker, tls-config, http proxy, websocket-listener, websocket-client, sqlitedb, serial-port |
 
 **Runtime.** Every deployed flow has its own message queue and a bounded
@@ -106,7 +109,7 @@ measured are in [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
 |---|---|---|
 | Runtime | one Go binary | Node.js |
 | Editor | React, embedded in the binary | bundled with the runtime |
-| Built-in nodes | 59: close to the Node-RED core palette, plus e-mail, serial port, SQLite and feed | core palette; the others as npm packages |
+| Built-in nodes | 61: close to the Node-RED core palette, plus e-mail, serial port, SQLite and feed | core palette; the others as npm packages |
 | Function node | JavaScript (goja): `msg`, several outputs, `node.send`/`done`/`status`, context, `env`, timers, `await`, On Start/On Stop; no npm modules | JavaScript (V8), the same API, npm modules |
 | Additional nodes | Go packages compiled in, or extension processes in any language (prototype), which can also host many Node-RED contrib nodes (`docs/EXTENSIONS.md`) | npm packages installed at run time |
 | Subflows, groups | yes: nested subflows with instance env, groups with env; edited on the canvas, imported and exported (no subflow status output) | yes |

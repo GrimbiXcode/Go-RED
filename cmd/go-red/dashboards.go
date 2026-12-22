@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/internal/dashboard"
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
+	"github.com/GrimbiXcode/Go-RED/internal/notices"
 	"github.com/GrimbiXcode/Go-RED/internal/points"
 )
 
@@ -29,7 +31,7 @@ func (s *server) hasDashboards(w http.ResponseWriter) bool {
 
 func writeDashboardError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, points.ErrNotFound), errors.Is(err, dashboard.ErrNotFound), errors.Is(err, dashboard.ErrTile):
+	case errors.Is(err, points.ErrNotFound), errors.Is(err, dashboard.ErrNotFound), errors.Is(err, dashboard.ErrTile), errors.Is(err, notices.ErrClosed):
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, points.ErrExists), errors.Is(err, points.ErrNoListener), errors.Is(err, points.ErrPending), errors.Is(err, dashboard.ErrConflict):
 		writeError(w, http.StatusConflict, err.Error())
@@ -92,6 +94,9 @@ func decodePoint(w http.ResponseWriter, r *http.Request) (points.Definition, boo
 
 // cleanPoint sanitizes the texts of a definition.
 func cleanPoint(d *dto.PointDefinition) {
+	for i := range d.Columns {
+		d.Columns[i].Label = cleanText(d.Columns[i].Label)
+	}
 	for _, f := range []*string{&d.Name, &d.Unit, &d.TrueText, &d.FalseText} {
 		*f = cleanText(*f)
 	}
@@ -100,6 +105,13 @@ func cleanPoint(d *dto.PointDefinition) {
 		for i := range c.Options {
 			c.Options[i].Value = cleanText(c.Options[i].Value)
 			c.Options[i].Label = cleanText(c.Options[i].Label)
+		}
+		for i := range c.Fields {
+			f := &c.Fields[i]
+			f.Name, f.Label = cleanText(f.Name), cleanText(f.Label)
+			for j := range f.Options {
+				f.Options[j] = cleanText(f.Options[j])
+			}
 		}
 	}
 }
@@ -184,6 +196,9 @@ func (s *server) handleAddTile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	if p, ok := s.points.Get(body.Point); ok && body.Size == "" && p.Control == nil && (p.Shows == points.KindTable || p.Shows == points.KindImage) {
+		body.Size = dashboard.SizeLarge
+	}
 	d, err := s.dashboards.AddTile(r.PathValue("id"), strings.TrimSpace(sanitizeString(body.Section)), body.Point, body.Size)
 	if err != nil {
 		writeDashboardError(w, err)
@@ -246,6 +261,72 @@ func (s *server) handleCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, s.pointsFor(r, []points.Point{p})[0])
+}
+
+// handleAnswer answers a question of a flow.
+func (s *server) handleAnswer(w http.ResponseWriter, r *http.Request) {
+	if !s.hasDashboards(w) {
+		return
+	}
+	var body dto.AnswerRequest
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	id := r.PathValue("id")
+	if _, err := s.dashboards.Get(id); err != nil {
+		writeDashboardError(w, err)
+		return
+	}
+	if s.notices == nil {
+		writeDashboardError(w, notices.ErrClosed)
+		return
+	}
+	who, _ := identityOf(r)
+	if err := s.notices.Answer(body.Question, id, who.Username, body.Value); err != nil {
+		writeDashboardError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// noticesFor returns what whoever sent r sees on a dashboard.
+func (s *server) noticesFor(r *http.Request, dashboard string) []dto.Notice {
+	if s.notices == nil {
+		return nil
+	}
+	who, _ := identityOf(r)
+	return dto.NoticesToWire(s.notices.List(dashboard, who.Username, permissionOf(r).CanOperate(dashboard)))
+}
+
+// handleDashboardImage answers with the picture of a point that the
+// dashboard shows.
+func (s *server) handleDashboardImage(w http.ResponseWriter, r *http.Request) {
+	if path, ok := s.shownPoint(w, r); ok {
+		s.writeImage(w, r, path)
+	}
+}
+
+// handlePointImage answers for any point; editing a dashboard needs it for
+// tiles that are not published yet.
+func (s *server) handlePointImage(w http.ResponseWriter, r *http.Request) {
+	if s.hasDashboards(w) {
+		s.writeImage(w, r, r.PathValue("path"))
+	}
+}
+
+func (s *server) writeImage(w http.ResponseWriter, _ *http.Request, path string) {
+	p, _ := s.points.Get(path)
+	img, ok := p.Value.(*points.Image)
+	if !ok {
+		writeDashboardError(w, points.ErrNotFound)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", img.Type)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "no-store")
+	_, _ = w.Write(img.Data)
 }
 
 // loggedCommands is how many commands the log answers.
@@ -344,6 +425,13 @@ func (s *server) handleLive(w http.ResponseWriter, r *http.Request) {
 
 	changed, stop := s.dashboards.Watch(id)
 	defer stop()
+	var noticed <-chan struct{}
+	if s.notices != nil {
+		c, stop := s.notices.Watch()
+		defer stop()
+		noticed = c
+	}
+	var told []dto.Notice
 	sub := s.points.Subscribe()
 	defer sub.Close()
 
@@ -365,7 +453,8 @@ func (s *server) handleLive(w http.ResponseWriter, r *http.Request) {
 			list[i], _ = s.points.Get(p)
 		}
 		wire := dto.DashboardToWire(d)
-		return send(dto.LiveMessage{Type: dto.LiveSnapshot, Dashboard: &wire, Points: s.pointsFor(r, list)})
+		told = s.noticesFor(r, id)
+		return send(dto.LiveMessage{Type: dto.LiveSnapshot, Dashboard: &wire, Points: s.pointsFor(r, list), Notices: told})
 	}
 	if !snapshot() {
 		return
@@ -390,6 +479,16 @@ func (s *server) handleLive(w http.ResponseWriter, r *http.Request) {
 			continue
 		case <-changed:
 			if !snapshot() {
+				return
+			}
+		case <-noticed:
+			// Most changes are not for everybody.
+			now := s.noticesFor(r, id)
+			if reflect.DeepEqual(now, told) {
+				continue
+			}
+			told = now
+			if !send(dto.LiveMessage{Type: dto.LiveNotices, Points: []dto.PointState{}, Notices: told}) {
 				return
 			}
 		case <-sub.C():

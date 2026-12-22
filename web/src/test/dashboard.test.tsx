@@ -95,9 +95,12 @@ describe('what a value may claim', () => {
     expect(formatNumber(-1234.567, 'de')).toBe('\u22121.234,57');
     expect(formatNumber(4, 'de', 1)).toBe('4,0');
     expect(formatNumber(0.00123, 'en')).toBe('0.0012');
+    const words = { on: 'On', off: 'Off', image: 'Image', rows: (count: number) => `${count} rows` };
     const door = point('d', { value: true, definition: { path: 'd', kind: 'boolean', trueText: 'Open', limits: {} } });
-    expect(formatValue(door, 'en', { on: 'On', off: 'Off' })).toBe('Open');
-    expect(formatValue({ ...door, value: false }, 'en', { on: 'On', off: 'Off' })).toBe('Off');
+    expect(formatValue(door, 'en', words)).toBe('Open');
+    expect(formatValue({ ...door, value: false }, 'en', words)).toBe('Off');
+    expect(formatValue({ ...door, kind: 'table', value: [{}, {}] }, 'en', words)).toBe('2 rows');
+    expect(formatValue({ ...door, kind: 'image', value: 'abc' }, 'en', words)).toBe('Image');
   });
 });
 

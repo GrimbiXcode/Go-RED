@@ -1,6 +1,6 @@
 # Go-RED: Plan für das Dashboard
 
-Stand: 2026-12-22, Basis `63180e2`. **Status: D0 freigegeben, D1 bis D5 fertig.**
+Stand: 2026-12-22, Basis `63180e2`. **Status: D0 freigegeben, D1 bis D6 fertig.**
 Alles unter „Konzept“ beschreibt Absichten; was gebaut ist, steht bei den Phasen und in
 `docs/PROTOCOL.md`.
 
@@ -340,6 +340,24 @@ Entscheidungen:
 
 ### D6 — Hinweise, Fragen, eigene Kacheln
 - Nodes `notify` und `ask`, Zusammenfassungszeile, Tabelle, Formular, Bild, Sandbox-Kachel.
+
+**Stand:** fertig. Beschreibung in `docs/PROTOCOL.md` („Notices and questions“, „Tables and
+images“, „Custom tiles“); der Test im echten Browser ist `web/e2e/messages.spec.ts`.
+
+Entscheidungen:
+- Hinweise und Fragen liegen nur im Speicher und enden mit dem Node. Ausblenden gilt für einen
+  Browser und erledigt nichts: Warnungen und Alarme zählen weiter in der Überschrift.
+- Fragen sieht nur, wer das Dashboard bedienen darf. Die erste Antwort zählt.
+- Fragen stehen vor Hinweisen, Alarme vor Warnungen.
+- Tabellen: höchstens 500 Zeilen. Bilder: PNG, JPEG, GIF, WebP, BMP bis 8 MB aus dem Flow; kein SVG
+  und keine fremden Adressen. Beides ohne Verlauf.
+- Ein Formular ist ein Bedienelement eines Datenpunkts und kommt als Objekt am `command`-Node an.
+  Im Bedienprotokoll steht der Inhalt nicht.
+- Eigene Kacheln lesen nur, und nur die gewählten Punkte. Netzwerk, Sitzung und Seite sind gesperrt.
+  Nebenkanäle des Browsers (WebRTC, DNS) schließt das nicht sicher; deshalb nur Kacheln von Leuten
+  übernehmen, denen man die gezeigten Werte anvertraut.
+
+Danach: mehrere Punkte in einem Diagramm, Zustandsband für Texte.
 
 ### D7 — Übernahme aus Node-RED (optional)
 - `ui_*` und `ui-*` beim Import in Punkte und Kacheln übersetzen, soweit eindeutig; der Rest

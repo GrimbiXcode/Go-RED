@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, Plus } from 'lucide-react';
+import { Check, CodeXml, Plus } from 'lucide-react';
 import type { PointState } from '../types/generated';
 import { Dialog } from './Dialog';
 import { usePointTexts } from './texts';
 
 /** Chooses points for a section. It stays open, so many tiles are as many taps. */
-export function PointPicker({ points, shown, onPick, onClose }: { points: PointState[] | null; shown: ReadonlySet<string>; onPick: (point: PointState) => void; onClose: () => void }) {
+export function PointPicker({ points, shown, onPick, onWrite, onClose }: { points: PointState[] | null; shown: ReadonlySet<string>; onPick: (point: PointState) => void; onWrite: () => void; onClose: () => void }) {
   const { t } = useTranslation();
   const { full } = usePointTexts();
   const [search, setSearch] = useState('');
@@ -29,6 +29,9 @@ export function PointPicker({ points, shown, onPick, onClose }: { points: PointS
       <p className="sr-only" aria-live="polite">
         {added}
       </p>
+      <button type="button" className="db-more" onClick={onWrite} data-testid="custom-add">
+        <CodeXml className="db-icon" aria-hidden="true" /> {t('dashboard.edit.custom.add')}
+      </button>
       {points === null ? <p>{t('dashboard.loading')}</p> : points.length === 0 ? <p>{t('dashboard.emptyHint')}</p> : groups.length === 0 && <p>{t('dashboard.edit.nothingFound')}</p>}
       {groups.map(([group, members]) => (
         <section key={group} aria-label={group || undefined}>

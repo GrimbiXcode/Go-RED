@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { formatNumber, formatValue, unitOf } from '../lib/points';
 import type { PointState } from '../types/generated';
-import { ageOf, conditionOf, formatAge } from './condition';
+import { ageOf, conditionOf, formatAge, triggers } from './condition';
 
 /** The texts of a point: its value, and what there is to say about it. */
 export function usePointTexts() {
@@ -10,7 +10,7 @@ export function usePointTexts() {
   /** The text of a value without its unit; null when there is none. */
   const value = (point: PointState, of: PointState['value'] = point.value): string | null => {
     const option = point.definition.control?.options?.find((o) => o.value === of);
-    return option ? option.label || option.value : formatValue({ ...point, value: of }, language, { on: t('dashboard.on'), off: t('dashboard.off') });
+    return option ? option.label || option.value : formatValue({ ...point, value: of }, language, { on: t('dashboard.on'), off: t('dashboard.off'), image: t('dashboard.image'), rows: (count) => t('dashboard.rows', { count }) });
   };
   /** The same with its unit. */
   const full = (point: PointState, of: PointState['value'] = point.value): string => [value(point, of), unitOf({ ...point, value: of })].filter(Boolean).join('\u00a0');
@@ -31,8 +31,10 @@ export function usePointTexts() {
     }
   };
   /** What a command does: the value it asks for, or the text of the button. */
-  const target = (point: PointState, of: PointState['value']): string =>
-    point.definition.control?.kind === 'button' ? point.definition.control.label || t('dashboard.trigger') : full(point, of);
+  const target = (point: PointState, of: PointState['value']): string => {
+    const { control } = point.definition;
+    return control && triggers(control) ? control.label || t(control.kind === 'form' ? 'dashboard.fillIn' : 'dashboard.trigger') : full(point, of);
+  };
   return { value, full, limit, status, target, language };
 }
 

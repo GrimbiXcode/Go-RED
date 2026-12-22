@@ -31,12 +31,14 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/extension"
 	"github.com/GrimbiXcode/Go-RED/internal/history"
 	"github.com/GrimbiXcode/Go-RED/internal/nodered"
+	"github.com/GrimbiXcode/Go-RED/internal/notices"
 	"github.com/GrimbiXcode/Go-RED/internal/points"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/state"
 	"github.com/GrimbiXcode/Go-RED/internal/timeline"
 	"github.com/GrimbiXcode/Go-RED/internal/webui"
 
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/ask"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/batch"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/catch"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/change"
@@ -67,6 +69,7 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/mqttbroker"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/mqttin"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/mqttout"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/notify"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/point"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/rangenode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/rbe"
@@ -172,6 +175,7 @@ func main() {
 		os.Exit(1)
 	}
 
+	noticeManager := notices.NewManager()
 	pointManager, err := points.Open(data)
 	if err != nil {
 		slog.Error("failed to open the data points", "err", err)
@@ -192,6 +196,7 @@ func main() {
 
 	flowEngine := engine.NewFlowEngine(engine.EngineConfig{
 		Points:              pointManager,
+		Notices:             noticeManager,
 		MessageBufferSize:   config.MaxMessages,
 		MaxInflightPerFlow:  config.MaxInflight,
 		DefaultTimeout:      30 * time.Second,
@@ -226,6 +231,7 @@ func main() {
 			Library:             state.NewLibrary(data),
 			Project:             newProject(data.Project()),
 			Points:              pointManager,
+			Notices:             noticeManager,
 			History:             history,
 			Dashboards:          dashboards,
 			AuthToken:           config.AuthToken,
@@ -379,6 +385,7 @@ type server struct {
 	project *history.Repo
 	// points and dashboards are nil likewise.
 	points     *points.Manager
+	notices    *notices.Manager
 	history    *timeline.Store // nil: no history
 	dashboards *dashboard.Store
 	// allowedOrigins is the origin policy, for the dashboard socket.
@@ -391,6 +398,7 @@ type routerOptions struct {
 	Library            *state.Library
 	Project            *history.Repo
 	Points             *points.Manager
+	Notices            *notices.Manager
 	History            *timeline.Store
 	Dashboards         *dashboard.Store
 	AuthToken          string
@@ -420,7 +428,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	if ws != nil {
 		notify = ws
 	}
-	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, points: opts.Points, history: opts.History, dashboards: opts.Dashboards, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
+	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, points: opts.Points, notices: opts.Notices, history: opts.History, dashboards: opts.Dashboards, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
 	limiter := newRateLimiter(opts.RateLimitPerMinute)
 	auth := newAuthenticator(opts)
 	logins := newRateLimiter(opts.RateLimitPerMinute)
@@ -482,6 +490,9 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	handle("GET /api/dashboards/{id}/export", s.handleExportDashboard)
 	handle("GET /api/dashboards/{id}/live", s.handleLive)
 	handle("POST /api/dashboards/{id}/commands", s.handleCommand)
+	handle("POST /api/dashboards/{id}/answers", s.handleAnswer)
+	handle("GET /api/dashboards/{id}/image", s.handleDashboardImage)
+	handle("GET /api/point-image/{path...}", s.handlePointImage)
 	handle("GET /api/dashboards/{id}/commands", s.handleCommandLog)
 	handle("POST /api/dashboards/{id}/tiles", s.handleAddTile)
 	handle("DELETE /api/dashboards/{id}/tiles/{tile}", s.handleRemoveTile)
@@ -566,6 +577,10 @@ func spaHandler(fsys fs.FS) http.Handler {
 		page := "index.html"
 		if clean == "/d" || strings.HasPrefix(clean, "/d/") {
 			page = "dashboard.html"
+			// A custom tile runs in a frame whose content is part of the page
+			// (srcdoc). It must not lead that frame to another address, which
+			// would carry values out.
+			w.Header().Set("Content-Security-Policy", "frame-src 'none'; object-src 'none'; base-uri 'self'")
 		}
 		f, err := fsys.Open(page)
 		if err != nil {

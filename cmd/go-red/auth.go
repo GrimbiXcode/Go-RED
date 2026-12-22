@@ -206,8 +206,10 @@ func allowed(p adminauth.Permission, r *http.Request) bool {
 	switch part {
 	case "":
 		return reading && rest == id && p.CanView(id)
-	case "live", "history":
+	case "live", "history", "image":
 		return reading && p.CanView(id)
+	case "answers":
+		return r.Method == http.MethodPost && p.CanOperate(id)
 	case "commands":
 		return reading && p.CanView(id) || r.Method == http.MethodPost && p.CanOperate(id)
 	}

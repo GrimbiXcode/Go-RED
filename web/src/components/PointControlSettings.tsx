@@ -1,9 +1,10 @@
 import { useTranslation } from 'react-i18next';
-import type { ControlGuard, ControlKind, PointControl, PointDefinition, PointKind, PointOption } from '../types/generated';
+import type { ControlGuard, ControlKind, FormField, FormFieldKind, PointControl, PointDefinition, PointKind, PointOption } from '../types/generated';
 import { inputClass, smallButtonClass } from './config/types';
 
-const CONTROLS: ControlKind[] = ['switch', 'button', 'slider', 'select'];
-/** The kind of point a control needs; a button goes with any. */
+const CONTROLS: ControlKind[] = ['switch', 'button', 'slider', 'select', 'form'];
+const FIELD_KINDS: FormFieldKind[] = ['text', 'number', 'boolean', 'select', 'date'];
+/** The kind of point a control needs; a button or a form goes with any. */
 const KIND_OF: Partial<Record<ControlKind, PointKind>> = { switch: 'boolean', slider: 'number', select: 'text' };
 /** A long press only makes sense where one tap operates. */
 const canHold = (kind: ControlKind) => kind === 'switch' || kind === 'button';
@@ -18,14 +19,69 @@ export function withControl(point: PointDefinition, kind: ControlKind | ''): Poi
     return rest;
   }
   const { noFeedback, timeout, guard } = point.control ?? {};
-  const control: PointControl = { kind, noFeedback, timeout, guard: guard === 'hold' && !canHold(kind) ? 'confirm' : guard };
+  const control: PointControl = { kind, noFeedback, timeout, guard: kind === 'form' ? undefined : guard === 'hold' && !canHold(kind) ? 'confirm' : guard };
+  if (kind === 'form') control.fields = [{ name: '', kind: 'text' }];
   if (kind === 'slider') Object.assign(control, { min: 0, max: 100, step: 1 });
   if (kind === 'select') control.options = [{ value: '' }];
   return { ...point, kind: KIND_OF[kind] ?? point.kind, control };
 }
 
 /** The control a command node most likely wants for a point that has none. */
-export const suggestedControl = (kind: PointKind): ControlKind => (kind === 'number' ? 'slider' : kind === 'text' ? 'button' : 'switch');
+export const suggestedControl = (kind: PointKind): ControlKind => (kind === 'number' ? 'slider' : ['text', 'table', 'image'].includes(kind) ? 'button' : 'switch');
+
+/** The fields of a form. */
+function FormFieldList({ fields, onEdit }: { fields: FormField[]; onEdit: (fields: FormField[]) => void }) {
+  const { t } = useTranslation();
+  const change = (index: number, patch: Partial<FormField>) => onEdit(fields.map((field, i) => (i === index ? { ...field, ...patch } : field)));
+  const text = (key: 'name' | 'label') => t(`point.control.field.${key}`);
+  return (
+    <div>
+      <div className="text-xs font-medium text-muted mb-1">{t('point.control.field.title')}</div>
+      <div className="space-y-2">
+        {fields.map((field, index) => (
+          <div key={index} className="border border-line rounded p-2 space-y-1" data-testid="point-field">
+            <div className="flex items-center gap-1">
+              <input type="text" className={inputClass} value={field.name} placeholder={text('name')} aria-label={`${text('name')} ${index + 1}`} onChange={(event) => change(index, { name: event.target.value })} />
+              <input type="text" className={inputClass} value={field.label ?? ''} placeholder={text('label')} aria-label={`${text('label')} ${index + 1}`} onChange={(event) => change(index, { label: event.target.value })} />
+              <button type="button" className={smallButtonClass} disabled={fields.length === 1} aria-label={t('point.control.field.remove', { number: index + 1 })} onClick={() => onEdit(fields.filter((_, i) => i !== index))}>
+                ✕
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                className={inputClass}
+                value={field.kind}
+                aria-label={`${t('point.kind')} ${index + 1}`}
+                onChange={(event) => {
+                  const kind = event.target.value as FormFieldKind;
+                  change(index, { kind, options: kind === 'select' ? [''] : undefined });
+                }}
+              >
+                {FIELD_KINDS.map((kind) => (
+                  <option key={kind} value={kind}>
+                    {t(`point.control.field.kinds.${kind}`)}
+                  </option>
+                ))}
+              </select>
+              {field.kind !== 'boolean' && (
+                <label className="flex items-center gap-1 text-xs text-fg">
+                  <input type="checkbox" className="h-4 w-4 accent-accent" checked={!!field.required} onChange={(event) => change(index, { required: event.target.checked })} />
+                  {t('point.control.field.required')}
+                </label>
+              )}
+            </div>
+            {field.kind === 'select' && (
+              <textarea className={inputClass} rows={3} value={(field.options ?? []).join('\n')} placeholder={t('point.control.field.options')} aria-label={`${t('point.control.field.options')} ${index + 1}`} onChange={(event) => change(index, { options: event.target.value.split('\n') })} />
+            )}
+          </div>
+        ))}
+      </div>
+      <button type="button" className={smallButtonClass} onClick={() => onEdit([...fields, { name: '', kind: 'text' }])} data-testid="point-field-add">
+        + {t('point.control.field.add')}
+      </button>
+    </div>
+  );
+}
 
 export interface PointControlSettingsProps {
   point: PointDefinition;
@@ -76,7 +132,7 @@ export function PointControlSettings({ point, onEdit }: PointControlSettingsProp
         </select>
         {control && <div className="mt-1 text-2xs text-muted">{t('point.control.hint')}</div>}
       </div>
-      {control?.kind === 'button' && (
+      {(control?.kind === 'button' || control?.kind === 'form') && (
         <div>
           {label('control-label', t('point.control.label'))}
           <input id="point-control-label" type="text" className={inputClass} value={control.label ?? ''} onChange={(event) => edit({ label: event.target.value })} />
@@ -130,6 +186,7 @@ export function PointControlSettings({ point, onEdit }: PointControlSettingsProp
           </button>
         </div>
       )}
+      {control?.kind === 'form' && <FormFieldList fields={control.fields ?? []} onEdit={(fields) => edit({ fields })} />}
       {control && (
         <>
           <div>
@@ -137,9 +194,11 @@ export function PointControlSettings({ point, onEdit }: PointControlSettingsProp
               <input id="point-control-noFeedback" type="checkbox" className="h-4 w-4 accent-accent" checked={!!control.noFeedback} onChange={(event) => edit({ noFeedback: event.target.checked })} />
               {t('point.control.noFeedback')}
             </label>
-            <div className="mt-1 text-2xs text-muted">{t(control.noFeedback ? 'point.control.noFeedbackHint' : control.kind === 'button' ? 'point.control.buttonFeedbackHint' : 'point.control.feedbackHint')}</div>
+            <div className="mt-1 text-2xs text-muted">{t(control.noFeedback ? 'point.control.noFeedbackHint' : control.kind === 'button' || control.kind === 'form' ? 'point.control.buttonFeedbackHint' : 'point.control.feedbackHint')}</div>
           </div>
           {!control.noFeedback && number('timeout', '5')}
+          {/* Filling in a form is no accident. */}
+          {control.kind !== 'form' && (
           <div>
             {label('control-guard', t('point.control.guard'))}
             <select id="point-control-guard" className={inputClass} value={control.guard ?? ''} onChange={(event) => edit({ guard: event.target.value as ControlGuard })}>
@@ -148,6 +207,7 @@ export function PointControlSettings({ point, onEdit }: PointControlSettingsProp
               {canHold(control.kind) && <option value="hold">{t('point.control.guards.hold')}</option>}
             </select>
           </div>
+          )}
         </>
       )}
     </fieldset>

@@ -77,6 +77,8 @@ func TestEveryRouteIsClosedToDashboardUsers(t *testing.T) {
 		"GET /api/dashboards/{id}/history":   {view, operate},
 		"GET /api/dashboards/{id}/commands":  {view, operate},
 		"POST /api/dashboards/{id}/commands": {operate},
+		"POST /api/dashboards/{id}/answers":  {operate},
+		"GET /api/dashboards/{id}/image":     {view, operate},
 	}
 	refused := func(code int) bool { return code == http.StatusUnauthorized || code == http.StatusForbidden }
 
@@ -118,7 +120,7 @@ func TestDashboardUserCannotTrickThePath(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, serve(h, request(http.MethodGet, path, bearer(token))).Code, path)
 	}
 	// Points of another dashboard are not reachable through the own one.
-	for _, path := range []string{"/api/dashboards/home/history?point=hidden", "/api/dashboards/home/commands?point=hidden"} {
+	for _, path := range []string{"/api/dashboards/home/history?point=hidden", "/api/dashboards/home/commands?point=hidden", "/api/dashboards/home/image?point=hidden"} {
 		assert.Equal(t, http.StatusNotFound, serve(h, request(http.MethodGet, path, bearer(token))).Code, path)
 	}
 	assert.Equal(t, http.StatusNotFound, serve(h, withBody(request(http.MethodPost, "/api/dashboards/home/commands", bearer(token)), `{"point":"hidden","value":true}`)).Code)

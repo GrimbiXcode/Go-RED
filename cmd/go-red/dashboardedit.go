@@ -24,6 +24,12 @@ func cleanDashboard(name string, sections []dto.DashboardSection) (string, []das
 	out := dto.SectionsFromWire(sections)
 	for i := range out {
 		out[i].Name = cleanText(out[i].Name)
+		for _, t := range out[i].Tiles {
+			// The HTML stays as it is: the page runs it in a sandbox.
+			if t.Custom != nil {
+				t.Custom.Name = cleanText(t.Custom.Name)
+			}
+		}
 	}
 	return cleanText(name), out
 }

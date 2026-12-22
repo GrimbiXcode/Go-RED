@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { PointControl, PointState } from '../types/generated';
+import { triggers } from './condition';
+import { Dialog } from './Dialog';
+import { FormFields } from './FormFields';
 import { operate, useLiveStore, type Refusal } from './live';
 import { usePointTexts, Value } from './texts';
 
@@ -27,8 +30,8 @@ const timeoutOf = (point: PointState) => (point.command?.timeout || 5) * 1000;
 const isPending = (point: PointState) => point.command?.status === 'pending';
 
 export interface Operation {
-  /** Sends a command; nothing happens while one is on its way to the server. */
-  send: (value: PointValue) => void;
+  /** Sends a command; nothing happens while one is on its way to the server. Null when the server took it. */
+  send: (value: PointValue) => Promise<Refusal | null>;
   /** The value on its way to the server. */
   sending: { value: PointValue } | null;
   refusal: Refusal | null;
@@ -40,20 +43,20 @@ export function useOperation(path: string): Operation {
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const busy = useRef(false);
   const send = useCallback(
-    (value: PointValue) => {
+    async (value: PointValue): Promise<Refusal | null> => {
       const { status, points } = useLiveStore.getState();
       // By the store, not by what was drawn: two quick taps see the same picture.
       const point = points[path];
-      if (busy.current || status !== 'live' || !point?.listening) return;
-      if (isPending(point) && point.command?.value === value) return;
+      if (busy.current || status !== 'live' || !point?.listening) return 'notTaken';
+      if (isPending(point) && point.command?.value === value) return 'notTaken';
       busy.current = true;
       setSending({ value });
       setRefusal(null);
-      void operate(path, value).then((result) => {
-        busy.current = false;
-        setSending(null);
-        setRefusal(result);
-      });
+      const result = await operate(path, value);
+      busy.current = false;
+      setSending(null);
+      setRefusal(result);
+      return result;
     },
     [path]
   );
@@ -83,9 +86,9 @@ export function useOperationNote(point: PointState, operation: Operation, now: n
     const since = now - Date.parse(command.at);
     if (command.status === 'unconfirmed' && since < timeoutOf(point) + UNCONFIRMED_MS) {
       const value = full(point);
-      return value && control.kind !== 'button' ? t('dashboard.unconfirmedStill', { value }) : t('dashboard.unconfirmed');
+      return value && !triggers(control) ? t('dashboard.unconfirmedStill', { value }) : t('dashboard.unconfirmed');
     }
-    if (command.status === 'sent' && control.kind === 'button' && since < REFUSAL_MS) return t('dashboard.sent');
+    if (command.status === 'sent' && triggers(control) && since < REFUSAL_MS) return t('dashboard.sent');
   }
   // A stopped source is stated already.
   if (!point.listening) return point.active ? t('dashboard.notListening') : '';
@@ -228,7 +231,7 @@ function Switch({ point, control, operation, disabled }: ControlProps) {
     return (
       <>
         <Value point={point} none={t('dashboard.unknownValue')} />
-        <HoldButton disabled={disabled} blocked={pending} onDone={() => operation.send(next)}>
+        <HoldButton disabled={disabled} blocked={pending} onDone={() => void operation.send(next)}>
           {pending ? t('dashboard.switching') : t('dashboard.holdFor', { value: value(point, next) })}
         </HoldButton>
       </>
@@ -248,7 +251,7 @@ function Switch({ point, control, operation, disabled }: ControlProps) {
         if (pending) return;
         if (control.guard === 'confirm' && asked?.value !== next) return ask(next);
         drop();
-        operation.send(next);
+        void operation.send(next);
       }}
     >
       <i aria-hidden="true" />
@@ -261,7 +264,7 @@ function Trigger({ point, control, operation, disabled }: ControlProps) {
   const { t } = useTranslation();
   const pending = wanted(point, operation) !== undefined;
   const label = control.label || t('dashboard.trigger');
-  const press = () => operation.send(true);
+  const press = () => void operation.send(true);
   const Press = control.guard === 'hold' ? HoldButton : ConfirmButton;
   return (
     <>
@@ -315,7 +318,7 @@ function Slider({ point, control, operation, disabled }: ControlProps) {
   const commit = (value: number) => {
     setDraft(null);
     if (control.guard) question.ask(value);
-    else operation.send(value);
+    else void operation.send(value);
   };
   const latest = useRef(commit);
   latest.current = commit;
@@ -378,7 +381,7 @@ function Slider({ point, control, operation, disabled }: ControlProps) {
           value={question.asked.value}
           ask={question}
           onYes={() => {
-            operation.send(question.asked!.value);
+            void operation.send(question.asked!.value);
             question.drop();
           }}
         />
@@ -392,7 +395,7 @@ function Select({ point, control, operation, disabled }: ControlProps) {
   const question = useAsk<string>();
   const options = control.options ?? [];
   const want = wanted(point, operation);
-  const choose = (value: string) => (control.guard ? question.ask(value) : operation.send(value));
+  const choose = (value: string) => (control.guard ? question.ask(value) : void operation.send(value));
   const labels = options.map((o) => o.label || o.value);
   const segments = options.length <= 4 && labels.every((label) => label.length <= 14);
   const fits = options.some((o) => o.value === point.value);
@@ -435,7 +438,7 @@ function Select({ point, control, operation, disabled }: ControlProps) {
           value={question.asked.value}
           ask={question}
           onYes={() => {
-            operation.send(question.asked!.value);
+            void operation.send(question.asked!.value);
             question.drop();
           }}
         />
@@ -444,7 +447,31 @@ function Select({ point, control, operation, disabled }: ControlProps) {
   );
 }
 
-const CONTROLS = { switch: Switch, button: Trigger, slider: Slider, select: Select };
+/** A form opens in a dialog and stays there until the server took it, so nothing typed is lost. */
+function Form({ point, control, operation, disabled }: ControlProps) {
+  const { t } = useTranslation();
+  const { target } = usePointTexts();
+  const [open, setOpen] = useState(false);
+  const pending = wanted(point, operation) !== undefined;
+  const label = target(point, null);
+  return (
+    <>
+      {point.value !== null && point.value !== undefined && !control.noFeedback && <Value point={point} />}
+      <button type="button" className="db-button db-press" disabled={disabled} aria-disabled={pending || undefined} onClick={() => !pending && setOpen(true)}>
+        {label}
+      </button>
+      {open && (
+        <Dialog title={point.name} onClose={() => setOpen(false)} testId="form-dialog">
+          <FormFields fields={control.fields ?? []} submit={label} disabled={disabled || pending} onSubmit={(values) => void operation.send(values).then((refusal) => refusal === null && setOpen(false))} />
+          {operation.refusal && <p role="alert">{t(`dashboard.refused.${operation.refusal}`)}</p>}
+          {disabled && <p role="status">{t('dashboard.notNow')}</p>}
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+const CONTROLS = { switch: Switch, button: Trigger, slider: Slider, select: Select, form: Form };
 
 /** The control of an operable point. */
 export function Control({ point, operation, online, locked = false }: { point: PointState; operation: Operation; online: boolean; locked?: boolean }) {

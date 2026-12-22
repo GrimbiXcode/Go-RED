@@ -82,6 +82,7 @@ func newTestServerWith(t *testing.T, opts routerOptions) (*engine.FlowEngine, ht
 	}
 	if opts.Points != nil {
 		config.Points = opts.Points
+		config.Notices = opts.Notices
 	}
 	e := engine.NewFlowEngine(config, reg)
 	e.SetFlowStore(newMemoryFlowStore())

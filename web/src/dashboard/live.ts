@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { authHeaders, authRequired, wsProtocols } from '../lib/auth';
-import type { CommandRequest, Dashboard, LiveMessage, PointState } from '../types/generated';
+import type { AnswerRequest, CommandRequest, Dashboard, LiveMessage, Notice, PointState } from '../types/generated';
 
 /**
  * The connection of the dashboard page: one socket per page that carries
@@ -15,13 +15,15 @@ interface LiveState {
   status: LiveStatus;
   dashboard: Dashboard | null;
   points: Record<string, PointState>;
+  /** What flows tell and ask, in the order it came. */
+  notices: Notice[];
   /** Server clock minus browser clock in ms: ages do not depend on the browser's clock being right. */
   clockOffset: number;
   /** When the last message arrived, by the server's clock; 0 before the first one. */
   lastContact: number;
 }
 
-const initial: LiveState = { status: 'connecting', dashboard: null, points: {}, clockOffset: 0, lastContact: 0 };
+const initial: LiveState = { status: 'connecting', dashboard: null, points: {}, notices: [], clockOffset: 0, lastContact: 0 };
 
 export const useLiveStore = create<LiveState>(() => initial);
 
@@ -38,7 +40,8 @@ export function applyMessage(message: LiveMessage): void {
   useLiveStore.setState((state) => {
     const base = { status: 'live' as const, clockOffset: serverTime - Date.now(), lastContact: serverTime };
     const incoming = Object.fromEntries(message.points.map((point) => [point.path, point]));
-    if (message.type === 'snapshot') return { ...base, dashboard: message.dashboard ?? state.dashboard, points: incoming };
+    if (message.type === 'snapshot') return { ...base, dashboard: message.dashboard ?? state.dashboard, points: incoming, notices: message.notices ?? [] };
+    if (message.type === 'notices') return { ...base, notices: message.notices ?? [] };
     return message.points.length > 0 ? { ...base, points: { ...state.points, ...incoming } } : base;
   });
 }
@@ -133,21 +136,14 @@ export async function removeTile(dashboardId: string, tileId: string): Promise<v
 /** Why a command did nothing, or (`noAnswer`) may have done nothing. */
 export type Refusal = 'forbidden' | 'notTaken' | 'invalid' | 'noAnswer';
 
-const COMMAND_TIMEOUT_MS = 5000;
+const REQUEST_TIMEOUT_MS = 5000;
 
-/**
- * Asks the server to operate a point of the open dashboard. A command is sent
- * once and never kept for later; `issuedAt` lets the server refuse one that
- * was held up on the way. Returns null when the server took it.
- */
-export async function operate(path: string, value: PointState['value']): Promise<Refusal | null> {
-  const { dashboard, clockOffset } = useLiveStore.getState();
-  if (!dashboard) return 'notTaken';
-  const body: CommandRequest = { point: path, value, issuedAt: new Date(Date.now() + clockOffset).toISOString() };
+/** Sends something once; `taken` gets the answer of the server when it took it. */
+async function sendOnce(path: string, body: unknown, taken?: (response: Response) => Promise<void>): Promise<Refusal | null> {
   const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), COMMAND_TIMEOUT_MS);
+  const timer = setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS);
   try {
-    const response = await fetch(`${dashboardUrl(dashboard.id)}/commands`, {
+    const response = await fetch(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify(body),
@@ -158,13 +154,34 @@ export async function operate(path: string, value: PointState['value']): Promise
     if (response.status === 404 || response.status === 409) return 'notTaken';
     if (response.status === 400) return 'invalid';
     if (!response.ok) return 'noAnswer';
-    const point = (await response.json()) as PointState;
-    // The socket may have been faster and know more.
-    useLiveStore.setState((state) => ((state.points[path]?.command?.id ?? 0) >= (point.command?.id ?? 0) ? {} : { points: { ...state.points, [path]: point } }));
+    await taken?.(response);
     return null;
   } catch {
     return 'noAnswer';
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Asks the server to operate a point of the open dashboard. A command is sent
+ * once and never kept for later; `issuedAt` lets the server refuse one that
+ * was held up on the way. Returns null when the server took it.
+ */
+export async function operate(path: string, value: PointState['value']): Promise<Refusal | null> {
+  const { dashboard, clockOffset } = useLiveStore.getState();
+  if (!dashboard) return 'notTaken';
+  const body: CommandRequest = { point: path, value, issuedAt: new Date(Date.now() + clockOffset).toISOString() };
+  return sendOnce(`${dashboardUrl(dashboard.id)}/commands`, body, async (response) => {
+    const point = (await response.json()) as PointState;
+    // The socket may have been faster and know more.
+    useLiveStore.setState((state) => ((state.points[path]?.command?.id ?? 0) >= (point.command?.id ?? 0) ? {} : { points: { ...state.points, [path]: point } }));
+  });
+}
+
+/** Answers a question of a flow; null when the answer counts. */
+export async function answerQuestion(question: string, value: AnswerRequest['value']): Promise<Refusal | null> {
+  const { dashboard } = useLiveStore.getState();
+  if (!dashboard) return 'notTaken';
+  return sendOnce(`${dashboardUrl(dashboard.id)}/answers`, { question, value } satisfies AnswerRequest);
 }

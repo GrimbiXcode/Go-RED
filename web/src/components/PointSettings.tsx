@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatValue, unitOf } from '../lib/points';
 import { usePointStore } from '../store/pointStore';
-import type { PointDefinition, PointKind, PointLimits, PointRange, PointState } from '../types/generated';
-import { inputClass } from './config/types';
+import type { PointColumn, PointDefinition, PointKind, PointLimits, PointRange, PointState } from '../types/generated';
+import { inputClass, smallButtonClass } from './config/types';
 import { PointControlSettings, requiredKind, suggestedControl, withControl } from './PointControlSettings';
 
 export interface PointSettingsProps {
@@ -18,10 +18,36 @@ export interface PointSettingsProps {
   operates?: boolean;
 }
 
-const KINDS: PointKind[] = ['auto', 'number', 'boolean', 'text'];
+const KINDS: PointKind[] = ['auto', 'number', 'boolean', 'text', 'table', 'image'];
 /** For how many days a history can be kept. */
 const HISTORY_DAYS = [1, 7, 30, 90, 366];
 const LIMITS: (keyof PointLimits)[] = ['alarmLow', 'warnLow', 'warnHigh', 'alarmHigh'];
+
+/** Which properties of the rows a table shows, and in which order. */
+function PointColumns({ columns, onEdit }: { columns: PointColumn[]; onEdit: (columns: PointColumn[]) => void }) {
+  const { t } = useTranslation();
+  const change = (index: number, patch: Partial<PointColumn>) => onEdit(columns.map((column, i) => (i === index ? { ...column, ...patch } : column)));
+  return (
+    <div data-testid="point-columns">
+      <div className="text-xs font-medium text-muted mb-1">{t('point.columns.title')}</div>
+      <div className="space-y-1">
+        {columns.map((column, index) => (
+          <div key={index} className="flex items-center gap-1">
+            <input type="text" className={inputClass} value={column.key} placeholder={t('point.columns.key')} aria-label={`${t('point.columns.key')} ${index + 1}`} onChange={(event) => change(index, { key: event.target.value })} />
+            <input type="text" className={inputClass} value={column.label ?? ''} placeholder={t('point.columns.label')} aria-label={`${t('point.columns.label')} ${index + 1}`} onChange={(event) => change(index, { label: event.target.value })} />
+            <button type="button" className={smallButtonClass} aria-label={t('point.columns.remove', { number: index + 1 })} onClick={() => onEdit(columns.filter((_, i) => i !== index))}>
+              ✕
+            </button>
+          </div>
+        ))}
+      </div>
+      <button type="button" className={smallButtonClass} onClick={() => onEdit([...columns, { key: '' }])}>
+        + {t('point.columns.add')}
+      </button>
+      <div className="mt-1 text-2xs text-muted">{t('point.columns.hint')}</div>
+    </div>
+  );
+}
 
 /** The settings of the data point a point node writes or a command node listens to: they belong to the point, not to the node. */
 export function PointSettings({ path, flowId, edited, onEdit, error, operates = false }: PointSettingsProps) {
@@ -72,7 +98,7 @@ export function PointSettings({ path, flowId, edited, onEdit, error, operates = 
     edit({ range: range.min === undefined && range.max === undefined ? undefined : (range as PointRange) });
   };
   const numeric = (value: string) => (value.trim() === '' || !Number.isFinite(Number(value)) ? undefined : Number(value));
-  const value = state && formatValue(state, i18n.language, { on: t('point.on'), off: t('point.off') });
+  const value = state && formatValue(state, i18n.language, { on: t('point.on'), off: t('point.off'), image: t('point.kinds.image'), rows: (count) => t('point.rows', { count }) });
 
   const field = (id: string, label: string, control: JSX.Element) => (
     <div>
@@ -114,6 +140,7 @@ export function PointSettings({ path, flowId, edited, onEdit, error, operates = 
       )}
       {requiredKind(point) && <div className="text-2xs text-muted">{t('point.control.kindHint')}</div>}
       <PointControlSettings point={point} onEdit={(next) => onEdit({ ...next, path })} />
+      {kind === 'table' && <PointColumns columns={point.columns ?? []} onEdit={(columns) => edit({ columns })} />}
       {(kind === 'number' || kind === 'auto') && (
         <>
           <div className="grid grid-cols-2 gap-2">
@@ -144,7 +171,7 @@ export function PointSettings({ path, flowId, edited, onEdit, error, operates = 
         {field('expectedEvery', t('point.expectedEvery'), number('expectedEvery', point.expectedEvery || undefined, (every) => edit({ expectedEvery: every ?? 0 }), '1', 0))}
         <div className="mt-1 text-2xs text-muted">{t('point.expectedHint')}</div>
       </div>
-      {kind !== 'text' && (
+      {!['text', 'table', 'image'].includes(kind) && (
         <div>
           {field(
             'history',

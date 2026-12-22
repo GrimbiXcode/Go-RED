@@ -38,6 +38,14 @@ export function fetchHistory(dashboardId: string | null, path: string, hours: nu
   return request<PointHistory>('GET', dashboardId === null ? `/api/point-history/${path.split('/').map(encodeURIComponent).join('/')}?${query}` : `${url(dashboardId)}/history?point=${encodeURIComponent(path)}&${query}`);
 }
 
+/** The picture of a point, through a dashboard that shows it or (null) of any point. */
+export async function fetchImage(dashboardId: string | null, path: string): Promise<Blob> {
+  const response = await fetch(dashboardId === null ? `/api/point-image/${path.split('/').map(encodeURIComponent).join('/')}` : `${url(dashboardId)}/image?point=${encodeURIComponent(path)}`, { headers: authHeaders() });
+  if (response.status === 401) authRequired();
+  if (!response.ok) throw new RequestError(response.status, response.statusText);
+  return response.blob();
+}
+
 /** Who operated a point that the dashboard shows. */
 export const fetchCommands = (id: string, path: string) => request<LoggedCommand[]>('GET', `${url(id)}/commands?point=${encodeURIComponent(path)}`);
 

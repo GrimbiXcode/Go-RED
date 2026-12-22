@@ -135,7 +135,7 @@ export function PointsPanel({ onOpen }: PointsPanelProps) {
   const row = (point: PointState) => {
     const used = usage.get(point.path);
     const users = used ? used.nodes.length + used.dashboards.length : 0;
-    const value = formatValue(point, i18n.language, { on: t('point.on'), off: t('point.off') });
+    const value = formatValue(point, i18n.language, { on: t('point.on'), off: t('point.off'), image: t('point.kinds.image'), rows: (count) => t('point.rows', { count }) });
     const states = [!point.active && !point.listening && t('pointsPanel.noSource'), !point.defined && t('pointsPanel.noSettings')].filter(Boolean);
     return (
       <li key={point.path} className="px-3 py-1.5" data-testid="points-item">

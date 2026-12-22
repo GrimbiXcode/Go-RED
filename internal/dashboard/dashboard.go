@@ -31,13 +31,17 @@ const HomeID = "home"
 //	1: tiles without view and first
 //	2: Tile.View, Tile.First; version 1 files are valid as they are, the
 //	   number keeps an older build from dropping them
-const SchemaVersion = 2
+//	3: Tile.Custom, likewise
+const SchemaVersion = 3
 
 const (
 	maxTiles    = 500
 	maxName     = 120
 	maxSections = 100
 	maxBoards   = 200
+	maxHTML     = 200 << 10
+	// maxCustomPoints is how many points a custom tile may read.
+	maxCustomPoints = 30
 )
 
 // Size is how much room a tile takes.
@@ -69,14 +73,30 @@ const (
 // Views are all views, for the generated wire types.
 var Views = []string{string(ViewAuto), string(ViewValue), string(ViewBar)}
 
-// Tile shows one point.
+// Custom is a tile with content of its own. The page runs it in a sandbox
+// that sees nothing but the values of Points (web/src/dashboard/CustomTile.tsx).
+// A Custom is never changed once it is part of a Dashboard.
+type Custom struct {
+	Name   string   `json:"name,omitempty"`
+	HTML   string   `json:"html"`
+	Points []string `json:"points"`
+}
+
+func (c *Custom) valid() bool {
+	return utf8.RuneCountInString(c.Name) <= maxName && len(c.HTML) <= maxHTML && utf8.ValidString(c.HTML) && len(c.Points) <= maxCustomPoints &&
+		!slices.ContainsFunc(c.Points, func(p string) bool { return points.ValidPath(p) != nil })
+}
+
+// Tile shows one point, or its Custom content.
 type Tile struct {
-	ID    string `json:"id"`
+	ID string `json:"id"`
+	// Point is empty for a tile with Custom.
 	Point string `json:"point"`
 	Size  Size   `json:"size"`
 	View  View   `json:"view,omitempty"`
 	// First moves the tile to the top on a small screen.
-	First bool `json:"first,omitempty"`
+	First  bool    `json:"first,omitempty"`
+	Custom *Custom `json:"custom,omitempty"`
 }
 
 // Section is a titled group of tiles.
@@ -100,9 +120,15 @@ func (d *Dashboard) Points() []string {
 	var out []string
 	for _, s := range d.Sections {
 		for _, t := range s.Tiles {
-			if !seen[t.Point] {
-				seen[t.Point] = true
-				out = append(out, t.Point)
+			paths := []string{t.Point}
+			if t.Custom != nil {
+				paths = t.Custom.Points
+			}
+			for _, p := range paths {
+				if !seen[p] {
+					seen[p] = true
+					out = append(out, p)
+				}
 			}
 		}
 	}
@@ -203,7 +229,8 @@ func (d *Dashboard) validate() error {
 			sec.Tiles = []Tile{}
 		}
 		for _, t := range sec.Tiles {
-			if !validPartID(t.ID) || ids[t.ID] || points.ValidPath(t.Point) != nil ||
+			if !validPartID(t.ID) || ids[t.ID] || t.Custom == nil && points.ValidPath(t.Point) != nil ||
+				t.Custom != nil && (t.Point != "" || !t.Custom.valid()) ||
 				!slices.Contains(Sizes, string(t.Size)) || !slices.Contains(Views, string(t.View)) {
 				return fmt.Errorf("%w: tile %q", ErrInvalid, t.ID)
 			}

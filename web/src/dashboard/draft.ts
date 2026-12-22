@@ -1,4 +1,4 @@
-import type { Dashboard, DashboardSection, DashboardTile, PointState, TileSize } from '../types/generated';
+import type { CustomTile, Dashboard, DashboardSection, DashboardTile, PointState, TileSize } from '../types/generated';
 
 /**
  * The draft of a dashboard while it is edited: pure functions on values that
@@ -40,18 +40,23 @@ export function moveSection(draft: Draft, id: string, by: -1 | 1): Draft {
 /** What takes more room than a number gets it from the start. */
 export function defaultSize(point: PointState): TileSize {
   const kind = point.definition.control?.kind;
+  if (!kind && (point.kind === 'table' || point.kind === 'image')) return 'large';
   return kind === 'slider' || kind === 'select' ? 'wide' : 'small';
 }
 
 /** Adds a tile to a section; without one to the last section, which is created if there is none. */
-export function addTile(draft: Draft, sectionId: string | null, point: PointState): Draft {
-  const tile: DashboardTile = { id: newId(), point: point.path, size: defaultSize(point) };
+export const addTile = (draft: Draft, sectionId: string | null, point: PointState): Draft => addTo(draft, sectionId, { id: newId(), point: point.path, size: defaultSize(point) });
+
+/** Adds a tile with content of its own. */
+export const addCustom = (draft: Draft, sectionId: string | null, custom: CustomTile): Draft => addTo(draft, sectionId, { id: newId(), point: '', size: 'wide', custom });
+
+function addTo(draft: Draft, sectionId: string | null, tile: DashboardTile): Draft {
   const base = draft.sections.length > 0 ? draft : addSection(draft);
   const id = base.sections.some((s) => s.id === sectionId) ? sectionId! : base.sections[base.sections.length - 1].id;
   return mapSection(base, id, (s) => ({ ...s, tiles: [...s.tiles, tile] }));
 }
 
-export function patchTile(draft: Draft, tileId: string, patch: Partial<Pick<DashboardTile, 'size' | 'view' | 'first'>>): Draft {
+export function patchTile(draft: Draft, tileId: string, patch: Partial<Pick<DashboardTile, 'size' | 'view' | 'first' | 'custom'>>): Draft {
   const section = sectionOf(draft, tileId);
   if (!section) return draft;
   return mapSection(draft, section.id, (s) => ({ ...s, tiles: s.tiles.map((tile) => (tile.id === tileId ? { ...tile, ...patch } : tile)) }));

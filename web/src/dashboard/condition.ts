@@ -1,4 +1,4 @@
-import type { PointState } from '../types/generated';
+import type { DashboardTile, PointControl, PointState } from '../types/generated';
 
 /**
  * What a tile may claim about its value:
@@ -9,12 +9,18 @@ import type { PointState } from '../types/generated';
  */
 export type Condition = 'current' | 'stale' | 'stopped' | 'empty';
 
+/** Whether a control only triggers something instead of asking for a value of the point. */
+export const triggers = (control: PointControl): boolean => control.kind === 'button' || control.kind === 'form';
+
+/** The points a tile shows. */
+export const pointsOf = (tile: DashboardTile): string[] => (tile.custom ? tile.custom.points : [tile.point]);
+
 /** Works out the condition of a point; `now` is the server's time in ms. */
 export function conditionOf(point: PointState, now: number): Condition {
   if (point.value === null || point.value === undefined) {
     // Nothing is missing where no report is expected.
     const control = point.definition.control;
-    return control && point.listening && (control.kind === 'button' || control.noFeedback) ? 'current' : 'empty';
+    return control && point.listening && (triggers(control) || control.noFeedback) ? 'current' : 'empty';
   }
   if (!point.active) return 'stopped';
   if (point.staleAfter > 0 && ageOf(point, now) > point.staleAfter * 1000) return 'stale';

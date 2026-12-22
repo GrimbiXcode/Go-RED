@@ -15,6 +15,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
 	"github.com/GrimbiXcode/Go-RED/internal/dashboard"
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
+	"github.com/GrimbiXcode/Go-RED/internal/notices"
 	"github.com/GrimbiXcode/Go-RED/internal/points"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/state"
@@ -28,7 +29,7 @@ func dashboardOptions(t *testing.T) routerOptions {
 	require.NoError(t, err)
 	d, err := dashboard.Open(data)
 	require.NoError(t, err)
-	return routerOptions{Points: m, Dashboards: d}
+	return routerOptions{Points: m, Notices: notices.NewManager(), Dashboards: d}
 }
 
 func dialLive(t *testing.T, server *httptest.Server, id string, header http.Header, protocols ...string) (*websocket.Conn, *http.Response, error) {
@@ -202,6 +203,8 @@ func TestDashboardPage(t *testing.T) {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 		assert.Equal(t, want, w.Body.String(), path)
+		// Keeps custom tiles from leading their frame to another address.
+		assert.Equal(t, want == "dashboard", strings.Contains(w.Header().Get("Content-Security-Policy"), "frame-src 'none'"), path)
 	}
 }
 

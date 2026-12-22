@@ -92,7 +92,7 @@
   break-inside: avoid;
   margin-bottom: 20px;
 }
-.db-sections h2 {
+.db-sections > section > h2 {
   margin-bottom: 8px;
   font-size: 15px;
   font-weight: 600;
@@ -524,7 +524,7 @@
 .db-code {
   padding: 12px;
   border-radius: 8px;
-  background: var(--sunken);
+  background: var(--bg-sunken);
   text-align: center;
   font-size: 40px;
   font-weight: 600;
@@ -867,4 +867,164 @@
 }
 .db-tile:is([data-tone='stale'], [data-tone='offline']) .db-past {
   opacity: 0.6;
+}
+
+/* What flows tell and ask */
+.db-notices {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 22px;
+}
+.db-notices:empty {
+  display: none;
+}
+.db-notice {
+  display: flex;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-panel);
+}
+.db-notice > .db-icon {
+  margin-top: 0.2em;
+}
+.db-notice > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.db-notice h2 {
+  font-weight: 600;
+}
+.db-notice p {
+  white-space: pre-line;
+}
+.db-notice small {
+  color: var(--fg-muted);
+}
+.db-notice .db-row {
+  margin: 10px 0 6px;
+}
+.db-notice[data-tone='question'] {
+  border: 2px solid var(--accent-text);
+}
+.db-notice[data-tone='warning'] {
+  border-color: transparent;
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+.db-notice[data-tone='alarm'] {
+  border-color: transparent;
+  background: var(--alarm);
+  color: var(--alarm-fg);
+}
+.db-notice:is([data-tone='warning'], [data-tone='alarm']) small {
+  color: inherit;
+}
+.db-notice[data-tone='alarm'] :focus-visible {
+  outline-color: currentColor;
+}
+.db-hide {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin: -6px -10px 0 0;
+}
+.db-notices .db-more {
+  justify-self: start;
+}
+
+/* Forms */
+.db-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+.db-form > div > label,
+.db-form legend {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 500;
+}
+.db-form small {
+  color: var(--fg-muted);
+  font-size: 14px;
+  font-weight: 400;
+}
+.db-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+.db-check input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  accent-color: var(--accent-text);
+}
+.db-checks {
+  max-height: 180px;
+  margin-top: 6px;
+  overflow-y: auto;
+}
+.db-solid {
+  background: var(--accent-text);
+  color: var(--bg-panel);
+}
+.db-source {
+  padding: 10px;
+  font-family: ui-monospace, monospace;
+  font-size: 14px;
+}
+
+/* Tables, pictures and custom tiles */
+.db-table {
+  position: relative;
+  z-index: 1;
+  max-height: 420px;
+  overflow: auto;
+  font-size: 15px;
+}
+.db-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.db-table :is(th, td) {
+  max-width: 320px;
+  padding: 8px 14px 8px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: break-word;
+}
+.db-table th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-panel);
+  color: var(--fg-muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.db-table [data-number] {
+  font-variant-numeric: tabular-nums;
+}
+.db-image {
+  width: 100%;
+  max-height: 70vh;
+  border-radius: 6px;
+  object-fit: contain;
+}
+.db-frame {
+  display: block;
+  width: 100%;
+  border: 0;
+}
+.db-plain::after {
+  content: none;
+}
+.db-tile:is([data-tone='stale'], [data-tone='offline']) :is(.db-table, .db-image, .db-frame) {
+  opacity: 0.45;
 }

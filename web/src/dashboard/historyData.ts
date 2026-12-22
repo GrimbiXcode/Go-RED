@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { PointHistory, PointState } from '../types/generated';
+import type { PointHistory, PointKind, PointState } from '../types/generated';
 import { fetchHistory } from './api';
 import { useLiveStore } from './live';
 
@@ -9,8 +9,9 @@ const DAY = 24;
 const RANGES = [DAY, 7 * DAY, 30 * DAY, 90 * DAY, 366 * DAY];
 const MIN_REFRESH_MS = 30_000;
 
-/** Whether a point has a history that can be drawn; a text has none. */
-export const hasHistory = (point: PointState): boolean => !!point.definition.history && point.kind !== 'text' && point.definition.kind !== 'text';
+/** Whether a point has a history that can be drawn; texts, tables and images have none. */
+const WITHOUT: PointKind[] = ['text', 'table', 'image'];
+export const hasHistory = (point: PointState): boolean => !!point.definition.history && !WITHOUT.includes(point.kind) && !WITHOUT.includes(point.definition.kind);
 
 /** The time ranges in hours that make sense for what is kept. */
 export function rangesFor(point: PointState): number[] {

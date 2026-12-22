@@ -13,7 +13,7 @@ import type { LiveMessage, PointCommand, PointControl, PointState } from '../typ
 const NOW = Date.parse('2026-01-02T12:00:00.000Z');
 
 function operable(control: PointControl, patch: Partial<PointState> = {}): PointState {
-  const kind = ({ switch: 'boolean', slider: 'number', select: 'text', button: 'auto' } as const)[control.kind];
+  const kind = ({ switch: 'boolean', slider: 'number', select: 'text', button: 'auto', form: 'auto' } as const)[control.kind];
   return {
     path: 'p',
     name: 'Lamp',

@@ -15,7 +15,7 @@ cmd/go-red/            server: main.go (wiring), config.go (flags/env/YAML),
 cmd/gentypes/          go generate: Go DTOs -> web/src/types/generated.ts
 internal/engine/       flows, per-flow dispatch, runtime events, benchmarks
 internal/registry/     node types, schema v2, NodeRuntime, context stores
-internal/nodes/*/      59 built-in nodes, one package each; base/ = shared helpers
+internal/nodes/*/      61 built-in nodes, one package each; base/ = shared helpers
 internal/extension/    node types from other processes (JSON lines over stdin/stdout)
 extensions/            example extension and the host for Node-RED contrib nodes (JS)
 internal/nodered/      Node-RED flows.json import and export
@@ -23,6 +23,7 @@ internal/state/        data directory layout, flow store (schemaVersion, backups
 internal/points/       data points: named values flows write and dashboards show
 internal/timeline/     history of the data points and log of commands (SQLite)
 internal/adminauth/    permissions, users, sessions, paired devices
+internal/notices/      notices and questions of flows, shown by the dashboards (memory only)
 internal/dashboard/    dashboards (sections of tiles), one JSON file each
 internal/history/      versions of the flows in a Git repository (go-git)
 internal/dto/          wire types for REST and WebSocket (source of generated.ts)
@@ -99,6 +100,6 @@ docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, pl
 - `docs/PERFORMANCE.md` - benchmark results and how to read them
 - `docs/NEXT_LEVEL_PLAN.md` - the phased plan and what each phase changed
 - `docs/NODE_RED_PARITY_PLAN.md` - what is missing for Node-RED parity, phased
-- `docs/DASHBOARD_PLAN.md` - concept and phases of the dashboard (D1 to D5 built: data points, view, controls, editor, history, rights and devices)
+- `docs/DASHBOARD_PLAN.md` - concept and phases of the dashboard (D1 to D6 built: data points, view, controls, editor, history, rights and devices, notices, questions and custom tiles)
 
 Go 1.25+, Node 22 for building the editor (18+ runs the tests).

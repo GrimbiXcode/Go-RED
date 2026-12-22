@@ -3,6 +3,7 @@ package dashboard
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -154,4 +155,20 @@ func TestReadsVersion1(t *testing.T) {
 	d, err := s.Publish(HomeID, 3, "", nil)
 	require.NoError(t, err)
 	assert.Equal(t, 4, d.Revision)
+}
+
+func TestCustomTiles(t *testing.T) {
+	s, _ := open(t)
+	custom := &Custom{Name: "Mine", HTML: "<b data-point=a></b>", Points: []string{"a", "b"}}
+	d, err := s.Create("", "Board", []Section{section("s", Tile{ID: "c", Size: SizeWide, Custom: custom}, Tile{ID: "t", Point: "b", Size: SizeSmall})})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a", "b"}, d.Points())
+	for _, bad := range []Tile{
+		{ID: "x", Size: SizeSmall},
+		{ID: "x", Size: SizeSmall, Point: "a", Custom: custom},
+		{ID: "x", Size: SizeSmall, Custom: &Custom{Points: []string{"../a"}}},
+		{ID: "x", Size: SizeSmall, Custom: &Custom{HTML: strings.Repeat("x", maxHTML+1)}},
+	} {
+		assert.Error(t, Check("Board", []Section{section("s", bad)}))
+	}
 }

@@ -642,7 +642,7 @@ Erweiterungsmodell ist ein Prototyp.
   - SQLite: keine ladbaren Erweiterungen (`msg.extension`); Text in `DATE`-, `DATETIME`- und
     `TIMESTAMP`-Spalten kommt als `YYYY-MM-DD HH:MM:SS` zurück.
   - Das Programm wächst dadurch von 25 auf 31 MB (`-s -w`), vor allem durch SQLite.
-- **In Arbeit:** Dashboard (Phasen D1 bis D5 fertig: Datenpunkte, Ansicht, Bedienen, Editor, Verlauf, Rechte und Geräte), siehe [`DASHBOARD_PLAN.md`](DASHBOARD_PLAN.md).
+- **In Arbeit:** Dashboard (Phasen D1 bis D6 fertig: Datenpunkte, Ansicht, Bedienen, Editor, Verlauf, Rechte und Geräte, Hinweise, Fragen und eigene Kacheln), siehe [`DASHBOARD_PLAN.md`](DASHBOARD_PLAN.md).
 
 ### Phase 8 — Editor-Parität (L16–L18)
 

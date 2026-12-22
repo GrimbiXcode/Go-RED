@@ -77,6 +77,8 @@ the server log).
 | `DELETE /api/dashboards/{id}/tiles/{tile}` | – | `204` | |
 | `GET /api/dashboards/{id}/history?point=&hours=&buckets=` | – | `PointHistory` | the same, only for a point the dashboard shows |
 | `GET /api/dashboards/{id}/commands?point=` | – | `LoggedCommand[]` | who operated the point, see [Commands](#commands) |
+| `GET /api/dashboards/{id}/image?point=` | – | the image | the picture a point holds, only for a point the dashboard shows; `GET /api/point-image/{path}` is the same for the editor. See [Tables and images](#tables-and-images) |
+| `POST /api/dashboards/{id}/answers` | `AnswerRequest` | `204` | answers a question of an `ask` node, see [Notices and questions](#notices-and-questions) |
 | `POST /api/dashboards/{id}/commands` | `CommandRequest` | `202 PointState` | operates a point the dashboard shows, see [Commands](#commands) |
 | `GET /api/dashboards/{id}/live` | – | WebSocket | see [Live values](#live-values) |
 | `GET /api/nodes` | – | `NodeMetadata[]` | palette and config schemas |
@@ -190,7 +192,7 @@ show it. Paths have up to six parts and 160 characters.
   true and false, limits, `range` (the scale of a number), `history` in days, `expectedEvery` in seconds, `control`) is in
   `<dataDir>/points.json` and applies at once, without a deploy. A point
   that a node writes without a definition exists too (`defined: false`).
-- The **value** is a number, a boolean or a text and lives in memory only.
+- The **value** is a number, a boolean, a text, a table or an image and lives in memory only.
   After a restart it is `null` until a flow writes one.
 - `kind: "auto"` follows the values that arrive; text that is a number
   counts as one. A value that does not fit the kind is an error of the node
@@ -212,11 +214,49 @@ goes to `quarantine/`, as with flows.
 Who may see or operate which dashboard is in [Rights for
 dashboards](#rights-for-dashboards).
 
+#### Tables and images
+
+A point of kind `table` takes an array of objects (at most 500 rows and
+128 KB as JSON; `auto` recognises one). `columns` of the definition (at most
+30, `key` and `label`) chooses and names what is shown; without it every
+property gets a column.
+
+A point of kind `image` takes a Buffer or a data URL with a PNG, JPEG, GIF,
+WebP or BMP of at most 8 MB. SVG and addresses of other servers are refused,
+so a page never loads something from elsewhere. `value` in `PointState` is
+only an ID that changes with the picture; the page then fetches it, one
+request at a time, so a fast camera skips pictures instead of piling them up.
+
+Neither has a history.
+
+#### Custom tiles
+
+A tile with `custom` (`name`, `html`, `points`) has no `point` of its own. Its
+HTML (at most 200 KB) runs in an iframe with `sandbox="allow-scripts"`, so in
+an origin of its own: no session, no storage, no access to the page. Its
+policy forbids the network, and `frame-src 'none'` in the header of `/d/...`
+keeps it from leading the frame to another address. It can only read, and
+only the points it lists (at most 30):
+
+- an element with `data-point="path"` shows the text of that point;
+- `gored.onChange(fn)` calls `fn` with all points now and after every change;
+  `gored.points[path]` has `path`, `name`, `value`, `text`, `unit`, `level`,
+  `condition` (`current`, `stale`, `stopped`, `empty`, `offline`) and
+  `updatedAt`;
+- the colours of the page are CSS variables (`--fg`, `--fg-muted`,
+  `--bg-panel`, `--bg-sunken`, `--line`, `--accent-text`, `--warn-text`,
+  `--alarm`).
+
+The frame grows with its content up to 1200 px. A policy does not cover
+every side channel of a browser (WebRTC, DNS), and a script can keep the
+processor busy: take custom tiles, also in an imported dashboard, only from
+people you trust with the values they show.
+
 #### History
 
 A point with `history` > 0 (at most 366 days, off by default) keeps its
-numbers or booleans in `<dataDir>/history.db`, a SQLite file; texts are not
-kept. Numbers are condensed as they arrive to minimum, maximum and mean of
+numbers or booleans in `<dataDir>/history.db`, a SQLite file; other values are
+not kept. Numbers are condensed as they arrive to minimum, maximum and mean of
 10 s (kept for two days) and of 5 min (kept for `history` days). Booleans are
 kept as changes, at most one a second and 100 000 per point. Rows are written
 every 30 s; a crash loses at most the last ones.
@@ -254,8 +294,10 @@ characters, unique in the dashboard). No flow and no deploy is involved.
 
 A point with a `control` can be operated. The control says how: `switch`
 (point kind `boolean`), `slider` (`number`, with `min`, `max`, `step`),
-`select` (`text`, with `options`) or `button` (any kind; the value is always
-`true`). `guard` makes the dashboard ask again (`confirm`) or want a long
+`select` (`text`, with `options`), `button` (any kind; the value is always
+`true`) or `form` (`fields`, at most 30: `text`, `number`, `boolean`, `select`,
+`date`). The flow gets the content of a form as an object; the command log and
+`command` only say `true`. `guard` makes the dashboard ask again (`confirm`) or want a long
 press (`hold`); the server cannot check that.
 
 `POST /api/dashboards/{id}/commands` hands the wanted value to every running
@@ -281,6 +323,28 @@ for later:
 | `404` | the dashboard does not show the point |
 | `409` | no running flow takes commands; the same command is still pending (a double tap, a second person); `issuedAt` is more than 10 s ago, so a request a browser held back while offline does not move a device later |
 
+#### Notices and questions
+
+A `notify` node shows a text on dashboards and an `ask` node a question. Both
+live in memory, end with the node that made them, and may be limited to one
+dashboard, one user, or both. A `Notice` has a `level` (`info`, `warning`,
+`alarm`), `text`, `title`, `at` and, if it ends by itself, `until`; warnings
+and alarms count in the headline of the page. A notice with the same
+`msg.topic` replaces the earlier one of its node, an empty text withdraws it.
+A node keeps 20 notices, the oldest gives way. Hiding a notice concerns one
+browser only and settles nothing.
+
+A question has `question` (`kind` `yesno`, `choice` with `options`, or `form`
+with `fields`). Only somebody who may operate the dashboard sees it. The
+first answer counts and leaves the node at its first output, with `msg.answer`
+(`user`, `time`); without one the message leaves at the second output when the
+time is up. A stopped flow withdraws its questions. A node can have 20 open
+ones.
+
+`POST /api/dashboards/{id}/answers` with `question` (the ID) and `value`
+answers `204`, `400` if the value does not fit, `403` without the right to
+operate, and `404` when the question is not open any more.
+
 #### Live values
 
 `GET /api/dashboards/{id}/live` is a WebSocket of its own (same
@@ -289,6 +353,7 @@ authentication as `/ws`) that carries `LiveMessage`s from the server only:
 | `type` | Sent | Contents |
 |---|---|---|
 | `snapshot` | after connecting and when the dashboard changes | `dashboard` and all its `points` |
+| `notices` | when what this login sees of them changed | all `notices`; `snapshot` has them too |
 | `points` | when points changed, at most five times a second | the changed points, newest value only |
 | `alive` | every 10 s | nothing; a browser is not told when its network is gone |
 
@@ -383,8 +448,8 @@ else is open: no flows, no editor, no context, no debug, no `/metrics`. A
 user without it reaches exactly
 
 - `GET /api/me`, and `GET /api/dashboards` with only the own dashboards;
-- `GET /api/dashboards/{id}`, `/live`, `/history` and `/commands` of these;
-- `POST /api/dashboards/{id}/commands` where operating is allowed.
+- `GET /api/dashboards/{id}`, `/live`, `/history`, `/image` and `/commands` of these;
+- `POST /api/dashboards/{id}/commands` and `/answers` where operating is allowed.
 
 Everything else is `403`, or `401` if the request has no login and the right
 comes from `default`. New endpoints are closed until they are added to
