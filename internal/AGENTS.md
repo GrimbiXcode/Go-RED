@@ -8,11 +8,12 @@ The root `AGENTS.md` still applies.
 
 ```
 internal/
+├── adminauth/   permissions (*, read, dashboard:<id>[:operate]), users, sessions, paired devices
 ├── dto/         wire types for REST/WebSocket; source of web/src/types/generated.ts
 ├── engine/      flow definitions, per-flow runtime, routing, runtime events
 ├── extension/   node types from other processes (JSON lines over stdin/stdout)
 ├── points/      data points (definitions in points.json, values and commands in memory), implements registry.PointSink
-├── timeline/    history.db: what data points were, condensed; written in batches
+├── timeline/    history.db: what data points were, condensed, and who operated them; written in batches
 ├── dashboard/   dashboards/<id>.json: sections of tiles that show points; publish under a revision check
 ├── nodered/     Node-RED flows.json import/export (engine.Flow <-> Node-RED arrays; ExportAll/AdminID for the admin API)
 ├── nodes/       one package per built-in node type, plus nodes/base helpers

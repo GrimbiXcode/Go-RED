@@ -122,7 +122,7 @@ func (a *authenticator) handleToken(w http.ResponseWriter, r *http.Request) {
 // handleRevoke answers POST /auth/revoke: the token in the body (or, if
 // there is none, the one the request is sent with) stops working.
 func (a *authenticator) handleRevoke(w http.ResponseWriter, r *http.Request) {
-	if a == nil || a.sessions == nil {
+	if a == nil {
 		writeJSON(w, http.StatusOK, map[string]any{})
 		return
 	}
@@ -135,13 +135,23 @@ func (a *authenticator) handleRevoke(w http.ResponseWriter, r *http.Request) {
 	if token == "" {
 		token = tokenFromRequest(r)
 	}
-	if err := a.sessions.Revoke(token); err != nil {
+	err := a.devices.RevokeToken(token)
+	if errors.Is(err, adminauth.ErrNoDevice) {
+		err = nil
+		if a.sessions != nil {
+			err = a.sessions.Revoke(token)
+		}
+	}
+	if err != nil {
 		slog.Error("failed to revoke a session", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{})
 }
+
+// devicesFile is where the paired devices live, in the data directory.
+const devicesFile = ".devices.json"
 
 // sessionsFile is where the logins live, in the data directory (Node-RED
 // keeps them in .sessions.json of its user directory too).

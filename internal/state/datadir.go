@@ -17,7 +17,9 @@ import (
 //	backups/subflows/, quarantine/subflows/  SubflowStore's backups and quarantine
 //	context/<store>/...                  FileContextStorage: persistent context
 //	points.json                          points.Manager: definitions of the data points
+//	history.db                           timeline.Store: history of the data points, command log
 //	dashboards/<id>.json                 dashboard.Store: the dashboards
+//	.sessions.json, .devices.json        adminauth: logins and paired devices, hashed tokens (0600)
 //	credentials.json                     CredentialStore: encrypted secrets (0600)
 //	.credential-secret                   CredentialStore: generated key without credentialSecret (0600)
 //	.secrets-scrubbed                    ScrubSecrets: backups and quarantine are clean

@@ -395,6 +395,11 @@ writes to SQLite in batches, so no flow waits for the disk. A mark says when
 the last writer went, which is how a chart knows a gap. The chart
 (`web/src/dashboard/Chart.tsx`, uPlot) is a chunk that the first chart loads.
 
+Rights are one string per login (`adminauth.Permission`); `allowed` in
+`cmd/go-red/auth.go` is the only place that decides, and closes everything it
+does not list to dashboard users. The same database keeps the log of commands
+(`timeline.Store.Log`), written in the same batches as the history.
+
 Dashboards are edited in that page (a chunk of its own, loaded on demand).
 The draft lives in the browser with undo; publishing replaces the dashboard
 as a whole under a revision check (`Store.Publish`), and `Watch` sends the

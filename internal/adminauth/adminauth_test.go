@@ -164,3 +164,101 @@ func TestBrokenSessionsFileLogsEveryoneOut(t *testing.T) {
 	raw, _ := os.ReadFile(path)
 	assert.True(t, strings.HasPrefix(string(raw), "{"))
 }
+
+func TestDashboardPermissions(t *testing.T) {
+	for in, want := range map[string]Permission{
+		"dashboard:home":                           "dashboard:home",
+		"dashboard:b dashboard:a:operate":          "dashboard:a:operate,dashboard:b",
+		"dashboard:a:operate,dashboard:a":          "dashboard:a:operate",
+		"read,dashboard:a,dashboard:b:operate":     "read,dashboard:b:operate",
+		"dashboard:operate:operate, dashboard:x,*": "*",
+	} {
+		got, err := ParsePermission(in)
+		require.NoError(t, err, in)
+		assert.Equal(t, want, got, in)
+	}
+	for _, bad := range []any{"dashboard:", "dashboard::operate", "dashboard:a:write", "dashboard:a/b", "dashboard:*", "dashboards:a", []any{"read", 5}} {
+		_, err := ParsePermission(bad)
+		assert.Error(t, err, bad)
+	}
+
+	p := Permission("dashboard:a:operate,dashboard:b")
+	assert.False(t, p.CanRead() || p.CanWrite())
+	assert.True(t, p.CanView("a") && p.CanOperate("a") && p.CanView("b"))
+	assert.False(t, p.CanOperate("b") || p.CanView("c"))
+	assert.True(t, PermissionRead.CanView("a"))
+	assert.False(t, PermissionRead.CanOperate("a"))
+	assert.False(t, Permission("damaged,dashboard:a").CanView("a"), "what cannot be read grants nothing")
+
+	for _, c := range [][3]Permission{
+		{p, "*", p},
+		{"*", p, p},
+		{p, "read", "dashboard:a,dashboard:b"},
+		{"read,dashboard:a:operate", "read", "read"},
+		{"read", "dashboard:a:operate", "dashboard:a"},
+		{p, "dashboard:b:operate,dashboard:c", "dashboard:b"},
+		{p, "", ""},
+	} {
+		assert.Equal(t, c[2], c[0].Narrow(c[1]), "%s with %s", c[0], c[1])
+	}
+}
+
+func TestDevices(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "devices.json")
+	d, err := OpenDevices(path)
+	require.NoError(t, err)
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	d.now = func() time.Time { return now }
+
+	code, secret, err := d.Begin("tablet")
+	require.NoError(t, err)
+	now = now.Add(PairingTime)
+	_, err = d.Approve(code, "Wall", "dashboard:home")
+	assert.ErrorIs(t, err, ErrCode, "too late")
+	_, err = d.Collect(secret)
+	assert.ErrorIs(t, err, ErrCode)
+
+	code, secret, err = d.Begin("tablet")
+	require.NoError(t, err)
+	device, err := d.Approve(code, "Wall", "dashboard:home")
+	require.NoError(t, err)
+	token, err := d.Collect(secret)
+	require.NoError(t, err)
+	again, err := d.Collect(secret)
+	require.NoError(t, err)
+	assert.Equal(t, token, again, "a lost answer can be fetched again")
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), token)
+
+	d, err = OpenDevices(path)
+	require.NoError(t, err)
+	got, ok := d.Lookup(token)
+	require.True(t, ok, "after a restart")
+	assert.Equal(t, device.ID, got.ID)
+	assert.False(t, got.LastSeen.IsZero())
+	_, ok = d.Lookup("")
+	assert.False(t, ok)
+	require.NoError(t, d.RevokeToken(token))
+	_, ok = d.Lookup(token)
+	assert.False(t, ok)
+
+	require.NoError(t, os.WriteFile(path, []byte("{"), 0o600))
+	d, err = OpenDevices(path)
+	require.NoError(t, err)
+	assert.Empty(t, d.List())
+	assert.FileExists(t, path+".damaged")
+}
+
+func TestWaitingDevicesAreLimited(t *testing.T) {
+	d, err := OpenDevices("")
+	require.NoError(t, err)
+	for range maxPairingsPerClient {
+		_, _, err = d.Begin("one")
+		require.NoError(t, err)
+	}
+	_, _, err = d.Begin("one")
+	assert.ErrorIs(t, err, ErrBusy)
+	_, _, err = d.Begin("two")
+	assert.NoError(t, err)
+}

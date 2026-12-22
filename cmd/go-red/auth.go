@@ -70,10 +70,10 @@ func tokenFromRequest(r *http.Request) string {
 }
 
 // isPublicPath lists the endpoints anyone may call: health and version
-// for probes, and the login endpoints.
+// for probes, and the endpoints to log in or pair a device.
 func isPublicPath(p string) bool {
 	switch p {
-	case "/api/health", "/api/version", "/auth/login", "/auth/token", "/auth/revoke":
+	case "/api/health", "/api/version", "/auth/login", "/auth/token", "/auth/revoke", "/auth/device", "/auth/device/token":
 		return true
 	}
 	return false
@@ -103,9 +103,13 @@ func isProtectedRequest(r *http.Request) bool {
 
 // identity is who a request comes from and what it may do.
 type identity struct {
-	// Username is the logged-in user; empty for the static token and for
-	// requests without a login.
-	Username   string
+	// Username is the logged-in user or, with Device set, the name of the
+	// device; empty for the static token and for requests without a login.
+	Username string
+	// Device is the ID of a paired device.
+	Device string
+	// Anonymous says that the request has no login.
+	Anonymous  bool
 	Permission adminauth.Permission
 }
 
@@ -119,13 +123,14 @@ func identityOf(r *http.Request) (identity, bool) {
 
 // authenticator guards the protected paths. A request is let through with
 // the static token (-auth-token, full permission), with the token of a
-// user session (adminAuth) or, without any token, with the anonymous
-// permission (adminAuth default). A user who may only read gets 403 for
-// anything but GET, HEAD and OPTIONS.
+// user session (adminAuth), with the token of a paired device or, without
+// any token, with the anonymous permission (adminAuth default). What the
+// permission does not allow (allowed) is 403.
 type authenticator struct {
 	static    []byte
 	users     *adminauth.Users
 	sessions  *adminauth.Sessions
+	devices   *adminauth.Devices
 	anonymous adminauth.Permission
 }
 
@@ -134,12 +139,15 @@ func newAuthenticator(opts routerOptions) *authenticator {
 	if opts.AuthToken == "" && opts.Users == nil {
 		return nil
 	}
-	a := &authenticator{users: opts.Users, sessions: opts.Sessions, anonymous: opts.AnonymousPermission}
+	a := &authenticator{users: opts.Users, sessions: opts.Sessions, devices: opts.Devices, anonymous: opts.AnonymousPermission}
 	if opts.AuthToken != "" {
 		a.static = []byte(opts.AuthToken)
 	}
 	if a.users != nil && a.sessions == nil {
 		a.sessions, _ = adminauth.OpenSessions("", 0)
+	}
+	if a.devices == nil {
+		a.devices, _ = adminauth.OpenDevices("")
 	}
 	return a
 }
@@ -149,8 +157,8 @@ func newAuthenticator(opts routerOptions) *authenticator {
 func (a *authenticator) identify(r *http.Request) (identity, bool) {
 	token := tokenFromRequest(r)
 	if token == "" {
-		if a.anonymous.CanRead() {
-			return identity{Permission: a.anonymous}, true
+		if a.anonymous != adminauth.PermissionNone {
+			return identity{Permission: a.anonymous, Anonymous: true}, true
 		}
 		return identity{}, false
 	}
@@ -162,6 +170,9 @@ func (a *authenticator) identify(r *http.Request) (identity, bool) {
 			return identity{Username: sess.Username, Permission: sess.Permission}, true
 		}
 	}
+	if d, ok := a.devices.Lookup(token); ok {
+		return identity{Username: d.Name, Device: d.ID, Permission: d.Permission}, true
+	}
 	return identity{}, false
 }
 
@@ -170,8 +181,41 @@ func readOnlyMethod(method string) bool {
 	return method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
 }
 
+// allowed reports whether p allows r. Rights for single dashboards open only
+// what is listed here, so a new endpoint is closed to them until somebody
+// decides otherwise.
+func allowed(p adminauth.Permission, r *http.Request) bool {
+	reading := readOnlyMethod(r.Method)
+	if p.CanWrite() || reading && p.CanRead() {
+		return true
+	}
+	// IDs of dashboards need no escaping; without this check the path here
+	// and the one the router matches could differ.
+	if r.URL.RawPath != "" {
+		return false
+	}
+	switch r.URL.Path {
+	case "/api/me", "/api/dashboards": // lists only what p may see
+		return reading
+	}
+	rest, ok := strings.CutPrefix(r.URL.Path, "/api/dashboards/")
+	if !ok {
+		return false
+	}
+	id, part, _ := strings.Cut(rest, "/")
+	switch part {
+	case "":
+		return reading && rest == id && p.CanView(id)
+	case "live", "history":
+		return reading && p.CanView(id)
+	case "commands":
+		return reading && p.CanView(id) || r.Method == http.MethodPost && p.CanOperate(id)
+	}
+	return false
+}
+
 // middleware answers protected requests without a valid login with 401,
-// and writes by a reader with 403.
+// and what the login does not allow with 403.
 func (a *authenticator) middleware(next http.Handler) http.Handler {
 	if a == nil {
 		return next
@@ -187,7 +231,13 @@ func (a *authenticator) middleware(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "authentication required")
 			return
 		}
-		if !readOnlyMethod(r.Method) && !id.Permission.CanWrite() {
+		if !allowed(id.Permission, r) {
+			if id.Anonymous && !id.Permission.CanRead() {
+				// Somebody who logs in may be allowed to.
+				w.Header().Set("WWW-Authenticate", `Bearer realm="go-red"`)
+				writeError(w, http.StatusUnauthorized, "authentication required")
+				return
+			}
 			writeError(w, http.StatusForbidden, "permission denied")
 			return
 		}

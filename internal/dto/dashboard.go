@@ -5,6 +5,7 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/internal/dashboard"
 	"github.com/GrimbiXcode/Go-RED/internal/points"
+	"github.com/GrimbiXcode/Go-RED/internal/timeline"
 )
 
 // PointLimits are the values from which a number is a warning or an alarm.
@@ -214,6 +215,25 @@ type AddTileRequest struct {
 	// Section is the name of the section; it is created if needed.
 	Section string         `json:"section"`
 	Size    dashboard.Size `json:"size,omitempty"`
+}
+
+// LoggedCommand is an entry of GET /api/dashboards/{id}/commands: who
+// operated a point, when, and what became of it.
+type LoggedCommand struct {
+	Value any `json:"value"`
+	// User is a user or a device; empty without a login.
+	User   string               `json:"user,omitempty"`
+	At     string               `json:"at"`
+	Status points.CommandStatus `json:"status"`
+}
+
+// CommandsToWire converts the log of a point.
+func CommandsToWire(list []timeline.Command) []LoggedCommand {
+	out := make([]LoggedCommand, len(list))
+	for i, c := range list {
+		out[i] = LoggedCommand{Value: c.Value, User: c.User, At: c.At.Format(timeMillis), Status: points.CommandStatus(c.Status)}
+	}
+	return out
 }
 
 // PointSpan is a time in which a boolean had one value.

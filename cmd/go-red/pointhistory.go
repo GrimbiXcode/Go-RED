@@ -3,7 +3,6 @@ package main
 import (
 	"math"
 	"net/http"
-	"slices"
 	"strconv"
 	"time"
 
@@ -29,20 +28,9 @@ func (s *server) handlePointHistory(w http.ResponseWriter, r *http.Request) {
 // handleDashboardHistory answers only for points the dashboard shows, as
 // commands do, so rights can be given per dashboard.
 func (s *server) handleDashboardHistory(w http.ResponseWriter, r *http.Request) {
-	if !s.hasDashboards(w) {
-		return
+	if path, ok := s.shownPoint(w, r); ok {
+		s.writeHistory(w, r, path)
 	}
-	d, err := s.dashboards.Get(r.PathValue("id"))
-	if err != nil {
-		writeDashboardError(w, err)
-		return
-	}
-	path := r.URL.Query().Get("point")
-	if !slices.Contains(d.Points(), path) {
-		writeDashboardError(w, points.ErrNotFound)
-		return
-	}
-	s.writeHistory(w, r, path)
 }
 
 // writeHistory sends the last hours of a point.

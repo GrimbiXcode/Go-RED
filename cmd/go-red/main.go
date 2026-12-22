@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -153,6 +154,11 @@ func main() {
 		slog.Error("failed to set up the users", "err", err)
 		os.Exit(1)
 	}
+	devices, err := adminauth.OpenDevices(filepath.Join(config.DataDir, devicesFile))
+	if err != nil {
+		slog.Error("failed to open the devices", "err", err)
+		os.Exit(1)
+	}
 
 	contextStores, defaultContextStore, err := openContextStores(config)
 	if err != nil {
@@ -228,6 +234,7 @@ func main() {
 			Users:               users,
 			Sessions:            sessions,
 			AnonymousPermission: anonymous,
+			Devices:             devices,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -355,6 +362,7 @@ func (noopNotifier) SubflowsChanged()   {}
 
 // server bundles the dependencies the REST handlers need.
 type server struct {
+	auth      *authenticator // nil without logins
 	engine    *engine.FlowEngine
 	registry  *registry.NodeRegistry
 	notify    Notifier
@@ -393,12 +401,21 @@ type routerOptions struct {
 	Users               *adminauth.Users
 	Sessions            *adminauth.Sessions
 	AnonymousPermission adminauth.Permission
+	// Devices are the paired devices; nil keeps them in memory.
+	Devices *adminauth.Devices
 }
 
 // newRouter wires every REST route, the WebSocket endpoint (when ws is not
 // nil), the operational endpoints and the static WebUI with SPA fallback
 // into one handler, guarded by the origin policy and the optional token.
 func newRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.WebSocketHandler, opts routerOptions) http.Handler {
+	h, _ := buildRouter(e, reg, ws, opts)
+	return h
+}
+
+// buildRouter also returns the patterns of all routes, for the test that
+// checks every one of them against the rights of a dashboard user.
+func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.WebSocketHandler, opts routerOptions) (http.Handler, []string) {
 	var notify Notifier = noopNotifier{}
 	if ws != nil {
 		notify = ws
@@ -408,88 +425,104 @@ func newRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.W
 	auth := newAuthenticator(opts)
 	logins := newRateLimiter(opts.RateLimitPerMinute)
 
+	s.auth = auth
+	pairings := newRateLimiter(pairingRate)
+
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/health", s.handleHealth)
-	mux.HandleFunc("GET /api/version", s.handleVersion)
-	mux.HandleFunc("GET /metrics", s.handleMetrics)
-	mux.HandleFunc("GET /api/flows", s.handleGetFlows)
-	mux.HandleFunc("POST /api/flows", s.handleCreateFlow)
-	mux.HandleFunc("POST /api/flows/import", limiter.limit(s.handleImportFlow))
-	mux.HandleFunc("GET /api/flows/{id}", s.handleGetFlow)
-	mux.HandleFunc("PUT /api/flows/{id}", s.handleUpdateFlow)
-	mux.HandleFunc("DELETE /api/flows/{id}", s.handleDeleteFlow)
-	mux.HandleFunc("POST /api/flows/{id}/deploy", limiter.limit(s.handleDeployFlow))
-	mux.HandleFunc("POST /api/flows/{id}/undeploy", s.handleUndeployFlow)
-	mux.HandleFunc("POST /api/deploy", limiter.limit(s.handleDeployAll))
-	mux.HandleFunc("GET /api/flows/{id}/export", s.handleExportFlow)
-	mux.HandleFunc("GET /api/subflows", s.handleGetSubflows)
-	mux.HandleFunc("POST /api/subflows", s.handleCreateSubflow)
-	mux.HandleFunc("GET /api/subflows/{id}", s.handleGetSubflow)
-	mux.HandleFunc("PUT /api/subflows/{id}", s.handleUpdateSubflow)
-	mux.HandleFunc("DELETE /api/subflows/{id}", s.handleDeleteSubflow)
-	mux.HandleFunc("GET /api/links", s.handleGetLinks)
-	mux.HandleFunc("GET /api/search", s.handleSearch)
-	mux.HandleFunc("GET /api/config-nodes", s.handleGetConfigNodes)
-	mux.HandleFunc("GET /api/flows/{id}/deployed", s.handleGetDeployed)
-	mux.HandleFunc("GET /api/nodes/inject/schedule", s.handleInjectSchedule)
-	mux.HandleFunc("GET /api/project/versions", s.handleListVersions)
-	mux.HandleFunc("POST /api/project/versions", s.handleSaveVersion)
-	mux.HandleFunc("GET /api/project/versions/{version}", s.handleGetVersion)
-	mux.HandleFunc("POST /api/project/restore", s.handleRestoreVersion)
-	mux.HandleFunc("GET /api/library/{kind}", s.handleListLibrary)
-	mux.HandleFunc("GET /api/library/{kind}/{path...}", s.handleGetLibraryItem)
-	mux.HandleFunc("PUT /api/library/{kind}/{path...}", s.handlePutLibraryItem)
-	mux.HandleFunc("DELETE /api/library/{kind}/{path...}", s.handleDeleteLibraryItem)
-	mux.HandleFunc("GET /api/points", s.handleListPoints)
-	mux.HandleFunc("POST /api/points", s.handleCreatePoint)
-	mux.HandleFunc("GET /api/points/{path...}", s.handleGetPoint)
-	mux.HandleFunc("PUT /api/points/{path...}", s.handlePutPoint)
-	mux.HandleFunc("DELETE /api/points/{path...}", s.handleDeletePoint)
-	mux.HandleFunc("GET /api/point-history/{path...}", s.handlePointHistory)
-	mux.HandleFunc("GET /api/dashboards/{id}/history", s.handleDashboardHistory)
-	mux.HandleFunc("GET /api/dashboards", s.handleListDashboards)
-	mux.HandleFunc("GET /api/point-usage", s.handlePointUsage)
-	mux.HandleFunc("POST /api/dashboards", s.handleCreateDashboard)
-	mux.HandleFunc("POST /api/dashboards/import", limiter.limit(s.handleImportDashboard))
-	mux.HandleFunc("GET /api/dashboards/{id}", s.handleGetDashboard)
-	mux.HandleFunc("PUT /api/dashboards/{id}", s.handlePublishDashboard)
-	mux.HandleFunc("DELETE /api/dashboards/{id}", s.handleDeleteDashboard)
-	mux.HandleFunc("GET /api/dashboards/{id}/export", s.handleExportDashboard)
-	mux.HandleFunc("GET /api/dashboards/{id}/live", s.handleLive)
-	mux.HandleFunc("POST /api/dashboards/{id}/commands", s.handleCommand)
-	mux.HandleFunc("POST /api/dashboards/{id}/tiles", s.handleAddTile)
-	mux.HandleFunc("DELETE /api/dashboards/{id}/tiles/{tile}", s.handleRemoveTile)
-	mux.HandleFunc("GET /api/nodes", s.handleGetNodes)
-	mux.HandleFunc("GET /api/nodes/{type}", s.handleGetNode)
+	var patterns []string
+	handle := func(pattern string, h http.HandlerFunc) {
+		patterns = append(patterns, pattern)
+		mux.HandleFunc(pattern, h)
+	}
+	handle("GET /api/health", s.handleHealth)
+	handle("GET /api/version", s.handleVersion)
+	handle("GET /metrics", s.handleMetrics)
+	handle("GET /api/flows", s.handleGetFlows)
+	handle("POST /api/flows", s.handleCreateFlow)
+	handle("POST /api/flows/import", limiter.limit(s.handleImportFlow))
+	handle("GET /api/flows/{id}", s.handleGetFlow)
+	handle("PUT /api/flows/{id}", s.handleUpdateFlow)
+	handle("DELETE /api/flows/{id}", s.handleDeleteFlow)
+	handle("POST /api/flows/{id}/deploy", limiter.limit(s.handleDeployFlow))
+	handle("POST /api/flows/{id}/undeploy", s.handleUndeployFlow)
+	handle("POST /api/deploy", limiter.limit(s.handleDeployAll))
+	handle("GET /api/flows/{id}/export", s.handleExportFlow)
+	handle("GET /api/subflows", s.handleGetSubflows)
+	handle("POST /api/subflows", s.handleCreateSubflow)
+	handle("GET /api/subflows/{id}", s.handleGetSubflow)
+	handle("PUT /api/subflows/{id}", s.handleUpdateSubflow)
+	handle("DELETE /api/subflows/{id}", s.handleDeleteSubflow)
+	handle("GET /api/links", s.handleGetLinks)
+	handle("GET /api/search", s.handleSearch)
+	handle("GET /api/config-nodes", s.handleGetConfigNodes)
+	handle("GET /api/flows/{id}/deployed", s.handleGetDeployed)
+	handle("GET /api/nodes/inject/schedule", s.handleInjectSchedule)
+	handle("GET /api/project/versions", s.handleListVersions)
+	handle("POST /api/project/versions", s.handleSaveVersion)
+	handle("GET /api/project/versions/{version}", s.handleGetVersion)
+	handle("POST /api/project/restore", s.handleRestoreVersion)
+	handle("GET /api/library/{kind}", s.handleListLibrary)
+	handle("GET /api/library/{kind}/{path...}", s.handleGetLibraryItem)
+	handle("PUT /api/library/{kind}/{path...}", s.handlePutLibraryItem)
+	handle("DELETE /api/library/{kind}/{path...}", s.handleDeleteLibraryItem)
+	handle("GET /api/points", s.handleListPoints)
+	handle("POST /api/points", s.handleCreatePoint)
+	handle("GET /api/points/{path...}", s.handleGetPoint)
+	handle("PUT /api/points/{path...}", s.handlePutPoint)
+	handle("DELETE /api/points/{path...}", s.handleDeletePoint)
+	handle("GET /api/point-history/{path...}", s.handlePointHistory)
+	handle("GET /api/dashboards/{id}/history", s.handleDashboardHistory)
+	handle("GET /api/dashboards", s.handleListDashboards)
+	handle("GET /api/point-usage", s.handlePointUsage)
+	handle("POST /api/dashboards", s.handleCreateDashboard)
+	handle("POST /api/dashboards/import", limiter.limit(s.handleImportDashboard))
+	handle("GET /api/dashboards/{id}", s.handleGetDashboard)
+	handle("PUT /api/dashboards/{id}", s.handlePublishDashboard)
+	handle("DELETE /api/dashboards/{id}", s.handleDeleteDashboard)
+	handle("GET /api/dashboards/{id}/export", s.handleExportDashboard)
+	handle("GET /api/dashboards/{id}/live", s.handleLive)
+	handle("POST /api/dashboards/{id}/commands", s.handleCommand)
+	handle("GET /api/dashboards/{id}/commands", s.handleCommandLog)
+	handle("POST /api/dashboards/{id}/tiles", s.handleAddTile)
+	handle("DELETE /api/dashboards/{id}/tiles/{tile}", s.handleRemoveTile)
+	handle("GET /api/nodes", s.handleGetNodes)
+	handle("GET /api/nodes/{type}", s.handleGetNode)
 	// Node-RED's admin API (adminapi.go, contextapi.go).
-	mux.HandleFunc("GET /flows", s.handleAdminGetFlows)
-	mux.HandleFunc("POST /flows", limiter.limit(s.handleAdminPostFlows))
-	mux.HandleFunc("GET /flow/{id}", s.handleAdminGetFlow)
-	mux.HandleFunc("POST /flow", limiter.limit(s.handleAdminAddFlow))
-	mux.HandleFunc("PUT /flow/{id}", limiter.limit(s.handleAdminPutFlow))
-	mux.HandleFunc("DELETE /flow/{id}", s.handleAdminDeleteFlow)
-	mux.HandleFunc("GET /nodes", s.handleAdminGetNodes)
-	mux.HandleFunc("GET /nodes/{module}", s.handleAdminGetModule)
-	mux.HandleFunc("GET /nodes/{module}/{set}", s.handleAdminGetModule)
-	mux.HandleFunc("POST /nodes", s.handleAdminNodesNotSupported)
-	mux.HandleFunc("PUT /nodes/{module}", s.handleAdminNodesNotSupported)
-	mux.HandleFunc("PUT /nodes/{module}/{set}", s.handleAdminNodesNotSupported)
-	mux.HandleFunc("DELETE /nodes/{module}", s.handleAdminNodesNotSupported)
-	mux.HandleFunc("GET /settings", s.handleAdminSettings)
-	mux.HandleFunc("GET /context/global", s.handleAdminGetContext)
-	mux.HandleFunc("GET /context/global/{key}", s.handleAdminGetContext)
-	mux.HandleFunc("DELETE /context/global/{key}", s.handleAdminDeleteContext)
-	mux.HandleFunc("GET /context/{scope}/{id}", s.handleAdminGetContext)
-	mux.HandleFunc("GET /context/{scope}/{id}/{key}", s.handleAdminGetContext)
-	mux.HandleFunc("DELETE /context/{scope}/{id}/{key}", s.handleAdminDeleteContext)
-	mux.HandleFunc("GET /auth/login", auth.handleLogin)
-	mux.HandleFunc("POST /auth/token", logins.limit(auth.handleToken))
-	mux.HandleFunc("POST /auth/revoke", auth.handleRevoke)
+	handle("GET /flows", s.handleAdminGetFlows)
+	handle("POST /flows", limiter.limit(s.handleAdminPostFlows))
+	handle("GET /flow/{id}", s.handleAdminGetFlow)
+	handle("POST /flow", limiter.limit(s.handleAdminAddFlow))
+	handle("PUT /flow/{id}", limiter.limit(s.handleAdminPutFlow))
+	handle("DELETE /flow/{id}", s.handleAdminDeleteFlow)
+	handle("GET /nodes", s.handleAdminGetNodes)
+	handle("GET /nodes/{module}", s.handleAdminGetModule)
+	handle("GET /nodes/{module}/{set}", s.handleAdminGetModule)
+	handle("POST /nodes", s.handleAdminNodesNotSupported)
+	handle("PUT /nodes/{module}", s.handleAdminNodesNotSupported)
+	handle("PUT /nodes/{module}/{set}", s.handleAdminNodesNotSupported)
+	handle("DELETE /nodes/{module}", s.handleAdminNodesNotSupported)
+	handle("GET /settings", s.handleAdminSettings)
+	handle("GET /context/global", s.handleAdminGetContext)
+	handle("GET /context/global/{key}", s.handleAdminGetContext)
+	handle("DELETE /context/global/{key}", s.handleAdminDeleteContext)
+	handle("GET /context/{scope}/{id}", s.handleAdminGetContext)
+	handle("GET /context/{scope}/{id}/{key}", s.handleAdminGetContext)
+	handle("DELETE /context/{scope}/{id}/{key}", s.handleAdminDeleteContext)
+	handle("GET /api/me", s.handleMe)
+	handle("GET /api/devices", s.handleListDevices)
+	handle("POST /api/devices", s.handleApproveDevice)
+	handle("PUT /api/devices/{id}", s.handleUpdateDevice)
+	handle("DELETE /api/devices/{id}", s.handleRevokeDevice)
+	handle("POST /auth/device", pairings.limit(s.handleBeginPairing))
+	handle("POST /auth/device/token", pairings.limit(s.handleCollectPairing))
+	handle("GET /auth/login", auth.handleLogin)
+	handle("POST /auth/token", logins.limit(auth.handleToken))
+	handle("POST /auth/revoke", auth.handleRevoke)
 	if ws != nil {
-		mux.HandleFunc("GET /ws", ws.ServeWebSocket)
+		handle("GET /ws", ws.ServeWebSocket)
 	}
 	mux.Handle("/", s.web)
-	return corsMiddleware(opts.AllowedOrigins, auth.middleware(mux))
+	return corsMiddleware(opts.AllowedOrigins, auth.middleware(mux)), patterns
 }
 
 // webHandler serves the editor: from dir when one is configured (-web-dir,

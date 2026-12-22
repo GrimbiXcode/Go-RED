@@ -56,6 +56,18 @@ func (s *server) wirePoints(list []points.Point) []dto.PointState {
 	return out
 }
 
+// pointsFor converts points for whoever sent r. The names of flows and nodes
+// are only for somebody who may see the editor.
+func (s *server) pointsFor(r *http.Request, list []points.Point) []dto.PointState {
+	out := s.wirePoints(list)
+	if id, ok := identityOf(r); ok && !id.Permission.CanRead() {
+		for i := range out {
+			out[i].Source = nil
+		}
+	}
+	return out
+}
+
 func (s *server) handleGetPoint(w http.ResponseWriter, r *http.Request) {
 	if !s.hasDashboards(w) {
 		return
@@ -137,14 +149,16 @@ func (s *server) handleDeletePoint(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *server) handleListDashboards(w http.ResponseWriter, _ *http.Request) {
+func (s *server) handleListDashboards(w http.ResponseWriter, r *http.Request) {
 	if !s.hasDashboards(w) {
 		return
 	}
-	list := s.dashboards.List()
-	out := make([]dto.DashboardSummary, len(list))
-	for i, d := range list {
-		out[i] = summaryOf(d)
+	may := permissionOf(r)
+	out := []dto.DashboardSummary{}
+	for _, d := range s.dashboards.List() {
+		if may.CanView(d.ID) {
+			out = append(out, summaryOf(d))
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -231,7 +245,47 @@ func (s *server) handleCommand(w http.ResponseWriter, r *http.Request) {
 		writeDashboardError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, dto.PointToWire(p, s.engine.FlowName))
+	writeJSON(w, http.StatusAccepted, s.pointsFor(r, []points.Point{p})[0])
+}
+
+// loggedCommands is how many commands the log answers.
+const loggedCommands = 20
+
+// handleCommandLog says who operated a point that the dashboard shows.
+func (s *server) handleCommandLog(w http.ResponseWriter, r *http.Request) {
+	path, ok := s.shownPoint(w, r)
+	if !ok {
+		return
+	}
+	if s.history == nil {
+		writeJSON(w, http.StatusOK, []dto.LoggedCommand{})
+		return
+	}
+	list, err := s.history.Commands(path, loggedCommands)
+	if err != nil {
+		writeDashboardError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, dto.CommandsToWire(list))
+}
+
+// shownPoint returns the query parameter "point" if the dashboard of the
+// request shows it, and answers the request otherwise.
+func (s *server) shownPoint(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if !s.hasDashboards(w) {
+		return "", false
+	}
+	d, err := s.dashboards.Get(r.PathValue("id"))
+	if err != nil {
+		writeDashboardError(w, err)
+		return "", false
+	}
+	path := r.URL.Query().Get("point")
+	if !slices.Contains(d.Points(), path) {
+		writeDashboardError(w, points.ErrNotFound)
+		return "", false
+	}
+	return path, true
 }
 
 const (
@@ -311,7 +365,7 @@ func (s *server) handleLive(w http.ResponseWriter, r *http.Request) {
 			list[i], _ = s.points.Get(p)
 		}
 		wire := dto.DashboardToWire(d)
-		return send(dto.LiveMessage{Type: dto.LiveSnapshot, Dashboard: &wire, Points: s.wirePoints(list)})
+		return send(dto.LiveMessage{Type: dto.LiveSnapshot, Dashboard: &wire, Points: s.pointsFor(r, list)})
 	}
 	if !snapshot() {
 		return
@@ -323,6 +377,11 @@ func (s *server) handleLive(w http.ResponseWriter, r *http.Request) {
 		case <-gone:
 			return
 		case <-alive.C:
+			// A login that ended or changed closes the socket; the browser
+			// connects again with what holds now.
+			if !s.sameLogin(r) {
+				return
+			}
 			// The ping makes a browser that is gone run into the read deadline.
 			if conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(liveWriteWait)) != nil ||
 				!send(dto.LiveMessage{Type: dto.LiveAlive, Points: []dto.PointState{}}) {
@@ -334,7 +393,7 @@ func (s *server) handleLive(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-sub.C():
-			if list := sub.Take(); len(list) > 0 && !send(dto.LiveMessage{Type: dto.LivePoints, Points: s.wirePoints(list)}) {
+			if list := sub.Take(); len(list) > 0 && !send(dto.LiveMessage{Type: dto.LivePoints, Points: s.pointsFor(r, list)}) {
 				return
 			}
 		}

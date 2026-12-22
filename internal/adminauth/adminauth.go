@@ -3,10 +3,9 @@
 // (sessions) the server hands out at POST /auth/token. The HTTP side, the
 // middleware and the endpoints, lives in cmd/go-red.
 //
-// Permissions follow Node-RED's two coarse levels: "*" may do everything,
-// "read" may only read (GET requests and the WebSocket, which carries no
-// writes). Node-RED's finer scopes (flows.read, nodes.write, ...) are not
-// supported; a configuration naming one is rejected.
+// Permissions follow Node-RED's two coarse levels, "*" and "read", and add
+// rights for single dashboards (permission.go). Devices are paired with a
+// code instead of a password (devices.go).
 package adminauth
 
 import (
@@ -20,7 +19,6 @@ import (
 	"log/slog"
 	"os"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -28,75 +26,6 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/internal/state"
 )
-
-// Permission is what a user or token may do.
-type Permission string
-
-// The permissions Go-RED knows.
-const (
-	// PermissionNone grants nothing (no anonymous access).
-	PermissionNone Permission = ""
-	// PermissionRead allows reading: GET requests and the WebSocket.
-	PermissionRead Permission = "read"
-	// PermissionAll allows everything.
-	PermissionAll Permission = "*"
-)
-
-// CanWrite reports whether p allows requests that change something.
-func (p Permission) CanWrite() bool { return p == PermissionAll }
-
-// CanRead reports whether p allows reading.
-func (p Permission) CanRead() bool { return p == PermissionAll || p == PermissionRead }
-
-// Narrow returns the weaker of p and scope, Node-RED's intersection of a
-// user's permissions and the scope a client asks for.
-func (p Permission) Narrow(scope Permission) Permission {
-	if p == PermissionAll {
-		if scope == PermissionRead {
-			return PermissionRead
-		}
-		return PermissionAll
-	}
-	return p
-}
-
-// ParsePermission reads a permission as Node-RED settings write it: "*",
-// "read", or a list of them (the strongest wins).
-func ParsePermission(v any) (Permission, error) {
-	switch v := v.(type) {
-	case nil:
-		return PermissionNone, nil
-	case string:
-		switch Permission(strings.TrimSpace(v)) {
-		case PermissionAll:
-			return PermissionAll, nil
-		case PermissionRead:
-			return PermissionRead, nil
-		case PermissionNone:
-			return PermissionNone, nil
-		}
-		return PermissionNone, fmt.Errorf("unsupported permission %q (use \"*\" or \"read\")", v)
-	case []any:
-		best := PermissionNone
-		for _, item := range v {
-			p, err := ParsePermission(item)
-			if err != nil {
-				return PermissionNone, err
-			}
-			if p == PermissionAll || (p == PermissionRead && best == PermissionNone) {
-				best = p
-			}
-		}
-		return best, nil
-	case []string:
-		items := make([]any, len(v))
-		for i, s := range v {
-			items[i] = s
-		}
-		return ParsePermission(items)
-	}
-	return PermissionNone, fmt.Errorf("unsupported permission %v", v)
-}
 
 // User is one configured user.
 type User struct {

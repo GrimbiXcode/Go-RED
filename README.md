@@ -62,7 +62,9 @@ Switches, buttons, sliders and selections send commands to a flow and show a
 new state only when the device has confirmed it. Dashboards are edited in
 place, with real values: drag tiles, choose size and view, then publish.
 A point can keep its history for up to a
-year; charts survive a restart and show where nothing was recorded.
+year; charts survive a restart and show where nothing was recorded. Users can
+be limited to single dashboards, to look or to operate, and a tablet on the
+wall is paired with a code instead of a password.
 
 **Nodes.** 59 built-in node types, compiled in:
 
@@ -159,7 +161,7 @@ adminAuth:                 # like Node-RED's adminAuth (file only)
   users:
     - username: admin
       password: "$2a$10$..." # echo -n secret | go-red -hash-password
-      permissions: "*"       # or read
+      permissions: "*"       # or read, or a list such as [dashboard:home:operate]
 ```
 
 With `adminAuth` the editor asks for a user name and password and the API

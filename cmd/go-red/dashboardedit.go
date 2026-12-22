@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -71,9 +72,15 @@ func (s *server) handleDeleteDashboard(w http.ResponseWriter, r *http.Request) {
 	if !s.hasDashboards(w) {
 		return
 	}
-	if err := s.dashboards.Delete(r.PathValue("id")); err != nil {
+	id := r.PathValue("id")
+	if err := s.dashboards.Delete(id); err != nil {
 		writeDashboardError(w, err)
 		return
+	}
+	if s.auth != nil {
+		if err := s.auth.devices.ForgetDashboard(id); err != nil {
+			slog.Error("devices keep the rights for a deleted dashboard", "dashboard", id, "err", err)
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

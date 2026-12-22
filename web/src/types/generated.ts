@@ -14,7 +14,7 @@ export type ControlKind = 'switch' | 'button' | 'slider' | 'select';
 
 export type ControlGuard = '' | 'confirm' | 'hold';
 
-export type CommandStatus = 'pending' | 'confirmed' | 'unconfirmed' | 'sent';
+export type CommandStatus = 'pending' | 'confirmed' | 'unconfirmed' | 'sent' | 'replaced';
 
 export type TileView = '' | 'value' | 'bar';
 
@@ -396,6 +396,57 @@ export interface PointHistory {
   max: (number | null)[];
   spans: PointSpan[];
   onMs: number;
+}
+
+export interface LoggedCommand {
+  value: any;
+  user?: string;
+  at: string;
+  status: CommandStatus;
+}
+
+export interface DashboardRight {
+  id: string;
+  name?: string;
+  operate: boolean;
+}
+
+export interface Access {
+  user?: string;
+  device?: boolean;
+  anonymous?: boolean;
+  editor: boolean;
+  edit: boolean;
+  dashboards: DashboardRight[];
+}
+
+export interface Device {
+  id: string;
+  name: string;
+  created: string;
+  lastSeen?: string;
+  dashboards: DashboardRight[];
+}
+
+export interface DeviceRequest {
+  code?: string;
+  name: string;
+  dashboards: DashboardRight[];
+}
+
+export interface PairingStart {
+  code: string;
+  secret: string;
+  expiresIn: number;
+  interval: number;
+}
+
+export interface PairingRequest {
+  secret: string;
+}
+
+export interface PairingResult {
+  token?: string;
 }
 
 export interface DeployResponse {

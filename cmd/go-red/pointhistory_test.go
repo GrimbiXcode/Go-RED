@@ -14,7 +14,8 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/timeline"
 )
 
-func TestPointHistory(t *testing.T) {
+func historyOptions(t *testing.T) routerOptions {
+	t.Helper()
 	opts := dashboardOptions(t)
 	data, err := state.OpenDataDir(t.TempDir())
 	require.NoError(t, err)
@@ -22,6 +23,11 @@ func TestPointHistory(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = opts.History.Close() })
 	opts.Points.SetHistory(opts.History)
+	return opts
+}
+
+func TestPointHistory(t *testing.T) {
+	opts := historyOptions(t)
 	_, h := newTestServerWith(t, opts)
 
 	for path, body := range map[string]map[string]any{

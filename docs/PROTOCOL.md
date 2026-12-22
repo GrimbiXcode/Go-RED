@@ -76,6 +76,7 @@ the server log).
 | `POST /api/dashboards/{id}/tiles` | `AddTileRequest` | `Dashboard` | a point the dashboard shows already gets no second tile |
 | `DELETE /api/dashboards/{id}/tiles/{tile}` | – | `204` | |
 | `GET /api/dashboards/{id}/history?point=&hours=&buckets=` | – | `PointHistory` | the same, only for a point the dashboard shows |
+| `GET /api/dashboards/{id}/commands?point=` | – | `LoggedCommand[]` | who operated the point, see [Commands](#commands) |
 | `POST /api/dashboards/{id}/commands` | `CommandRequest` | `202 PointState` | operates a point the dashboard shows, see [Commands](#commands) |
 | `GET /api/dashboards/{id}/live` | – | WebSocket | see [Live values](#live-values) |
 | `GET /api/nodes` | – | `NodeMetadata[]` | palette and config schemas |
@@ -208,9 +209,8 @@ to the top on a small screen. `home` always
 exists. The page is `/d/<id>`, a small bundle of its own. A damaged file
 goes to `quarantine/`, as with flows.
 
-There are no rights per dashboard yet: whoever may read the API may see
-every dashboard, and the other way round. Do not hand out a dashboard to
-someone who must not see the editor.
+Who may see or operate which dashboard is in [Rights for
+dashboards](#rights-for-dashboards).
 
 #### History
 
@@ -231,6 +231,15 @@ A boolean has `spans` instead, and `onMs`, how long it was true.
 Turning `history` off stops recording, and what is there goes when it is too
 old. Deleting the point deletes its history. A damaged file goes to
 `quarantine/`.
+
+#### Command log
+
+`history.db` also keeps who operated a point: user or device, time, value and
+what became of it, for the last 100 commands of a point and at most 366 days.
+`GET /api/dashboards/{id}/commands?point=` answers the last 20, the newest
+first. A command that no flow took is not in it; `replaced` means that
+another command came before the device reported, and one that was pending when
+the server stopped is `unconfirmed`. Without a login `user` is missing.
 
 #### Editing dashboards
 
@@ -330,12 +339,16 @@ adminAuth:
     - username: viewer
       password: "$2a$08$..."
       permissions: read      # GET requests and the WebSocket only
+    - username: family
+      password: "$2a$08$..."
+      permissions: [dashboard:home:operate, dashboard:garden]
   default:
     permissions: read        # optional: what requests without a login may do
 ```
 
 Hashes from Node-RED's settings (`node-red admin hash-pw`, `$2a$`/`$2b$`)
-work unchanged. Permissions are `"*"` or `read` (or a list of them);
+work unchanged. Permissions are `"*"`, `read` or [rights for
+dashboards](#rights-for-dashboards), or a list of them;
 Node-RED's finer scopes such as `flows.read` are refused at startup.
 
 | Endpoint | Request | Response |
@@ -360,6 +373,56 @@ The editor asks `GET /auth/login` after a `401`: with users it shows a
 user name and password form (and a link to enter the static token
 instead), without them the token field. The main menu names the signed-in
 user and signs out (`POST /auth/revoke`).
+
+### Rights for dashboards
+
+`dashboard:<id>` allows looking at a dashboard, `dashboard:<id>:operate` also
+operating it. `read` includes looking at every dashboard but not operating;
+`[read, dashboard:home:operate]` adds that for one. Without `read` nothing
+else is open: no flows, no editor, no context, no debug, no `/metrics`. A
+user without it reaches exactly
+
+- `GET /api/me`, and `GET /api/dashboards` with only the own dashboards;
+- `GET /api/dashboards/{id}`, `/live`, `/history` and `/commands` of these;
+- `POST /api/dashboards/{id}/commands` where operating is allowed.
+
+Everything else is `403`, or `401` if the request has no login and the right
+comes from `default`. New endpoints are closed until they are added to
+`allowed` in `cmd/go-red/auth.go`; `access_test.go` calls every route.
+Points in these answers have no `source`, so names of flows and nodes stay
+unknown. The rights in the config file name an ID: a new dashboard with the
+ID of a deleted one is open to the same users.
+
+`GET /api/me` (`Access`) says who the request comes from (`user`, `device`,
+`anonymous`), whether the editor is open (`editor`) and changes are allowed
+(`edit`), and lists the dashboards with `operate`. Pages use it to hide what
+would be refused. The editor sends a user without `read` to the first own
+dashboard. A live socket checks its login every 10 s and closes when that
+ended or its rights changed.
+
+### Devices
+
+A screen without a keyboard, such as a tablet on the wall, is paired instead
+of logged in. It needs a server with logins (`-auth-token` or `adminAuth`);
+otherwise these endpoints are `404`.
+
+| Endpoint | Request | Response |
+|---|---|---|
+| `POST /auth/device` | – | `PairingStart`: `code` to show, `secret` to keep, both good for 10 min. Public; `429` when too many devices wait |
+| `POST /auth/device/token` | `PairingRequest` | `PairingResult`, `token` empty until the device is approved; `404` when the code ran out. Public; ask every `interval` seconds |
+| `GET /api/devices` | – | `Device[]` |
+| `POST /api/devices` | `DeviceRequest` | `201 Device`: approves the device that shows `code`. Needs `*`; `404` for a wrong code |
+| `PUT /api/devices/{id}` | `DeviceRequest` without `code` | `Device`: new name or rights, at once |
+| `DELETE /api/devices/{id}` | – | `204`: the device is out |
+
+A device only gets rights for dashboards, never `read` or `*`. Its token does
+not expire. `<dataDir>/.devices.json` (mode 0600, `schemaVersion` 1) keeps a
+SHA-256 hash of it; a damaged file is set aside as `.devices.json.damaged`
+and the devices have to be paired again. Commands carry the name of the
+device as user, which therefore must not be the name of a user in the config.
+Deleting a dashboard takes the rights for it from every device.
+
+### Rate limit
 
 Import and deploy are rate limited per client address: `-rate-limit N`
 requests per minute (default 60, burst of a quarter of that, `0` disables);

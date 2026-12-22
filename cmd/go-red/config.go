@@ -90,7 +90,7 @@ type Config struct {
 //	  users:
 //	    - username: admin
 //	      password: "$2a$08$..."  # bcrypt, see -hash-password
-//	      permissions: "*"        # or read
+//	      permissions: "*"        # or read, dashboard:<id>, dashboard:<id>:operate, or a list
 //	  default:
 //	    permissions: read         # what requests without a login may do
 type AdminAuthConfig struct {
