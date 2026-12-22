@@ -23,7 +23,7 @@ flowchart LR
         WebUI["internal/webui<br/>embedded editor build"]
         Engine["internal/engine<br/>flows, dispatch, events"]
         Registry["internal/registry<br/>node types, schemas, NodeRuntime"]
-        Nodes["internal/nodes/*<br/>57 built-in nodes, shared base helpers"]
+        Nodes["internal/nodes/*<br/>58 built-in nodes, shared base helpers"]
         NodeRED["internal/nodered<br/>flows.json import/export"]
         State["internal/state<br/>flow files, backups, quarantine"]
     end
@@ -49,7 +49,8 @@ read-only queries (`docs/PROTOCOL.md`).
 2. **Node Registry** (`internal/registry`) - node types, their schemas and the `NodeRuntime` nodes talk to
 3. **Nodes** (`internal/nodes/*`, shared helpers in `internal/nodes/base`) - the built-in node implementations
 4. **Persistence** (`internal/state`) - the data directory layout, the flow store (versioned files, backups, quarantine), the encrypted credential store and the `localfilesystem` context store
-5. **HTTP layer** (`cmd/go-red`) - REST, WebSocket hub, configuration, security, metrics
+5. **Data points and dashboards** (`internal/points`, `internal/dashboard`) - named values that flows write, and the pages that show them
+6. **HTTP layer** (`cmd/go-red`) - REST, WebSocket hub, configuration, security, metrics
 
 ---
 
@@ -365,6 +366,22 @@ implementation:
 - **Versions** (`internal/history`, `cmd/go-red/project.go`) are commits in
   `<dataDir>/project`, made with go-git. Restoring writes a draft through
   the engine like any other edit; see `docs/PROTOCOL.md`.
+
+### Data points and dashboards
+
+Flows and dashboards meet only in data points (`internal/points`). A `point`
+node writes through `NodeRuntime.WritePoint`; the engine knows just the
+interface `registry.PointSink`. Writing takes the lock of that one point and
+marks it in the subscriptions that watch it, so a slow browser never holds
+up a flow: the goroutine of its socket (`cmd/go-red/dashboards.go`) takes the
+newest values when it is ready. While the node runs it is attached to the
+point (`AttachPoint`), which is how a dashboard knows that a source stopped.
+
+The dashboard page (`web/src/dashboard/`) is a second Vite entry
+(`dashboard.html`, served for `/d/...`) without the editor's code. "Show on
+dashboard" (`showOnDashboard` in `store/editorActions.ts`) creates point,
+node, wire and tile, and deploys the new node only if the flow ran without
+open changes.
 
 ### Import and export
 

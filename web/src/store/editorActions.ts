@@ -1,5 +1,5 @@
 import i18n from '../i18n';
-import { useFlowStore } from './flowStore';
+import { hasUndeployedChanges, useFlowStore } from './flowStore';
 import { generateId } from '../utils/id';
 import { useEditorStore } from './editorStore';
 import { notify } from './notificationStore';
@@ -7,9 +7,14 @@ import { clipFromSelection, materializeClip, readClipboard, writeClipboard, type
 import { withConfigNodes } from '../lib/configNodes';
 import { useLibraryStore } from './libraryStore';
 import { useNodeTypesStore } from './nodeTypesStore';
-import type { LibraryKind } from '../utils/api';
+import { usePointStore } from './pointStore';
+import { ApiError, type LibraryKind } from '../utils/api';
+import { DASHBOARD_URL, freePointPath, HOME_DASHBOARD } from '../lib/points';
+import { createNode } from '../lib/flowDocument';
+import { outputPortIds } from '../schema/ports';
 import { alignNodes, autoLayout, distributeNodes, type AlignMode, type DistributeAxis } from '../lib/layout';
 import type { NodeMetadata } from '../types/node';
+import type { FlowNode } from '../types/flow';
 import { isPseudoNode } from '../lib/subflows';
 import { errorMessage } from '../utils/errors';
 import type { LibraryItem } from '../types/generated';
@@ -194,4 +199,80 @@ export async function insertFromLibrary(path: string): Promise<string[]> {
   const ids = insertClip({ version: 1, nodes: item.nodes as Clip['nodes'], connections: (item.connections || []) as Clip['connections'] });
   if (ids.length > 0) useEditorStore.getState().requestReveal({ containerId: flow.id, nodeIds: ids });
   return ids;
+}
+
+const metadataOf = (type: string) => useNodeTypesStore.getState().nodeTypes.find((nt) => nt.type === type);
+const pointOf = (node: FlowNode | undefined): string => (node?.type === 'point' ? String(node.config?.path ?? '').trim() : '');
+
+/** Whether showOnDashboard has something to show: a value that leaves the node, or a point it writes. */
+export const canShowOnDashboard = (node: FlowNode): boolean => !!pointOf(node) || (node.type !== 'point' && outputPortIds(metadataOf(node.type), node.config).length > 0);
+
+/**
+ * Puts what leaves a node (its first output) or runs over a wire on the
+ * home dashboard: a point node next to the source, its data point and a
+ * tile. A source that has a point node already only gets the tile. When the
+ * flow runs without open changes, the new node is deployed at once;
+ * otherwise that is left to the user, who may not want the rest to run yet.
+ */
+export async function showOnDashboard(source: { nodeId?: string; connectionId?: string }): Promise<string | null> {
+  const { flow, subflow } = useFlowStore.getState();
+  if (!flow || subflow) return null;
+  const wire = flow.connections.find((c) => c.id === source.connectionId);
+  const from = flow.nodes[wire?.sourceNode ?? source.nodeId ?? ''];
+  if (!from) return null;
+  const port = wire?.sourcePort ?? outputPortIds(metadataOf(from.type), from.config)[0];
+  const name = from.name || metadataOf(from.type)?.name || from.type;
+  const points = usePointStore.getState();
+
+  try {
+    let path =
+      pointOf(from) ||
+      flow.connections
+        .filter((c) => c.sourceNode === from.id && c.sourcePort === port)
+        .map((c) => pointOf(flow.nodes[c.targetNode]))
+        .find(Boolean);
+    let deployed = false;
+    if (!path) {
+      path = await createPointFor(flow.name, name);
+      const state = useFlowStore.getState();
+      if (state.flow?.id !== flow.id || !state.flow.nodes[from.id]) throw new Error(t('canvas.selectFlow'));
+      const clean = state.flow.status === 'running' && !hasUndeployedChanges(state);
+      const position = { x: from.position.x + 220, y: from.position.y };
+      const taken = Object.values(state.flow.nodes);
+      while (taken.some((n) => Math.abs(n.position.x - position.x) < 180 && Math.abs(n.position.y - position.y) < 60)) position.y += 60;
+      const node: FlowNode = { ...createNode(generateId(), 'point', position, name), config: { path, property: { type: 'msg', path: 'payload' } } };
+      const input = metadataOf('point')?.inputs?.[0]?.id ?? 'input';
+      const ids = state.addNodes([node], [{ id: generateId(), sourceNode: from.id, sourcePort: port, targetNode: node.id, targetPort: input }]);
+      useEditorStore.getState().requestSelection(ids);
+      await points.addTile(HOME_DASHBOARD, { point: path, section: flow.name });
+      if (clean) {
+        await useFlowStore.getState().deploy('nodes');
+        deployed = true;
+      }
+    } else {
+      await points.addTile(HOME_DASHBOARD, { point: path, section: flow.name });
+      deployed = flow.status === 'running' && !hasUndeployedChanges(useFlowStore.getState());
+    }
+    notify(deployed ? 'success' : 'info', t(deployed ? 'toast.onDashboard' : 'toast.onDashboardDeploy', { name }), 12000, { label: t('toast.openDashboard'), href: DASHBOARD_URL });
+    return path;
+  } catch (error) {
+    notify('error', t('toast.dashboardFailed', { error: errorMessage(error) }));
+    return null;
+  }
+}
+
+/** Defines a data point with a path nobody uses yet. */
+async function createPointFor(flowName: string, name: string): Promise<string> {
+  const points = usePointStore.getState();
+  const taken = new Set((await points.list()).map((point) => point.path));
+  for (;;) {
+    const path = freePointPath(flowName, name, taken);
+    try {
+      await points.create({ path, name, kind: 'auto', limits: {} });
+      return path;
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 409) throw error;
+      taken.add(path); // somebody was faster
+    }
+  }
 }

@@ -44,6 +44,8 @@
   --warn: #d97706;
   --warn-soft: #fef3c7;
   --warn-text: #92400e;
+  --alarm: #c42b59;
+  --alarm-fg: #ffffff;
   --ok: #2e8157;
   --ok-soft: #e6f4ec;
   --ok-text: #276749;
@@ -128,6 +130,8 @@
   --warn: #f59e0b;
   --warn-soft: #3b2a08;
   --warn-text: #fbbf24;
+  --alarm: #c42b59;
+  --alarm-fg: #ffffff;
   --ok: #34d399;
   --ok-soft: #0f2f22;
   --ok-text: #6ee7b7;

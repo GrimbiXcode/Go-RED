@@ -45,6 +45,11 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: string)
         <ToastIcon type={toast.type} />
       </span>
       <span className="text-xs text-fg flex-1">{toast.message}</span>
+      {toast.link && (
+        <a href={toast.link.href} target="_blank" rel="noopener" className="text-xs font-medium text-accent-text hover:underline shrink-0" data-testid="toast-link" onClick={() => onDismiss(toast.id)}>
+          {toast.link.label}
+        </a>
+      )}
       <button
         className="text-faint hover:text-muted shrink-0"
         onClick={() => onDismiss(toast.id)}

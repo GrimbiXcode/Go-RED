@@ -1,8 +1,8 @@
 # Go-RED: Plan für das Dashboard
 
-Stand: 2026-12-22, Basis `63180e2`. **Status: D0 fertig bis auf
-deine Freigabe des Entwurfs, noch kein Produktcode.** Alles unter
-„Konzept“ beschreibt Absichten; Namen und Zahlen dürfen sich in Phase D0 noch ändern.
+Stand: 2026-12-22, Basis `63180e2`. **Status: D0 freigegeben, D1 fertig.**
+Alles unter „Konzept“ beschreibt Absichten; was gebaut ist, steht bei den Phasen und in
+`docs/PROTOCOL.md`.
 
 **Ziel:** Bedienoberflächen für Flows, die man auf dem Handy, am Wandtablet und am großen
 Bildschirm gern benutzt. Kein Nachbau des Node-RED-Dashboards: eigenes Modell, eigenes
@@ -221,7 +221,7 @@ Jede Phase endet lauffähig, mit Tests, Doku und einem Playwright-Durchlauf gege
 Server.
 
 ### D0 — Klickbarer Entwurf und Entscheidungen
-**Stand:** erledigt bis auf die Freigabe. Entwurf: [`dashboard/prototype.html`](dashboard/prototype.html)
+**Stand:** erledigt und freigegeben. Entwurf: [`dashboard/prototype.html`](dashboard/prototype.html)
 (im Browser öffnen, keine Installation), mit Zuhause und Pumpstation, fünf Situationen und
 Bearbeiten-Modus. Werte und Verläufe sind erfunden. Nicht enthalten: der Weg vom Flow zum
 Datenpunkt („Auf Dashboard zeigen“); ob der Begriff verständlich ist, zeigt erst D1.
@@ -237,6 +237,21 @@ Datenpunkt („Auf Dashboard zeigen“); ob der Begriff verständlich ist, zeigt
   Ansicht mit Wert, Zustand und Text, Alter und Verbindungsverlust.
 - **Abnahme:** vom laufenden Inject zum sichtbaren Wert in unter 30 Sekunden und höchstens
   drei Klicks.
+
+**Stand:** fertig. Abnahme als Playwright-Test (`web/e2e/dashboard.spec.ts`): Rechtsklick, „Auf
+Dashboard zeigen“, „Öffnen“. Die Seite lädt rund 75 KB JavaScript (gzip).
+
+Entscheidungen und Abweichungen vom Konzept:
+- Arten sind Zahl, Zustand (wahr/falsch) und Text; „auto“ folgt den Werten.
+- Werte liegen nur im Speicher. Nach einem Neustart steht „Kein Wert“, bis der Flow einen liefert.
+- Veraltet gilt ab dem 1,5-Fachen des erwarteten Abstands, damit ein leicht verspäteter Sensor
+  nicht flackert. Ohne erwarteten Abstand altert ein Wert nicht; „Quelle gestoppt“ erscheint immer.
+- Einheit, Grenzen und erwarteter Abstand stehen im Dialog des `point`-Nodes und gelten sofort.
+- Deployt wird beim Schnellweg nur, wenn der Flow ohne offene Änderungen läuft, und dann nur der
+  neue Node. Sonst bittet der Hinweis um ein Deploy.
+- Kacheln lassen sich schon in den Details entfernen.
+- Der Socket sendet alle 10 s ein Lebenszeichen: Browser merken ein stilles Netzende sonst nicht.
+- Nicht dabei: der Schnellweg in Subflows, Verwaltung sowie Export und Import von Punkten (D3).
 
 ### D2 — Bedienen
 - Soll/Ist, Node `command`, Schalter, Taster, Regler, Auswahl; Zeitablauf, Sperren, Halten.

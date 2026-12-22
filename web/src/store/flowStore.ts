@@ -101,7 +101,8 @@ export interface FlowState {
   /** Persists a new tab order. */
   reorderFlows: (orderedIds: string[]) => Promise<void>;
   flushSave: (options?: { keepalive?: boolean }) => Promise<void>;
-  deploy: () => Promise<void>;
+  /** Deploys the open flow; `mode` overrides the chosen deploy mode. */
+  deploy: (mode?: DeployMode) => Promise<void>;
   /** Deploys the open flow (when it can be deployed) and every other running flow changed since its deploy; returns how many were deployed. */
   deployAll: () => Promise<number>;
   /** Restarts every running flow in full (and retries failed ones); returns how many were deployed. */
@@ -521,14 +522,14 @@ export const useFlowStore = create<FlowState>((set, get) => {
       }
     },
 
-    deploy: async () => {
+    deploy: async (mode) => {
       const flowId = get().selectedFlowId;
       if (!flowId || get().subflow) throw new Error('No flow selected');
       await get().flushSave();
       if (get().saveState === 'error') {
         throw new Error(get().saveError || 'Saving the flow failed');
       }
-      const response = await api.deployFlow(flowId, get().deployMode);
+      const response = await api.deployFlow(flowId, mode ?? get().deployMode);
       set((state) => {
         const flow =
           state.flow && state.flow.id === flowId

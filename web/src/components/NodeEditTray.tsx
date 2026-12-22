@@ -12,6 +12,10 @@ import { validateConfig } from '../schema/validate';
 import { PropertyFields } from './config/PropertyFields';
 import { widgetRegistry } from './config/widgets';
 import { inputClass } from './config/types';
+import { PointSettings } from './PointSettings';
+import { usePointStore } from '../store/pointStore';
+import { errorMessage } from '../utils/errors';
+import type { PointDefinition } from '../types/generated';
 import { SchedulePreview } from './SchedulePreview';
 import { TEXT_LIBRARIES, TextLibrary } from './TextLibrary';
 
@@ -72,8 +76,20 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
     setConfig((prev) => ({ ...prev, [key]: value }));
   }, []);
 
-  const submit = () => {
+  // The data point of a point node, once its settings were changed here.
+  const [point, setPoint] = useState<PointDefinition | null>(null);
+  const [pointError, setPointError] = useState('');
+
+  const submit = async () => {
     if (!canSave) return;
+    if (point && node.type === 'point') {
+      try {
+        await usePointStore.getState().save(point);
+      } catch (error) {
+        setPointError(t('point.saveFailed', { error: errorMessage(error) }));
+        return;
+      }
+    }
     onSave({ config, name: name.trim(), description: description.trim(), disabled });
   };
 
@@ -139,7 +155,7 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          submit();
+          void submit();
         }}
         className="flex-1 overflow-y-auto p-3"
       >
@@ -168,6 +184,9 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
           ))}
 
         {tab === 'properties' && node.type === 'inject' && <SchedulePreview config={config} setInvalid={setInvalid} />}
+        {tab === 'properties' && node.type === 'point' && (
+          <PointSettings path={String(config.path ?? '').trim()} flowId={flow?.id ?? ''} edited={point} onEdit={setPoint} error={pointError} />
+        )}
         {tab === 'properties' && textLibrary && (
           <TextLibrary
             kind={textLibrary.kind}
@@ -249,7 +268,7 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
           <button
             type="button"
             className="px-3 py-1.5 text-xs font-medium bg-accent text-accent-fg rounded hover:bg-accent-strong disabled:opacity-40 disabled:cursor-not-allowed"
-            onClick={submit}
+            onClick={() => void submit()}
             disabled={!canSave}
             data-testid="config-done"
           >

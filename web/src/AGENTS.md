@@ -13,6 +13,13 @@ the code wins and this file needs a fix.
   `/flow/:flowId` to `FlowEditor`, `/styleguide` to `StyleGuide`, anything
   else redirects to `/`. `ToastHost` and `TokenPrompt` are mounted once here.
 
+- `dashboard/index.tsx`: the dashboard page, the second Vite entry
+  (`dashboard.html`). It must stay small: no editor stores, no `utils/api`,
+  its own strings (`i18n/dashboard.ts`, `i18n/auth.ts`). `live.ts` holds the
+  connection and the points, `condition.ts` decides what a tile may claim
+  about its value, `DashboardApp.tsx` renders. Both entries share `lib/auth`,
+  `lib/points`, `lib/theme` and `TokenPrompt`.
+
 ## Stores (`store/`)
 
 State that outlives a component lives in Zustand stores; components
@@ -126,9 +133,14 @@ Context values, library entries and saved versions, loaded when their panel
 or dialog opens. `projectStore.restore` saves pending edits first and then
 reloads the open flow (`flowStore.reloadDocument`).
 
+### `pointStore.ts`
+
+Reads and writes data points and tiles over REST. It keeps nothing: values
+change all the time.
+
 ### `notificationStore.ts`
 
-Toasts. `notify(type, message, duration?)` works outside React so stores and
+Toasts. `notify(type, message, duration?, link?)` works outside React so stores and
 the event binding can raise one; `ToastHost` renders them.
 
 ### `bindServerEvents.ts`

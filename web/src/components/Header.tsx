@@ -5,6 +5,7 @@ import { SUPPORTED_LANGUAGES, setLanguage, type Language } from '../i18n';
 import { THEME_PREFERENCES, useThemeStore, type ThemePreference } from '../lib/theme';
 import { getUser, logout } from '../lib/auth';
 import { WebSocketStatus } from './WebSocketStatus';
+import { DASHBOARD_URL } from '../lib/points';
 
 export interface HeaderProps {
   hasFlow: boolean;
@@ -256,6 +257,7 @@ export function Header({
               {onSearch && <MenuItem onClick={runAndClose(onSearch)}>{t('header.search')}</MenuItem>}
               {onLibrary && <MenuItem onClick={runAndClose(onLibrary)}>{t('header.library')}</MenuItem>}
               {onVersions && <MenuItem onClick={runAndClose(onVersions)}>{t('header.versions')}</MenuItem>}
+              <MenuItem onClick={runAndClose(() => window.open(DASHBOARD_URL, '_blank', 'noopener'))}>{t('header.dashboard')}</MenuItem>
               <div className="my-1 border-t border-line" />
               <MenuSection label={t('language.label')} />
               {SUPPORTED_LANGUAGES.map((language: Language) => (

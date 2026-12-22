@@ -15,8 +15,20 @@ const keepPlaceholder: Plugin = {
   },
 };
 
+// The dashboards (/d/<id>) are a page of their own; the Go server does the
+// same in spaHandler.
+const dashboardPage: Plugin = {
+  name: 'go-red-dashboard-page',
+  configureServer(server) {
+    server.middlewares.use((req, _res, next) => {
+      if (/^\/d(\/|\?|$)/.test(req.url ?? '')) req.url = '/dashboard.html';
+      next();
+    });
+  },
+};
+
 export default defineConfig({
-  plugins: [react(), keepPlaceholder],
+  plugins: [react(), keepPlaceholder, dashboardPage],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
@@ -27,6 +39,9 @@ export default defineConfig({
     outDir,
     emptyOutDir: true,
     sourcemap: true,
+    rollupOptions: {
+      input: { index: path.resolve(__dirname, 'index.html'), dashboard: path.resolve(__dirname, 'dashboard.html') },
+    },
   },
   server: {
     port: 5173,
@@ -35,6 +50,7 @@ export default defineConfig({
       // policy compares it with the browser's Origin (localhost:5173).
       '/api': {
         target: 'http://localhost:8080',
+        ws: true,
       },
       '/auth': {
         target: 'http://localhost:8080',

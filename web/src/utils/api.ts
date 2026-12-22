@@ -7,7 +7,7 @@ import type {
   NodeMetadata,
   DeployResponse,
 } from '../types/api';
-import type { ConfigNode, DeployAllResponse, DeployedFlow, LibraryEntry, LibraryItem, LinkTarget, ProjectContent, ProjectVersion, RestoreRequest, SaveVersionRequest, ScheduleResponse, SearchResponse, Subflow } from '../types/generated';
+import type { AddTileRequest, ConfigNode, Dashboard, DeployAllResponse, DeployedFlow, LibraryEntry, LibraryItem, LinkTarget, PointDefinition, PointState, ProjectContent, ProjectVersion, RestoreRequest, SaveVersionRequest, ScheduleResponse, SearchResponse, Subflow } from '../types/generated';
 
 import { authHeaders, authRequired } from '../lib/auth';
 
@@ -199,6 +199,23 @@ export const saveLibraryItem = (kind: LibraryKind, path: string, item: LibraryIt
   apiRequest<void, LibraryItem>('PUT', libraryPath(kind, path), item);
 
 export const deleteLibraryItem = (kind: LibraryKind, path: string): Promise<void> => apiRequest<void>('DELETE', libraryPath(kind, path));
+
+const pointPath = (path: string) => `/points/${path.split('/').map(encodeURIComponent).join('/')}`;
+
+/** Every data point with its value (docs/PROTOCOL.md, "Data points and dashboards"). */
+export const fetchPoints = (): Promise<PointState[]> => apiRequest<PointState[]>('GET', '/points');
+
+/** A data point; ApiError 404 when nobody has defined or written it. */
+export const fetchPoint = (path: string): Promise<PointState> => apiRequest<PointState>('GET', pointPath(path));
+
+/** Defines a new data point; ApiError 409 when it is defined already. */
+export const createPoint = (point: PointDefinition): Promise<PointState> => apiRequest<PointState, PointDefinition>('POST', '/points', point);
+
+export const savePoint = (point: PointDefinition): Promise<PointState> => apiRequest<PointState, PointDefinition>('PUT', pointPath(point.path), point);
+
+/** Puts a data point on a dashboard, once. */
+export const addTile = (dashboardId: string, tile: AddTileRequest): Promise<Dashboard> =>
+  apiRequest<Dashboard, AddTileRequest>('POST', `/dashboards/${encodeURIComponent(dashboardId)}/tiles`, tile);
 
 /** Saved versions, newest first; `after` continues behind a version. */
 export const fetchVersions = (after = ''): Promise<ProjectVersion[]> => apiRequest<ProjectVersion[]>('GET', `/project/versions${after ? `?after=${after}` : ''}`);

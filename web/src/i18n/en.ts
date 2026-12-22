@@ -1,3 +1,5 @@
+import { authEn } from './auth';
+
 const en = {
   app: {
     loadingFlows: 'Loading flows…',
@@ -10,6 +12,7 @@ const en = {
     de: 'Deutsch',
   },
   header: {
+    dashboard: 'Open dashboard',
     versions: 'Versions…',
     showChanges: 'Show changes…',
     search: 'Search all flows…',
@@ -48,6 +51,7 @@ const en = {
     failed: 'Could not resolve the conflict: {{message}}',
   },
   context: {
+    showOnDashboard: 'Show on dashboard',
     saveLibrary: 'Save to library…',
     group: 'Group selection',
     ungroup: 'Ungroup',
@@ -320,6 +324,10 @@ const en = {
     counts: '{{nodes}} nodes · {{connections}} connections',
   },
   toast: {
+    onDashboard: 'On the dashboard: {{name}}',
+    onDashboardDeploy: 'On the dashboard: {{name}}. Deploy the flow to see its values.',
+    openDashboard: 'Open',
+    dashboardFailed: 'Could not put it on the dashboard: {{error}}',
     subflowCreated: 'Subflow "{{name}}" created',
     subflowCreateFailed: 'Could not create the subflow: {{message}}',
     subflowDeleted: 'Subflow deleted',
@@ -352,21 +360,7 @@ const en = {
     running: 'running',
     error: 'error',
   },
-  auth: {
-    title: 'Sign in',
-    text: 'This Go-RED server requires an access token. Enter the token it was started with (-auth-token or GORED_AUTH_TOKEN).',
-    placeholder: 'Access token',
-    submit: 'Continue',
-    loginText: 'Sign in with your Go-RED user name and password.',
-    username: 'User name',
-    password: 'Password',
-    loginFailed: 'Wrong user name or password.',
-    loginError: 'Signing in failed. Try again in a moment.',
-    useToken: 'Use an access token',
-    useLogin: 'Sign in with a user name',
-    signedInAs: 'Signed in as {{user}}',
-    signOut: 'Sign out',
-  },
+  auth: authEn,
   subflow: {
     defaultName: 'Subflow',
     namePrompt: 'Name of the new subflow',
@@ -451,6 +445,30 @@ const en = {
     settings: 'Flow',
     kind: { added: 'added', removed: 'removed', changed: 'changed', moved: 'moved' },
     property: { type: 'Type', name: 'Name', description: 'Description', disabled: 'Disabled', config: 'Settings' },
+  },
+  point: {
+    title: 'Data point',
+    hint: 'Applies at once and to every dashboard, without a deploy.',
+    fresh: 'New data point. It appears with the first value.',
+    current: 'Current value: {{value}}',
+    noValue: 'No value yet',
+    otherSource: 'Also written by the flow “{{flow}}”.',
+    name: 'Name',
+    kind: 'Kind',
+    kinds: { auto: 'From the value', number: 'Number', boolean: 'Yes/no', text: 'Text' },
+    unit: 'Unit',
+    decimals: 'Decimal places',
+    trueText: 'Text for yes',
+    falseText: 'Text for no',
+    on: 'On',
+    off: 'Off',
+    alarmLow: 'Alarm up to',
+    warnLow: 'Warning up to',
+    warnHigh: 'Warning from',
+    alarmHigh: 'Alarm from',
+    expectedEvery: 'Value expected every (seconds)',
+    expectedHint: 'If none arrives, the dashboard shows the value as stale. Empty: never.',
+    saveFailed: 'The data point was not saved: {{error}}',
   },
   schedule: {
     next: 'Next times (server time, {{zone}})',

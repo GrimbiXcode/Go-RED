@@ -36,6 +36,7 @@ import {
   Boxes,
   Copy,
   CopyPlus,
+  Gauge,
   Group as GroupIcon,
   LayoutGrid,
   Maximize,
@@ -57,6 +58,7 @@ import { useRuntimeStore } from '../store/runtimeStore';
 import {
   alignSelection,
   autoLayoutFlow,
+  canShowOnDashboard,
   copySelection,
   createSubflowFromSelected,
   deleteSelection,
@@ -65,6 +67,7 @@ import {
   groupSelectedNodes,
   pasteClipboard,
   saveSelectionToLibrary,
+  showOnDashboard,
   toggleSelectionDisabled,
 } from '../store/editorActions';
 import { hasClipboard } from '../lib/clipboard';
@@ -569,10 +572,14 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
     setQuickAdd({ x: event.clientX, y: event.clientY });
   }, []);
 
+  const inSubflow = useFlowStore((state) => !!state.subflow);
   const menuItems = useMemo((): ContextMenuItem[] => {
     if (!menu || !flow) return [];
     if (menu.kind === 'edge') {
-      return [{ id: 'delete-wire', label: t('context.deleteWire'), icon: <Unlink />, danger: true, onSelect: () => removeConnections([menu.id!]) }];
+      return [
+        ...(inSubflow ? [] : [{ id: 'show-on-dashboard', label: t('context.showOnDashboard'), icon: <Gauge />, onSelect: () => void showOnDashboard({ connectionId: menu.id! }) }]),
+        { id: 'delete-wire', label: t('context.deleteWire'), icon: <Unlink />, danger: true, onSelect: () => removeConnections([menu.id!]) },
+      ];
     }
     if (menu.kind === 'group') {
       const groupId = menu.id!;
@@ -599,6 +606,10 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
     if (ids.length === 1) items.push({ id: 'configure', label: t('context.configure'), icon: <Settings />, onSelect: () => openConfig(ids[0]) });
     const instanceOf = ids.length === 1 && flow.nodes[ids[0]] ? subflowIdOf(flow.nodes[ids[0]].type) : null;
     if (instanceOf && onEditSubflow) items.push({ id: 'edit-subflow', label: t('context.editSubflow'), icon: <Boxes />, onSelect: () => onEditSubflow(instanceOf) });
+    const single = ids.length === 1 ? flow.nodes[ids[0]] : undefined;
+    if (!inSubflow && single && canShowOnDashboard(single)) {
+      items.push({ id: 'show-on-dashboard', label: t('context.showOnDashboard'), icon: <Gauge />, onSelect: () => void showOnDashboard({ nodeId: single.id }) });
+    }
     items.push(
       { id: 'duplicate', label: t('context.duplicate'), icon: <CopyPlus />, shortcut: 'Ctrl+D', onSelect: () => duplicateSelection() },
       { id: 'copy', label: t('context.copy'), icon: <Copy />, shortcut: 'Ctrl+C', onSelect: () => copySelection() },
@@ -627,7 +638,7 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
     }
     items.push({ id: 'sep-delete', label: '', separator: true }, { id: 'delete', label: t('context.delete'), icon: <Trash2 />, shortcut: 'Del', danger: true, onSelect: deleteSelection });
     return items;
-  }, [menu, flow, selectedNodeIds, t, removeConnections, selectAll, nodeTypes, fitView, openConfig, openGroup, ungroup, onEditSubflow]);
+  }, [menu, flow, selectedNodeIds, t, removeConnections, selectAll, nodeTypes, fitView, openConfig, openGroup, ungroup, onEditSubflow, inSubflow]);
 
   if (!flow) {
     return (

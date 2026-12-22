@@ -1,3 +1,4 @@
+import { authDe } from './auth';
 import type { TranslationResource } from './en';
 
 const de: TranslationResource = {
@@ -12,6 +13,7 @@ const de: TranslationResource = {
     de: 'Deutsch',
   },
   header: {
+    dashboard: 'Dashboard öffnen',
     versions: 'Versionen…',
     showChanges: 'Änderungen anzeigen…',
     search: 'Alle Flows durchsuchen…',
@@ -50,6 +52,7 @@ const de: TranslationResource = {
     failed: 'Der Konflikt ließ sich nicht lösen: {{message}}',
   },
   context: {
+    showOnDashboard: 'Auf Dashboard zeigen',
     saveLibrary: 'In Bibliothek speichern…',
     group: 'Auswahl gruppieren',
     ungroup: 'Gruppe auflösen',
@@ -322,6 +325,10 @@ const de: TranslationResource = {
     counts: '{{nodes}} Nodes · {{connections}} Verbindungen',
   },
   toast: {
+    onDashboard: 'Auf dem Dashboard: {{name}}',
+    onDashboardDeploy: 'Auf dem Dashboard: {{name}}. Deploye den Flow, damit Werte erscheinen.',
+    openDashboard: 'Öffnen',
+    dashboardFailed: 'Konnte nicht auf das Dashboard: {{error}}',
     subflowCreated: 'Subflow „{{name}}“ erstellt',
     subflowCreateFailed: 'Subflow konnte nicht erstellt werden: {{message}}',
     subflowDeleted: 'Subflow gelöscht',
@@ -354,21 +361,7 @@ const de: TranslationResource = {
     running: 'läuft',
     error: 'Fehler',
   },
-  auth: {
-    title: 'Anmelden',
-    text: 'Dieser Go-RED-Server verlangt ein Zugriffstoken. Gib das Token ein, mit dem er gestartet wurde (-auth-token oder GORED_AUTH_TOKEN).',
-    placeholder: 'Zugriffstoken',
-    submit: 'Weiter',
-    loginText: 'Melde dich mit deinem Go-RED-Benutzernamen und Passwort an.',
-    username: 'Benutzername',
-    password: 'Passwort',
-    loginFailed: 'Benutzername oder Passwort ist falsch.',
-    loginError: 'Die Anmeldung ist fehlgeschlagen. Versuche es gleich noch einmal.',
-    useToken: 'Mit Zugriffstoken anmelden',
-    useLogin: 'Mit Benutzernamen anmelden',
-    signedInAs: 'Angemeldet als {{user}}',
-    signOut: 'Abmelden',
-  },
+  auth: authDe,
   subflow: {
     defaultName: 'Subflow',
     namePrompt: 'Name des neuen Subflows',
@@ -453,6 +446,30 @@ const de: TranslationResource = {
     settings: 'Flow',
     kind: { added: 'neu', removed: 'entfernt', changed: 'geändert', moved: 'verschoben' },
     property: { type: 'Typ', name: 'Name', description: 'Beschreibung', disabled: 'Deaktiviert', config: 'Einstellungen' },
+  },
+  point: {
+    title: 'Datenpunkt',
+    hint: 'Gilt sofort und auf jedem Dashboard, ohne Deploy.',
+    fresh: 'Neuer Datenpunkt. Er erscheint mit dem ersten Wert.',
+    current: 'Aktueller Wert: {{value}}',
+    noValue: 'Noch kein Wert',
+    otherSource: 'Wird auch vom Flow „{{flow}}“ geschrieben.',
+    name: 'Name',
+    kind: 'Art',
+    kinds: { auto: 'Nach dem Wert', number: 'Zahl', boolean: 'Ja/Nein', text: 'Text' },
+    unit: 'Einheit',
+    decimals: 'Nachkommastellen',
+    trueText: 'Text für Ja',
+    falseText: 'Text für Nein',
+    on: 'Ein',
+    off: 'Aus',
+    alarmLow: 'Alarm bis',
+    warnLow: 'Warnung bis',
+    warnHigh: 'Warnung ab',
+    alarmHigh: 'Alarm ab',
+    expectedEvery: 'Wert erwartet alle (Sekunden)',
+    expectedHint: 'Kommt keiner, zeigt das Dashboard den Wert als veraltet. Leer: nie.',
+    saveFailed: 'Der Datenpunkt wurde nicht gespeichert: {{error}}',
   },
   schedule: {
     next: 'Nächste Zeitpunkte (Serverzeit, {{zone}})',

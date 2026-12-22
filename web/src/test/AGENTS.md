@@ -48,6 +48,8 @@ Loaded before every file:
 | `editTray.test.tsx` | `NodeEditTray` with switch, http-in and function schemas: widgets, visibility, validation, dynamic ports |
 | `debugPanel.test.tsx` | `formatPayload`, `filterDebug`, `DebugPanel` rendering from `runtimeStore` |
 | `flowCanvas.test.tsx` | `flowNodeToCanvasNode`, `connectionToEdge`, `mergeCanvasNodes` |
+| `dashboard.test.tsx` | the dashboard page: conditions, connection (silence, reconnect), tiles, headline |
+| `showOnDashboard.test.tsx` | the quick action and `PointSettings` in the tray |
 | `auth.test.tsx` | token storage, headers and subprotocols; `TokenPrompt` with a token and with user name and password (wrong password, switch, sign out) |
 
 ## Patterns

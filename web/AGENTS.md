@@ -35,6 +35,7 @@ src/
   App.tsx, index.tsx     routes, bindServerEvents(), theme and i18n bootstrap
   components/            editor UI (components/AGENTS.md)
   components/config/     edit-tray widgets
+  dashboard/             the dashboard page (/d/<id>), an entry of its own (dashboard.html)
   hooks/                 useConnectionState, useEditorShortcuts
   i18n/                  en.ts, de.ts, index.ts (detectLanguage, setLanguage)
   lib/                   auth, clipboard, flowDocument (pure edits, groups), layout, subflows, theme, wsClient
@@ -45,7 +46,7 @@ src/
   test/                  Vitest tests and setup.ts
   types/                 generated.ts (from Go) plus hand-written UI types
   utils/                 api.ts (REST client), errors.ts, id.ts, markdown.ts, nodeCategories.ts
-e2e/                     Playwright suites (editor.spec.ts, subflows.spec.ts, auth.spec.ts; fixtures/)
+e2e/                     Playwright suites (editor.spec.ts, subflows.spec.ts, auth.spec.ts, dashboard.spec.ts; fixtures/)
 ```
 
 ## Scripts (`package.json`)

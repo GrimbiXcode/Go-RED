@@ -54,7 +54,14 @@ schema, with validation. Search across all flows, a context viewer, a list
 of config nodes, a comparison before deploying, a library of reusable parts,
 and versions of all flows in a local Git repository.
 
-**Nodes.** 57 built-in node types, compiled in:
+**Dashboard.** Right-click a node and choose "Show on dashboard": its value
+appears at `/d/home`, on phones and large screens. Values come from data
+points, so a page can change without touching the flow. Limits colour a
+tile, and old values or a lost connection are never shown as current. For
+now a dashboard only shows; operating devices and editing the layout are
+planned (`docs/DASHBOARD_PLAN.md`).
+
+**Nodes.** 58 built-in node types, compiled in:
 
 | Category | Nodes |
 |---|---|
@@ -64,6 +71,7 @@ and versions of all flows in a local Git repository.
 | parser | json, xml, yaml, csv, html |
 | storage | file, file in, watch, sqlite |
 | network | http in, http response, http request, mqtt in/out, websocket in/out, tcp in/out, tcp request, udp in/out, e-mail (SMTP), e-mail in (IMAP, POP3), serial in/out, serial request, feed (RSS, Atom) |
+| dashboard | point |
 | config | mqtt-broker, tls-config, http proxy, websocket-listener, websocket-client, sqlitedb, serial-port |
 
 **Runtime.** Every deployed flow has its own message queue and a bounded
@@ -93,7 +101,7 @@ measured are in [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
 |---|---|---|
 | Runtime | one Go binary | Node.js |
 | Editor | React, embedded in the binary | bundled with the runtime |
-| Built-in nodes | 57: close to the Node-RED core palette, plus e-mail, serial port, SQLite and feed | core palette; the others as npm packages |
+| Built-in nodes | 58: close to the Node-RED core palette, plus e-mail, serial port, SQLite and feed | core palette; the others as npm packages |
 | Function node | JavaScript (goja): `msg`, several outputs, `node.send`/`done`/`status`, context, `env`, timers, `await`, On Start/On Stop; no npm modules | JavaScript (V8), the same API, npm modules |
 | Additional nodes | Go packages compiled in, or extension processes in any language (prototype), which can also host many Node-RED contrib nodes (`docs/EXTENSIONS.md`) | npm packages installed at run time |
 | Subflows, groups | yes: nested subflows with instance env, groups with env; edited on the canvas, imported and exported (no subflow status output) | yes |
