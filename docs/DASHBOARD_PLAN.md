@@ -1,6 +1,7 @@
 # Go-RED: Plan für das Dashboard
 
-Stand: 2026-12-22, Basis `63180e2`. **Status: Entwurf, noch nichts umgesetzt.** Alles unter
+Stand: 2026-12-22, Basis `63180e2`. **Status: D0 fertig bis auf
+deine Freigabe des Entwurfs, noch kein Produktcode.** Alles unter
 „Konzept“ beschreibt Absichten; Namen und Zahlen dürfen sich in Phase D0 noch ändern.
 
 **Ziel:** Bedienoberflächen für Flows, die man auf dem Handy, am Wandtablet und am großen
@@ -16,21 +17,40 @@ bestätigt ist.*
 ## 1. Was am Node-RED-Dashboard stört
 
 Grundlage: Dokumentation und Forum zu FlowFuse Dashboard 2 (Quellen am Ende). Forenbeiträge
-sind Einzelberichte, zum Teil von 2024/2025; manches kann behoben sein. Vor Beginn von D0
-prüfen wir W1–W7 einmal an einer aktuellen Installation.
+sind Einzelberichte, zum Teil von 2024/2025. In D0 haben wir die Punkte an einer aktuellen
+Installation nachgeprüft (Ergebnis in 1.1).
 
 | # | Schwachstelle | Beleg | Unsere Antwort |
 |---|---|---|---|
 | W1 | **Ein Widget ist ein Node im Flow.** Denselben Wert zweimal zeigen heißt zwei Nodes; Umgestalten der Seite ist eine Änderung am Flow samt Deploy | Aufbau von Dashboard 2; der Layout-Editor speichert in den Flow [1] | Datenpunkte trennen Flow und Darstellung (2.1) |
-| W2 | **Schalter und Wirklichkeit laufen auseinander.** Anzeige des Ist-Zustands hängt an *Passthrough* und *Indicator*; falsche Kombination führt zu Endlosschleifen | [2], [3], [4] | Soll und Ist sind getrennt, mit Bestätigung (2.3) |
+| W2 | **Schalter und Wirklichkeit laufen auseinander.** In der Grundeinstellung zeigt der Schalter nach dem Klick „ein“, egal ob etwas geschaltet hat; mit *Passthrough* und Rückführung entsteht eine Endlosschleife | 1.1, [2], [3], [4] | Soll und Ist sind getrennt, mit Bestätigung (2.3) |
 | W3 | **Diagramme sind nach einem Neustart leer**, wenn man die Daten nicht selbst sichert und wieder einspielt | [5], [6] | Verlauf gehört zum Datenpunkt und liegt auf dem Server (2.5) |
 | W4 | **Layout ist mühsam.** Ein grafischer Editor existiert, aber Zeilen richten sich nach dem höchsten Widget, Gruppen lassen Lücken, Höhen sind Vielfache von 48 px | [1], [7], [8], [9] | Layout nach Inhalt, kein Pixelraster (2.6) |
-| W5 | **Alte Werte sehen aus wie aktuelle.** Ein seit Stunden stummer Sensor zeigt weiter seine letzte Zahl | eigene Einschätzung, in D0 prüfen | Jeder Wert kennt sein Alter (2.4) |
+| W5 | **Alte Werte sehen aus wie aktuelle.** Ein seit Stunden stummer Sensor zeigt weiter seine letzte Zahl | 1.1 | Jeder Wert kennt sein Alter (2.4) |
 | W6 | **Mehrere Benutzer sind Handarbeit.** Ob eine Nachricht an alle oder einen geht, hängt an `msg._client`; geht es unterwegs verloren, sehen es alle | [10], [11] | Werte sind immer gemeinsam, Ansichten immer privat; Rechte pro Dashboard (2.7) |
 | W7 | **Bunt statt lesbar.** Gauges und Farben ohne Bedeutung; der Blick findet die Störung nicht | eigene Einschätzung | Gestaltungsregeln (3) |
+| W8 | **Befehle ohne Verbindung werden nachgeholt.** Bedienelemente bleiben frei; ein Klick geht nach dem Wiederverbinden doch noch an den Flow | 1.1 | Gesperrt ohne Verbindung, nie zwischengespeichert (2.3, 2.4) |
 
 Dazu eine Hürde am Anfang: Bis der erste Wert zu sehen ist, braucht es Page, Group, Theme und
 Widget. Bei uns genügt ein Klick auf den Node (2.2).
+
+### 1.1 Nachgeprüft
+
+Node-RED 4.1.20 mit `@flowfuse/node-red-dashboard` 1.41.0, 2026-12-22, Testflow mit Schalter,
+Text und Diagramm, bedient über Chromium:
+
+| # | Ergebnis |
+|---|---|
+| W1 | bestätigt: Layout und Widgets stehen im Flow, der Layout-Editor schreibt per `PATCH …/flows` |
+| W2 | bestätigt: Schalter ohne jede Verbindung zeigt nach dem Klick in **beiden** offenen Browsern „ein“. Mit Passthrough und Rückführung (1 ms Verzögerung): ein Klick, 2072 Durchläufe in 3 s. Passthrough ist in der Grundeinstellung aus |
+| W3 | bestätigt: nach dem Neustart sind Diagramm, Textwert und Schalterstellung weg |
+| W4 | bestätigt: Gruppe mit 118 px neben einer mit 598 px lässt 480 px leer; die nächste beginnt erst darunter. Ziehen im Layout-Editor gibt es |
+| W5 | bestätigt: Werte zeigen kein Alter; auch bei beendetem Server bleibt der letzte Wert unverändert stehen, dazu eine Meldung „Connection Lost“ |
+| W6 | teilweise: nur `ui-notification` und `ui-control` beachten in der Grundeinstellung den Client, alles andere geht an alle. Den Verlust von `_client` haben wir nicht nachgestellt |
+| W7 | nicht messbar, bleibt Einschätzung |
+| W8 | neu gefunden: Klick bei beendetem Server zeigt „ein“ und erreicht den Flow nach dem Neustart |
+
+Geladen wurden für die Testseite 4,3 MB (unkomprimiert, mit Schriften).
 
 ## 2. Konzept
 
@@ -111,7 +131,8 @@ später nachgeholt. Heikle Punkte verlangen Bestätigen oder Halten.
 ### 2.6 Layout nach Inhalt
 
 - **Dashboard → Abschnitt → Kachel.** Kein Pixelraster, keine Höhen. Eine Kachel wählt aus
-  *klein, breit, groß*; Abschnitte ordnen sie dicht an und richten Reihen aus. Umbruch nach
+  *klein, breit, groß*. Ein Abschnitt ist **ein Blatt mit feinen Linien** statt einzelner Karten;
+  Kacheln wachsen, bis die Reihe voll ist, darum gibt es darin keine Lücken. Umbruch nach
   verfügbarem Platz (Container Queries), nicht nach Gerätetyp.
 - Handy: automatisch einspaltig in derselben Reihenfolge. „Auf kleinem Bildschirm zuerst“ holt
   Wichtiges nach oben. Mehr Sonderfälle gibt es bewusst nicht.
@@ -150,7 +171,8 @@ nur über `postMessage` mit den freigegebenen Punkten. Fremder Code kommt nie an
 ## 3. Eigener Charakter
 
 1. **Ruhig, wenn alles gut ist.** Normalzustand in neutralen Tönen. Bernstein nur für Warnung,
-   Rot nur für Alarm, Akzent nur für Bedienbares. Farbe steht nie allein, immer mit Zeichen und
+   Rot nur für Alarm, Akzent nur für Bedienbares. Die ganze Kachel färbt sich, nicht ein Punkt;
+   auch Diagrammlinien sind neutral. Farbe steht nie allein, immer mit Zeichen und
    Text.
 2. **Die Zahl ist der Held.** Große Ziffern gleicher Breite, Einheit klein daneben, Beschriftung
    leise. Werte springen nicht, wenn sie sich ändern.
@@ -174,7 +196,7 @@ Deutsch und Englisch, WCAG 2.1 AA als Mindestmaß.
 | Echtzeit | eigener WebSocket `/api/dashboards/{id}/live` | der bestehende verteilt `flow:list` und Subflows an alle Clients; Dashboard-Benutzer dürfen das nicht sehen |
 | Datenmenge | nur Punkte des offenen Dashboards; neuester Wert gewinnt, höchstens 5 Aktualisierungen/s je Punkt; bei langsamer Leitung verwerfen statt stauen | kein Rückstau in den Flow |
 | Befehle | `POST /api/dashboards/{id}/commands` | „Ein Schreibweg“ (AGENTS.md); Prüfung von Recht, Art und Bereich auf dem Server, mit Rate-Limit |
-| Diagramme | schlanke Canvas-Bibliothek, Kandidat uPlot; Auswahl in D0 mit Messung | Budget |
+| Diagramme | uPlot | Messung unten |
 | Seiten | `/d/<id>` neben dem Editor | gleicher Server, gleiche Anmeldung |
 | Offline | installierbar; Hülle lädt aus dem Cache, Werte nie | Browser verlangen dafür HTTPS, das gehört in die Anleitung |
 
@@ -182,12 +204,28 @@ Neue Endpunkte laufen durch `newRouter` (Anmeldung, Herkunftsprüfung). `middlew
 `cmd/go-red/auth.go` unterscheidet heute nur lesen und schreiben; die Dashboard-Rechte brauchen
 dort eine eigene Prüfung je Pfad, die im Zweifel ablehnt.
 
+**Diagrammbibliotheken**, nur Liniendiagramm mit Achsen, 10 000 Punkte, Chromium mit 6-fach
+gedrosselter CPU, Median aus drei Läufen:
+
+| | JS (gzip) | erstes Bild | neuer Wert |
+|---|---|---|---|
+| uPlot 1.6.32 | 23 KB | 118 ms | 6 ms |
+| Chart.js 4.6.3 | 60 KB | 275 ms | 21 ms |
+| ECharts 6.1.0 | 176 KB | 348 ms | 58 ms |
+
+Auf einem echten schwachen Gerät ist das noch nicht gemessen; das gehört zur Abnahme von D4.
+
 ## 5. Phasen
 
 Jede Phase endet lauffähig, mit Tests, Doku und einem Playwright-Durchlauf gegen den echten
 Server.
 
 ### D0 — Klickbarer Entwurf und Entscheidungen
+**Stand:** erledigt bis auf die Freigabe. Entwurf: [`dashboard/prototype.html`](dashboard/prototype.html)
+(im Browser öffnen, keine Installation), mit Zuhause und Pumpstation, fünf Situationen und
+Bearbeiten-Modus. Werte und Verläufe sind erfunden. Nicht enthalten: der Weg vom Flow zum
+Datenpunkt („Auf Dashboard zeigen“); ob der Begriff verständlich ist, zeigt erst D1.
+
 - W1–W7 an aktuellem Node-RED-Dashboard nachprüfen, Tabelle berichtigen.
 - Klickbarer Entwurf mit erfundenen Werten: ein Zuhause, eine kleine Anlage; Handy, Tablet,
   Desktop; hell und dunkel; normal, Warnung, veraltet, keine Verbindung, „wird geschaltet“.
@@ -260,8 +298,7 @@ bis dahin in der Doku.
 
 ## 8. Offene Entscheidungen
 
-1. **Wofür zuerst?** Smart Home, Anlage/Werkstatt oder beides; bestimmt die Beispiele in D0.
-   Vorschlag: beides, ein Entwurf je Fall.
+1. **Wofür zuerst?** Entschieden: beides, je ein Entwurf für Zuhause und eine kleine Anlage.
 2. **Name.** Vorschlag: schlicht „Dashboard“, der eigene Charakter steckt im Produkt.
 3. **D7 überhaupt?** Vorschlag: nach D3 anhand echter `flows.json` entscheiden.
 
