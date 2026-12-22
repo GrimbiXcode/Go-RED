@@ -162,6 +162,8 @@ type DeployAllResponse struct {
 // ErrorResponse is the JSON body every REST error carries.
 type ErrorResponse struct {
 	Error string `json:"error"`
+	// Code names errors the editor explains in its own words.
+	Code string `json:"code,omitempty"`
 }
 
 // OnlyOrder reports whether the request moves the tab and changes nothing

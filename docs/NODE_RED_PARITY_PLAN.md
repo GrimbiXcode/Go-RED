@@ -675,6 +675,25 @@ Branches und Remotes.
   keine Remotes (Push und Pull gehen mit dem Git-Programm im Ordner), kein Zusammenführen.
   Das Programm wächst dadurch von 31 auf 35 MB (`-s -w`).
 
+### Phase 9 — Projektmodus (L16)
+
+Versionen gibt es seit Phase 8. Jetzt kommen Branches, Zusammenführen und der Abgleich mit
+einem Git-Server dazu, alles im Editor und ohne installiertes Git.
+
+- **Zusammenführen nach Inhalt, nicht nach Zeilen** (`internal/flowmerge`): Verglichen werden
+  Nodes, einzelne Einstellungen, Verbindungen, Gruppen und Kacheln. Ein Konflikt entsteht nur,
+  wenn beide Seiten dieselbe Einstellung verschieden ändern. Mehrzeilige Texte (Function-Code)
+  werden zeilenweise zusammengeführt. Verschobene Nodes sind nie ein Konflikt.
+- **Ein Knopf „Synchronisieren“:** speichern, holen, zusammenführen, senden. Nachgefragt wird
+  nur bei Konflikten: meine, andere oder selbst schreiben.
+- **Branches** anlegen, wechseln, zusammenführen, löschen. Einzelne Versionen rückgängig machen
+  oder übernehmen, das ganze Projekt auf eine Version zurücksetzen.
+- **Vergleich auf dem Canvas** in Farbe, zusätzlich zur Liste.
+- **Nichts geht verloren:** Geheimnisse, Verläufe der Datenpunkte und Rechte der Geräte
+  überstehen einen Branch-Wechsel. Laufende Flows ändern sich erst beim Deploy; nur ein Flow,
+  den es im anderen Branch nicht gibt, wird gestoppt, nach Rückfrage.
+- **Nicht dabei:** mehrere Projekte je Server, SSH, Tags.
+
 ---
 
 ## 3. Reihenfolge und Abhängigkeiten
@@ -692,6 +711,7 @@ Branches und Remotes.
 | 6 | Admin-API, Benutzer | 3, 3.1, 5 |
 | 7 | Erweiterbarkeit, Nodes | 1 |
 | 8 | Editor-Parität | 2, 3 |
+| 9 | Projektmodus: Branches, Zusammenführen, Git-Server | 8 |
 
 Phasen 3 und 4 können nach Phase 0 parallel zu 1 und 2 laufen, Phase 3.1 parallel zu 4, Phase 4.1
 parallel zu 5 (die Schnittstelle von `internal/jsonata` bleibt fest).

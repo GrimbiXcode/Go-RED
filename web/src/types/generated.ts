@@ -206,6 +206,7 @@ export interface LibraryItem {
 export interface ProjectVersion {
   hash: string;
   parent?: string;
+  merged?: string;
   message: string;
   author: string;
   time: string;
@@ -304,6 +305,80 @@ export interface ProjectContent {
   subflows: Subflow[];
   dashboards: Dashboard[];
   points: PointDefinition[];
+}
+
+export interface ProjectBranch {
+  name: string;
+  head: string;
+  remoteOnly?: boolean;
+}
+
+export interface ProjectRemote {
+  url: string;
+  username?: string;
+  hasToken: boolean;
+  head?: string;
+  ahead: number;
+  behind: number;
+  fetchedAt?: string;
+}
+
+export interface ProjectStatus {
+  branch: string;
+  head: string;
+  changes: number;
+  branches: ProjectBranch[];
+  remote?: ProjectRemote;
+}
+
+export interface ProjectRemoteRequest {
+  url: string;
+  username?: string;
+  token?: string;
+}
+
+export interface ProjectBranchRequest {
+  name: string;
+  from?: string;
+}
+
+export interface ProjectResolution {
+  use: string;
+  value?: any;
+}
+
+export interface ProjectMergeRequest {
+  kind: string;
+  version: string;
+  head: string;
+  preview?: boolean;
+  message?: string;
+  resolutions?: Record<string, ProjectResolution>;
+}
+
+export interface ProjectConflict {
+  key: string;
+  kind: string;
+  id: string;
+  name: string;
+  itemKind?: string;
+  itemId?: string;
+  itemName?: string;
+  nodeType?: string;
+  property?: string;
+  text?: boolean;
+  removed?: string;
+  base?: any;
+  ours?: any;
+  theirs?: any;
+}
+
+export interface ProjectMergeResult {
+  upToDate?: boolean;
+  conflicts: ProjectConflict[];
+  before: ProjectContent;
+  after: ProjectContent;
+  version?: ProjectVersion;
 }
 
 export interface SaveVersionRequest {
@@ -518,6 +593,7 @@ export interface DeployAllResponse {
 
 export interface ErrorResponse {
   error: string;
+  code?: string;
 }
 
 export interface FlowStatusEvent {
