@@ -149,6 +149,33 @@ func TestMissingPort(t *testing.T) {
 	assert.ErrorContains(t, n.Write(context.Background(), "x"), "no such port")
 }
 
+// A state that changes while a node subscribes must not be overtaken by the
+// one from before.
+func TestSubscriberHearsTheLatestStateLast(t *testing.T) {
+	l := &line{state: errConnecting, subs: map[*subscription]struct{}{}}
+	var mu sync.Mutex
+	var heard []error
+	connected := make(chan struct{})
+	first := true
+	l.subscribe(&subscription{state: func(err error) {
+		if first {
+			first = false
+			go func() { l.set(&fakeDevice{}, nil); close(connected) }()
+			select { // the new state has to wait for this one
+			case <-connected:
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		heard = append(heard, err)
+	}})
+	<-connected
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []error{errConnecting, nil}, heard)
+}
+
 func TestRequest(t *testing.T) {
 	remotes, _ := plug(t)
 	n := port(t, map[string]any{"newline": `\n`, "bin": "bin"})

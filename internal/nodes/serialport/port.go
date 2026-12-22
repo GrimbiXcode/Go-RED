@@ -77,6 +77,10 @@ type line struct {
 	cancel   context.CancelFunc
 	done     chan struct{}
 
+	// telling is held while subscribers hear of a state, so that none gets
+	// an older one last. It is taken before mu; state must not call back.
+	telling sync.Mutex
+
 	mu      sync.Mutex
 	dev     device
 	state   error // nil: connected
@@ -159,6 +163,8 @@ func (l *line) run(ctx context.Context) {
 }
 
 func (l *line) set(dev device, state error) {
+	l.telling.Lock()
+	defer l.telling.Unlock()
 	l.mu.Lock()
 	l.dev, l.state = dev, state
 	subs := l.subscribers()
@@ -248,6 +254,8 @@ func (l *line) dispatch(message []byte) {
 }
 
 func (l *line) subscribe(s *subscription) (cancel func()) {
+	l.telling.Lock()
+	defer l.telling.Unlock()
 	l.mu.Lock()
 	l.subs[s] = struct{}{}
 	state := l.state
