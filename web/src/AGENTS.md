@@ -105,8 +105,11 @@ flow places it surfaces as the thrown error), `applySubflows` (the
 UI-only, never persisted: `selectedNodeIds`, `configNodeId` (open node
 tray), `configGroupId` (open group tray), `showSubflowProperties` (only one
 tray is open at a time),
-`sidebarTab` (`'info' | 'debug' | null`), `showExport`, `showImport`,
-`showShortcuts`, `pendingSelection` (applied by the canvas after a paste).
+`sidebarTab` (`'info' | 'debug' | 'context' | 'config' | null`), `showExport`, `showImport`,
+`showShortcuts`, `showChanges`, `showLibrary`, `showVersions`,
+`searchQuery` (null = closed), `pendingSelection` (applied by the canvas
+after a paste), `pendingReveal` (a node to select and centre, survives
+opening its flow).
 `resetForFlow()` forgets per-flow UI state when another flow opens.
 
 ### `runtimeStore.ts` (`useRuntimeStore`)
@@ -116,6 +119,12 @@ Server-owned runtime data keyed by flow id: `nodeStatus`, `metrics`, `debug`
 `subscribed`. Written only by `bindServerEvents`; a flow that stops loses
 its node status and metrics. Selectors: `selectNodeStatus`,
 `selectNodeMetrics`, `selectDebug`.
+
+### `contextStore.ts`, `libraryStore.ts`, `projectStore.ts`
+
+Context values, library entries and saved versions, loaded when their panel
+or dialog opens. `projectStore.restore` saves pending edits first and then
+reloads the open flow (`flowStore.reloadDocument`).
 
 ### `notificationStore.ts`
 

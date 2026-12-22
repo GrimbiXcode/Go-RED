@@ -58,6 +58,9 @@ func (d DataDir) SubflowQuarantine() string { return filepath.Join(d.Quarantine(
 // Library holds the library entries, one folder per kind.
 func (d DataDir) Library() string { return filepath.Join(d.base, "library") }
 
+// Project is the Git repository with the versions of the flows.
+func (d DataDir) Project() string { return filepath.Join(d.base, "project") }
+
 // Context is the directory of the localfilesystem context stores.
 func (d DataDir) Context() string { return filepath.Join(d.base, "context") }
 

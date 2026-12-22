@@ -14,6 +14,7 @@ import { ConfigNodesPanel } from './ConfigNodesPanel';
 import { SearchDialog } from './SearchDialog';
 import { ChangesDialog } from './ChangesDialog';
 import { LibraryDialog } from './LibraryDialog';
+import { VersionsDialog } from './VersionsDialog';
 import { SidebarTabs, InfoTabIcon, DebugTabIcon, ContextTabIcon, ConfigTabIcon } from './SidebarTabs';
 import { StatusBar } from './StatusBar';
 import { ExportModal } from './ExportModal';
@@ -108,6 +109,9 @@ export function FlowEditor() {
   const setShowChanges = useEditorStore((state) => state.setShowChanges);
   const showLibrary = useEditorStore((state) => state.showLibrary);
   const setShowLibrary = useEditorStore((state) => state.setShowLibrary);
+  const showVersions = useEditorStore((state) => state.showVersions);
+  const setShowVersions = useEditorStore((state) => state.setShowVersions);
+  const closeVersions = useCallback(() => setShowVersions(false), [setShowVersions]);
   const requestReveal = useEditorStore((state) => state.requestReveal);
   const lastFlowId = useRef<string | null>(null);
   if (flowId) lastFlowId.current = flowId;
@@ -401,6 +405,7 @@ export function FlowEditor() {
         onImport={() => setShowImport(true)}
         onSearch={() => openSearch()}
         onLibrary={() => setShowLibrary(true)}
+        onVersions={() => setShowVersions(true)}
         onShowChanges={() => setShowChanges(true)}
       />
 
@@ -490,6 +495,8 @@ export function FlowEditor() {
           disabled={!flow}
         />
       )}
+
+      {showVersions && <VersionsDialog onClose={closeVersions} />}
 
       <ShortcutHelp isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />
     </div>

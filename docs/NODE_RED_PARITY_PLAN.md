@@ -654,6 +654,27 @@ Erweiterungsmodell ist ein Prototyp.
 - Flowübergreifende Suche, Diff vor Deploy, Bibliothek, Config-Node-Verwaltung.
 - Projects (Git) als letzter Schritt.
 
+**Status: umgesetzt** (2026-12-22, Branch `claude/fervent-davinci-repg5i`), Projects ohne
+Branches und Remotes.
+
+- **Kontext-Tab:** Werte des ausgewählten Nodes, des offenen Flows und des globalen Kontexts je
+  Store, mit Aktualisieren und Löschen. Nodes in Subflow-Instanzen fehlen (wie in der REST-API).
+- **Inject-Zeitplan:** Wochentage als Checkboxen, Uhrzeit-Picker, die nächsten fünf Zeitpunkte in
+  Serverzeit (`GET /api/nodes/inject/schedule`). Ein ungültiger Zeitplan sperrt „Done“.
+- **Suche** über alle Flows und Subflows (Ctrl+Shift+F, `GET /api/search`), auch in den
+  Einstellungen der Nodes, nie in Geheimnissen. Filter: `type:`, `is:disabled`, `uses:<id>`.
+- **Diff vor Deploy** im Deploy-Menü: Nodes, Verbindungen, Gruppen und Einstellungen gegen den
+  laufenden Stand. Derselbe Vergleich steht im Dialog bei Speicherkonflikten.
+- **Config-Nodes:** Tab mit allen Config-Nodes und ihrer Verwendung. In Go-RED gehören sie zu
+  einem Flow; globale Config-Nodes wie in Node-RED gibt es weiterhin nicht.
+- **Bibliothek** für Flow-Teile, Funktionscode und Templates im Datenverzeichnis. Eigenes
+  Format; Node-REDs `/library`-Endpunkte gibt es nicht.
+- **Projects:** eine Git-Ablage pro Datenverzeichnis (`<dataDir>/project`, go-git, kein
+  installiertes Git nötig): Versionen speichern, vergleichen, einzelne Flows wiederherstellen.
+  Geheimnisse stehen nicht darin. Abweichungen: ein Projekt statt mehrerer, keine Branches,
+  keine Remotes (Push und Pull gehen mit dem Git-Programm im Ordner), kein Zusammenführen.
+  Das Programm wächst dadurch von 31 auf 35 MB (`-s -w`).
+
 ---
 
 ## 3. Reihenfolge und Abhängigkeiten

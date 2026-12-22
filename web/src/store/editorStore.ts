@@ -31,6 +31,7 @@ interface EditorState {
   showChanges: boolean;
   /** The library of flow parts. */
   showLibrary: boolean;
+  showVersions: boolean;
   /** Survives resetForFlow, because it is set before the flow opens. */
   pendingReveal: RevealRequest | null;
   /** Nodes the canvas should select on its next render (after a paste). */
@@ -52,6 +53,7 @@ interface EditorState {
   closeSearch: () => void;
   setShowChanges: (show: boolean) => void;
   setShowLibrary: (show: boolean) => void;
+  setShowVersions: (show: boolean) => void;
   requestReveal: (request: RevealRequest) => void;
   clearReveal: () => void;
   requestSelection: (ids: string[]) => void;
@@ -75,6 +77,7 @@ export const useEditorStore = create<EditorState>((set) => ({
   searchQuery: null,
   showChanges: false,
   showLibrary: false,
+  showVersions: false,
   pendingReveal: null,
   pendingSelection: null,
 
@@ -94,6 +97,7 @@ export const useEditorStore = create<EditorState>((set) => ({
   closeSearch: () => set({ searchQuery: null }),
   setShowChanges: (show) => set({ showChanges: show }),
   setShowLibrary: (show) => set({ showLibrary: show }),
+  setShowVersions: (show) => set({ showVersions: show }),
   requestReveal: (request) => set({ pendingReveal: request }),
   clearReveal: () => set({ pendingReveal: null }),
   requestSelection: (ids) => set({ pendingSelection: ids, selectedNodeIds: ids }),

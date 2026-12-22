@@ -27,6 +27,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
 	"github.com/GrimbiXcode/Go-RED/internal/extension"
+	"github.com/GrimbiXcode/Go-RED/internal/history"
 	"github.com/GrimbiXcode/Go-RED/internal/nodered"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/state"
@@ -159,7 +160,6 @@ func main() {
 		slog.Error("failed to open the data directory", "err", err)
 		os.Exit(1)
 	}
-	library := state.NewLibrary(data)
 
 	flowEngine := engine.NewFlowEngine(engine.EngineConfig{
 		MessageBufferSize:   config.MaxMessages,
@@ -193,7 +193,8 @@ func main() {
 		Addr: ":" + strconv.Itoa(config.Port),
 		Handler: newRouter(flowEngine, nodeRegistry, wsHandler, routerOptions{
 			WebDir:              config.WebUIDir,
-			Library:             library,
+			Library:             state.NewLibrary(data),
+			Project:             newProject(data.Project()),
 			AuthToken:           config.AuthToken,
 			AllowedOrigins:      config.AllowedOrigins,
 			RateLimitPerMinute:  config.RateLimit,
@@ -334,12 +335,15 @@ type server struct {
 	adminMu sync.Mutex
 	// library is nil when the server runs without a data directory (tests).
 	library *state.Library
+	// project is nil likewise.
+	project *history.Repo
 }
 
 // routerOptions is the part of the configuration the HTTP layer needs.
 type routerOptions struct {
 	WebDir             string
 	Library            *state.Library
+	Project            *history.Repo
 	AuthToken          string
 	AllowedOrigins     []string
 	RateLimitPerMinute int
@@ -358,7 +362,7 @@ func newRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.W
 	if ws != nil {
 		notify = ws
 	}
-	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, web: webHandler(opts.WebDir)}
+	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, web: webHandler(opts.WebDir)}
 	limiter := newRateLimiter(opts.RateLimitPerMinute)
 	auth := newAuthenticator(opts)
 	logins := newRateLimiter(opts.RateLimitPerMinute)
@@ -387,6 +391,10 @@ func newRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.W
 	mux.HandleFunc("GET /api/config-nodes", s.handleGetConfigNodes)
 	mux.HandleFunc("GET /api/flows/{id}/deployed", s.handleGetDeployed)
 	mux.HandleFunc("GET /api/nodes/inject/schedule", s.handleInjectSchedule)
+	mux.HandleFunc("GET /api/project/versions", s.handleListVersions)
+	mux.HandleFunc("POST /api/project/versions", s.handleSaveVersion)
+	mux.HandleFunc("GET /api/project/versions/{version}", s.handleGetVersion)
+	mux.HandleFunc("POST /api/project/restore", s.handleRestoreVersion)
 	mux.HandleFunc("GET /api/library/{kind}", s.handleListLibrary)
 	mux.HandleFunc("GET /api/library/{kind}/{path...}", s.handleGetLibraryItem)
 	mux.HandleFunc("PUT /api/library/{kind}/{path...}", s.handlePutLibraryItem)

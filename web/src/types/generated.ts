@@ -181,6 +181,30 @@ export interface LibraryItem {
   text?: string;
 }
 
+export interface ProjectVersion {
+  hash: string;
+  parent?: string;
+  message: string;
+  author: string;
+  time: string;
+}
+
+export interface ProjectContent {
+  version?: ProjectVersion;
+  flows: Flow[];
+  subflows: Subflow[];
+}
+
+export interface SaveVersionRequest {
+  message: string;
+}
+
+export interface RestoreRequest {
+  version: string;
+  kind: string;
+  id: string;
+}
+
 export interface DeployResponse {
   flowId: string;
   status: FlowStatus;

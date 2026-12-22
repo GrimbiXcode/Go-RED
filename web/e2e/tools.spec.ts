@@ -113,4 +113,30 @@ test.describe('editor tools', () => {
     await page.getByTestId('library-entry').click();
     await expect(page.locator('.react-flow__node').filter({ hasText: 'Counter' })).toBeInViewport();
   });
+
+  test('a saved version brings a flow back', async ({ page, request }) => {
+    page.on('dialog', (dialog) => void dialog.accept());
+    await page.goto('/flow/tools-a');
+    await page.getByRole('button', { name: 'Main menu' }).click();
+    await page.getByRole('menuitem', { name: 'Versions…' }).click();
+    const dialog = page.getByTestId('versions-dialog');
+    await dialog.getByLabel('What changed?').fill('before the rename');
+    await dialog.getByRole('button', { name: 'Save version' }).click();
+    await expect(dialog.getByTestId('version').first()).toContainText('before the rename');
+    await dialog.getByRole('button', { name: 'Close' }).click();
+
+    await canvasNode(page, 'ta-fn').getByText('Counter').dblclick();
+    await page.locator('#node-name').fill('Renamed');
+    await page.getByTestId('config-done').click();
+    await page.getByRole('button', { name: 'Main menu' }).click();
+    await page.getByRole('menuitem', { name: 'Versions…' }).click();
+    const item = dialog.getByTestId('version-item').filter({ hasText: 'Tools A' });
+    await item.getByRole('button', { name: 'Tools A' }).click();
+    await expect(item).toContainText('Counter → Renamed');
+    await item.getByRole('button', { name: 'Restore' }).click();
+    await expect(item).toBeHidden();
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await expect(canvasNode(page, 'ta-fn')).toContainText('Counter');
+    expect((await (await request.get('/api/flows/tools-a')).json()).nodes['ta-fn'].name).toBe('Counter');
+  });
 });

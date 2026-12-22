@@ -50,7 +50,9 @@ to grid, align, distribute and auto-layout, context menus, quick-add by
 double-click, dropping a node onto a wire to insert it, keyboard shortcuts
 (`?` lists them), flow tabs you can reorder, light and dark theme, English
 and German. Node settings are edited in a tray generated from each node's
-schema, with validation.
+schema, with validation. Search across all flows, a context viewer, a list
+of config nodes, a comparison before deploying, a library of reusable parts,
+and versions of all flows in a local Git repository.
 
 **Nodes.** 57 built-in node types, compiled in:
 

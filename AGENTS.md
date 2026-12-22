@@ -20,6 +20,7 @@ internal/extension/    node types from other processes (JSON lines over stdin/st
 extensions/            example extension and the host for Node-RED contrib nodes (JS)
 internal/nodered/      Node-RED flows.json import and export
 internal/state/        data directory layout, flow store (schemaVersion, backups, quarantine)
+internal/history/      versions of the flows in a Git repository (go-git)
 internal/dto/          wire types for REST and WebSocket (source of generated.ts)
 internal/typedvalue/   msg/flow/global/str/num/json typed values and property refs
 internal/jsonata/      JSONata in Go (port of the reference; official test suite)

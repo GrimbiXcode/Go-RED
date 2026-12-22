@@ -311,3 +311,43 @@ func (e *FlowEngine) GetDeployed(flowID string) (*DeployedFlow, error) {
 // StripSecrets removes the secret properties of nodes in place, for copies
 // that leave the flow (the library).
 func (e *FlowEngine) StripSecrets(nodes map[string]*Node) { e.stripNodes(nodes) }
+
+// ExportAll returns copies of every flow and subflow without any secret,
+// as one consistent state (versions of the project).
+func (e *FlowEngine) ExportAll() ([]*Flow, []*Subflow) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	flows := make([]*Flow, 0, len(e.flows))
+	for _, def := range e.flows {
+		c := def.Clone()
+		e.stripSecrets(c)
+		flows = append(flows, c)
+	}
+	subflows := make([]*Subflow, 0, len(e.subflows))
+	for _, sf := range e.subflows {
+		c := sf.Clone()
+		e.stripNodes(c.Nodes)
+		subflows = append(subflows, c)
+	}
+	return flows, subflows
+}
+
+// KeepSecrets prepares nodes without secrets (an exported version) to
+// replace old in UpdateFlow or UpdateSubflow: where a node of the same ID
+// and type has a secret now, it keeps it.
+func (e *FlowEngine) KeepSecrets(old, nodes map[string]*Node) {
+	for id, n := range nodes {
+		now, ok := old[id]
+		if !ok || now.Type != n.Type {
+			continue
+		}
+		for _, field := range e.secretFields(n.Type) {
+			if isSet(now.Config[field]) && !isSet(n.Config[field]) {
+				if n.Config == nil {
+					n.Config = map[string]any{}
+				}
+				n.Config[field] = registry.SecretPlaceholder
+			}
+		}
+	}
+}

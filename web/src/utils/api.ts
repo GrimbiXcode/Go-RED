@@ -7,7 +7,7 @@ import type {
   NodeMetadata,
   DeployResponse,
 } from '../types/api';
-import type { ConfigNode, DeployAllResponse, DeployedFlow, LibraryEntry, LibraryItem, LinkTarget, ScheduleResponse, SearchResponse, Subflow } from '../types/generated';
+import type { ConfigNode, DeployAllResponse, DeployedFlow, LibraryEntry, LibraryItem, LinkTarget, ProjectContent, ProjectVersion, RestoreRequest, SaveVersionRequest, ScheduleResponse, SearchResponse, Subflow } from '../types/generated';
 
 import { authHeaders, authRequired } from '../lib/auth';
 
@@ -199,6 +199,16 @@ export const saveLibraryItem = (kind: LibraryKind, path: string, item: LibraryIt
   apiRequest<void, LibraryItem>('PUT', libraryPath(kind, path), item);
 
 export const deleteLibraryItem = (kind: LibraryKind, path: string): Promise<void> => apiRequest<void>('DELETE', libraryPath(kind, path));
+
+/** Saved versions, newest first; `after` continues behind a version. */
+export const fetchVersions = (after = ''): Promise<ProjectVersion[]> => apiRequest<ProjectVersion[]>('GET', `/project/versions${after ? `?after=${after}` : ''}`);
+
+/** The flows and subflows of a version, or of the current drafts ("current"). */
+export const fetchVersion = (version: string): Promise<ProjectContent> => apiRequest<ProjectContent>('GET', `/project/versions/${version}`);
+
+export const saveVersion = (message: string): Promise<ProjectVersion> => apiRequest<ProjectVersion, SaveVersionRequest>('POST', '/project/versions', { message });
+
+export const restoreVersion = (request: RestoreRequest): Promise<void> => apiRequest<void, RestoreRequest>('POST', '/project/restore', request);
 
 export const getWebSocketUrl = (): string => {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';

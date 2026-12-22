@@ -55,6 +55,7 @@ path. Components export only named symbols (no default exports).
 | `SearchDialog.tsx` | Search over all flows (Ctrl+Shift+F); picking a hit goes through `editorStore.requestReveal`, which `FlowCanvas` serves once the flow is drawn. |
 | `ChangesDialog.tsx`, `FlowDiffView.tsx` | What a deploy would change (`lib/flowDiff` over `GET /api/flows/{id}/deployed`); `ConflictDialog` shows the same view against the server's version. |
 | `LibraryDialog.tsx`, `TextLibrary.tsx` | Library of flow parts, and the load/save buttons for function code and templates in the tray (`libraryStore`). |
+| `VersionsDialog.tsx` | Versions of all flows (`projectStore`): save, compare with the version before or with now, restore single flows and subflows. |
 | `SchedulePreview.tsx` | Next times of an inject node in the tray; a schedule the server refuses blocks Done. |
 | `ShortcutHelp.tsx` | Keyboard reference opened with `?` (`shortcut-help`). |
 | `JsonTree.tsx` | Collapsible JSON view used by debug entries. |

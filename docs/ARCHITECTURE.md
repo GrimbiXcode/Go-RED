@@ -247,6 +247,7 @@ context for application state.
 | `nodeTypesStore` | the node type catalogue (`GET /api/nodes`) | read-only |
 | `editorStore` | selection, open config tray, sidebar tab, dialogs | UI-only, never persisted |
 | `runtimeStore` | node status, per-node counters and the debug feed the server pushes for the subscribed flow | server-owned, read-only for the UI; filled by `flow:snapshot` and runtime events (`store/bindServerEvents.ts`) |
+| `contextStore`, `libraryStore`, `projectStore` | context values, library entries, saved versions | loaded when their panel or dialog opens; their writes go through REST |
 | `notificationStore` | toasts | raised from stores and components alike |
 
 ### One write path
@@ -351,6 +352,19 @@ implementation:
   dragging reorders (persisted as `Flow.order`, see `docs/PROTOCOL.md`),
   the context menu duplicates or deletes, and a dot marks flows that
   changed since their last deploy.
+
+### Search, comparison, library and versions
+
+- **Search and config nodes** ask the server (`GET /api/search`,
+  `GET /api/config-nodes`), because the editor holds only the open flow.
+- **Comparison** (`lib/flowDiff.ts`) works on two flow documents. The same
+  view shows the draft against the deployed snapshot, against the server's
+  version in a save conflict, and one saved version against another.
+- **Library** (`internal/state/library.go`) keeps flow parts, function code
+  and templates as files in the data directory.
+- **Versions** (`internal/history`, `cmd/go-red/project.go`) are commits in
+  `<dataDir>/project`, made with go-git. Restoring writes a draft through
+  the engine like any other edit; see `docs/PROTOCOL.md`.
 
 ### Import and export
 

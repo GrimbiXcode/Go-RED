@@ -31,6 +31,7 @@ export interface HeaderProps {
   onImport: () => void;
   onSearch?: () => void;
   onLibrary?: () => void;
+  onVersions?: () => void;
   /** Compare the draft with what runs. */
   onShowChanges?: () => void;
 }
@@ -101,6 +102,7 @@ export function Header({
   onImport,
   onSearch,
   onLibrary,
+  onVersions,
   onShowChanges,
 }: HeaderProps) {
   const { t, i18n } = useTranslation();
@@ -253,6 +255,7 @@ export function Header({
               <MenuItem onClick={runAndClose(onImport)}>{t('header.import')}</MenuItem>
               {onSearch && <MenuItem onClick={runAndClose(onSearch)}>{t('header.search')}</MenuItem>}
               {onLibrary && <MenuItem onClick={runAndClose(onLibrary)}>{t('header.library')}</MenuItem>}
+              {onVersions && <MenuItem onClick={runAndClose(onVersions)}>{t('header.versions')}</MenuItem>}
               <div className="my-1 border-t border-line" />
               <MenuSection label={t('language.label')} />
               {SUPPORTED_LANGUAGES.map((language: Language) => (

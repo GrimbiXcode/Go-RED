@@ -109,6 +109,8 @@ export interface FlowState {
   setDeployMode: (mode: DeployMode) => void;
   /** Ends a save conflict: reload the server's version (dropping local changes) or save the local one over it. */
   resolveConflict: (choice: 'reload' | 'overwrite') => Promise<void>;
+  /** Loads the open flow or subflow again after the server changed it (a restored version). */
+  reloadDocument: () => Promise<void>;
   undeploy: () => Promise<void>;
 
   addNode: (type: string, position: { x: number; y: number }, name?: string) => string | null;
@@ -596,6 +598,18 @@ export const useFlowStore = create<FlowState>((set, get) => {
         saveError: null,
       }));
       await get().flushSave();
+    },
+
+    reloadDocument: async () => {
+      const { flow, subflow } = get();
+      if (!flow) return;
+      if (subflow) {
+        const current = await api.fetchSubflow(subflow.id);
+        if (get().subflow?.id === current.id) set({ subflow: current, flow: subflowToFlow(current), ...initialDocumentState });
+        return;
+      }
+      const current = await api.fetchFlow(flow.id);
+      if (get().flow?.id === current.id) set({ flow: current, ...initialDocumentState });
     },
 
     undeploy: async () => {

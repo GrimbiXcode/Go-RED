@@ -51,6 +51,10 @@ the server log).
 | `GET /api/config-nodes` | – | `ConfigNode[]` | the config nodes (category `config`) of every flow and subflow, with the IDs of the nodes that use them (`usedBy`) |
 | `GET /api/flows/{id}/deployed` | – | `DeployedFlow` | the definition a running flow was deployed with, to compare it with the draft. Secrets are masked, so `changedSecrets` lists per node the secret properties that differ; `changedSubflows` are subflows edited since. `409` when the flow does not run |
 | `GET /api/nodes/inject/schedule` | – | `ScheduleResponse` | the next five times an inject node fires. The query holds its schedule properties (`repeat`, `at`, `days`, `crontab`, `betweenEvery`, `betweenStart`, `betweenEnd`); times are RFC 3339 in the server's time zone. An invalid schedule answers `200` with `error` |
+| `GET /api/project/versions?after=` | – | `ProjectVersion[]` | saved versions, newest first, 50 at a time; `after` is the hash to continue behind. See [Versions](#versions) |
+| `POST /api/project/versions` | `{message}` | `201` `ProjectVersion` | saves all flows and subflows; `409` when nothing changed |
+| `GET /api/project/versions/{hash}` | – | `ProjectContent` | the flows and subflows of a version; `current` for the drafts in the same form |
+| `POST /api/project/restore` | `{version, kind, id}` | `204` | makes the draft of one `flow` or `subflow` what it was in a version |
 | `GET /api/library/{kind}` | – | `LibraryEntry[]` | see [Library](#library) |
 | `GET /api/library/{kind}/{path}` | – | `LibraryItem` | |
 | `PUT /api/library/{kind}/{path}` | `LibraryItem` | `204` | saves an entry, replacing one with the same path |
@@ -137,6 +141,21 @@ has up to six parts separated by `/`; each starts with a letter or digit
 and holds letters, digits, spaces and `. _ - ( )`. Secrets are removed from
 nodes when they are saved. This is Go-RED's own format; Node-RED's
 `/library` endpoints are not served.
+
+### Versions
+
+`<dataDir>/project` is a Git repository with a worktree: one file per flow
+(`flows/<id>.json`) and subflow (`subflows/<id>.json`). The first saved
+version creates it. A version holds the drafts, not what runs, without
+secrets and without what changes without an edit (status, times,
+revision). The author is the logged-in user, else `Go-RED`. Restoring
+replaces a draft, or creates the flow again if it was deleted; nodes that
+still exist keep their secrets, and the next deploy makes it run.
+
+The server needs no git installation and knows neither branches nor
+remotes. It commits to whatever branch is checked out, so the git command
+line can add a remote and push. Commits made there show up as versions,
+but do not change a flow until it is restored.
 
 ## Authentication and origins
 
