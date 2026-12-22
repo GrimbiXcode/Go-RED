@@ -21,6 +21,7 @@ extensions/            example extension and the host for Node-RED contrib nodes
 internal/nodered/      Node-RED flows.json import and export
 internal/state/        data directory layout, flow store (schemaVersion, backups, quarantine)
 internal/points/       data points: named values flows write and dashboards show
+internal/timeline/     history of the data points (SQLite, condensed)
 internal/dashboard/    dashboards (sections of tiles), one JSON file each
 internal/history/      versions of the flows in a Git repository (go-git)
 internal/dto/          wire types for REST and WebSocket (source of generated.ts)
@@ -97,6 +98,6 @@ docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, pl
 - `docs/PERFORMANCE.md` - benchmark results and how to read them
 - `docs/NEXT_LEVEL_PLAN.md` - the phased plan and what each phase changed
 - `docs/NODE_RED_PARITY_PLAN.md` - what is missing for Node-RED parity, phased
-- `docs/DASHBOARD_PLAN.md` - concept and phases of the dashboard (D1 to D3 built: data points, view, controls, editor)
+- `docs/DASHBOARD_PLAN.md` - concept and phases of the dashboard (D1 to D4 built: data points, view, controls, editor, history)
 
 Go 1.25+, Node 22 for building the editor (18+ runs the tests).

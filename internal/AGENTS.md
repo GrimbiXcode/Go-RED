@@ -12,6 +12,7 @@ internal/
 ├── engine/      flow definitions, per-flow runtime, routing, runtime events
 ├── extension/   node types from other processes (JSON lines over stdin/stdout)
 ├── points/      data points (definitions in points.json, values and commands in memory), implements registry.PointSink
+├── timeline/    history.db: what data points were, condensed; written in batches
 ├── dashboard/   dashboards/<id>.json: sections of tiles that show points; publish under a revision check
 ├── nodered/     Node-RED flows.json import/export (engine.Flow <-> Node-RED arrays; ExportAll/AdminID for the admin API)
 ├── nodes/       one package per built-in node type, plus nodes/base helpers
@@ -29,7 +30,8 @@ typedvalue   imports no other internal package
 webui        imports no other internal package
 engine       -> registry
 state        -> engine, registry (implements engine.FlowStore, registry.ContextStorage)
-points       -> registry, state
+timeline     -> state
+points       -> registry, state, timeline
 dashboard    -> points, state
 nodered      -> engine
 dto          -> engine, points, dashboard

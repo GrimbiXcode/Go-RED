@@ -105,6 +105,24 @@ Portierung aus Phase 4.1 behält diese Abdeckung, besteht die offizielle
 Testsuite der Referenz, stimmt mit ihr bei zufällig erzeugten Ausdrücken
 überein und hat das Tempo der Ports.
 
+## History of data points
+
+`go test ./internal/timeline -run '^$' -bench .` (same kind of machine as
+above: 4 cores, 2.8 GHz), a point with a value every 10 s:
+
+| Benchmark | Result |
+|---|---|
+| record a value (`BenchmarkAdd`) | 22 to 30 ns, no allocation; the disk is written every 30 s by another goroutine |
+| 24 hours in 300 buckets | 9 to 14 ms |
+| 30 days in 300 buckets | 9 to 14 ms |
+
+Both queries read about 8640 rows, however often the point is written.
+Through the HTTP API of a running server 30 days took 12 to 15 ms. This has
+not been measured on a Raspberry Pi; run the same command there.
+
+A row takes about 47 bytes in the file (2.45 MB for 52 000 rows), so a number
+kept for a year comes to roughly 6 MB, one kept for 30 days to 1.2 MB.
+
 ## How the engine spends its time
 
 Per delivery the engine does one queue send (a buffered channel per flow),

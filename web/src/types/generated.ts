@@ -266,6 +266,7 @@ export interface PointDefinition {
   limits: PointLimits;
   range?: PointRange;
   expectedEvery?: number;
+  history?: number;
   control?: PointControl;
 }
 
@@ -378,6 +379,23 @@ export interface PointUsage {
   path: string;
   nodes: PointNode[];
   dashboards: DashboardSummary[];
+}
+
+export interface PointSpan {
+  from: number;
+  to: number;
+  on: boolean;
+}
+
+export interface PointHistory {
+  from: number;
+  to: number;
+  times: number[];
+  mean: (number | null)[];
+  min: (number | null)[];
+  max: (number | null)[];
+  spans: PointSpan[];
+  onMs: number;
 }
 
 export interface DeployResponse {

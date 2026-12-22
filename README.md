@@ -61,7 +61,8 @@ tile, and old values or a lost connection are never shown as current.
 Switches, buttons, sliders and selections send commands to a flow and show a
 new state only when the device has confirmed it. Dashboards are edited in
 place, with real values: drag tiles, choose size and view, then publish.
-History and charts are planned (`docs/DASHBOARD_PLAN.md`).
+A point can keep its history for up to a
+year; charts survive a restart and show where nothing was recorded.
 
 **Nodes.** 59 built-in node types, compiled in:
 

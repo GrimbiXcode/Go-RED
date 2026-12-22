@@ -5,7 +5,8 @@
 // Definitions (name, kind, unit, limits, ...) are stored in
 // <dataDir>/points.json. Values live in memory only: after a restart a
 // point has no value until its flow writes one, so an old value is never
-// mistaken for a current one.
+// mistaken for a current one. What a point was before is kept apart, in
+// internal/timeline, if its definition asks for it.
 package points
 
 import (
@@ -15,6 +16,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/GrimbiXcode/Go-RED/internal/timeline"
 )
 
 // Kind says what values a point holds and so how they are shown.
@@ -66,6 +69,9 @@ type Definition struct {
 	// ExpectedEvery is the period in seconds in which a new value should
 	// arrive; 0 means there is none, and the value never goes stale.
 	ExpectedEvery int `json:"expectedEvery,omitempty"`
+	// History is for how many days the values are kept; 0 keeps none. Only
+	// numbers and booleans have a history.
+	History int `json:"history,omitempty"`
 	// Control makes the point operable; nil means that it only shows.
 	Control *Control `json:"control,omitempty"`
 }
@@ -139,6 +145,9 @@ func (d *Definition) Validate() error {
 	}
 	if d.ExpectedEvery < 0 || d.ExpectedEvery > maxExpected {
 		return bad("expectedEvery must be between 0 and %d seconds", maxExpected)
+	}
+	if d.History < 0 || d.History > timeline.MaxDays {
+		return bad("history must be between 0 and %d days", timeline.MaxDays)
 	}
 	// From low to high; every pair, so a gap in between hides nothing.
 	order := []*float64{d.Limits.AlarmLow, d.Limits.WarnLow, d.Limits.WarnHigh, d.Limits.AlarmHigh}

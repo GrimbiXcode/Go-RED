@@ -34,6 +34,8 @@ type PointDefinition struct {
 	Limits        PointLimits `json:"limits"`
 	Range         *PointRange `json:"range,omitempty"`
 	ExpectedEvery int         `json:"expectedEvery,omitempty"`
+	// History is for how many days the values are kept, 0 for none.
+	History int `json:"history,omitempty"`
 	// Control makes the point operable.
 	Control *PointControl `json:"control,omitempty"`
 }
@@ -214,6 +216,28 @@ type AddTileRequest struct {
 	Size    dashboard.Size `json:"size,omitempty"`
 }
 
+// PointSpan is a time in which a boolean had one value.
+type PointSpan struct {
+	From int64 `json:"from"`
+	To   int64 `json:"to"`
+	On   bool  `json:"on"`
+}
+
+// PointHistory is what a point was (GET /api/point-history/{path},
+// GET /api/dashboards/{id}/history). Times are ms since 1970. A number fills
+// times, mean, min and max, which have the same length; null means that
+// nothing is known until the next time. A boolean fills spans and onMs.
+type PointHistory struct {
+	From  int64       `json:"from"`
+	To    int64       `json:"to"`
+	Times []int64     `json:"times"`
+	Mean  []*float64  `json:"mean"`
+	Min   []*float64  `json:"min"`
+	Max   []*float64  `json:"max"`
+	Spans []PointSpan `json:"spans"`
+	OnMs  int64       `json:"onMs"`
+}
+
 // LiveMessageType is the type of a message on the dashboard socket.
 type LiveMessageType string
 
@@ -294,7 +318,7 @@ func PointToWire(p points.Point, flowName func(id string) (string, bool)) PointS
 func DefinitionToWire(d points.Definition) PointDefinition {
 	out := PointDefinition{
 		Path: d.Path, Name: d.Name, Kind: d.Kind, Unit: d.Unit, Decimals: d.Decimals, TrueText: d.TrueText,
-		FalseText: d.FalseText, Limits: PointLimits(d.Limits), ExpectedEvery: d.ExpectedEvery,
+		FalseText: d.FalseText, Limits: PointLimits(d.Limits), ExpectedEvery: d.ExpectedEvery, History: d.History,
 	}
 	if d.Range != nil {
 		out.Range = &PointRange{Min: d.Range.Min, Max: d.Range.Max}
@@ -316,7 +340,7 @@ func DefinitionToWire(d points.Definition) PointDefinition {
 func PointFromWire(d PointDefinition) points.Definition {
 	def := points.Definition{
 		Path: d.Path, Name: d.Name, Kind: d.Kind, Unit: d.Unit, Decimals: d.Decimals, TrueText: d.TrueText,
-		FalseText: d.FalseText, Limits: points.Limits(d.Limits), ExpectedEvery: d.ExpectedEvery,
+		FalseText: d.FalseText, Limits: points.Limits(d.Limits), ExpectedEvery: d.ExpectedEvery, History: d.History,
 	}
 	if c := d.Control; c != nil {
 		def.Control = &points.Control{

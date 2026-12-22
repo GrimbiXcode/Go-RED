@@ -33,6 +33,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/points"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/state"
+	"github.com/GrimbiXcode/Go-RED/internal/timeline"
 	"github.com/GrimbiXcode/Go-RED/internal/webui"
 
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/batch"
@@ -170,6 +171,13 @@ func main() {
 		slog.Error("failed to open the data points", "err", err)
 		os.Exit(1)
 	}
+	history, err := timeline.Open(data)
+	if err != nil {
+		// Everything else works without it.
+		slog.Error("data points have no history", "err", err)
+	} else {
+		pointManager.SetHistory(history)
+	}
 	dashboards, err := dashboard.Open(data)
 	if err != nil {
 		slog.Error("failed to open the dashboards", "err", err)
@@ -212,6 +220,7 @@ func main() {
 			Library:             state.NewLibrary(data),
 			Project:             newProject(data.Project()),
 			Points:              pointManager,
+			History:             history,
 			Dashboards:          dashboards,
 			AuthToken:           config.AuthToken,
 			AllowedOrigins:      config.AllowedOrigins,
@@ -245,6 +254,11 @@ func main() {
 	flowEngine.Stop()
 	for _, x := range extensions {
 		x.Close()
+	}
+	if history != nil {
+		if err := history.Close(); err != nil {
+			slog.Warn("history", "err", err)
+		}
 	}
 	slog.Info("shutdown complete")
 }
@@ -357,6 +371,7 @@ type server struct {
 	project *history.Repo
 	// points and dashboards are nil likewise.
 	points     *points.Manager
+	history    *timeline.Store // nil: no history
 	dashboards *dashboard.Store
 	// allowedOrigins is the origin policy, for the dashboard socket.
 	allowedOrigins []string
@@ -368,6 +383,7 @@ type routerOptions struct {
 	Library            *state.Library
 	Project            *history.Repo
 	Points             *points.Manager
+	History            *timeline.Store
 	Dashboards         *dashboard.Store
 	AuthToken          string
 	AllowedOrigins     []string
@@ -387,7 +403,7 @@ func newRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.W
 	if ws != nil {
 		notify = ws
 	}
-	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, points: opts.Points, dashboards: opts.Dashboards, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
+	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, points: opts.Points, history: opts.History, dashboards: opts.Dashboards, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
 	limiter := newRateLimiter(opts.RateLimitPerMinute)
 	auth := newAuthenticator(opts)
 	logins := newRateLimiter(opts.RateLimitPerMinute)
@@ -429,6 +445,8 @@ func newRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.W
 	mux.HandleFunc("GET /api/points/{path...}", s.handleGetPoint)
 	mux.HandleFunc("PUT /api/points/{path...}", s.handlePutPoint)
 	mux.HandleFunc("DELETE /api/points/{path...}", s.handleDeletePoint)
+	mux.HandleFunc("GET /api/point-history/{path...}", s.handlePointHistory)
+	mux.HandleFunc("GET /api/dashboards/{id}/history", s.handleDashboardHistory)
 	mux.HandleFunc("GET /api/dashboards", s.handleListDashboards)
 	mux.HandleFunc("GET /api/point-usage", s.handlePointUsage)
 	mux.HandleFunc("POST /api/dashboards", s.handleCreateDashboard)

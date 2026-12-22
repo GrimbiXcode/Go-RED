@@ -67,6 +67,9 @@ func (d DataDir) Project() string { return filepath.Join(d.base, "project") }
 // Points is the file with the definitions of the data points.
 func (d DataDir) Points() string { return filepath.Join(d.base, "points.json") }
 
+// History is the database with the history of the data points.
+func (d DataDir) History() string { return filepath.Join(d.base, "history.db") }
+
 // Dashboards is the directory of the dashboard files.
 func (d DataDir) Dashboards() string { return filepath.Join(d.base, "dashboards") }
 

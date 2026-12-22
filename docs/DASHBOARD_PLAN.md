@@ -1,6 +1,6 @@
 # Go-RED: Plan für das Dashboard
 
-Stand: 2026-12-22, Basis `63180e2`. **Status: D0 freigegeben, D1 bis D3 fertig.**
+Stand: 2026-12-22, Basis `63180e2`. **Status: D0 freigegeben, D1 bis D4 fertig.**
 Alles unter „Konzept“ beschreibt Absichten; was gebaut ist, steht bei den Phasen und in
 `docs/PROTOCOL.md`.
 
@@ -300,6 +300,21 @@ Entscheidungen und Abweichungen vom Konzept:
 - SQLite-Verlauf, Verdichtung, kleiner Verlauf in der Wertkachel, Diagramm, Zustandsband.
 - **Abnahme:** Diagramm nach Neustart unverändert; 30 Tage bei einem Wert pro 10 s öffnen in
   unter einer Sekunde auf einem Raspberry Pi 4 (messen, nicht schätzen).
+
+**Stand:** fertig bis auf die Messung auf dem Raspberry Pi 4; dafür fehlt ein Gerät. Die Werte vom
+Entwicklungsrechner und der Befehl zum Nachmessen stehen in `docs/PERFORMANCE.md`.
+
+Entscheidungen und Abweichungen vom Konzept:
+- Verdichtet wird schon beim Schreiben: 10 Sekunden (zwei Tage lang) und 5 Minuten (bis zum Ende
+  der Aufbewahrung, höchstens 366 Tage), je mit Minimum, Maximum und Mittel. Einzelne Rohwerte
+  gibt es nicht; dafür hängt die Größe nicht davon ab, wie oft ein Gerät sendet.
+- Ja/Nein-Punkte speichern Wechsel, höchstens einen pro Sekunde. Texte haben keinen Verlauf.
+- Lücken bleiben Lücken: War der Flow oder der Server aus, wird nichts darüber gezeichnet.
+- Keine neue Darstellung: *Wert* zeigt breit den kleinen Verlauf, groß das Diagramm; Ja/Nein
+  zeigt das Zustandsband. Kacheln mit Bedienelement zeigen den Verlauf in den Details.
+- Die Abfrage geht von jetzt aus zurück (`hours`) statt über `from`/`to`. Blättern in der
+  Vergangenheit gibt es nicht.
+- Diagramme mit mehreren Punkten bleiben „Danach“ (2.8).
 
 ### D5 — Rechte und Geräte
 - `dashboard:`-Rechte, Gerätezugang mit Kopplung, Bedienprotokoll.

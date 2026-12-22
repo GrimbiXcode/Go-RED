@@ -389,6 +389,12 @@ dashboard" (`showOnDashboard` in `store/editorActions.ts`) creates point,
 node, wire and tile, and deploys the new node only if the flow ran without
 open changes.
 
+`internal/timeline` keeps the history of points that ask for one. A point
+hands its value to a `Series`, which only touches memory; one goroutine
+writes to SQLite in batches, so no flow waits for the disk. A mark says when
+the last writer went, which is how a chart knows a gap. The chart
+(`web/src/dashboard/Chart.tsx`, uPlot) is a chunk that the first chart loads.
+
 Dashboards are edited in that page (a chunk of its own, loaded on demand).
 The draft lives in the browser with undo; publishing replaces the dashboard
 as a whole under a revision check (`Store.Publish`), and `Watch` sends the

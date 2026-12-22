@@ -79,6 +79,9 @@ func (g *generator) resolveType(t reflect.Type) string {
 	case reflect.Ptr:
 		return g.resolveType(t.Elem())
 	case reflect.Slice, reflect.Array:
+		if t.Elem().Kind() == reflect.Ptr {
+			return "(" + g.resolveType(t.Elem()) + " | null)[]"
+		}
 		return g.resolveType(t.Elem()) + "[]"
 	case reflect.Map:
 		return "Record<string, " + g.resolveType(t.Elem()) + ">"
@@ -213,6 +216,7 @@ func main() {
 	g.ensureStruct(reflect.TypeOf(dto.DashboardExport{}))
 	g.ensureStruct(reflect.TypeOf(dto.DashboardImport{}))
 	g.ensureStruct(reflect.TypeOf(dto.PointUsage{}))
+	g.ensureStruct(reflect.TypeOf(dto.PointHistory{}))
 	g.ensureStruct(reflect.TypeOf(dto.DeployResponse{}))
 	g.ensureStruct(reflect.TypeOf(dto.DeployRequest{}))
 	g.ensureStruct(reflect.TypeOf(dto.DeployAllResponse{}))

@@ -16,6 +16,7 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/state"
+	"github.com/GrimbiXcode/Go-RED/internal/timeline"
 )
 
 // schemaVersion of points.json. A change of the shape needs a migration.
@@ -24,7 +25,8 @@ import (
 //	2: Definition.Control; version 1 files are valid as they are, the number
 //	   keeps an older build from dropping the controls
 //	3: Definition.Range, likewise
-const schemaVersion = 3
+//	4: Definition.History, likewise
+const schemaVersion = 4
 
 type file struct {
 	SchemaVersion int          `json:"schemaVersion"`
@@ -65,6 +67,8 @@ type entry struct {
 	source  registry.PointSource
 	writers int
 	subs    map[*Subscription]struct{}
+	// past records the values, nil without a history.
+	past *timeline.Series
 
 	listeners []*listener
 	// cmd is the last command. before is the value the point had then: a
@@ -86,6 +90,9 @@ type listener struct {
 type Manager struct {
 	file string // "" keeps definitions in memory (tests)
 	now  func() time.Time
+
+	// history is set before the first flow runs; nil keeps none.
+	history *timeline.Store
 
 	mu     sync.RWMutex
 	points map[string]*entry
@@ -130,6 +137,32 @@ func Open(data state.DataDir) (*Manager, error) {
 	return m, nil
 }
 
+// SetHistory starts to record the points that ask for it. It must be called
+// before flows run.
+func (m *Manager) SetHistory(h *timeline.Store) {
+	m.history = h
+	for _, d := range m.Definitions(nil) {
+		past := m.track(d)
+		e := m.find(d.Path, true)
+		e.mu.Lock()
+		e.past = past
+		e.mu.Unlock()
+	}
+}
+
+// track returns the series of a point, nil if it has none. It may wait for
+// the disk, so no entry may be locked.
+func (m *Manager) track(d Definition) *timeline.Series {
+	if m.history == nil || d.History == 0 {
+		return nil
+	}
+	past, err := m.history.Track(d.Path, d.History)
+	if err != nil {
+		slog.Error("history is not recorded", "point", d.Path, "err", err)
+	}
+	return past
+}
+
 func parse(raw []byte) ([]Definition, error) {
 	var f file
 	if err := json.Unmarshal(raw, &f); err != nil {
@@ -164,16 +197,13 @@ func (m *Manager) find(path string, create bool) *entry {
 }
 
 func (e *entry) snapshot() Point {
-	p := Point{Definition: e.def, Defined: e.defined, Shows: e.shows, Value: e.value, UpdatedAt: e.updated, Source: e.source, Active: e.writers > 0}
+	p := Point{Definition: e.def, Defined: e.defined, Shows: e.shows, Value: e.value, UpdatedAt: e.updated, Source: e.source, Active: e.active()}
 	if p.Shows == "" {
 		p.Shows = e.def.Kind
 	}
 	p.Listening = len(e.listeners) > 0
-	if c := e.def.Control; c != nil && c.NoFeedback && p.Listening {
-		p.Active = true
-		if p.Source.FlowID == "" {
-			p.Source = e.listeners[0].src
-		}
+	if p.Active && p.Source.FlowID == "" && p.Listening {
+		p.Source = e.listeners[0].src
 	}
 	if e.cmd != nil {
 		c := *e.cmd
@@ -187,8 +217,25 @@ func (e *entry) known() bool {
 	return e.defined || e.writers > 0 || e.value != nil || len(e.listeners) > 0
 }
 
+// active reports whether somebody sets the value: a node that writes, or for
+// a point without feedback one that takes the commands.
+func (e *entry) active() bool {
+	c := e.def.Control
+	return e.writers > 0 || c != nil && c.NoFeedback && len(e.listeners) > 0
+}
+
+// record adds the value to the history. The caller holds e.mu.
+func (e *entry) record() {
+	if e.past != nil {
+		e.past.Add(e.value, e.updated)
+	}
+}
+
 // changed tells the subscribers. The caller holds e.mu.
 func (e *entry) changed() {
+	if e.past != nil {
+		e.past.SetActive(e.active(), e.value)
+	}
 	for s := range e.subs {
 		s.mark(e.def.Path)
 	}
@@ -230,6 +277,7 @@ func (m *Manager) WritePoint(path string, value any, src registry.PointSource) e
 		return err
 	}
 	e.value, e.shows, e.updated, e.source = v, shows, m.now().UTC(), src
+	e.record()
 	e.confirm()
 	e.changed()
 	return nil
@@ -338,9 +386,14 @@ func (m *Manager) define(d Definition, replace bool) error {
 
 // apply puts a saved definition to use.
 func (m *Manager) apply(d Definition) {
+	past := m.track(d)
 	e := m.find(d.Path, true)
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if past == nil && e.past != nil {
+		e.past.SetActive(false, nil)
+	}
+	e.past = past
 	if !reflect.DeepEqual(e.def.Control, d.Control) {
 		e.dropCommand()
 	}
@@ -356,7 +409,7 @@ func (m *Manager) apply(d Definition) {
 	e.changed()
 }
 
-// Delete removes a definition and the last value. A node that still writes
+// Delete removes a definition, the last value and the history. A node that still writes
 // to the path brings the point back, without a definition.
 func (m *Manager) Delete(path string) error {
 	m.defMu.Lock()
@@ -374,11 +427,17 @@ func (m *Manager) Delete(path string) error {
 	// The entry stays: writers and subscribers hold on to it.
 	e := m.find(path, true)
 	e.mu.Lock()
-	defer e.mu.Unlock()
+	e.past = nil
 	e.def, e.defined = Definition{Path: path, Kind: KindAuto}, false
 	e.value, e.shows, e.updated = nil, "", time.Time{}
 	e.dropCommand()
 	e.changed()
+	e.mu.Unlock() // removing the history may wait for the disk
+	if m.history != nil {
+		if err := m.history.Drop(path); err != nil {
+			slog.Error("history could not be removed", "point", path, "err", err)
+		}
+	}
 	return nil
 }
 

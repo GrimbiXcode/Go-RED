@@ -65,6 +65,7 @@ the server log).
 | `PUT /api/points/{path}` | `PointDefinition` | `PointState` | defines a point or replaces its definition |
 | `DELETE /api/points/{path}` | – | `204` | removes definition and value |
 | `GET /api/dashboards` | – | `DashboardSummary[]` | |
+| `GET /api/point-history/{path}?hours=&buckets=` | – | `PointHistory` | see [History](#history) |
 | `GET /api/point-usage` | – | `PointUsage[]` | the nodes (drafts of flows and subflows) and dashboards that use each point |
 | `POST /api/dashboards` | `DashboardRequest` | `201 Dashboard` | the id comes from the name |
 | `GET /api/dashboards/{id}` | – | `Dashboard` | |
@@ -74,6 +75,7 @@ the server log).
 | `POST /api/dashboards/import` | `DashboardExport` | `201 DashboardImport` | always a new dashboard. Rate limited |
 | `POST /api/dashboards/{id}/tiles` | `AddTileRequest` | `Dashboard` | a point the dashboard shows already gets no second tile |
 | `DELETE /api/dashboards/{id}/tiles/{tile}` | – | `204` | |
+| `GET /api/dashboards/{id}/history?point=&hours=&buckets=` | – | `PointHistory` | the same, only for a point the dashboard shows |
 | `POST /api/dashboards/{id}/commands` | `CommandRequest` | `202 PointState` | operates a point the dashboard shows, see [Commands](#commands) |
 | `GET /api/dashboards/{id}/live` | – | WebSocket | see [Live values](#live-values) |
 | `GET /api/nodes` | – | `NodeMetadata[]` | palette and config schemas |
@@ -184,7 +186,7 @@ A **data point** is a named value on the server, for example
 show it. Paths have up to six parts and 160 characters.
 
 - The definition (`PointDefinition`: name, kind, unit, decimals, texts for
-  true and false, limits, `range` (the scale of a number), `expectedEvery` in seconds, `control`) is in
+  true and false, limits, `range` (the scale of a number), `history` in days, `expectedEvery` in seconds, `control`) is in
   `<dataDir>/points.json` and applies at once, without a deploy. A point
   that a node writes without a definition exists too (`defined: false`).
 - The **value** is a number, a boolean or a text and lives in memory only.
@@ -209,6 +211,26 @@ goes to `quarantine/`, as with flows.
 There are no rights per dashboard yet: whoever may read the API may see
 every dashboard, and the other way round. Do not hand out a dashboard to
 someone who must not see the editor.
+
+#### History
+
+A point with `history` > 0 (at most 366 days, off by default) keeps its
+numbers or booleans in `<dataDir>/history.db`, a SQLite file; texts are not
+kept. Numbers are condensed as they arrive to minimum, maximum and mean of
+10 s (kept for two days) and of 5 min (kept for `history` days). Booleans are
+kept as changes, at most one a second and 100 000 per point. Rows are written
+every 30 s; a crash loses at most the last ones.
+
+`hours` (1 to 8784, default 24) is how far back the answer goes from now,
+`buckets` (1 to 2000, default 300) about how many values it has. Up to 48 h
+come from the 10 s rows. A value holds until the next one; `null` in `mean`,
+`min` and `max` means that nothing is known until the next time: the flow or
+the server did not run, or no value came for longer than `staleAfter`.
+A boolean has `spans` instead, and `onMs`, how long it was true.
+
+Turning `history` off stops recording, and what is there goes when it is too
+old. Deleting the point deletes its history. A damaged file goes to
+`quarantine/`.
 
 #### Editing dashboards
 

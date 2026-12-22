@@ -94,6 +94,7 @@ func (m *Manager) Operate(path string, value any, user string) (Point, error) {
 				// The definition may have changed meanwhile, then e.cmd
 				// would not be cmd any more.
 				e.value, e.shows, e.updated, e.source = value, e.def.Kind, m.now().UTC(), listeners[0].src
+				e.record()
 			}
 			e.changed()
 		}
