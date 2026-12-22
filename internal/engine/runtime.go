@@ -271,7 +271,8 @@ func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, builtin
 				Payload:  out.Payload,
 			})
 		},
-		Points: e.config.Points,
+		Points:  e.config.Points,
+		Notices: e.config.Notices,
 		Error: func(err error, msg registry.Msg) {
 			if msg != nil && sc.wantsErrors() {
 				msg = registry.CloneMsg(msg)

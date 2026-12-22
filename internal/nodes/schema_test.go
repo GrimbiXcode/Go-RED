@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/ask"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/batch"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/catch"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/change"
@@ -39,6 +40,7 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/mqttbroker"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/mqttin"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/mqttout"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/notify"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/point"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/rangenode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/rbe"

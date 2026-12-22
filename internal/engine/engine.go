@@ -106,6 +106,8 @@ type EngineConfig struct {
 
 	// Points takes the values nodes write to data points; nil drops them.
 	Points registry.PointSink
+	// Notices shows what nodes tell and ask on the dashboards.
+	Notices registry.NoticeSink
 }
 
 // DefaultEngineConfig returns a default EngineConfig.
