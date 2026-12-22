@@ -83,6 +83,7 @@ func TestDispatch_BoundsInflightExecutionsAndUndeployWaitsForThem(t *testing.T) 
 
 	flow := twoNodeFlow("bounded", "pass", "block")
 	flow.Config.MaxConcurrency = 2
+	flow.Nodes["dst"].Processing = ProcessingParallel
 	require.NoError(t, e.Deploy(flow))
 
 	for i := 0; i < 6; i++ {

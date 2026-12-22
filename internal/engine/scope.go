@@ -295,7 +295,7 @@ func (p *planner) expand(sc *scope, nodes map[string]*Node, conns []NodeConnecti
 		if n.Disabled {
 			continue
 		}
-		spec := nodeSpec{id: sc.prefix + id, local: id, typ: n.Type, name: n.Name, config: n.Config, sc: sc}
+		spec := nodeSpec{id: sc.prefix + id, local: id, typ: n.Type, name: n.Name, config: n.Config, processing: n.Processing, sc: sc}
 		sfID, isInstance := SubflowID(n.Type)
 		if !isInstance {
 			p.out.nodes = append(p.out.nodes, spec)

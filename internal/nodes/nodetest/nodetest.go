@@ -190,3 +190,30 @@ func Start(t testing.TB, node registry.Starter, rt *registry.NodeRuntime, out re
 	t.Cleanup(stop)
 	return stop
 }
+
+// FullFlow is an Output that behaves like a flow with too many messages
+// waiting: registry.SendWait blocks until Open is called, then it records
+// like a Recorder. Send, which must not be used for messages from outside,
+// records at once.
+type FullFlow struct {
+	Recorder
+	open chan struct{}
+	once sync.Once
+}
+
+// NewFullFlow returns a FullFlow that is not open yet.
+func NewFullFlow() *FullFlow { return &FullFlow{open: make(chan struct{})} }
+
+// Open makes room for every message.
+func (f *FullFlow) Open() { f.once.Do(func() { close(f.open) }) }
+
+// SendWait implements what registry.SendWait looks for.
+func (f *FullFlow) SendWait(ctx context.Context, port int, msg registry.Msg) error {
+	select {
+	case <-f.open:
+		f.Send(port, msg)
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}

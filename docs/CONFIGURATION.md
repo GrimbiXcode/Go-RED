@@ -13,7 +13,7 @@ the file are an error.
 | `-allowed-origins` | `GORED_ALLOWED_ORIGINS` | – | additional browser origins (`scheme://host[:port]`, comma-separated, or `*`); the editor's own origin is always allowed |
 | `-rate-limit` | `GORED_RATE_LIMIT` | `60` | import and deploy requests per client and minute (`0` turns it off) |
 | `-max-inflight` | `GORED_MAX_INFLIGHT` | `1024` | concurrent node executions per flow (a flow's `maxConcurrency` overrides it) |
-| `-max-messages` | `GORED_MAX_MESSAGES` | `1000` | message queue size per flow; a full queue drops and counts |
+| `-max-messages` | `GORED_MAX_MESSAGES` | `1000` | messages that may wait in a flow before its sources wait, or lose messages if the flow is set to that |
 | `-backup-keep`, `-backup-interval` | `GORED_BACKUP_KEEP`, `GORED_BACKUP_INTERVAL` | `5`, `10m` | backups kept per flow and the minimum time between two |
 | `-credential-secret` | `GORED_CREDENTIAL_SECRET` | generated | key that encrypts node credentials in `<dataDir>/credentials.json`; without it a random key is kept in `<dataDir>/.credential-secret` (with a warning) |
 | `-context-storage` | `GORED_CONTEXT_STORAGE` | `default=memory` | named context stores as `name=module` (`memory`, `localfilesystem`), e.g. `default=memory,file=localfilesystem`; `default=<name>` makes another store the default (YAML: `contextStorage`, see below) |

@@ -72,7 +72,7 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 			if !ok {
 				return nil
 			}
-			out.Send(0, eventMessage(event, topic))
+			_ = registry.SendWait(ctx, out, 0, eventMessage(event, topic))
 		case err, ok := <-watcher.Errors:
 			if !ok {
 				return nil

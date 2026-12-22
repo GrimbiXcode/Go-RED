@@ -78,14 +78,14 @@ func ValidateFlowID(id string) error {
 
 // EngineConfig contains configuration options for the FlowEngine.
 type EngineConfig struct {
-	// MessageBufferSize is the size of every deployed flow's message queue.
-	// A message that finds the queue full is dropped and counted.
+	// MessageBufferSize is how many messages may wait in a deployed flow
+	// before its sources wait, or lose messages if the flow says so
+	// (FlowConfig.Overflow). See scheduler.go.
 	MessageBufferSize int
 
 	// MaxInflightPerFlow bounds how many node executions of one flow may run
 	// at the same time; a flow's own FlowConfig.MaxConcurrency, when set,
-	// takes precedence. The dispatcher waits for a free slot, so the queue
-	// (MessageBufferSize) is the only buffer between producers and this cap.
+	// takes precedence. Further messages wait in the flow.
 	MaxInflightPerFlow int
 
 	// DefaultTimeout bounds one Receive call. A node that finishes a message
@@ -183,7 +183,7 @@ type FlowEngine struct {
 	stopMu  sync.Mutex
 	stopped bool
 
-	// droppedMessages counts messages dropped because a flow queue was full.
+	// droppedMessages counts lost messages, see MessagesDropped.
 	droppedMessages atomic.Uint64
 
 	// events fans runtime events out to subscribers (see events.go).
@@ -277,8 +277,9 @@ func (e *FlowEngine) Stop() error {
 	return nil
 }
 
-// MessagesDropped returns how many messages were dropped because a flow
-// queue was full since the engine started.
+// MessagesDropped returns how many messages were lost since the engine
+// started: because a flow was full, or because it stopped (or a node was
+// replaced) while they waited.
 func (e *FlowEngine) MessagesDropped() uint64 {
 	return e.droppedMessages.Load()
 }
@@ -489,7 +490,7 @@ func (e *FlowEngine) InjectMessage(flowID, nodeID string, msg map[string]any) er
 	if msg == nil {
 		msg = map[string]any{}
 	}
-	if !fr.deliver(nodeID, msg) {
+	if !fr.deliver(nodeID, msg, true) {
 		return errors.New("flow message queue full")
 	}
 	return nil

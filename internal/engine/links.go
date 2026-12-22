@@ -47,7 +47,7 @@ func (e *FlowEngine) route(flowID string) *flowRuntime {
 func (e *FlowEngine) deliverLink(fr *flowRuntime, sc *scope, target string, msg map[string]any) bool {
 	flowID, nodeID, cross := SplitLinkTarget(target)
 	if !cross {
-		return fr.deliver(sc.prefix+target, msg)
+		return fr.deliver(sc.prefix+target, msg, false)
 	}
 	other := fr
 	if flowID != fr.id {
@@ -59,7 +59,7 @@ func (e *FlowEngine) deliverLink(fr *flowRuntime, sc *scope, target string, msg 
 	if !ok || inst.sc != other.root || inst.typ != LinkInType {
 		return false
 	}
-	return other.deliver(nodeID, msg)
+	return other.deliver(nodeID, msg, false)
 }
 
 // findLink resolves a Link In by ID or name for a node in scope sc of fr:

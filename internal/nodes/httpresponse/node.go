@@ -63,6 +63,7 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 		headers["Content-Type"] = contentType
 	}
 
+	registry.AllowNext(ctx) // a slow client must not hold up the other answers
 	handle.Write(statusCode, headers, body)
 	out.Send(0, msg)
 	return nil

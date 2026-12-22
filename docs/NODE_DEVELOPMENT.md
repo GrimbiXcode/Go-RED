@@ -34,6 +34,8 @@ type Closeable interface { Close() error }                 // release resources 
 type EagerlyReadyNode interface { Starter; EagerlyReady() } // Deploy waits for SignalReady
 
 func Defer(ctx context.Context) func(error)                // finish the current message later
+func AllowNext(ctx context.Context)                        // the rest needs no order, start the next message
+func SendWait(ctx context.Context, out Output, port int, msg Msg) error // send from a source, waits while the flow is full
 func CloneMsg(Msg) Msg                                     // deep copy
 ```
 
@@ -51,8 +53,10 @@ Which interfaces a node implements follows from its ports, and
 2. The engine starts every `Starter` in its own goroutine. `Start` blocks
    until its context is cancelled (undeploy, redeploy, shutdown); it may
    return earlier when it has nothing to run.
-3. `Receive` is called for every message wired to the node, concurrently
-   (bounded per flow). Keep shared state behind a mutex.
+3. `Receive` is called for every message wired to the node, in the order
+   they came: the next call starts when the current one returned or called
+   `AllowNext`. A user can choose to have a node's messages run at the same
+   time, so keep shared state behind a mutex all the same.
 4. Undeploy cancels the flow context, waits for `Start` and running
    `Receive` calls to return (six seconds at most in all), then calls `Close`
    once on every `Closeable` node. A failed deploy closes the instances it
@@ -67,6 +71,13 @@ Which interfaces a node implements follows from its ports, and
 - Send never blocks and is safe from any goroutine, during `Receive` and
   after it returned (timers, callbacks, listeners), for as long as the node
   is deployed; afterwards messages are dropped.
+- A source sends messages from outside (a request, a line, a tick) with
+  `registry.SendWait(ctx, out, port, msg)`, from its own goroutine: it waits
+  while the flow is full, so the source slows down instead of messages
+  getting lost. Pass that on where the protocol can (stop reading,
+  acknowledge later). Never call it in `Receive`. A callback that must not
+  wait, because it also serves others (a shared broker connection), puts its
+  messages into a `base.Inbox`; `mqttin` is the reference.
 - The node hands the message over: do not read or change `msg` after
   sending it. When one input produces several messages, every one but the
   last must be its own copy (`registry.CloneMsg`); see `switchnode`, `split`.
@@ -83,6 +94,17 @@ message and finishes later calls `done := registry.Defer(ctx)` in `Receive`
 and `done(err)` when it is finished; `delay` is the reference. A deferred
 message holds no execution slot and is not bound by the execution timeout.
 
+### Order
+
+A node handles one message at a time unless it says otherwise. Before it
+waits for something other messages need not wait for, it calls
+`registry.AllowNext(ctx)`; what it did before that happens in order. `http
+request` calls it before the request, `mqtt out` after handing the message to
+the connection, `http response` before writing to a client that may be slow.
+A node whose effects must stay in order (`file`, `sqlite`, `tcp out`) does not
+call it. Without the call, a slow `Receive` holds up the node's later
+messages. The user's setting `ordered` overrides the call.
+
 ### The runtime (`*registry.NodeRuntime`)
 
 The engine builds one runtime per deployed node. It is the `out` that
@@ -94,6 +116,7 @@ no-op.
 |---|---|---|
 | `FlowID`, `NodeID`, `NodeType`, `NodeName` | `node.id`, ... | identity |
 | `Send(port, msg)` | `node.send` | same as `out.Send` |
+| `Lost(n)` | – | count messages from outside that the node had to discard |
 | `Status(registry.Status{Fill, Shape, Text})` | `node.status` | editor indicator; Status nodes see it |
 | `Warn(text)` | `node.warn` | debug sidebar, level warn |
 | `Error(err, msg)` | `node.error` | failed message without returning (Catch nodes) |

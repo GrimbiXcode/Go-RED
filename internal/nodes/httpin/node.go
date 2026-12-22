@@ -117,14 +117,22 @@ func (n *Node) handle(w http.ResponseWriter, r *http.Request, params map[string]
 		},
 		KeyResponseHandle: handle,
 	}
-	out.Send(0, msg)
-
 	timeout := time.Duration(n.ResponseTimeoutMs) * time.Millisecond
 	if timeout <= 0 {
 		timeout = defaultResponseTimeout
 	}
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
+
+	// A full flow gets the time of a response to take the request.
+	sendCtx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+	defer context.AfterFunc(flowCtx, cancel)()
+	if err := registry.SendWait(sendCtx, out, 0, msg); err != nil {
+		w.Header().Set("Retry-After", "1")
+		handle.Write(http.StatusServiceUnavailable, nil, []byte("http in: the flow is busy"))
+		return
+	}
 	select {
 	case <-handle.Done():
 	case <-timer.C:

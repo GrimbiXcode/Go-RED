@@ -31,8 +31,11 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 	if err != nil {
 		return fmt.Errorf("serial in: %w", err)
 	}
+	// The reader of the port also serves the requests on it.
+	inbox := base.NewInbox(rt)
+	go inbox.Run(ctx, out)
 	port.Listen(ctx, rt, func(payload any) {
-		out.Send(0, registry.Msg{"payload": payload, "port": port.Path()})
+		inbox.Put(registry.Msg{"payload": payload, "port": port.Path()}, nil)
 	})
 	return nil
 }

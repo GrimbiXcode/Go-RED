@@ -40,6 +40,7 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, _ registry.Output)
 	if !ok {
 		rt = registry.NewNodeRuntime(registry.RuntimeOptions{})
 	}
+	registry.AllowNext(ctx) // mails do not wait for each other
 	rt.Status(registry.Status{Fill: "blue", Shape: "dot", Text: "sending"})
 	if err := n.send(ctx, msg); err != nil {
 		rt.Status(registry.Status{Fill: "red", Shape: "ring", Text: "sending failed"})

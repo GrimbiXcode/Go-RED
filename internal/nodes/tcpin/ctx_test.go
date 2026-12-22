@@ -1,13 +1,16 @@
 package tcpin
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
+	"os"
 	"strconv"
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -50,3 +53,28 @@ func TestNode_Start_ClientMode_CancelledContext_ReturnsPromptly(t *testing.T) {
 type failOutput struct{ t *testing.T }
 
 func (f failOutput) Send(int, registry.Msg) { f.t.Error("nothing should be sent") }
+
+// While the flow is full the node stops reading; cancelling frees it.
+func TestNode_FullFlowStopsReading(t *testing.T) {
+	flow := nodetest.NewFullFlow()
+	n := &Node{Server: true, Port: freePort(t), Datatype: "utf8", SplitLines: true}
+	stop := nodetest.Start(t, n, nil, flow)
+	var conn net.Conn
+	require.Eventually(t, func() bool {
+		var err error
+		conn, err = net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(n.Port)))
+		return err == nil
+	}, time.Second, 5*time.Millisecond)
+	defer conn.Close()
+
+	// More than the socket buffers hold: the writer has to wait too.
+	line := append(bytes.Repeat([]byte("x"), 1023), '\n')
+	_ = conn.SetWriteDeadline(time.Now().Add(300 * time.Millisecond))
+	var err error
+	for i := 0; i < 64<<10 && err == nil; i++ {
+		_, err = conn.Write(line)
+	}
+	assert.ErrorIs(t, err, os.ErrDeadlineExceeded)
+	assert.Zero(t, flow.Len())
+	stop()
+}

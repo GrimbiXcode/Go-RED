@@ -48,7 +48,9 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 		if ctx.Err() != nil {
 			return
 		}
-		out.Send(0, registry.Msg{
+		// While the flow is full the connection is not read, which makes
+		// the peer wait.
+		_ = registry.SendWait(ctx, out, 0, registry.Msg{
 			"payload": string(data),
 			"isText":  isText,
 		})

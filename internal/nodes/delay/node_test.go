@@ -43,9 +43,9 @@ func TestNode_Validate(t *testing.T) {
 // the returned channel.
 func deferred() (context.Context, chan error) {
 	done := make(chan error, 16)
-	ctx := registry.WithExecution(context.Background(), func() func(error) {
+	ctx := registry.WithExecution(context.Background(), registry.Execution{Defer: func() func(error) {
 		return func(err error) { done <- err }
-	})
+	}})
 	return ctx, done
 }
 

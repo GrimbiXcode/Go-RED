@@ -12,14 +12,15 @@ only in `_test.go` files).
 | `secrets.go` | masking of secret (credential) properties of flows and subflows: `maskedClone`, `maskNodes`, `restoreSecrets`/`restoreNodes`, `stripNodes`, `ExportFlow` |
 | `context.go` | `ContextScope` aliases, named context stores: default, lookup, clean, flush, close |
 | `engine.go` | `EngineConfig`, `FlowStore`, `SubflowStore`, `FlowEngine`, sentinel errors (incl. `ErrSubflow*`), `ValidateFlowID`, definition API, deploy/undeploy (context of removed nodes, also inside subflow instances, is deleted), `InjectMessage` |
-| `runtime.go` | `flowRuntime`, `nodeInstance`, wiring, `send`/`deliver`/`enqueue`, dispatcher, `execute`/`completion`, `stop` |
+| `runtime.go` | `flowRuntime`, `nodeInstance`, wiring, `send`/`sendWait`/`deliver`/`enqueue`, `execute`/`completion`, `lose`/`reportLosses`, `stop` |
+| `scheduler.go` | order and limits of a flow's messages: lanes, ready queue, workers, waiting sources |
 | `flow.go` | `Flow`, `Node`, `NodeConnection`, `FlowConfig`, `FlowStatus`, `NewFlow`, `AddNode`/`RemoveNode`/`AddConnection`/`RemoveConnection`, `Validate` (incl. groups), `Clone`, `Groups` |
 | `subflow.go` | `Subflow`, `Group`, `EnvVar`, `SubflowPort`, `SubflowTypePrefix`, `$in`/`$out` pseudo nodes, `SubflowID`, `NewSubflow`, `Validate`, `Clone`, `validateGroups` |
 | `scope.go` | scopes (event bus, flow context per instance `<flowID>/<instance>`, env chain, NR_* built-ins, error escalation), `plan`/`planner` with subflow expansion, `collectSubflowsLocked`, `contextIDs` |
 | `subflows.go` | subflow registry: `SetSubflowStore`, `GetSubflow`, `GetAllSubflows` (masked), `CreateSubflow`, `UpdateSubflow`, `DeleteSubflow`, `LoadAllSubflows`, `SubflowsUsedBy` (stripped), cycle check |
 | `events.go` | `Event` types, the event hub, debug log, node status, counters, `/metrics` helpers |
 | `mocks_test.go` | test helpers: `funcNode`, `passthrough`, `captureSinkNode`, `register`, `registerReal`, `newFlow`, `wire`, `runtimeOf` |
-| `runtime_test.go`, `dispatch_test.go`, `eagerly_ready_test.go`, `engine_test.go`, `events_test.go`, `flow_test.go`, `order_test.go` | unit tests |
+| `runtime_test.go`, `dispatch_test.go`, `scheduler_test.go`, `eagerly_ready_test.go`, `engine_test.go`, `events_test.go`, `flow_test.go`, `order_test.go` | unit tests |
 | `phase1_…` … `phase6_…_test.go` | end-to-end tests with real nodes |
 | `bench_test.go` | benchmarks behind `docs/PERFORMANCE.md` |
 
@@ -62,9 +63,10 @@ The flow store receives the real values; `internal/state` encrypts them.
   `GlobalContext`.
 - Observability: `SubscribeEvents`, `GetDebugLog`/`ClearDebugLog`,
   `GetNodeStatuses`, `GetMetrics`, `NodeStats`, `FlowCounts`,
-  `EventsDropped`, `MessagesDropped`.
+  `EventsDropped`, `MessagesDropped`, `QueuedMessages`.
 
-`EngineConfig`: `MessageBufferSize` (queue per flow, 1000),
+`EngineConfig`: `MessageBufferSize` (messages waiting per flow before sources
+wait, 1000),
 `MaxInflightPerFlow` (1024), `DefaultTimeout` (one `Receive`, 30 s),
 `ContextStores` (named `registry.ContextStorage`s; nil means one memory
 store) and `DefaultContextStore` (empty: `"default"`).
@@ -105,8 +107,9 @@ echoed to clients. `ValidateFlowID` enforces
   the flow while it is serialized.
 - `debugMu`, `statusMu` and `stopMu` are independent and never nested with
   `e.mu` inside a node execution. A runtime is immutable after deploy except
-  for atomic counters and `lastMetrics` (metrics loop only), so the message
-  path takes no engine lock.
+  for atomic counters, `lastMetrics` (metrics loop only) and what the
+  scheduler guards with its own mutex, so the message path takes no engine
+  lock. No node code and no `e.mu` under the scheduler's lock.
 
 ## Runtime (`runtime.go`)
 
@@ -124,8 +127,7 @@ then the wiring: per instance and output port the target instances, port
 index from `registry.OutputPortIDs` (empty `SourcePort` = port 0; unknown
 ports and targets without input are dropped with a warning). The first
 failing node closes what was created and fails the deploy with
-`ErrNodeInit`. `start` launches the dispatcher and every `registry.Starter`
-and waits for `EagerlyReadyNode`s to call `SignalReady` (at most
+`ErrNodeInit`. `start` launches every `registry.Starter` and waits for `EagerlyReadyNode`s to call `SignalReady` (at most
 `eagerReadyTimeout` = 2 s).
 
 Messages: `nodeInstance.send` (the node's `Output`) adds `_msgid` when
@@ -133,12 +135,22 @@ missing and enqueues one `delivery{target, msg}` per wired target — the
 first target gets `msg`, the others `registry.CloneMsg` copies.
 `flowRuntime.deliver(nodeID, msg)` is the only runtime lookup by ID (Link
 Out via `NodeRuntime.Deliver`, `InjectMessage`); routing across flows will
-extend it. `enqueue` never blocks: a stopped flow or a full queue drops and
-counts (`MessagesDropped`); `InjectMessage` reports that as an error.
+extend it. `enqueue` never blocks; only beyond `hardLimit` (100 times
+`MessageBufferSize`) is a message lost. `sendWait` (behind
+`registry.SendWait`, for sources) first reserves room and waits for it, or
+fails with `FlowConfig.Overflow` `drop`. `InjectMessage` is refused when the
+flow is full. Every loss goes through `lose` (node counter,
+`MessagesDropped`, log); `reportLosses` (metrics loop) and `discardQueuedFor`
+(stop, replaced node) write the debug entries.
 
-Dispatch: one goroutine per flow takes deliveries, waits for a slot
-(`FlowConfig.MaxConcurrency` or `MaxInflightPerFlow`) and runs `execute` in
-its own goroutine tracked by `inflight`. `execute` counts the message, gives
+Scheduling (`scheduler.go`): a message waits in its target's lane (one per
+topic with `ProcessingTopic`, none with `ProcessingParallel`); a lane with a
+message whose turn it is stands in the ready queue; workers, at most
+`FlowConfig.MaxConcurrency` or `MaxInflightPerFlow`, take tasks from it and
+run `execute`. A turn ends when `Receive` returns or calls `AllowNext`, in the
+strict modes with the completion (`limitTurn` bounds a deferred one). A worker
+ends only when nothing is ready, so ready tasks never wait beside a free
+slot. `execute` counts the message, gives
 `Receive` a context with `DefaultTimeout`, the runtime and the deferral hook,
 and completes the message on return — or, after `registry.Defer`, when the
 node calls `done`. Completion publishes `NodeCompleteEvent`; failure (`fail`)
@@ -147,7 +159,7 @@ Complete get a copy of the message as it arrived, made only when someone
 subscribed.
 
 Undeploy (`stopRuntimeLocked` → `flowRuntime.stop`): cancel the flow
-context, wait for the dispatcher and `Start` goroutines and for running
+context, discard and count what is queued, wait for `Start` goroutines and for running
 `Receive` calls, `stopGrace` (6 s) at most in all because `e.mu` is held
 meanwhile, then `Close()` every
 `registry.Closeable`. `Undeploy` on a known idle flow is a no-op, on an
@@ -158,7 +170,7 @@ unknown flow `ErrFlowNotFound`. There is no retry logic.
 `Event` is implemented by `FlowStatusEvent`, `NodeStatusEvent`
 (`NodeStatus{Fill, Shape, Text, Timestamp}`, passed through from
 `NodeRuntime.Status`), `DebugEvent` (`DebugLevelDebug|Warn|Error`) and
-`FlowMetricsEvent` (per-node `NodeMetrics{Messages, Errors}`, at most once
+`FlowMetricsEvent` (per-node `NodeMetrics{Messages, Errors, Dropped}`, at most once
 per second while counters change). Publishing goes through a bounded queue
 (`eventQueueSize` = 4096) drained by one dispatcher goroutine; a full queue
 drops and counts (`EventsDropped`). Subscribers run on that goroutine and

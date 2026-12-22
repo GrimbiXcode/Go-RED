@@ -132,7 +132,11 @@ func (n *Node) run(parent context.Context, msg registry.Msg) (registry.Msg, erro
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	runErr := cmd.Run()
+	runErr := cmd.Start()
+	if runErr == nil {
+		registry.AllowNext(parent) // commands start in order and run side by side
+		runErr = cmd.Wait()
+	}
 
 	if runErr != nil && execCtx.Err() != nil {
 		if perr := parent.Err(); perr != nil {

@@ -70,9 +70,16 @@ func init() {
   error fails the message (counter, debug entry, Catch nodes).
 - A node that holds a message and finishes later calls `registry.Defer(ctx)`
   and the returned `done(err)` (delay).
+- Messages of a node run one after the other. A node calls
+  `registry.AllowNext(ctx)` before it waits for something the next message
+  need not wait for (`httprequest`, `execnode`, `mqttout` after Publish);
+  nodes whose effects must stay in order (`filenode`, `sqlitenode`, `tcpout`)
+  do not.
 - Sources (`watch`, `tcpin`, `httpin`, ...) implement `Start(ctx, out)`: block
   until `ctx` is done, close the listener or subscription, stop sending.
-  They have no `Receive`.
+  They have no `Receive`. They send with `registry.SendWait`, never from
+  `Receive`; a callback that must not block uses `base.Inbox` (`mqttin`,
+  `udpin`, `serialin`).
 - Implement `registry.Closeable` when you hold connections, timers or queued
   work (`delay`, `trigger`, `batch`, `join`, the config nodes). Work that
   outlives `Receive` must not use `Receive`'s context.
@@ -178,7 +185,8 @@ base.Resolvers(ctx, msg), base.Resolver(ctx, msg) // typedvalue resolvers over m
   0), `Ports(ctx, node, msg)` (map by port index), `Run(ctx, node, msg)`
   (a `Recorder` with every send, `WaitFor` for asynchronous ones),
   `Start(t, node, rt, out)` (runs `Start`, waits for `SignalReady`, stop
-  asserts it returns). Without a runtime every `NodeRuntime` method is a
+  asserts it returns); `NewFullFlow()` is an output whose flow is full until
+  `Open`. Without a runtime every `NodeRuntime` method is a
   no-op; build one with `registry.NewNodeRuntime(registry.RuntimeOptions{...})`
   (`nodetest.Runtime` records its sends) and attach it with
   `nodetest.Context(rt)`.

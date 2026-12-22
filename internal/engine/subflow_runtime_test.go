@@ -177,7 +177,7 @@ func TestSubflow_NestedInstancesHaveOwnFlowContext(t *testing.T) {
 
 // runtimeOfDeliver hands a message to a node by full ID.
 func runtimeOfDeliver(e *FlowEngine, flowID, fullID string) error {
-	if !runtimeOf(e, flowID).deliver(fullID, registry.Msg{}) {
+	if !runtimeOf(e, flowID).deliver(fullID, registry.Msg{}, false) {
 		return fmt.Errorf("deliver to %s failed", fullID)
 	}
 	return nil
@@ -209,7 +209,7 @@ func TestSubflow_EnvChain(t *testing.T) {
 	names := []string{"COLOR", "SIZE", "FROM_PARENT", "SHAPE", "SUBFLOW_TEST_PROC",
 		"NR_NODE_ID", "NR_NODE_PATH", "NR_GROUP_ID", "NR_GROUP_NAME", "NR_FLOW_ID", "NR_FLOW_NAME",
 		"NR_SUBFLOW_ID", "NR_SUBFLOW_NAME", "NR_SUBFLOW_PATH"}
-	require.True(t, runtimeOf(e, "f").deliver("inst/n", registry.Msg{"env": names}))
+	require.True(t, runtimeOf(e, "f").deliver("inst/n", registry.Msg{"env": names}, false))
 	seen := sink.waitFor(t, 1)[0]["seen"].(map[string]string)
 	assert.Equal(t, map[string]string{
 		"COLOR":             "green", // instance override over the subflow default
@@ -247,14 +247,14 @@ func TestSubflow_ErrorsStayInScopeOrEscalate(t *testing.T) {
 	require.NoError(t, e.Deploy(flow))
 	fr := runtimeOf(e, "f")
 
-	require.True(t, fr.deliver("b/x", registry.Msg{"n": 1}))
+	require.True(t, fr.deliver("b/x", registry.Msg{"n": 1}, false))
 	require.Eventually(t, func() bool { return len(rootCatch.got()) == 1 }, 10*time.Second, time.Millisecond)
 	evt := rootCatch.got()[0]
 	assert.Equal(t, "b", evt.NodeID, "an uncaught error reaches the parent as the instance's error")
 	assert.Equal(t, "subflow:bare", evt.NodeType)
 	assert.Equal(t, 1, evt.Msg["n"])
 
-	require.True(t, fr.deliver("k/x", registry.Msg{}))
+	require.True(t, fr.deliver("k/x", registry.Msg{}, false))
 	require.Eventually(t, func() bool { return len(innerCatch.got()) == 1 }, 10*time.Second, time.Millisecond)
 	assert.Equal(t, "x", innerCatch.got()[0].NodeID)
 	time.Sleep(20 * time.Millisecond)
@@ -338,11 +338,11 @@ func TestSubflowRegistry_UpdateMarksFlowsAndKeepsRunningSnapshot(t *testing.T) {
 	assert.True(t, after.UpdatedAt.After(before.UpdatedAt), "the flow has undeployed changes")
 	assert.True(t, after.UpdatedAt.After(after.DeployedAt))
 
-	require.True(t, runtimeOf(e, "f").deliver("inst/a", registry.Msg{}))
+	require.True(t, runtimeOf(e, "f").deliver("inst/a", registry.Msg{}, false))
 	assert.Equal(t, "/a", sink.waitFor(t, 1)[0]["path"], "the running flow keeps its snapshot")
 
 	require.NoError(t, e.DeployFlow("f"))
-	require.True(t, runtimeOf(e, "f").deliver("inst/a", registry.Msg{}))
+	require.True(t, runtimeOf(e, "f").deliver("inst/a", registry.Msg{}, false))
 	assert.True(t, strings.HasSuffix(sink.waitFor(t, 2)[1]["path"].(string), "/a/a2"))
 }
 

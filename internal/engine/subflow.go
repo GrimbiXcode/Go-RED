@@ -150,6 +150,9 @@ func (s *Subflow) Validate() error {
 			return fmt.Errorf("connection references non-existent target node: %s", c.TargetNode)
 		}
 	}
+	if err := validateProcessing(s.Nodes); err != nil {
+		return err
+	}
 	return validateGroups(s.Groups, s.Nodes)
 }
 

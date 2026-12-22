@@ -10,7 +10,7 @@ way round. Everything a node needs from the engine reaches it through
 
 | File | Contents |
 |---|---|
-| `node.go` | `Msg`, `Node`, `NodeFactory`, `Output`, `InputNode`, `Starter`, `Closeable`, `EagerlyReadyNode`, `OutputPortIDs`, `CloneMsg`, `Defer`/`WithExecution` |
+| `node.go` | `Msg`, `Node`, `NodeFactory`, `Output`, `InputNode`, `Starter`, `Closeable`, `EagerlyReadyNode`, `OutputPortIDs`, `CloneMsg`, `Defer`/`AllowNext`/`WithExecution`, `SendWait`, `ErrFlowFull` |
 | `runtime.go` | `NodeRuntime`, `RuntimeOptions`, `Status`, `DebugOutput`, `WithRuntime`, `RuntimeFromContext` |
 | `registry.go` | `Port`, `Property`, `Schema`, `NodeMetadata`, `NodeType`, `NodeRegistry` |
 | `schema.go` | schema v2: `Widget*`/`Typed*` constants, `Option`, `TypedInputOptions`, `Condition`, `OutputsFrom`, `Schema.Check`, `NodeMetadata.Check`, `Schema.Validate` |
@@ -37,7 +37,10 @@ Semantics (the full guide is `docs/NODE_DEVELOPMENT.md`):
   only validation step. `GetConfig`/`Validate` are not part of the API.
 - `Receive` may send any number of messages on any port, now or later, and
   owns `msg`. Returning reports the message done or failed; `Defer(ctx)`
-  postpones that to a later `done(err)`.
+  postpones that to a later `done(err)`. Calls for one node come one after the
+  other; `AllowNext(ctx)` lets the next one start earlier.
+- `SendWait(ctx, out, port, msg)` is `Send` for messages from outside: it
+  waits while the flow is full, or returns `ErrFlowFull`. For sources only.
 - `Send` is index based. `OutputPortIDs(meta, config)` maps indexes to the
   port IDs connections carry and mirrors `outputPortIds` in
   `web/src/schema/ports.ts` (declared `Outputs`; one port per element of the
@@ -46,7 +49,8 @@ Semantics (the full guide is `docs/NODE_DEVELOPMENT.md`):
 - `CloneMsg` deep-copies maps, slices, `[]byte`, `[]string` and
   `map[string]string` and shares everything else (handles). The engine uses
   it on fan-out; nodes use it when one input produces several messages.
-- `WithExecution` is the engine's side of `Defer`; nodes never call it.
+- `WithExecution(ctx, Execution{Defer, AllowNext})` is the engine's side of
+  `Defer` and `AllowNext`; nodes never call it.
 
 ## NodeRuntime
 
@@ -59,6 +63,8 @@ unit-tested without an engine gets no-ops.
 - Fields: `FlowID`, `NodeID`, `NodeType`, `NodeName`, `NodeContext`,
   `FlowContext`, `GlobalContext` (`ContextStore` of the default store, may be
   nil); `Context(scope, store)` for a named store.
+- `SendWait(ctx, port, msg)` behind the function `SendWait`, `Lost(n)` for
+  messages a source had to discard.
 - `Send(port, msg)`, `Deliver(nodeID, msg) bool` (to another node's input;
   link out), `GetNode(id) (Node, bool)` (config nodes; resolve lazily).
 - `Status(Status{Fill, Shape, Text})` publishes a `NodeStatusEvent`; the

@@ -121,8 +121,8 @@ func (e *FlowEngine) redeployNodesLocked(fr *flowRuntime, def *Flow) error {
 	}
 
 	// Retire what is replaced or gone first, so no old instance sends into
-	// the new wiring; messages meanwhile on their way to it are dropped,
-	// as in a full redeploy.
+	// the new wiring; messages meanwhile on their way to it are lost
+	// (and counted), as in a full redeploy.
 	timeout := e.stopTimeout()
 	var removed int
 	for id, inst := range old {
@@ -130,6 +130,7 @@ func (e *FlowEngine) redeployNodesLocked(fr *flowRuntime, def *Flow) error {
 			continue
 		}
 		fr.retire(inst, timeout)
+		fr.discardQueuedFor(inst, "the node was replaced before they had their turn")
 		e.clearNodeStatusOf(fr.id, id)
 		if _, kept := next[id]; !kept {
 			removed++
@@ -162,7 +163,7 @@ func changedNodes(old, next *Flow, specs []nodeSpec, running map[string]*nodeIns
 		id := specs[i].id
 		o, wasThere := old.Nodes[id]
 		n := next.Nodes[id]
-		if _, ran := running[id]; !ran || !wasThere || o.Type != n.Type || o.Name != n.Name || !reflect.DeepEqual(o.Config, n.Config) {
+		if _, ran := running[id]; !ran || !wasThere || o.Type != n.Type || o.Name != n.Name || o.Processing != n.Processing || !reflect.DeepEqual(o.Config, n.Config) {
 			changed[id] = true
 		}
 	}

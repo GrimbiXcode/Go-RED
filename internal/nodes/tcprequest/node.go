@@ -54,6 +54,7 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 		deadline = d
 	}
 
+	registry.AllowNext(ctx) // other requests need not wait for this answer
 	addr := net.JoinHostPort(n.Host, strconv.Itoa(n.Port))
 	dialer := &net.Dialer{Deadline: deadline}
 	conn, err := dialer.DialContext(ctx, "tcp", addr)

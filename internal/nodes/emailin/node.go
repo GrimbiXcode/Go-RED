@@ -75,7 +75,7 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 	}
 	rt := runtime(ctx)
 	for {
-		if err := n.check(ctx, rt, registry.Msg{}, out, n.idle && !n.pop3); err != nil && ctx.Err() == nil {
+		if err := n.check(ctx, rt, registry.Msg{}, out, true); err != nil && ctx.Err() == nil {
 			rt.Error(err, nil)
 		}
 		select {
@@ -99,14 +99,16 @@ func runtime(ctx context.Context) *registry.NodeRuntime {
 	return registry.NewNodeRuntime(registry.RuntimeOptions{})
 }
 
-// check connects and fetches the mail. With stay it returns only when the
-// connection ends or the server cannot announce mail.
-func (n *Node) check(ctx context.Context, rt *registry.NodeRuntime, msg registry.Msg, out registry.Output, stay bool) error {
+// check connects and fetches the mail. source is set for the checks of
+// Start; with "auto" these return only when the connection ends or the
+// server cannot announce mail.
+func (n *Node) check(ctx context.Context, rt *registry.NodeRuntime, msg registry.Msg, out registry.Output, source bool) error {
+	stay := source && n.idle && !n.pop3
 	rt.Status(registry.Status{Fill: "yellow", Shape: "dot", Text: "connecting"})
 	conn, release, err := n.account.Dial(ctx, n.implicitTLS)
 	if err == nil {
 		defer release()
-		s := &session{Node: n, ctx: ctx, rt: rt, msg: msg, out: out}
+		s := &session{Node: n, ctx: ctx, rt: rt, msg: msg, out: out, source: source}
 		if n.pop3 {
 			err = s.pop3(conn)
 		} else {
@@ -131,6 +133,8 @@ type session struct {
 	rt  *registry.NodeRuntime
 	msg registry.Msg
 	out registry.Output
+	// source is set for a session of Start, which may wait for the flow.
+	source bool
 }
 
 // exclusively runs fetch while no other session of this node fetches.
@@ -156,8 +160,11 @@ func (s *session) deliver(raw []byte) error {
 	msg := registry.CloneMsg(s.msg)
 	delete(msg, "_msgid") // every mail is a message of its own
 	maps.Copy(msg, mail)
-	s.out.Send(0, msg)
-	return nil
+	if !s.source {
+		s.out.Send(0, msg)
+		return nil
+	}
+	return registry.SendWait(s.ctx, s.out, 0, msg)
 }
 
 var errNoStartTLS = errors.New("the server does not offer STARTTLS, which is required")

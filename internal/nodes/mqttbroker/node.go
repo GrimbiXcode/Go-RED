@@ -129,6 +129,7 @@ func (n *Node) connect() {
 	opts.SetAutoReconnect(true)
 	opts.SetConnectRetry(true)
 	opts.SetConnectRetryInterval(5 * time.Second)
+	opts.SetAutoAckDisabled(true) // "mqtt in" acknowledges what its flow took
 	opts.SetOnConnectHandler(n.handleConnect)
 	opts.SetConnectionLostHandler(n.handleConnectionLost)
 	if n.UseTLS {

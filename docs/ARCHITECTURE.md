@@ -57,7 +57,7 @@ read-only queries (`docs/PROTOCOL.md`).
 ## Data Flow
 
 Every deployed flow is a runtime (`internal/engine/runtime.go`) with its own
-node instances, wiring, message queue and one dispatcher goroutine:
+node instances, wiring and scheduler (`scheduler.go`):
 
 1. Deploy builds the runtime from a snapshot of the definition: one instance
    per enabled node (`SetConfig`), and per instance and output port the list
@@ -67,17 +67,15 @@ node instances, wiring, message queue and one dispatcher goroutine:
    "Subflows and scopes" below.
 2. A node sends with `out.Send(port, msg)` (`registry.Output`), from
    `Receive`, from `Start` (sources such as inject, tcp in) or later from a
-   timer or callback. Send puts one delivery per wired target on the queue:
+   timer or callback. Send queues one delivery per wired target:
    the first target gets the message, every further target a deep copy, so
    concurrently running nodes never share mutable values. The editor's
    inject button (`InjectMessage`) and Link Out (`NodeRuntime.Deliver`) hand
    a message to a node's input the same way.
-3. The dispatcher takes deliveries off the queue and runs each `Receive` in
-   a goroutine of its own. The number running at once is bounded per flow
-   (a semaphore sized by the flow's `maxConcurrency`, default
-   `-max-inflight`); when every slot is busy the dispatcher waits, the queue
-   fills, and further sends drop their messages (counted in
-   `gored_messages_dropped_total`) rather than block.
+3. The scheduler keeps a lane (first in, first out) per node and runs the
+   next message of every lane in worker goroutines, at most as many at once
+   as the flow's `maxConcurrency` (default `-max-inflight`). See "Order" and
+   "Full flows" below.
 4. Each `Receive` gets a context with the execution timeout, derived from
    the flow's context, so undeploy cancels it. Returning reports the message
    as handled or failed (Complete and Catch nodes); a node that finishes
@@ -85,21 +83,42 @@ node instances, wiring, message queue and one dispatcher goroutine:
 
 ```mermaid
 flowchart LR
-    Inject["InjectMessage<br/>(editor, REST/WS)"] --> Q
-    Emit["Starter.Start<br/>(inject, tcp in, http in, ...)"] --> Q
-    Out["out.Send(port, msg)<br/>one delivery per wire"] --> Q
-    Q[["flow queue<br/>-max-messages"]] --> D["dispatcher<br/>(one goroutine per flow)"]
-    D --> S{{"execution slots<br/>maxConcurrency"}}
-    S --> E1["goroutine: node.Receive(ctx, msg, out)"]
-    S --> E2["goroutine: node.Receive(ctx, msg, out)"]
+    Emit["registry.SendWait<br/>(inject, tcp in, http in, ...)"] --> R{"room?<br/>-max-messages"}
+    R -- "no: wait (or lose, count, show)" --> R
+    R -- yes --> L
+    Inject["InjectMessage<br/>(editor; refused when full)"] --> L
+    Out["out.Send(port, msg)<br/>one delivery per wire, never waits"] --> L
+    L[["one lane per node<br/>first in, first out"]] --> Q[["ready queue"]]
+    Q --> E1["worker: node.Receive(ctx, msg, out)"]
+    Q --> E2["worker: node.Receive(ctx, msg, out)"]
     E1 --> Out
     E2 --> Out
-    Q -. "full: drop + count" .-> X["gored_messages_dropped_total"]
 ```
 
-There is no engine-wide worker pool and no lock per message on the hot
-path. Undeploy (and redeploy, which is
-stop-then-start) cancels the flow context, waits for the dispatcher, the
+**Order.** By default (`Node.processing` empty) the next message of a node
+starts when `Receive` returned for the current one, or as soon as the node
+called `registry.AllowNext`: a node that waits for an answer (http request,
+tcp request, exec, e-mail, the extension nodes) does so once its request is
+prepared, so others need not wait for it. A chain of nodes that do not wait
+keeps the order of its source. `ordered` runs one message at a time until it
+is complete, deferred completions included (at most the execution timeout);
+`topic` does so per `msg.topic`; `parallel` runs without lanes, in any order.
+
+**Full flows.** Sources send with `registry.SendWait`, which waits while
+`-max-messages` messages are queued. So `tcp in` stops reading (the peer
+waits), `mqtt in` acknowledges later (the broker holds back from QoS 1),
+`http in` answers `503` when there is no room within its response timeout,
+and a timer skips beats. With `config.overflow` `drop` these messages are
+lost instead. Sends inside a flow never wait, because a node could wait for
+room only it can make; they may exceed the limit up to 100 times, which only a
+loop that multiplies messages reaches. Every loss, also of messages still
+queued when a flow stops or a node is replaced, is counted per node and shown
+in the debug sidebar.
+
+There is no engine-wide worker pool and no engine-wide lock on the hot path;
+the scheduler's own mutex is per flow and never held while node code runs.
+Undeploy (and redeploy, which is
+stop-then-start) cancels the flow context, discards the queue, waits for the
 source nodes and the executions in flight (six seconds at most, so a node
 that is stuck cannot block the API or a shutdown), then closes node resources. All
 network and timing nodes honor cancellation (dial with context, deadlines
@@ -107,8 +126,8 @@ from the context, `ctx.Done()` in every wait), so a stop never leaves a
 goroutine, timer or connection behind; `go test -race` and goroutine-leak
 tests keep it that way.
 
-A deploy of modified nodes (`partial.go`) keeps the flow's queue,
-dispatcher, scope and unchanged instances and swaps the rest in place: the
+A deploy of modified nodes (`partial.go`) keeps the flow's
+scheduler, scope and unchanged instances and swaps the rest in place: the
 instance map and each instance's wires are atomic pointers that senders
 read without a lock; a replaced instance is retired (no new executions,
 its own context cancelled, Start and running executions awaited, event

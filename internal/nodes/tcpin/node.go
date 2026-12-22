@@ -81,7 +81,7 @@ func (n *Node) runServer(ctx context.Context, out registry.Output) error {
 				conn.Close()
 				return
 			}
-			go n.readConn(conn, out)
+			go n.readConn(ctx, conn, out)
 		}
 	}()
 
@@ -103,7 +103,7 @@ func (n *Node) runClient(ctx context.Context, out registry.Output) error {
 
 	done := make(chan struct{})
 	go func() {
-		n.readConn(conn, out)
+		n.readConn(ctx, conn, out)
 		close(done)
 	}()
 
@@ -140,7 +140,9 @@ func (n *Node) closeAll() {
 	n.conns = nil
 }
 
-func (n *Node) readConn(conn net.Conn, out registry.Output) {
+// readConn sends what it reads. While the flow is full it does not read on,
+// which makes the peer wait (TCP flow control).
+func (n *Node) readConn(ctx context.Context, conn net.Conn, out registry.Output) {
 	defer func() {
 		n.mu.Lock()
 		delete(n.conns, conn)
@@ -152,7 +154,9 @@ func (n *Node) readConn(conn net.Conn, out registry.Output) {
 	if n.SplitLines {
 		scanner := bufio.NewScanner(conn)
 		for scanner.Scan() {
-			out.Send(0, n.buildMessage(scanner.Bytes(), remote))
+			if registry.SendWait(ctx, out, 0, n.buildMessage(scanner.Bytes(), remote)) != nil && ctx.Err() != nil {
+				return
+			}
 		}
 		return
 	}
@@ -161,7 +165,9 @@ func (n *Node) readConn(conn net.Conn, out registry.Output) {
 	for {
 		nRead, err := conn.Read(buf)
 		if nRead > 0 {
-			out.Send(0, n.buildMessage(buf[:nRead], remote))
+			if registry.SendWait(ctx, out, 0, n.buildMessage(buf[:nRead], remote)) != nil && ctx.Err() != nil {
+				return
+			}
 		}
 		if err != nil {
 			return
