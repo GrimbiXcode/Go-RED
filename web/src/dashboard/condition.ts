@@ -11,7 +11,11 @@ export type Condition = 'current' | 'stale' | 'stopped' | 'empty';
 
 /** Works out the condition of a point; `now` is the server's time in ms. */
 export function conditionOf(point: PointState, now: number): Condition {
-  if (point.value === null || point.value === undefined) return 'empty';
+  if (point.value === null || point.value === undefined) {
+    // Nothing is missing where no report is expected.
+    const control = point.definition.control;
+    return control && point.listening && (control.kind === 'button' || control.noFeedback) ? 'current' : 'empty';
+  }
   if (!point.active) return 'stopped';
   if (point.staleAfter > 0 && ageOf(point, now) > point.staleAfter * 1000) return 'stale';
   return 'current';

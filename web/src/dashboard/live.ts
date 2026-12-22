@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { authHeaders, authRequired, wsProtocols } from '../lib/auth';
-import type { Dashboard, LiveMessage, PointState } from '../types/generated';
+import type { CommandRequest, Dashboard, LiveMessage, PointState } from '../types/generated';
 
 /**
  * The connection of the dashboard page: one socket per page that carries
@@ -127,4 +127,43 @@ export async function removeTile(dashboardId: string, tileId: string): Promise<v
   const response = await fetch(`${dashboardUrl(dashboardId)}/tiles/${encodeURIComponent(tileId)}`, { method: 'DELETE', headers: authHeaders() });
   if (response.status === 401) authRequired();
   if (!response.ok) throw new Error(response.statusText);
+}
+
+/** Why a command did nothing, or (`noAnswer`) may have done nothing. */
+export type Refusal = 'forbidden' | 'notTaken' | 'invalid' | 'noAnswer';
+
+const COMMAND_TIMEOUT_MS = 5000;
+
+/**
+ * Asks the server to operate a point of the open dashboard. A command is sent
+ * once and never kept for later; `issuedAt` lets the server refuse one that
+ * was held up on the way. Returns null when the server took it.
+ */
+export async function operate(path: string, value: PointState['value']): Promise<Refusal | null> {
+  const { dashboard, clockOffset } = useLiveStore.getState();
+  if (!dashboard) return 'notTaken';
+  const body: CommandRequest = { point: path, value, issuedAt: new Date(Date.now() + clockOffset).toISOString() };
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), COMMAND_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${dashboardUrl(dashboard.id)}/commands`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify(body),
+      signal: abort.signal,
+    });
+    if (response.status === 401) authRequired();
+    if (response.status === 401 || response.status === 403) return 'forbidden';
+    if (response.status === 404 || response.status === 409) return 'notTaken';
+    if (response.status === 400) return 'invalid';
+    if (!response.ok) return 'noAnswer';
+    const point = (await response.json()) as PointState;
+    // The socket may have been faster and know more.
+    useLiveStore.setState((state) => ((state.points[path]?.command?.id ?? 0) >= (point.command?.id ?? 0) ? {} : { points: { ...state.points, [path]: point } }));
+    return null;
+  } catch {
+    return 'noAnswer';
+  } finally {
+    clearTimeout(timer);
+  }
 }

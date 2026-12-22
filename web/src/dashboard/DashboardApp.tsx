@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Clock, OctagonAlert, TriangleAlert, Unplug } from 'lucide-react';
 import { TokenPrompt } from '../components/TokenPrompt';
-import { DASHBOARD_URL, formatNumber, formatValue, unitOf } from '../lib/points';
+import { DASHBOARD_URL } from '../lib/points';
 import type { DashboardTile, PointState } from '../types/generated';
 import { ageOf, conditionOf, formatAge, summarize } from './condition';
+import { Control, PendingBar, useOperation, useOperationNote } from './controls';
 import { connectDashboard, removeTile, useLiveStore } from './live';
+import { usePointTexts, Value } from './texts';
 
 const tileElementId = (tileId: string) => `tile-${tileId}`;
 
@@ -21,30 +23,6 @@ function useServerTime(): number {
   return Math.max(now, Date.now()) + offset;
 }
 
-/** The texts of a point: its value, and what there is to say about it. */
-function usePointTexts() {
-  const { t, i18n } = useTranslation();
-  const language = i18n.language;
-  const value = (point: PointState) => formatValue(point, language, { on: t('dashboard.on'), off: t('dashboard.off') });
-  const limit = (point: PointState, number: number) => [formatNumber(number, language, point.definition.decimals), point.definition.unit].filter(Boolean).join('\u00a0');
-  const status = (point: PointState, now: number): string => {
-    const age = formatAge(ageOf(point, now), language);
-    const last = point.level === 'alarm' ? `, ${t('dashboard.lastAlarm')}` : point.level === 'warning' ? `, ${t('dashboard.lastWarning')}` : '';
-    switch (conditionOf(point, now)) {
-      case 'empty':
-        return point.active ? t('dashboard.waiting') : t('dashboard.stopped');
-      case 'stopped':
-        return t('dashboard.stoppedAgo', { age }) + last;
-      case 'stale':
-        return t('dashboard.staleAgo', { age }) + last;
-      default:
-        if (point.level === 'normal' || point.limit === undefined) return '';
-        return t(`dashboard.${point.level}${point.limitHigh ? 'Above' : 'Below'}`, { limit: limit(point, point.limit) });
-    }
-  };
-  return { value, limit, status, language };
-}
-
 function StatusIcon({ point, now }: { point: PointState; now: number }) {
   const condition = conditionOf(point, now);
   const Icon = condition === 'stopped' || (condition === 'empty' && !point.active) ? Unplug : condition !== 'current' ? Clock : point.level === 'alarm' ? OctagonAlert : TriangleAlert;
@@ -53,44 +31,39 @@ function StatusIcon({ point, now }: { point: PointState; now: number }) {
 
 const toneOf = (point: PointState, now: number) => (conditionOf(point, now) !== 'current' ? 'stale' : point.level);
 
-function Value({ point }: { point: PointState }) {
-  const { t } = useTranslation();
-  const { value } = usePointTexts();
-  const text = value(point);
-  if (text === null) return <span className="db-value db-words">{t('dashboard.noValue')}</span>;
-  const unit = unitOf(point);
-  return (
-    <span className={`db-value ${typeof point.value === 'number' ? '' : 'db-words'}`} data-testid="tile-value">
-      {text}
-      {unit && <small>{unit}</small>}
-    </span>
-  );
-}
-
 function Tile({ tile, point, now, online, onOpen }: { tile: DashboardTile; point: PointState; now: number; online: boolean; onOpen: () => void }) {
   const { status } = usePointTexts();
   const tone = online ? toneOf(point, now) : 'offline';
   const text = online ? status(point, now) : '';
+  const operation = useOperation(point.path);
+  const note = useOperationNote(point, operation, now, online);
+  const operable = !!point.definition.control;
   return (
     <div className="db-tile" data-size={tile.size} data-tone={tone} data-testid="tile" id={tileElementId(tile.id)}>
       <div className="db-tile-in">
         <button type="button" className="db-name" onClick={onOpen}>
           {point.name}
         </button>
-        <Value point={point} />
+        {operable ? <Control point={point} operation={operation} online={online} /> : <Value point={point} />}
         {text && (
           <span className="db-status" data-testid="tile-status">
             <StatusIcon point={point} now={now} /> {text}
           </span>
         )}
+        {operable && (
+          <span className="db-note" aria-live="polite" data-testid="tile-note">
+            {note}
+          </span>
+        )}
       </div>
+      {online && point.command?.status === 'pending' && <PendingBar key={point.command.id} point={point} now={now} />}
     </div>
   );
 }
 
 function Details({ tile, point, dashboardId, now, online, onClose }: { tile: DashboardTile; point: PointState; dashboardId: string; now: number; online: boolean; onClose: () => void }) {
   const { t } = useTranslation();
-  const { limit, status, language } = usePointTexts();
+  const { limit, status, target, language } = usePointTexts();
   const dialog = useRef<HTMLDialogElement>(null);
   const [sure, setSure] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -132,6 +105,7 @@ function Details({ tile, point, dashboardId, now, online, onClose }: { tile: Das
           <StatusIcon point={point} now={now} /> {text}
         </p>
       )}
+      {point.definition.control && !point.listening && online && <p className="db-status">{t('dashboard.notListening')}</p>}
       <dl>
         <dt>{t('dashboard.point')}</dt>
         <dd>{point.path}</dd>
@@ -146,6 +120,14 @@ function Details({ tile, point, dashboardId, now, online, onClose }: { tile: Das
         )}
         <dt>{t('dashboard.updated')}</dt>
         <dd>{!online ? t('dashboard.unknown') : point.updatedAt ? formatAge(ageOf(point, now), language) : t('dashboard.never')}</dd>
+        {point.command && (
+          <>
+            <dt>{t('dashboard.lastCommand')}</dt>
+            <dd data-testid="last-command">
+              {[target(point, point.command.value), point.command.user, formatAge(Math.max(0, now - Date.parse(point.command.at)), language), t(`dashboard.commandStatus.${point.command.status}`)].filter(Boolean).join(', ')}
+            </dd>
+          </>
+        )}
         {!!point.definition.expectedEvery && (
           <>
             <dt>{t('dashboard.expected')}</dt>

@@ -30,6 +30,9 @@ import each store from its module.
 
 The flow list, the open document and deploy; the only write path.
 
+- `dashboard/controls.tsx`: switch, button, slider and select of a tile. They
+  show a new state only when the server says the device confirmed it; a
+  command is sent once and never retried or queued
 - State: `flows: FlowSummary[]`, `flowsLoading`, `flowsError`,
   `selectedFlowId`, `flow: Flow | null` (the working copy), `flowLoading`,
   `flowError`, `history` (`past`/`future`, `HISTORY_LIMIT` 100, in
