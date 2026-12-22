@@ -1,10 +1,13 @@
 package sortnode
 
 import (
+	"context"
 	"sync"
 	"testing"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/join"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/split"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
 	"github.com/stretchr/testify/assert"
@@ -135,4 +138,20 @@ func TestNode_Receive_ConcurrentAccessIsSafe(t *testing.T) {
 
 func groupName(i int) string {
 	return "concurrent-group-" + string(rune('a'+i))
+}
+
+// Sort keeps parts.property, so a sequence split from msg.payload.items and
+// sorted by it is joined back there.
+func TestNode_SplitSortJoin_OnNestedProperty(t *testing.T) {
+	items := typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload.items"}
+	msgs := []registry.Msg{{"payload": map[string]any{"items": []any{3.0, 1.0, 2.0}, "id": "x"}}}
+	for _, node := range []registry.InputNode{&split.Node{Property: items}, &Node{Property: items}, &join.Node{}} {
+		rec := &nodetest.Recorder{}
+		for _, m := range msgs {
+			require.NoError(t, node.Receive(context.Background(), m, rec))
+		}
+		msgs = rec.Port(0)
+	}
+	require.Len(t, msgs, 1)
+	assert.Equal(t, map[string]any{"items": []any{1.0, 2.0, 3.0}, "id": "x"}, msgs[0]["payload"])
 }

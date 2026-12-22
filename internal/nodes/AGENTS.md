@@ -87,7 +87,9 @@ func init() {
   across flows); Link Call waits for a Link Out in return mode, which calls
   `linkcall.Return`.
 - Sequence metadata is a plain `"parts"` key on the message (`split`, `join`,
-  `sortnode`); the engine adds `_msgid`.
+  `sortnode`); the engine adds `_msgid`. `split` writes each part back into the
+  msg property it split (a flow/global one goes to `payload`) and records the
+  path in `parts.property`; `join` reads the parts and writes the result there.
 
 `schema_test.go` checks that the implemented interfaces match the ports: a
 node with an input port is an `InputNode`, a source a `Starter`, a config

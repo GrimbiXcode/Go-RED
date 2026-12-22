@@ -103,13 +103,6 @@ func TestChangeWithTypedSearchWarns(t *testing.T) {
 	assert.Contains(t, result.Warnings[0], "searching for a msg value")
 }
 
-func TestSplitOfAnotherPropertyWarns(t *testing.T) {
-	result, err := Import([]byte(`[{"id":"s","type":"split","z":"t","property":"payload.items","x":1,"y":1,"wires":[[]]}]`))
-	require.NoError(t, err)
-	require.Len(t, result.Warnings, 1)
-	assert.Contains(t, result.Warnings[0], "msg.payload.items")
-}
-
 // The nodes read \n in a setting as a line break themselves; the import and
 // the export must not do it a second time or change what comes back.
 func TestSplitSeparatorRoundTrip(t *testing.T) {

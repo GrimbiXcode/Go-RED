@@ -5,6 +5,9 @@ import (
 	"testing"
 
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/split"
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
+	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -105,4 +108,29 @@ func TestNode_Receive_ConcurrentAccessIsSafe(t *testing.T) {
 
 func groupName(i int) string {
 	return "concurrent-group-" + string(rune('a'+i))
+}
+
+func TestNode_Receive_ReassemblesWhatSplitProduced(t *testing.T) {
+	for path, input := range map[string]registry.Msg{
+		"payload":       {"payload": []any{1.0, 2.0, 3.0}},
+		"payload.items": {"payload": map[string]any{"items": []any{"a", "b"}, "n": 1.0}},
+		"text":          {"text": "l1\nl2\nl3", "payload": "keep"},
+		"data.obj":      {"data": map[string]any{"obj": map[string]any{"x": 1.0, "y": 2.0}}},
+	} {
+		t.Run(path, func(t *testing.T) {
+			s := &split.Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: path}}
+			rec, err := nodetest.Run(nil, s, registry.CloneMsg(input))
+			require.NoError(t, err)
+			j := &Node{}
+			var joined registry.Msg
+			for _, p := range rec.Port(0) {
+				out, err := nodetest.Single(t, nil, j, p)
+				require.NoError(t, err)
+				if out != nil {
+					joined = out
+				}
+			}
+			assert.Equal(t, input, joined)
+		})
+	}
 }

@@ -208,3 +208,24 @@ func sortedWires(wires [][]string) [][]string {
 	}
 	return wires
 }
+
+func TestImportExport_SplitProperty(t *testing.T) {
+	const flows = `[
+ {"id":"t","type":"tab","label":"Split"},
+ {"id":"s1","type":"split","z":"t","splt":"\\n","spltType":"str","arraySplt":1,"arraySpltType":"len","stream":false,"addname":"","property":"payload.items","x":100,"y":100,"wires":[[]]},
+ {"id":"s2","type":"split","z":"t","splt":"\\n","spltType":"str","arraySplt":1,"arraySpltType":"len","stream":false,"addname":"","x":100,"y":200,"wires":[[]]}
+]`
+	result, err := Import([]byte(flows))
+	require.NoError(t, err)
+	assert.Empty(t, result.Warnings)
+	nodes := result.Flows[0].Nodes
+	assert.Equal(t, map[string]interface{}{"type": "msg", "path": "payload.items"}, nodes["s1"].Config["property"])
+	assert.Equal(t, map[string]interface{}{"type": "msg", "path": "payload"}, nodes["s2"].Config["property"], "a flow from before Node-RED had the field splits msg.payload")
+
+	byID := map[string]Raw{}
+	for _, raw := range Export(result.Flows[0], nil)[1:] {
+		byID[str(raw["id"])] = raw
+	}
+	assert.Equal(t, "payload.items", byID["s1"]["property"])
+	assert.Equal(t, "payload", byID["s2"]["property"])
+}

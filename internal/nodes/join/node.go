@@ -3,7 +3,9 @@
 // Join is Split's counterpart: it accumulates messages sharing the same
 // msg.parts.id (see internal/nodes/split's package doc for that
 // convention) until parts.count of them have arrived, then emits one
-// combined message and forgets the group. Messages are held in memory
+// combined message and forgets the group. The parts are read from, and the
+// result is written to, the msg property named in parts.property
+// (msg.payload when it is absent). Messages are held in memory
 // per group id; there is no timeout to flush an incomplete group (a
 // documented scope cut - see docs/NODE_PALETTE_PLAN.md, Phase 4), so a
 // group whose parts never all arrive stays buffered for the life of the
@@ -34,6 +36,7 @@ type group struct {
 	partType  string
 	count     int
 	separator string
+	property  typedvalue.PropertyRef
 	values    map[int]interface{}
 	keys      map[int]string
 }
@@ -71,6 +74,11 @@ func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Out
 	index, _ := base.ToInt(info["index"])
 	count, _ := base.ToInt(info["count"])
 	partType, _ := info["type"].(string)
+	property := typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}
+	if p, _ := info["property"].(string); p != "" {
+		property.Path = p
+	}
+	value, _ := property.Get(typedvalue.PropertyResolver{Message: input})
 
 	n.mu.Lock()
 	if n.groups == nil {
@@ -78,7 +86,7 @@ func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Out
 	}
 	g := n.groups[id]
 	if g == nil {
-		g = &group{partType: partType, count: count, values: make(map[int]interface{}), keys: make(map[int]string)}
+		g = &group{partType: partType, count: count, property: property, values: make(map[int]interface{}), keys: make(map[int]string)}
 		n.groups[id] = g
 	}
 	if n.Mode == ModeReduce {
@@ -87,7 +95,7 @@ func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Out
 		}
 		g.msgs[index] = input
 	}
-	g.values[index] = input["payload"]
+	g.values[index] = value
 	if partType == "object" {
 		key, _ := info["key"].(string)
 		g.keys[index] = key
@@ -97,22 +105,23 @@ func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Out
 	}
 
 	var result registry.Msg
+	var err error
 	var done *group
 	if g.count > 0 && len(g.values) >= g.count {
 		if n.Mode == ModeReduce {
 			done = g
 		} else {
-			result = assemble(g, input)
+			result, err = assemble(g, input)
 		}
 		delete(n.groups, id)
 	}
 	n.mu.Unlock()
 
 	if done != nil {
-		var err error
-		if result, err = n.reduce(ctx, done, input); err != nil {
-			return err
-		}
+		result, err = n.reduce(ctx, done, input)
+	}
+	if err != nil {
+		return err
 	}
 
 	if result != nil {
@@ -123,8 +132,9 @@ func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Out
 
 // assemble turns the completing message (owned by Receive) into the combined
 // message.
-func assemble(g *group, out registry.Msg) registry.Msg {
+func assemble(g *group, out registry.Msg) (registry.Msg, error) {
 	delete(out, "parts")
+	var joined interface{}
 
 	switch g.partType {
 	case "string":
@@ -132,22 +142,25 @@ func assemble(g *group, out registry.Msg) registry.Msg {
 		for i := 0; i < g.count; i++ {
 			pieces[i] = fmt.Sprintf("%v", g.values[i])
 		}
-		out["payload"] = strings.Join(pieces, g.separator)
+		joined = strings.Join(pieces, g.separator)
 	case "object":
 		obj := make(map[string]interface{}, g.count)
 		for i := 0; i < g.count; i++ {
 			obj[g.keys[i]] = g.values[i]
 		}
-		out["payload"] = obj
+		joined = obj
 		delete(out, "topic")
 	default: // "array" and anything else defaults to array reassembly
 		arr := make([]interface{}, g.count)
 		for i := 0; i < g.count; i++ {
 			arr[i] = g.values[i]
 		}
-		out["payload"] = arr
+		joined = arr
 	}
-	return out
+	if err := g.property.Set(typedvalue.PropertyResolver{Message: out}, joined); err != nil {
+		return nil, fmt.Errorf("join: %w", err)
+	}
+	return out, nil
 }
 
 // reduce folds a complete group with ReduceExp and returns the completing
@@ -311,7 +324,7 @@ func init() {
 				},
 			},
 		},
-		Help: "**Joins a sequence of messages** produced by a `split` node back into one message, using the `msg.parts` information the split node adds. *Reduce sequence* folds the messages with a JSONata expression instead, e.g. `$A + payload` from 0 sums them and the fix-up `$A / $N` turns the sum into the average.\n\nIn the expressions `$A` is the value so far, `$I` the index and `$N` the number of messages.",
+		Help: "**Joins a sequence of messages** produced by a `split` node back into one message, using the `msg.parts` information the split node adds. The result goes where the parts were (`msg.parts.property`, `msg.payload` by default). *Reduce sequence* folds the messages with a JSONata expression instead, e.g. `$A + payload` from 0 sums them and the fix-up `$A / $N` turns the sum into the average.\n\nIn the expressions `$A` is the value so far, `$I` the index and `$N` the number of messages.",
 		Icon: "merge",
 		Tags: []string{"flow-control", "join", "sequence"},
 	})

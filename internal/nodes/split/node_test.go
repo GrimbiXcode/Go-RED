@@ -118,3 +118,48 @@ func TestNode_StringMode_EscapedSeparator(t *testing.T) {
 		assert.Equal(t, "b", out[1]["payload"])
 	}
 }
+
+func TestNode_WritesElementsBackIntoTheProperty(t *testing.T) {
+	ref := func(path string) typedvalue.PropertyRef {
+		return typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: path}
+	}
+	t.Run("nested", func(t *testing.T) {
+		sent, err := run(t, &Node{Property: ref("payload.items")}, registry.Msg{
+			"payload": map[string]any{"items": []any{1, 2, 3}, "name": "batch"}, "topic": "t"})
+		require.NoError(t, err)
+		require.Len(t, sent, 3)
+		for i, msg := range sent {
+			assert.Equal(t, map[string]any{"items": i + 1, "name": "batch"}, msg["payload"], "part %d", i)
+			assert.Equal(t, "t", msg["topic"])
+			assert.Equal(t, "payload.items", parts(msg)["property"])
+		}
+	})
+	t.Run("another top-level property leaves the payload alone", func(t *testing.T) {
+		sent, err := run(t, &Node{Property: ref("lines"), Separator: ","}, registry.Msg{"lines": "x,y", "payload": "keep"})
+		require.NoError(t, err)
+		require.Len(t, sent, 2)
+		assert.Equal(t, "y", sent[1]["lines"])
+		assert.Equal(t, "keep", sent[1]["payload"])
+	})
+	t.Run("object", func(t *testing.T) {
+		sent, err := run(t, &Node{Property: ref("data")}, registry.Msg{"data": map[string]any{"a": 1, "b": 2}})
+		require.NoError(t, err)
+		require.Len(t, sent, 2)
+		assert.Equal(t, 2, sent[1]["data"])
+		assert.Equal(t, "b", parts(sent[1])["key"])
+	})
+	t.Run("a context property goes to the payload", func(t *testing.T) {
+		flow := registry.NewMemoryContext()
+		flow.Set("list", []any{"a", "b"})
+		rec := &nodetest.Recorder{}
+		ctx := nodetest.Context(nodetest.Runtime(rec, registry.RuntimeOptions{FlowContext: flow}))
+		n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeFlow, Path: "list"}}
+		require.NoError(t, n.Receive(ctx, registry.Msg{}, rec))
+		sent := rec.Port(0)
+		require.Len(t, sent, 2)
+		assert.Equal(t, "b", sent[1]["payload"])
+		assert.Equal(t, "payload", parts(sent[1])["property"])
+		list, _ := flow.Get("list")
+		assert.Equal(t, []any{"a", "b"}, list)
+	})
+}
