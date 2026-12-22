@@ -25,7 +25,8 @@ internal/timeline/     history of the data points and log of commands (SQLite)
 internal/adminauth/    permissions, users, sessions, paired devices
 internal/notices/      notices and questions of flows, shown by the dashboards (memory only)
 internal/dashboard/    dashboards (sections of tiles), one JSON file each
-internal/history/      versions of the flows in a Git repository (go-git)
+internal/history/      versions, branches and remote of the project in a Git repository (go-git)
+internal/flowmerge/    three-way merge of flows, dashboards and points by content
 internal/dto/          wire types for REST and WebSocket (source of generated.ts)
 internal/typedvalue/   msg/flow/global/str/num/json typed values and property refs
 internal/jsonata/      JSONata in Go (port of the reference; official test suite)

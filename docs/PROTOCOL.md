@@ -51,10 +51,19 @@ the server log).
 | `GET /api/config-nodes` | – | `ConfigNode[]` | the config nodes (category `config`) of every flow and subflow, with the IDs of the nodes that use them (`usedBy`) |
 | `GET /api/flows/{id}/deployed` | – | `DeployedFlow` | the definition a running flow was deployed with, to compare it with the draft. Secrets are masked, so `changedSecrets` lists per node the secret properties that differ; `changedSubflows` are subflows edited since. `409` when the flow does not run |
 | `GET /api/nodes/inject/schedule` | – | `ScheduleResponse` | the next five times an inject node fires. The query holds its schedule properties (`repeat`, `at`, `days`, `crontab`, `betweenEvery`, `betweenStart`, `betweenEnd`); times are RFC 3339 in the server's time zone. An invalid schedule answers `200` with `error` |
-| `GET /api/project/versions?after=` | – | `ProjectVersion[]` | saved versions, newest first, 50 at a time; `after` is the hash to continue behind. See [Versions](#versions) |
-| `POST /api/project/versions` | `{message}` | `201` `ProjectVersion` | saves all flows, subflows, dashboards and point definitions; `409` when nothing changed |
+| `GET /api/project` | – | `ProjectStatus` | branch, unsaved changes, branches, remote repository. See [Project](#project) |
+| `GET /api/project/versions?after=&head=&file=` | – | `ProjectVersion[]` | saved versions, newest first, 50 at a time; `after` is the hash to continue behind, `head` the version to start at (another branch), `file` (`flows/<id>.json`) leaves only those that changed it |
+| `POST /api/project/versions` | `{message, files?}` | `201` `ProjectVersion` | saves all flows, subflows, dashboards and point definitions, or only `files`; `409` when nothing changed |
 | `GET /api/project/versions/{hash}` | – | `ProjectContent` | the flows, subflows, dashboards and points of a version; `current` for the drafts in the same form |
 | `POST /api/project/restore` | `{version, kind, id}` | `204` | makes the draft of one `flow` or `subflow` what it was in a version; a `dashboard` is published at once |
+| `POST /api/project/branches` | `{name, from?}` | `201` `ProjectStatus` | creates a branch at a version and switches to it; without `from`, unsaved changes come along |
+| `DELETE /api/project/branches/{name}` | – | `ProjectStatus` | `409` `unmerged` if versions would get lost, unless `?force=1`; the remote keeps its branch |
+| `POST /api/project/switch` | `{name}` | `ProjectStatus` | `409` `unsaved` with changes that are in no version |
+| `POST /api/project/merge` | `ProjectMergeRequest` | `ProjectMergeResult` | `merge`, `revert`, `pick` or `reset`; see [Project](#project) |
+| `PUT /api/project/remote` | `{url, username?, token?}` | `ProjectStatus` | connects a Git server and fetches; changes nothing if that fails. Without `token` the stored one is kept for the same server |
+| `DELETE /api/project/remote` | – | `ProjectStatus` | disconnects it and forgets the token |
+| `POST /api/project/fetch` | – | `ProjectStatus` | gets the versions of the remote; changes no draft |
+| `POST /api/project/push` | – | `ProjectStatus` | sends the current branch; `409` `rejected` when the remote has newer versions |
 | `GET /api/library/{kind}` | – | `LibraryEntry[]` | see [Library](#library) |
 | `GET /api/library/{kind}/{path}` | – | `LibraryItem` | |
 | `PUT /api/library/{kind}/{path}` | `LibraryItem` | `204` | saves an entry, replacing one with the same path |
@@ -164,7 +173,7 @@ and holds letters, digits, spaces and `. _ - ( )`. Secrets are removed from
 nodes when they are saved. This is Go-RED's own format; Node-RED's
 `/library` endpoints are not served.
 
-### Versions
+### Project
 
 `<dataDir>/project` is a Git repository with a worktree: one file per flow
 (`flows/<id>.json`), subflow (`subflows/<id>.json`) and dashboard
@@ -177,10 +186,39 @@ still exist keep their secrets, and the next deploy makes it run. A
 restored dashboard is visible at once; points it shows that are gone are
 defined again, existing ones do not change.
 
-The server needs no git installation and knows neither branches nor
-remotes. It commits to whatever branch is checked out, so the git command
-line can add a remote and push. Commits made there show up as versions,
-but do not change a flow until it is restored.
+The server needs no git installation. The git command line works on the
+same repository; commits made there show up as versions, and the drafts
+count as changed until they match. Other files (a README) are kept and
+merged as well; they are never overwritten when they were edited in the
+folder (`409` `localfile`).
+
+**Branches.** The drafts are the working copy. Switching, merging, reverting
+and resetting change the drafts and need every change to be in a version
+first. What runs stays as it is until the next deploy, except that a flow
+the target does not have is deleted and so stops. Secrets of nodes that
+disappear this way are parked in the credential store and come back with
+the node; points keep their history, paired devices their rights. The
+context of a deleted flow is gone. A version that cannot be used (a broken file, a subflow
+that contains itself) is refused with `422` and changes nothing.
+
+**Merging** (`internal/flowmerge`) compares content, not lines: nodes, single
+settings, wires, groups, sections, tiles, points. Only the same setting
+changed differently on both sides is a conflict; texts of several lines
+merge by lines; positions never conflict. `POST /api/project/merge` with
+open conflicts (or `preview`) changes nothing and lists them, with `before`
+and `after`; the same request with `resolutions` by conflict `key`
+(`ours`, `theirs`, `custom` with `value`) finishes it. `head` must be the
+current head, else `409` `moved`. `merge` moves the branch on without a
+merge version when it has nothing of its own; `revert` undoes a version,
+`pick` repeats it, `reset` makes a new version that equals an old one.
+
+**Remote.** One repository, `origin`, over `https` (`http` without a token, or to
+this machine). The token is in the encrypted credential store, is never
+returned and goes only to the server it was entered for. Errors have a
+`code` in `ErrorResponse`: `auth`, `notfound`, `unreachable`, `refused`
+(all `502`), `url`, `insecure`, `name`, `store` (`400`), `rejected`,
+`unsaved`, `moved`, `exists`, `unmerged`, `current`, `noremote`,
+`localfile` (`409`), `invalid` (`422`).
 
 ### Data points and dashboards
 

@@ -2,17 +2,16 @@
 // Node-RED calls a project. A version is a set of files (a Snapshot); what
 // they contain is up to the caller. The repository is an ordinary one with a
 // worktree, so the git command line can read it, add a remote and push it.
-// It is written in Go (go-git) and needs no git installation.
+// It is written in Go (go-git) and needs no git installation. The current
+// state of the flows is not the worktree but the engine's: the worktree only
+// follows the newest version.
 package history
 
 import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
-	"os"
-	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +20,7 @@ import (
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/go-git/go-git/v5/plumbing/storer"
 )
 
 var (
@@ -28,6 +28,9 @@ var (
 	ErrNothingToCommit = errors.New("nothing changed since the last version")
 	// ErrNotFound is returned for a version that does not exist.
 	ErrNotFound = errors.New("version not found")
+	// ErrMoved is returned by Commit when the branch is not where Save.Head
+	// says any more.
+	ErrMoved = errors.New("the project has a newer version")
 )
 
 // Snapshot maps slash-separated paths to file contents.
@@ -36,7 +39,9 @@ type Snapshot map[string][]byte
 // Version is one commit.
 type Version struct {
 	Hash, Parent, Message, Author string
-	Time                          time.Time
+	// Merged is the second parent of a merge.
+	Merged string
+	Time   time.Time
 }
 
 // ChangeKind says how a file differs.
@@ -76,9 +81,13 @@ func (r *Repo) open() (*git.Repository, error) {
 	return repo, err
 }
 
-func (r *Repo) owns(path string) bool {
-	return fs.ValidPath(path) && !strings.Contains(path, `\`) &&
-		slices.ContainsFunc(r.folders, func(f string) bool { return strings.HasPrefix(path, f+"/") })
+var fileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.json$`)
+
+// Owns says whether path is a file of the project. The others in the
+// repository, a README for example, are kept as they are.
+func (r *Repo) Owns(path string) bool {
+	folder, name, _ := strings.Cut(path, "/")
+	return slices.Contains(r.folders, folder) && fileName.MatchString(name)
 }
 
 // head returns the current commit, nil when there is none.
@@ -98,32 +107,27 @@ func toVersion(c *object.Commit) Version {
 	if len(c.ParentHashes) > 0 {
 		v.Parent = c.ParentHashes[0].String()
 	}
+	if len(c.ParentHashes) > 1 {
+		v.Merged = c.ParentHashes[1].String()
+	}
 	return v
 }
 
-func (r *Repo) files(c *object.Commit) (Snapshot, error) {
+func (r *Repo) files(repo *git.Repository, c *object.Commit) (Snapshot, error) {
 	out := Snapshot{}
-	if c == nil {
-		return out, nil
-	}
-	tree, err := c.Tree()
+	all, err := entries(c)
 	if err != nil {
 		return nil, err
 	}
-	err = tree.Files().ForEach(func(f *object.File) error {
-		if !r.owns(f.Name) || !f.Mode.IsRegular() {
-			return nil
+	for path, f := range all {
+		if !r.Owns(path) || !f.regular() {
+			continue
 		}
-		reader, err := f.Reader()
-		if err != nil {
-			return err
+		if out[path], err = readBlob(repo, f); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
 		}
-		defer reader.Close()
-		data, err := io.ReadAll(reader)
-		out[f.Name] = data
-		return err
-	})
-	return out, err
+	}
+	return out, nil
 }
 
 // Diff lists the files that differ, sorted by path.
@@ -145,9 +149,16 @@ func Diff(before, after Snapshot) []Change {
 	return changes
 }
 
-// Log returns up to limit versions, newest first, starting after the
-// version with the hash after ("" for the newest).
-func (r *Repo) Log(after string, limit int) ([]Version, error) {
+// LogOptions selects versions.
+type LogOptions struct {
+	Head  string // the newest one to start at; empty for the current branch
+	After string // continue behind this one
+	File  string // only versions that changed this file
+	Limit int
+}
+
+// Log returns versions, newest first, with those that were merged.
+func (r *Repo) Log(opts LogOptions) ([]Version, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := []Version{}
@@ -158,30 +169,78 @@ func (r *Repo) Log(after string, limit int) ([]Version, error) {
 	if repo == nil {
 		return out, nil
 	}
-	var c *object.Commit
-	if after == "" {
-		c, err = head(repo)
-	} else if c, err = commit(repo, after); err == nil {
-		c, err = parent(c)
+	var start *object.Commit
+	if opts.Head == "" {
+		start, err = head(repo)
+	} else {
+		start, err = commit(repo, opts.Head)
 	}
-	for ; err == nil && c != nil && len(out) < limit; c, err = parent(c) {
+	if err != nil || start == nil {
+		return out, err
+	}
+	seen := opts.After == ""
+	err = ancestors(start, func(c *object.Commit) error {
+		if !seen {
+			seen = c.Hash.String() == opts.After
+			return nil
+		}
+		if opts.File != "" {
+			if changed, err := changedFile(c, opts.File); err != nil || !changed {
+				return err
+			}
+		}
 		out = append(out, toVersion(c))
+		if len(out) >= opts.Limit {
+			return storer.ErrStop
+		}
+		return nil
+	})
+	if err == nil && !seen {
+		err = ErrNotFound
 	}
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+	return out, err
 }
 
-func parent(c *object.Commit) (*object.Commit, error) {
+// ancestors calls f for c and everything before it, newest first. A shallow
+// clone ends where its history does.
+func ancestors(c *object.Commit, f func(*object.Commit) error) error {
+	err := object.NewCommitIterCTime(c, nil, nil).ForEach(f)
+	if errors.Is(err, plumbing.ErrObjectNotFound) || errors.Is(err, object.ErrParentNotFound) {
+		return nil
+	}
+	return err
+}
+
+// changedFile says whether c differs from all of its parents in a file.
+func changedFile(c *object.Commit, path string) (bool, error) {
+	at := func(c *object.Commit) (plumbing.Hash, error) {
+		tree, err := c.Tree()
+		if err != nil {
+			return plumbing.ZeroHash, err
+		}
+		entry, err := tree.FindEntry(path)
+		if errors.Is(err, object.ErrEntryNotFound) || errors.Is(err, object.ErrDirectoryNotFound) {
+			return plumbing.ZeroHash, nil
+		}
+		if err != nil {
+			return plumbing.ZeroHash, err
+		}
+		return entry.Hash, nil
+	}
+	now, err := at(c)
+	if err != nil {
+		return false, err
+	}
 	if c.NumParents() == 0 {
-		return nil, nil
+		return !now.IsZero(), nil
 	}
-	p, err := c.Parent(0)
-	if errors.Is(err, object.ErrParentNotFound) || errors.Is(err, plumbing.ErrObjectNotFound) {
-		return nil, nil // a shallow clone ends here
-	}
-	return p, err
+	same := false
+	err = c.Parents().ForEach(func(p *object.Commit) error {
+		old, err := at(p)
+		same = same || old == now
+		return err
+	})
+	return !same, err
 }
 
 func commit(repo *git.Repository, hash string) (*object.Commit, error) {
@@ -210,85 +269,6 @@ func (r *Repo) Get(hash string) (Version, Snapshot, error) {
 	if err != nil {
 		return Version{}, nil, err
 	}
-	files, err := r.files(c)
+	files, err := r.files(repo, c)
 	return toVersion(c), files, err
-}
-
-// Commit saves a snapshot as a new version on the current branch.
-func (r *Repo) Commit(now Snapshot, message, author string) (Version, error) {
-	for path := range now {
-		if !r.owns(path) {
-			return Version{}, fmt.Errorf("invalid path %q", path)
-		}
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	repo, err := r.open()
-	if err == nil && repo == nil {
-		repo, err = git.PlainInitWithOptions(r.dir, &git.PlainInitOptions{
-			InitOptions: git.InitOptions{DefaultBranch: plumbing.NewBranchReferenceName("main")},
-		})
-	}
-	if err != nil {
-		return Version{}, fmt.Errorf("open history: %w", err)
-	}
-	c, err := head(repo)
-	if err != nil {
-		return Version{}, fmt.Errorf("read history: %w", err)
-	}
-	old, err := r.files(c)
-	if err != nil {
-		return Version{}, fmt.Errorf("read version: %w", err)
-	}
-	changes := Diff(old, now)
-	if len(changes) == 0 {
-		return Version{}, ErrNothingToCommit
-	}
-	tree, err := repo.Worktree()
-	if err != nil {
-		return Version{}, fmt.Errorf("open worktree: %w", err)
-	}
-	if err := r.write(now); err != nil {
-		return Version{}, fmt.Errorf("write version: %w", err)
-	}
-	for _, change := range changes {
-		if change.Kind == Removed {
-			_, err = tree.Remove(change.Path)
-		} else {
-			err = tree.AddWithOptions(&git.AddOptions{Path: change.Path, SkipStatus: true})
-		}
-		if err != nil {
-			return Version{}, fmt.Errorf("stage %s: %w", change.Path, err)
-		}
-	}
-	signature := &object.Signature{Name: author, Email: "go-red@localhost", When: time.Now()}
-	hash, err := tree.Commit(message, &git.CommitOptions{Author: signature, Committer: signature})
-	if err != nil {
-		return Version{}, fmt.Errorf("commit: %w", err)
-	}
-	c, err = repo.CommitObject(hash)
-	if err != nil {
-		return Version{}, fmt.Errorf("read version: %w", err)
-	}
-	return toVersion(c), nil
-}
-
-// write writes the snapshot's files into the worktree. os.Root keeps every
-// path inside it, even through a symbolic link a pulled commit brought.
-func (r *Repo) write(now Snapshot) error {
-	root, err := os.OpenRoot(r.dir)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	for path, data := range now {
-		name := filepath.FromSlash(path)
-		if err := root.MkdirAll(filepath.Dir(name), 0o755); err != nil {
-			return err
-		}
-		if err := root.WriteFile(name, data, 0o644); err != nil {
-			return err
-		}
-	}
-	return nil
 }

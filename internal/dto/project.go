@@ -28,6 +28,9 @@ type ProjectContent struct {
 // SaveVersionRequest is the body of POST /api/project/versions.
 type SaveVersionRequest struct {
 	Message string `json:"message"`
+	// Files are the only ones to save, such as "flows/<id>.json"; all when
+	// it is missing.
+	Files []string `json:"files,omitempty"`
 }
 
 // ProjectStatus answers GET /api/project: where the project stands.

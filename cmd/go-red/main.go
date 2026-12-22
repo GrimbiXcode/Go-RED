@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -230,6 +231,7 @@ func main() {
 			WebDir:              config.WebUIDir,
 			Library:             state.NewLibrary(data),
 			Project:             newProject(data.Project()),
+			Credentials:         flowStore.Credentials(),
 			Points:              pointManager,
 			Notices:             noticeManager,
 			History:             history,
@@ -383,6 +385,13 @@ type server struct {
 	library *state.Library
 	// project is nil likewise.
 	project *history.Repo
+	// credentials keeps the token of the remote repository and parked
+	// secrets; nil likewise.
+	credentials *state.CredentialStore
+	// projectMu serializes what reads the drafts and moves the project;
+	// remoteMu what talks to the remote repository, which can take long.
+	projectMu, remoteMu sync.Mutex
+	fetchedAt           atomic.Pointer[time.Time]
 	// points and dashboards are nil likewise.
 	points     *points.Manager
 	notices    *notices.Manager
@@ -397,6 +406,7 @@ type routerOptions struct {
 	WebDir             string
 	Library            *state.Library
 	Project            *history.Repo
+	Credentials        *state.CredentialStore
 	Points             *points.Manager
 	Notices            *notices.Manager
 	History            *timeline.Store
@@ -428,7 +438,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	if ws != nil {
 		notify = ws
 	}
-	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, points: opts.Points, notices: opts.Notices, history: opts.History, dashboards: opts.Dashboards, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
+	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, credentials: opts.Credentials, points: opts.Points, notices: opts.Notices, history: opts.History, dashboards: opts.Dashboards, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
 	limiter := newRateLimiter(opts.RateLimitPerMinute)
 	auth := newAuthenticator(opts)
 	logins := newRateLimiter(opts.RateLimitPerMinute)
@@ -465,6 +475,15 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	handle("GET /api/config-nodes", s.handleGetConfigNodes)
 	handle("GET /api/flows/{id}/deployed", s.handleGetDeployed)
 	handle("GET /api/nodes/inject/schedule", s.handleInjectSchedule)
+	handle("GET /api/project", s.handleProjectStatus)
+	handle("POST /api/project/branches", s.handleCreateBranch)
+	handle("DELETE /api/project/branches/{name...}", s.handleDeleteBranch)
+	handle("POST /api/project/switch", s.handleSwitchBranch)
+	handle("PUT /api/project/remote", limiter.limit(s.handlePutRemote))
+	handle("DELETE /api/project/remote", s.handleDeleteRemote)
+	handle("POST /api/project/fetch", s.handleFetch)
+	handle("POST /api/project/push", s.handlePush)
+	handle("POST /api/project/merge", s.handleMerge)
 	handle("GET /api/project/versions", s.handleListVersions)
 	handle("POST /api/project/versions", s.handleSaveVersion)
 	handle("GET /api/project/versions/{version}", s.handleGetVersion)

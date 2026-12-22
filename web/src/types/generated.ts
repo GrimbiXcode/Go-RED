@@ -383,6 +383,7 @@ export interface ProjectMergeResult {
 
 export interface SaveVersionRequest {
   message: string;
+  files?: string[];
 }
 
 export interface RestoreRequest {

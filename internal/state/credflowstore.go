@@ -35,6 +35,10 @@ func NewCredentialFlowStore(flows *FlowStore, creds *CredentialStore, secrets Se
 	return &CredentialFlowStore{flows: flows, creds: creds, secrets: secrets}
 }
 
+// Credentials returns the credential store, for other secrets than those of
+// flows and for ParkSecrets.
+func (s *CredentialFlowStore) Credentials() *CredentialStore { return s.creds }
+
 // split returns a copy of flow without secrets and the secrets per node.
 func (s *CredentialFlowStore) split(flow *engine.Flow, stored map[string]map[string]any) (*engine.Flow, map[string]map[string]any) {
 	stripped := flow.Clone()

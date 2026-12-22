@@ -366,6 +366,47 @@ func (m *Manager) Import(defs []Definition) (created, kept []string, err error) 
 	return created, kept, nil
 }
 
+// Replace makes defs all the definitions there are. Points that lose theirs
+// keep their value and, on disk, their history, so both are there when the
+// definition comes back.
+func (m *Manager) Replace(defs []Definition) error {
+	keep := map[string]bool{}
+	for i := range defs {
+		if err := defs[i].Validate(); err != nil {
+			return err
+		}
+		if keep[defs[i].Path] {
+			return fmt.Errorf("%w: %s is defined twice", ErrInvalid, defs[i].Path)
+		}
+		keep[defs[i].Path] = true
+	}
+	m.defMu.Lock()
+	defer m.defMu.Unlock()
+	old := map[string]Definition{}
+	for _, d := range m.definitions() {
+		old[d.Path] = d
+	}
+	if err := m.save(slices.Clone(defs)); err != nil {
+		return err
+	}
+	for _, d := range defs {
+		if was, ok := old[d.Path]; !ok || !reflect.DeepEqual(was, d) {
+			m.apply(d)
+		}
+	}
+	for path := range old {
+		if !keep[path] {
+			m.apply(Definition{Path: path, Kind: KindAuto})
+			e := m.find(path, true)
+			e.mu.Lock()
+			e.defined = false
+			e.changed()
+			e.mu.Unlock()
+		}
+	}
+	return nil
+}
+
 // Definitions returns the definitions of these points, by path; of all
 // points when paths is nil.
 func (m *Manager) Definitions(paths []string) []Definition {

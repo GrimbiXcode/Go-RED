@@ -232,3 +232,25 @@ func TestImportNeverChangesAPoint(t *testing.T) {
 	_, ok := m.Get("ok")
 	assert.False(t, ok, "all or nothing")
 }
+
+func TestReplaceDefinitions(t *testing.T) {
+	data, err := state.OpenDataDir(t.TempDir())
+	require.NoError(t, err)
+	m, err := Open(data)
+	require.NoError(t, err)
+	a, b := Definition{Path: "a", Kind: KindNumber, Unit: "C"}, Definition{Path: "b", Kind: KindAuto}
+	require.NoError(t, m.Replace([]Definition{a, b}))
+	require.NoError(t, m.WritePoint("a", 5, registry.PointSource{}))
+	assert.Error(t, m.Replace([]Definition{b, b}))
+	assert.Len(t, m.Definitions(nil), 2)
+
+	require.NoError(t, m.Replace([]Definition{b}))
+	assert.Len(t, m.Definitions(nil), 1)
+	p, ok := m.Get("a")
+	require.True(t, ok, "the value stays")
+	assert.False(t, p.Defined)
+	require.NoError(t, m.Replace([]Definition{a, b}))
+	reopened, err := Open(data)
+	require.NoError(t, err)
+	assert.Equal(t, m.Definitions(nil), reopened.Definitions(nil))
+}

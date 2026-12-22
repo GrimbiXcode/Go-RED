@@ -45,6 +45,7 @@ writes through `WriteFileAtomic`. They do not grow `engine.FlowStore`:
 | `context.go` | `FileContextStorage`, `NewFileContextStorage`, `DefaultContextFlushInterval` |
 | `credentials.go` | `CredentialStore`, `OpenCredentialStore`, `CredentialOptions`, `Credentials`, `ErrCredentialSecret` |
 | `scrub.go` | `ScrubSecrets`: one-off removal of clear-text secrets from backups and quarantine |
+| `parked.go` | `Park`, `Parked`, `Unpark`: secrets of nodes that another version of the project does not have |
 | `credflowstore.go` | `CredentialFlowStore`, `NewCredentialFlowStore`, `CredentialSubflowStore` (secrets under `subflow:<id>`), `NewCredentialSubflowStore`, `SecretFields` |
 | `flowstore.go` | `Options`, `DefaultOptions`, `FlowStore`, `NewFlowStore`, `NewFlowStoreWithOptions`, `SaveFlow`, `LoadFlow`, `LoadAllFlows`, `DeleteFlow`, `Backups`, `ErrCorruptFlowFile`, `ErrSchemaVersionTooNew` |
 | `subflowstore.go` | `SubflowStore`, `NewSubflowStore`, `SaveSubflow`, `LoadAllSubflows`, `DeleteSubflow` |

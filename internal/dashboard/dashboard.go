@@ -429,6 +429,18 @@ func (s *Store) Delete(id string) error {
 	if id == HomeID {
 		return ErrHome
 	}
+	return s.remove(id)
+}
+
+// Reset is Delete that also works on the home dashboard, which is empty
+// afterwards.
+func (s *Store) Reset(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.remove(id)
+}
+
+func (s *Store) remove(id string) error {
 	if s.boards[id] == nil {
 		return ErrNotFound
 	}

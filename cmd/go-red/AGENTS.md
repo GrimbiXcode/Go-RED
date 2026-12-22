@@ -19,6 +19,7 @@ route, payload and WebSocket message) is in `docs/PROTOCOL.md`.
 | `devices.go` | `GET /api/me`, `/api/devices`, pairing (`/auth/device…`), `permissionOf`, `sameLogin` (a live socket ends with its login) |
 | `access_test.go` | calls every route (`buildRouter` returns them) as a dashboard user; a new route is closed unless `allowed` in `auth.go` opens it |
 | `pointhistory.go` | history of a point, for any point or only what a dashboard shows |
+| `project.go`, `projectgit.go`, `projectmerge.go`, `projectapply.go` | versions; branches, remote and error codes; merge, revert, pick, reset and what conflicts are about; writing a version into the drafts (all or nothing, secrets parked) |
 | `dashboardedit.go` | create, publish, delete, export and import dashboards; `GET /api/point-usage`; points in flow exports |
 | `dashboards.go` | REST for data points and dashboards, `handleCommand` (operates a point), `handleLive` (`GET /api/dashboards/{id}/live`): one writer goroutine per socket that takes the newest values at most five times a second |
 | `ops.go` | `handleVersion` (`GET /api/version`), `handleMetrics` (`GET /metrics`, Prometheus text format written by hand) |

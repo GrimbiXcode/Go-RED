@@ -13,6 +13,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
 	"github.com/GrimbiXcode/Go-RED/internal/history"
+	"github.com/GrimbiXcode/Go-RED/internal/state"
 )
 
 // The project (docs/PROTOCOL.md, "Versions"): versions of all flows,
@@ -50,6 +51,7 @@ func writeProjectError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, history.ErrNothingToCommit):
 		writeError(w, http.StatusConflict, err.Error())
+	case writeCodedError(w, err):
 	default:
 		slog.Error("project request failed", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
@@ -127,59 +129,72 @@ type projectPointList struct {
 // readProject parses the files of a version. A file that is not a flow (the
 // repository can be edited elsewhere) is left out with a warning.
 func readProject(files history.Snapshot) dto.ProjectContent {
-	content := dto.ProjectContent{Flows: []dto.Flow{}, Subflows: []dto.Subflow{}, Dashboards: []dto.Dashboard{}, Points: []dto.PointDefinition{}}
-	for _, change := range history.Diff(nil, files) { // sorted by path
-		folder, name, _ := strings.Cut(change.Path, "/")
-		id, ok := strings.CutSuffix(name, ".json")
-		if !ok || engine.ValidateFlowID(id) != nil {
+	good := make(history.Snapshot, len(files))
+	for path, data := range files {
+		if _, err := readProjectFiles(history.Snapshot{path: data}); err != nil {
+			slog.Warn("file in the project is not readable", "err", err)
 			continue
 		}
+		good[path] = data
+	}
+	content, _ := readProjectFiles(good)
+	return content
+}
+
+// readProjectFiles is readProject that refuses such a file.
+func readProjectFiles(files history.Snapshot) (dto.ProjectContent, error) {
+	content := dto.ProjectContent{Flows: []dto.Flow{}, Subflows: []dto.Subflow{}, Dashboards: []dto.Dashboard{}, Points: []dto.PointDefinition{}}
+	for _, change := range history.Diff(nil, files) { // sorted by path
+		folder, id := splitProjectPath(change.Path)
+		data := files[change.Path]
 		var err error
 		switch folder {
 		case projectFlows:
 			flow := dto.Flow{}
-			if err = json.Unmarshal(files[change.Path], &flow); err == nil {
-				flow.ID = id
-				content.Flows = append(content.Flows, flow)
-			}
+			err = decodeProjectFile(data, &flow)
+			flow.ID = id
+			content.Flows = append(content.Flows, flow)
 		case projectSubflows:
 			subflow := dto.Subflow{}
-			if err = json.Unmarshal(files[change.Path], &subflow); err == nil {
-				subflow.ID = id
-				content.Subflows = append(content.Subflows, subflow)
-			}
+			err = decodeProjectFile(data, &subflow)
+			subflow.ID = id
+			content.Subflows = append(content.Subflows, subflow)
 		case projectDashboards:
 			d := dto.Dashboard{}
-			if err = json.Unmarshal(files[change.Path], &d); err == nil {
-				d.ID = id
-				if d.Sections == nil {
-					d.Sections = []dto.DashboardSection{}
-				}
-				content.Dashboards = append(content.Dashboards, d)
+			err = decodeProjectFile(data, &d)
+			d.ID = id
+			if d.Sections == nil {
+				d.Sections = []dto.DashboardSection{}
 			}
+			content.Dashboards = append(content.Dashboards, d)
 		case projectPoints:
 			list := projectPointList{}
-			if err = json.Unmarshal(files[change.Path], &list); err == nil && change.Path == projectPointsFile && list.Points != nil {
+			if err = decodeProjectFile(data, &list); change.Path == projectPointsFile && list.Points != nil {
 				content.Points = list.Points
 			}
 		}
 		if err != nil {
-			slog.Warn("file in the project is not readable", "file", change.Path, "err", err)
+			return content, invalidProjectError{change.Path, err}
 		}
 	}
-	return content
+	return content, nil
 }
 
 func versionToWire(v history.Version) dto.ProjectVersion {
-	return dto.ProjectVersion{Hash: v.Hash, Parent: v.Parent, Message: v.Message, Author: v.Author, Time: v.Time.Format(time.RFC3339)}
+	return dto.ProjectVersion{Hash: v.Hash, Parent: v.Parent, Merged: v.Merged, Message: v.Message, Author: v.Author, Time: v.Time.Format(time.RFC3339)}
 }
 
-// handleListVersions answers GET /api/project/versions?after=.
+// handleListVersions answers GET /api/project/versions?after=&head=&file=.
 func (s *server) handleListVersions(w http.ResponseWriter, r *http.Request) {
 	if !s.hasProject(w) {
 		return
 	}
-	versions, err := s.project.Log(r.URL.Query().Get("after"), projectPageSize)
+	query := r.URL.Query()
+	if file := query.Get("file"); file != "" && !s.project.Owns(file) {
+		writeError(w, http.StatusBadRequest, "invalid file")
+		return
+	}
+	versions, err := s.project.Log(history.LogOptions{Head: query.Get("head"), After: query.Get("after"), File: query.Get("file"), Limit: projectPageSize})
 	if err != nil {
 		writeProjectError(w, err)
 		return
@@ -230,21 +245,51 @@ func (s *server) handleSaveVersion(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("a message of up to %d bytes is required", projectMaxMessage))
 		return
 	}
-	author := "Go-RED"
-	if id, ok := identityOf(r); ok && id.Username != "" {
-		author = id.Username
-	}
+	s.projectMu.Lock()
+	defer s.projectMu.Unlock()
 	files, err := s.projectSnapshot()
+	if err == nil && request.Files != nil {
+		files, err = s.onlyFiles(files, request.Files)
+	}
 	if err != nil {
 		writeProjectError(w, err)
 		return
 	}
-	version, err := s.project.Commit(files, message, author)
+	version, err := s.project.Commit(history.Save{Files: files, Message: message, Author: authorOf(r)})
 	if err != nil {
 		writeProjectError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, versionToWire(version))
+}
+
+func authorOf(r *http.Request) string {
+	if id, ok := identityOf(r); ok && id.Username != "" {
+		return id.Username
+	}
+	return "Go-RED"
+}
+
+// onlyFiles is the newest version with some files as they are now.
+func (s *server) onlyFiles(now history.Snapshot, names []string) (history.Snapshot, error) {
+	status, err := s.project.Status()
+	if err != nil {
+		return nil, err
+	}
+	files := history.Snapshot{}
+	if status.Head != "" {
+		if _, files, err = s.project.Get(status.Head); err != nil {
+			return nil, err
+		}
+	}
+	for _, name := range names {
+		if data, ok := now[name]; ok {
+			files[name] = data
+		} else {
+			delete(files, name)
+		}
+	}
+	return files, nil
 }
 
 // handleRestoreVersion makes the draft of one flow or subflow (or a
@@ -265,6 +310,8 @@ func (s *server) handleRestoreVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	content := readProject(files)
+	s.projectMu.Lock()
+	defer s.projectMu.Unlock()
 	switch request.Kind {
 	case "flow":
 		for _, flow := range content.Flows {
@@ -295,13 +342,32 @@ func (s *server) handleRestoreVersion(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) restoreFlow(w http.ResponseWriter, wire dto.Flow) {
+	if err := s.putFlow(wire); err != nil {
+		writeEngineError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) restoreSubflow(w http.ResponseWriter, wire dto.Subflow) {
+	if err := s.putSubflow(wire); err != nil {
+		writeEngineError(w, err)
+		return
+	}
+	s.notify.SubflowsChanged()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// putFlow makes the draft of a flow what it is in a version.
+func (s *server) putFlow(wire dto.Flow) error {
+	parked := s.parkedSecrets(state.FlowSecrets(wire.ID), wire.Nodes)
 	fill := func(f *engine.Flow) {
 		old := f.Nodes
 		f.Name = sanitizeString(wire.Name)
 		f.Config.Environment = map[string]string{}
 		dto.PopulateFromWire(f, wire)
 		f.Description = sanitizeString(f.Description)
-		s.engine.KeepSecrets(old, f.Nodes)
+		s.fillSecrets(old, f.Nodes, parked)
 	}
 	_, err := s.engine.UpdateFlow(wire.ID, func(f *engine.Flow) error {
 		fill(f)
@@ -309,32 +375,34 @@ func (s *server) restoreFlow(w http.ResponseWriter, wire dto.Flow) {
 	})
 	if errors.Is(err, engine.ErrFlowNotFound) {
 		flow := engine.NewFlow(wire.ID, wire.Name)
+		flow.Order = wire.Order
 		fill(flow)
 		err = s.engine.AddFlow(flow)
 	}
 	if err != nil {
-		writeEngineError(w, err)
-		return
+		return err
 	}
+	s.unpark(state.FlowSecrets(wire.ID), parked)
 	s.notify.FlowChanged(wire.ID)
-	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
-func (s *server) restoreSubflow(w http.ResponseWriter, wire dto.Subflow) {
+func (s *server) putSubflow(wire dto.Subflow) error {
+	parked := s.parkedSecrets(state.SubflowSecrets(wire.ID), wire.Nodes)
 	next := dto.SubflowFromWire(wire)
 	sanitizeSubflow(next)
 	_, err := s.engine.UpdateSubflow(wire.ID, func(sf *engine.Subflow) error {
-		s.engine.KeepSecrets(sf.Nodes, next.Nodes)
+		s.fillSecrets(sf.Nodes, next.Nodes, parked)
 		dto.ReplaceSubflow(sf, next)
 		return nil
 	})
 	if errors.Is(err, engine.ErrSubflowNotFound) {
+		s.fillSecrets(nil, next.Nodes, parked)
 		_, err = s.engine.CreateSubflow(next)
 	}
 	if err != nil {
-		writeEngineError(w, err)
-		return
+		return err
 	}
-	s.notify.SubflowsChanged()
-	w.WriteHeader(http.StatusNoContent)
+	s.unpark(state.SubflowSecrets(wire.ID), parked)
+	return nil
 }

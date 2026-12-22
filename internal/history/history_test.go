@@ -14,16 +14,16 @@ func TestHistory(t *testing.T) {
 	repo := New(dir, "flows", "subflows")
 
 	one := Snapshot{"flows/a.json": []byte("1"), "flows/b.json": []byte("1")}
-	versions, err := repo.Log("", 10)
+	versions, err := repo.Log(LogOptions{Limit: 10})
 	require.NoError(t, err)
 	assert.Empty(t, versions)
 	assert.NoDirExists(t, dir, "looking creates nothing")
 
-	first, err := repo.Commit(one, "first", "ada")
+	first, err := repo.Commit(Save{Files: one, Message: "first", Author: "ada"})
 	require.NoError(t, err)
 	assert.Equal(t, "ada", first.Author)
 	assert.Empty(t, first.Parent)
-	_, err = repo.Commit(one, "again", "ada")
+	_, err = repo.Commit(Save{Files: one, Message: "again", Author: "ada"})
 	assert.ErrorIs(t, err, ErrNothingToCommit)
 
 	// A file the user added stays, and is not part of a version.
@@ -31,7 +31,7 @@ func TestHistory(t *testing.T) {
 
 	two := Snapshot{"flows/a.json": []byte("2"), "subflows/s.json": []byte("1")}
 	assert.Equal(t, []Change{{"flows/a.json", Modified}, {"flows/b.json", Removed}, {"subflows/s.json", Added}}, Diff(one, two))
-	second, err := repo.Commit(two, "second\n\nwith a body", "ada")
+	second, err := repo.Commit(Save{Files: two, Message: "second\n\nwith a body", Author: "ada"})
 	require.NoError(t, err)
 	assert.Equal(t, first.Hash, second.Parent)
 	assert.NoFileExists(t, filepath.Join(dir, "flows", "b.json"))
@@ -43,10 +43,10 @@ func TestHistory(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, first, version)
 	assert.Equal(t, one, files)
-	versions, err = repo.Log("", 10)
+	versions, err = repo.Log(LogOptions{Limit: 10})
 	require.NoError(t, err)
 	assert.Equal(t, []Version{second, first}, versions)
-	versions, err = repo.Log(second.Hash, 10)
+	versions, err = repo.Log(LogOptions{After: second.Hash, Limit: 10})
 	require.NoError(t, err)
 	assert.Equal(t, []Version{first}, versions)
 
@@ -54,8 +54,8 @@ func TestHistory(t *testing.T) {
 		_, _, err = repo.Get(hash)
 		assert.ErrorIs(t, err, ErrNotFound, hash)
 	}
-	for _, path := range []string{"../x", "flows/../../x", "other/x", ".git/config", "flows"} {
-		_, err = repo.Commit(Snapshot{path: nil}, "bad", "ada")
+	for _, path := range []string{"../x", "flows/../../x", "other/x.json", ".git/config", "flows", "flows/x", "flows/x/y.json"} {
+		_, err = repo.Commit(Save{Files: Snapshot{path: nil}, Message: "bad", Author: "ada"})
 		assert.ErrorContains(t, err, "invalid path", path)
 	}
 }
@@ -64,11 +64,11 @@ func TestCommitDoesNotFollowLinksOut(t *testing.T) {
 	outside := t.TempDir()
 	dir := filepath.Join(t.TempDir(), "project")
 	repo := New(dir, "flows")
-	_, err := repo.Commit(Snapshot{"flows/a.json": []byte("1")}, "first", "ada")
+	_, err := repo.Commit(Save{Files: Snapshot{"flows/a.json": []byte("1")}, Message: "first", Author: "ada"})
 	require.NoError(t, err)
 	require.NoError(t, os.RemoveAll(filepath.Join(dir, "flows")))
 	require.NoError(t, os.Symlink(outside, filepath.Join(dir, "flows")))
-	_, err = repo.Commit(Snapshot{"flows/a.json": []byte("2")}, "second", "ada")
+	_, err = repo.Commit(Save{Files: Snapshot{"flows/a.json": []byte("2")}, Message: "second", Author: "ada"})
 	assert.Error(t, err)
 	entries, err := os.ReadDir(outside)
 	require.NoError(t, err)

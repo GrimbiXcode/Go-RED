@@ -364,9 +364,14 @@ implementation:
   version in a save conflict, and one saved version against another.
 - **Library** (`internal/state/library.go`) keeps flow parts, function code
   and templates as files in the data directory.
-- **Versions** (`internal/history`, `cmd/go-red/project.go`) are commits in
-  `<dataDir>/project`, made with go-git. Restoring writes a draft through
-  the engine like any other edit; see `docs/PROTOCOL.md`.
+- **Project** (`internal/history`, `internal/flowmerge`,
+  `cmd/go-red/project*.go`): versions are commits in `<dataDir>/project`,
+  made with go-git. `history` knows Git and nothing of flows; `flowmerge`
+  merges two versions of a file by content and knows neither Git nor the
+  engine. The drafts in the engine are the working copy: switching and
+  merging compute the files, `applyProject` writes them through the engine
+  and puts everything back when one is refused, and only then the branch
+  moves. See `docs/PROTOCOL.md`, "Project".
 
 ### Data points and dashboards
 
