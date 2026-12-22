@@ -13,7 +13,11 @@ func ParseValue(raw interface{}) typedvalue.Value {
 		return typedvalue.Value{}
 	}
 	t, _ := m["type"].(string)
-	v, _ := m["value"].(string)
+	v, ok := m["value"].(string)
+	if !ok {
+		// The editor stores msg, flow and global with their path.
+		v, _ = m["path"].(string)
+	}
 	return typedvalue.Value{Type: typedvalue.Type(t), Value: v}
 }
 

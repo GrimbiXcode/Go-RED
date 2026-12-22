@@ -606,6 +606,10 @@ func ref(pt, path string) map[string]interface{} {
 
 func typedOf(v interface{}) (string, string) {
 	m, _ := v.(map[string]interface{})
+	if _, ok := m["value"]; !ok {
+		// The editor stores msg, flow and global values with their path.
+		return str(m["type"]), str(m["path"])
+	}
 	return str(m["type"]), str(m["value"])
 }
 

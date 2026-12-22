@@ -15,6 +15,7 @@ func TestParseValue(t *testing.T) {
 	}{
 		{"typed map", map[string]interface{}{"type": "str", "value": "hello"}, typedvalue.Value{Type: typedvalue.TypeString, Value: "hello"}},
 		{"msg path", map[string]interface{}{"type": "msg", "value": "payload.x"}, typedvalue.Value{Type: typedvalue.TypeMsg, Value: "payload.x"}},
+		{"msg path as the editor stores it", map[string]interface{}{"type": "msg", "path": "payload.x"}, typedvalue.Value{Type: typedvalue.TypeMsg, Value: "payload.x"}},
 		{"missing value", map[string]interface{}{"type": "num"}, typedvalue.Value{Type: typedvalue.TypeNumber}},
 		{"non-string value is dropped", map[string]interface{}{"type": "num", "value": 5.0}, typedvalue.Value{Type: typedvalue.TypeNumber}},
 		{"missing type", map[string]interface{}{"value": "x"}, typedvalue.Value{Value: "x"}},

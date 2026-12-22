@@ -109,3 +109,22 @@ func TestSplitOfAnotherPropertyWarns(t *testing.T) {
 	require.Len(t, result.Warnings, 1)
 	assert.Contains(t, result.Warnings[0], "msg.payload.items")
 }
+
+// The nodes read \n in a setting as a line break themselves; the import and
+// the export must not do it a second time or change what comes back.
+func TestSplitSeparatorRoundTrip(t *testing.T) {
+	const flows = `[{"id":"t","type":"tab"},{"id":"s","type":"split","z":"t","splt":"\\n","spltType":"str","x":1,"y":1,"wires":[[]]},{"id":"c","type":"csv","z":"t","sep":"\\t","x":1,"y":1,"wires":[[]]}]`
+	result, err := Import([]byte(flows))
+	require.NoError(t, err)
+	flow := result.Flows[0]
+	assert.Equal(t, "\n", flow.Nodes["s"].Config["separator"])
+	assert.Equal(t, `\t`, flow.Nodes["c"].Config["delimiter"])
+	for _, raw := range Export(flow, nil) {
+		switch raw["id"] {
+		case "s":
+			assert.Equal(t, `\n`, raw["splt"])
+		case "c":
+			assert.Equal(t, `\t`, raw["sep"])
+		}
+	}
+}
