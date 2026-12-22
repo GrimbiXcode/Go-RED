@@ -53,8 +53,8 @@ Which interfaces a node implements follows from its ports, and
    return earlier when it has nothing to run.
 3. `Receive` is called for every message wired to the node, concurrently
    (bounded per flow). Keep shared state behind a mutex.
-4. Undeploy cancels the flow context, waits for `Start` to return and (up to
-   the execution timeout) for running `Receive` calls, then calls `Close`
+4. Undeploy cancels the flow context, waits for `Start` and running
+   `Receive` calls to return (six seconds at most in all), then calls `Close`
    once on every `Closeable` node. A failed deploy closes the instances it
    already created.
 

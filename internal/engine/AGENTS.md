@@ -147,8 +147,9 @@ Complete get a copy of the message as it arrived, made only when someone
 subscribed.
 
 Undeploy (`stopRuntimeLocked` → `flowRuntime.stop`): cancel the flow
-context, wait for the dispatcher and `Start` goroutines, wait up to
-`DefaultTimeout + 1s` for running `Receive` calls, then `Close()` every
+context, wait for the dispatcher and `Start` goroutines and for running
+`Receive` calls, `stopGrace` (6 s) at most in all because `e.mu` is held
+meanwhile, then `Close()` every
 `registry.Closeable`. `Undeploy` on a known idle flow is a no-op, on an
 unknown flow `ErrFlowNotFound`. There is no retry logic.
 

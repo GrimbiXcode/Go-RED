@@ -522,13 +522,16 @@ func (fr *flowRuntime) fail(inst *nodeInstance, msg registry.Msg, err error) {
 	})
 }
 
-// stop cancels the runtime, waits for the dispatcher and Start goroutines,
-// then (bounded) for running Receive calls, and closes every node. It always
-// terminates.
+// stop cancels the runtime, waits for the dispatcher and Start goroutines
+// and for running Receive calls, for at most timeout in all, and closes
+// every node. It always terminates, also when a node ignores its context.
 func (fr *flowRuntime) stop(timeout time.Duration) {
 	fr.cancel()
-	fr.wg.Wait()
-	if !waitTimeout(&fr.inflight, timeout) {
+	deadline := time.Now().Add(timeout)
+	if !waitTimeout(&fr.wg, timeout) {
+		slog.Warn("nodes still starting or running after undeploy", "flow", fr.id)
+	}
+	if !waitTimeout(&fr.inflight, time.Until(deadline)) {
 		slog.Warn("node executions still running after undeploy", "flow", fr.id)
 	}
 	fr.closeNodes()

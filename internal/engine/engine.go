@@ -394,13 +394,24 @@ func (e *FlowEngine) deployLocked(def *Flow) error {
 	return nil
 }
 
+// stopGrace is how long a stopping flow waits for nodes that do not react to
+// their cancelled context. The engine's lock is held meanwhile, so one such
+// node must not hold up the API or a shutdown for long. It is longer than
+// the exec node waits for the output of a command it killed (5 s).
+const stopGrace = 6 * time.Second
+
+// stopTimeout is how long stopping a flow or a node waits for its code.
+func (e *FlowEngine) stopTimeout() time.Duration {
+	return min(e.config.DefaultTimeout+time.Second, stopGrace)
+}
+
 // stopRuntimeLocked stops a runtime and removes it from e.active. Must be
 // called with e.mu held. It does not touch the definition's status.
 func (e *FlowEngine) stopRuntimeLocked(fr *flowRuntime) {
 	// Links stop reaching the flow before it stops.
 	delete(e.active, fr.id)
 	e.publishRoutesLocked()
-	fr.stop(e.config.DefaultTimeout + time.Second)
+	fr.stop(e.stopTimeout())
 }
 
 // persistLocked saves def through the flow store, if one is configured.

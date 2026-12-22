@@ -1,6 +1,7 @@
 package jsonata
 
 import (
+	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -16,6 +17,10 @@ type regexDef struct {
 	re     *regexp2.Regexp
 }
 
+// regexTimeout ends a match that keeps backtracking, with an error. A
+// cancelled context is only noticed between two matches.
+const regexTimeout = 5 * time.Second
+
 func compileRegex(pattern, flags string) (*regexDef, error) {
 	opts := regexp2.ECMAScript
 	for _, f := range flags {
@@ -30,6 +35,7 @@ func compileRegex(pattern, flags string) (*regexDef, error) {
 	if err != nil {
 		return nil, &Error{Code: "S0302", Message: "Invalid regular expression: /" + pattern + "/: " + err.Error()}
 	}
+	re.MatchTimeout = regexTimeout
 	return &regexDef{source: pattern, flags: flags + "g", re: re}, nil
 }
 

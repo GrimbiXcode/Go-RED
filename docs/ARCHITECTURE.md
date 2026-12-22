@@ -100,7 +100,8 @@ flowchart LR
 There is no engine-wide worker pool and no lock per message on the hot
 path. Undeploy (and redeploy, which is
 stop-then-start) cancels the flow context, waits for the dispatcher, the
-source nodes and the executions in flight, then closes node resources. All
+source nodes and the executions in flight (six seconds at most, so a node
+that is stuck cannot block the API or a shutdown), then closes node resources. All
 network and timing nodes honor cancellation (dial with context, deadlines
 from the context, `ctx.Done()` in every wait), so a stop never leaves a
 goroutine, timer or connection behind; `go test -race` and goroutine-leak

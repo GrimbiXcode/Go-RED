@@ -123,7 +123,7 @@ func (e *FlowEngine) redeployNodesLocked(fr *flowRuntime, def *Flow) error {
 	// Retire what is replaced or gone first, so no old instance sends into
 	// the new wiring; messages meanwhile on their way to it are dropped,
 	// as in a full redeploy.
-	timeout := e.config.DefaultTimeout + time.Second
+	timeout := e.stopTimeout()
 	var removed int
 	for id, inst := range old {
 		if next[id] == inst {
@@ -232,6 +232,7 @@ func (fr *flowRuntime) retire(inst *nodeInstance, timeout time.Duration) {
 
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
+wait:
 	for _, done := range []chan struct{}{inst.started, inst.idle} {
 		if done == nil {
 			continue
@@ -239,7 +240,9 @@ func (fr *flowRuntime) retire(inst *nodeInstance, timeout time.Duration) {
 		select {
 		case <-done:
 		case <-deadline.C:
+			// The timer fires only once, so do not wait on it again.
 			slog.Warn("replaced node still running", "flow", fr.id, "node", inst.id)
+			break wait
 		}
 	}
 	inst.rt.Unsubscribe()
