@@ -98,6 +98,11 @@ export function bindServerEvents(): () => void {
     if (state.connected && !wasConnected && subscribedFlowId) {
       void wsClient.send('subscribe', { flowId: subscribedFlowId }).catch(() => undefined);
     }
+    if (state.connected && !wasConnected) {
+      // A save that failed while the server was away is made up for.
+      const { saveState, flushSave } = useFlowStore.getState();
+      if (saveState === 'error') void flushSave();
+    }
     wasConnected = state.connected;
   });
 
