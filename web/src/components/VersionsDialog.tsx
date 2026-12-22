@@ -74,9 +74,12 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
   /** Bumped to compare again after a save or restore. */
   const [round, setRound] = useState(0);
 
+  /** Pending edits are saved and the versions loaded. The store may still hold versions of an earlier visit. */
+  const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     flushSave()
       .then(load)
+      .then(() => setLoaded(true))
       .catch((reason) => setError(errorMessage(reason)));
   }, [flushSave, load]);
 
@@ -85,7 +88,7 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
   // version with the one before it, or with the current state.
   const beforeId = selected === CURRENT ? versions?.[0]?.hash : againstNow ? selected : version?.parent;
   const afterId = selected !== CURRENT && againstNow ? CURRENT : selected;
-  const ready = versions !== null;
+  const ready = loaded && versions !== null;
   useEffect(() => {
     if (!ready) return;
     let active = true;

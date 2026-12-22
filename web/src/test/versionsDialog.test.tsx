@@ -51,4 +51,20 @@ describe('VersionsDialog', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Restore' })[0]);
     await waitFor(() => expect(api.restoreVersion).toHaveBeenCalledWith({ version: 'h2', kind: 'flow', id: 'g' }));
   });
+
+  it('compares only after pending edits are saved, also when it is opened again', async () => {
+    useProjectStore.setState({ versions });
+    let saved = () => {};
+    const { flushSave } = useFlowStore.getState();
+    useFlowStore.setState({ flushSave: () => new Promise<void>((resolve) => (saved = resolve)) });
+    try {
+      render(<VersionsDialog onClose={vi.fn()} />);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(api.fetchVersion).not.toHaveBeenCalled();
+      saved();
+      await waitFor(() => expect(screen.getAllByTestId('version-item')).toHaveLength(2));
+    } finally {
+      useFlowStore.setState({ flushSave });
+    }
+  });
 });
