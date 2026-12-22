@@ -1,15 +1,13 @@
 // Package websocketlistener provides the "websocket-listener" config node -
-// a server-side WebSocket endpoint mounted on the shared "http in" listener
-// (internal/nodes/httpin), referenced by ID from websocket in/websocket out
-// (see docs/NODE_PALETTE_PLAN.md, Phase 6's config-node concept).
+// a server-side WebSocket endpoint, referenced by ID from websocket
+// in/websocket out. Port, TLS and access work as for "http in": it can name
+// an http-listener and an http-auth node, and the server's policy applies
+// (internal/nodes/httpserver).
 //
-// The handler is mounted in SetConfig, not in a Start, for the same reason
-// internal/nodes/mqttbroker connects there: Deploy configures every node
-// before it starts any, so a consumer resolving this node via
-// registry.NodeRuntime.GetNode from its own Start is guaranteed the
-// handler is already mounted - Start goroutines have no ordering guarantee
-// between each other. Like every config node it implements only
-// registry.Node and registry.Closeable.
+// The endpoint is mounted in Open, which the engine calls once every config
+// node is configured and before any node starts, so a consumer resolving
+// this node via registry.NodeRuntime.GetNode from its own Start finds it
+// mounted.
 package websocketlistener
 
 import (
@@ -18,7 +16,8 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpin"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/gorilla/websocket"
 )
@@ -26,7 +25,8 @@ import (
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  4096,
 	WriteBufferSize: 4096,
-	CheckOrigin:     func(r *http.Request) bool { return true },
+	// httpserver has checked the origin already (Endpoint.Upgrade).
+	CheckOrigin: func(r *http.Request) bool { return true },
 }
 
 // client is one connected WebSocket peer. writeMu serializes writers on
@@ -41,12 +41,17 @@ type client struct {
 // clients.
 type Node struct {
 	Path string
+	// Listener and Auth are IDs of an http-listener and an http-auth node;
+	// empty means the default port and no profile.
+	Listener, Auth string
+	// Roles the caller needs.
+	Roles []string
 
-	mu         sync.Mutex
-	conns      map[*websocket.Conn]*client
-	onMessage  []func(data []byte, isText bool)
-	unregister func()
-	closed     bool
+	mu        sync.Mutex
+	conns     map[*websocket.Conn]*client
+	onMessage []func(data []byte, isText bool)
+	mounted   *httpserver.Mounted
+	closed    bool
 }
 
 // Send broadcasts data to every currently connected client, with no bound
@@ -152,13 +157,14 @@ func (n *Node) handleUpgrade(w http.ResponseWriter, r *http.Request) {
 func (n *Node) Close() error {
 	n.mu.Lock()
 	n.closed = true
-	unregister := n.unregister
+	mounted := n.mounted
+	n.mounted = nil
 	conns := n.conns
 	n.conns = nil
 	n.mu.Unlock()
 
-	if unregister != nil {
-		unregister()
+	if mounted != nil {
+		mounted.Unmount()
 	}
 	for c := range conns {
 		c.Close()
@@ -168,30 +174,55 @@ func (n *Node) Close() error {
 
 // Validate checks the configuration; SetConfig calls it.
 func (n *Node) Validate() error {
-	if n.Path == "" {
-		return fmt.Errorf("websocket-listener: path is required")
+	if err := httpserver.CheckPath(n.Path); err != nil {
+		return fmt.Errorf("websocket-listener: %w", err)
 	}
 	return nil
 }
 
-// SetConfig implements registry.Node: it validates the path and mounts
-// the upgrade handler on the shared listener.
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
-	if v, ok := config["path"].(string); ok {
-		n.Path = v
+	c := base.Config(config)
+	n.Path = c.String("path", "")
+	n.Listener = c.String("listener", "")
+	n.Auth = c.String("auth", "")
+	n.Roles = base.TrimmedList(c.StringSlice("roles"))
+	return n.Validate()
+}
+
+// Open implements registry.Opener: it mounts the endpoint.
+func (n *Node) Open(rt *registry.NodeRuntime) error {
+	listener, profile, err := httpserver.Resolve(rt.GetNode, n.Listener, n.Auth)
+	if err != nil {
+		return fmt.Errorf("websocket-listener: %w", err)
 	}
-	if err := n.Validate(); err != nil {
-		return err
+	ep := httpserver.Endpoint{
+		NodeType: "websocket-listener",
+		Method:   http.MethodGet,
+		Path:     n.Path,
+		Listener: listener,
+		Profile:  profile,
+		Roles:    n.Roles,
+		Upgrade:  true,
+		Handler:  func(w http.ResponseWriter, r *httpserver.Request) { n.handleUpgrade(w, r.Request) },
+	}
+	if rt != nil {
+		ep.FlowID, ep.NodeID = rt.FlowID, rt.NodeID
 	}
 	n.mu.Lock()
 	n.conns = make(map[*websocket.Conn]*client)
 	n.closed = false
 	n.mu.Unlock()
-	unregister, err := httpin.RegisterHandler(n.Path, http.HandlerFunc(n.handleUpgrade))
+	mounted, err := httpserver.Mount(ep)
 	if err != nil {
 		return fmt.Errorf("websocket-listener: %w", err)
 	}
-	n.unregister = unregister
+	n.mu.Lock()
+	n.mounted = mounted
+	n.mu.Unlock()
+	if mounted.Closed() {
+		return fmt.Errorf("websocket-listener: %s", mounted.ClosedText())
+	}
 	return nil
 }
 
@@ -217,10 +248,13 @@ func init() {
 					Order:       1,
 					Widget:      "text",
 				},
+				"listener": httpserver.ListenerProperty(2),
+				"auth":     httpserver.AuthProperty(3),
+				"roles":    httpserver.RolesProperty(4),
 			},
 			Required: []string{"path"},
 		},
-		Help: "**WebSocket endpoint** served by Go-RED on the `http in` port. `websocket in` receives what clients send, `websocket out` broadcasts to them.",
+		Help: "**WebSocket endpoint** served by Go-RED. `websocket in` receives what clients send, `websocket out` broadcasts to them.\n\nThe listener sets port and TLS, the access profile who may connect; both work as for `http in`. Browsers cannot send a key or token when they open a WebSocket, only a user name and password. Pages of other websites may connect only if the listener names them.",
 		Icon: "server",
 		Tags: []string{"config", "websocket", "server"},
 	})

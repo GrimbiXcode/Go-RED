@@ -123,7 +123,7 @@ levels, malformed tokens (`^[A-Za-z0-9._~-]{16,}$`) and origins that are not
 
 Keys: port, dataDir, webDir, maxInflight, maxMessages, logLevel,
 authToken, allowedOrigins, rateLimit, backupKeep, backupInterval,
-credentialSecret, contextStorage, contextFlushInterval, adminAuth, extensions (table in
+credentialSecret, contextStorage, contextFlushInterval, adminAuth, extensions, httpNodes (table in
 the root README; `adminAuth` is file only, checked by
 `AdminAuthConfig.users`). `-import-context`, `-import-context-flows` and
 `-import-context-store` are flags only (`yaml:"-"`): they turn the run

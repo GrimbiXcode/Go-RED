@@ -33,6 +33,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/history"
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodered"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/GrimbiXcode/Go-RED/internal/notices"
 	"github.com/GrimbiXcode/Go-RED/internal/points"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
@@ -58,7 +59,9 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/filein"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/function"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/htmlnode"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpauth"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpin"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httplistener"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpproxy"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httprequest"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpresponse"
@@ -145,6 +148,10 @@ func main() {
 
 	// Before any flow runs.
 	hostguard.Protect(config.secretFiles()...)
+	if err := httpserver.SetPolicy(config.HTTPNodes.policy()); err != nil {
+		slog.Error("invalid httpNodes settings", "err", err)
+		os.Exit(1)
+	}
 
 	nodeRegistry := registry.GetGlobalRegistry()
 	// Before anything reads the flows: the types say which fields are secret.

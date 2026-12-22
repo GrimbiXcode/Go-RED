@@ -17,6 +17,7 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
 	"github.com/GrimbiXcode/Go-RED/internal/extension"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/GrimbiXcode/Go-RED/internal/state"
 )
 
@@ -71,6 +72,9 @@ type Config struct {
 	// (docs/EXTENSIONS.md); only the config file sets them.
 	Extensions []extension.Config `yaml:"extensions"`
 
+	// HTTPNodes is what the server demands of the endpoints of flows.
+	HTTPNodes HTTPNodesConfig `yaml:"httpNodes"`
+
 	// ImportContext, set only on the command line, makes the server copy a
 	// Node-RED context directory into a context store and exit
 	// (importNodeREDContext). ImportContextFlows is that installation's
@@ -84,6 +88,23 @@ type Config struct {
 	HashPassword bool `yaml:"-"`
 	// File is the config file the values came from, empty without one.
 	File string `yaml:"-"`
+}
+
+// HTTPNodesConfig is the policy for "http in" and "websocket-listener"
+// nodes. A flow can be stricter, never laxer:
+//
+//	httpNodes:
+//	  allowAnonymous: ["/health"]   # paths that need no access profile
+//	  minTLS: "1.2"
+//	  maxBodyBytes: 10485760
+type HTTPNodesConfig struct {
+	AllowAnonymous []string `yaml:"allowAnonymous"`
+	MinTLS         string   `yaml:"minTLS"`
+	MaxBodyBytes   int64    `yaml:"maxBodyBytes"`
+}
+
+func (c HTTPNodesConfig) policy() httpserver.Policy {
+	return httpserver.Policy{AllowAnonymous: c.AllowAnonymous, MinTLS: c.MinTLS, MaxBodyBytes: c.MaxBodyBytes}
 }
 
 // AdminAuthConfig is Node-RED's adminAuth setting in YAML:
@@ -211,7 +232,7 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	// keeps what file and environment said.
 	fs := flag.NewFlagSet("go-red", flag.ContinueOnError)
 	fs.SetOutput(flagOutput)
-	fs.String("config", file, "YAML config file (keys: port, dataDir, webDir, maxInflight, maxMessages, logLevel, authToken, allowedOrigins, rateLimit, backupKeep, backupInterval, credentialSecret, contextStorage, contextFlushInterval, adminAuth, extensions)")
+	fs.String("config", file, "YAML config file (keys: port, dataDir, webDir, maxInflight, maxMessages, logLevel, authToken, allowedOrigins, rateLimit, backupKeep, backupInterval, credentialSecret, contextStorage, contextFlushInterval, adminAuth, extensions, httpNodes)")
 	fs.IntVar(&cfg.Port, "port", cfg.Port, "Port to listen on")
 	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "Directory for flow data")
 	fs.StringVar(&cfg.WebUIDir, "web-dir", cfg.WebUIDir, "Serve the editor from this directory instead of the embedded build (development)")
@@ -223,6 +244,7 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	fs.IntVar(&cfg.RateLimit, "rate-limit", cfg.RateLimit, "Import and deploy requests allowed per client and minute (0 disables)")
 	fs.IntVar(&cfg.BackupKeep, "backup-keep", cfg.BackupKeep, "Backups to keep per flow file (0 disables)")
 	fs.DurationVar(&cfg.BackupInterval, "backup-interval", cfg.BackupInterval, "Minimum time between two backups of the same flow")
+	anonymous := fs.String("http-allow-anonymous", strings.Join(cfg.HTTPNodes.AllowAnonymous, ","), "Comma-separated paths of http in and websocket-listener nodes that need no access profile, e.g. /health,/public/*; * allows all")
 	secretFlag(fs, &cfg.CredentialSecret, "credential-secret", "Key that encrypts node credentials in credentials.json (prefer GORED_CREDENTIAL_SECRET or the config file; empty: a generated key kept in the data directory)")
 	contextStorage := fs.String("context-storage", formatContextStorage(cfg.ContextStorage), "Context stores as name=module pairs (memory, localfilesystem), e.g. default=memory,file=localfilesystem; default=<name> makes another store the default")
 	fs.DurationVar(&cfg.ContextFlushInterval, "context-flush-interval", cfg.ContextFlushInterval, "How often localfilesystem context stores write changes")
@@ -235,6 +257,7 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 		return cfg, false, err
 	}
 	cfg.AllowedOrigins = splitList(*origins)
+	cfg.HTTPNodes.AllowAnonymous = splitList(*anonymous)
 	if *contextStorage != formatContextStorage(cfg.ContextStorage) {
 		stores, err := parseContextStorage(*contextStorage)
 		if err != nil {
@@ -334,6 +357,7 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 		{"GORED_AUTH_TOKEN", setString(&cfg.AuthToken)},
 		{"GORED_CREDENTIAL_SECRET", setString(&cfg.CredentialSecret)},
 		{"GORED_ALLOWED_ORIGINS", func(v string) error { cfg.AllowedOrigins = splitList(v); return nil }},
+		{"GORED_HTTP_ALLOW_ANONYMOUS", func(v string) error { cfg.HTTPNodes.AllowAnonymous = splitList(v); return nil }},
 		{"GORED_RATE_LIMIT", setInt(&cfg.RateLimit)},
 		{"GORED_BACKUP_KEEP", setInt(&cfg.BackupKeep)},
 		{"GORED_BACKUP_INTERVAL", setDuration(&cfg.BackupInterval)},
@@ -401,6 +425,9 @@ func (c Config) validate() error {
 	}
 	if c.ContextFlushInterval < 0 {
 		return errors.New("context-flush-interval must not be negative")
+	}
+	if err := c.HTTPNodes.policy().Check(); err != nil {
+		return fmt.Errorf("httpNodes: %w", err)
 	}
 	if err := validateContextStorage(c.ContextStorage); err != nil {
 		return err

@@ -1,6 +1,6 @@
 // Package tlsconfig provides the "tls-config" config node - a reusable TLS
 // client/server certificate configuration referenced by ID from other
-// nodes (http request, mqtt-broker, websocket-client), rather than being
+// nodes (http request, http-listener), rather than being
 // wired into a flow itself (see docs/NODE_PALETTE_PLAN.md, Phase 6's
 // config-node concept).
 //
@@ -24,8 +24,10 @@ package tlsconfig
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"fmt"
 	"os"
 
@@ -100,6 +102,16 @@ func (n *Node) TLSConfig() (*tls.Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// Identity is equal for nodes that load the same certificates the same way,
+// so that listeners of several flows can tell whether they fit on one port.
+func (n *Node) Identity() string {
+	sum := sha256.New()
+	for _, part := range []string{n.CertType, n.Cert, n.Key, n.KeyPEM, n.CA, n.Passphrase} {
+		fmt.Fprintf(sum, "%d:%s", len(part), part)
+	}
+	return hex.EncodeToString(sum.Sum(nil))
 }
 
 func (n *Node) loadMaterial() (certPEM, keyPEM, caPEM []byte, err error) {
@@ -203,14 +215,14 @@ func init() {
 				"cert": {
 					Type:    "string",
 					Default: "",
-					Label:   "Client certificate",
+					Label:   "Certificate",
 					Order:   2,
 					Widget:  "textarea",
 				},
 				"key": {
 					Type:        "string",
 					Default:     "",
-					Label:       "Client private key",
+					Label:       "Private key",
 					Order:       3,
 					Widget:      "text",
 					VisibleWhen: &registry.Condition{Property: "certType", Values: []string{"files", "env"}},
@@ -218,7 +230,7 @@ func init() {
 				"keyPem": {
 					Type:        "string",
 					Default:     "",
-					Label:       "Client private key",
+					Label:       "Private key",
 					Order:       4,
 					Widget:      "credential",
 					Multiline:   true,
@@ -255,7 +267,7 @@ func init() {
 				},
 			},
 		},
-		Help: "**TLS material** for nodes that talk to servers over TLS (`http request`, `mqtt-broker`). Certificate, key and CA can be file paths, PEM text or environment variable names, depending on *Source*.\n\nThe passphrase opens an encrypted private key: PKCS#8 with PBES2/AES, or the older encrypted PEM form. A key given as PEM text is kept with the credentials, not in the flow file. *Server name* replaces the name sent to the server (SNI) and checked in the certificate. Turn the check of the certificate off only for tests.",
+		Help: "**TLS material** for nodes that talk to servers over TLS (`http request`), where it is the client's certificate, and for an `http-listener`, where it is the server's and *CA* checks the clients. Certificate, key and CA can be file paths, PEM text or environment variable names, depending on *Source*.\n\nThe passphrase opens an encrypted private key: PKCS#8 with PBES2/AES, or the older encrypted PEM form. A key given as PEM text is kept with the credentials, not in the flow file. *Server name* replaces the name sent to the server (SNI) and checked in the certificate. Turn the check of the certificate off only for tests.",
 		Icon: "lock",
 		Tags: []string{"config", "tls", "ssl", "certificate"},
 	})

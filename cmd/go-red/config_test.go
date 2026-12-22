@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -71,6 +72,8 @@ func TestLoadConfigRejectsBadValues(t *testing.T) {
 		"origin with path":      {args: []string{"-allowed-origins", "http://app.example/api"}},
 		"bad log level":         {args: []string{"-log-level", "loud"}},
 		"negative backups":      {args: []string{"-backup-keep", "-1"}},
+		"anonymous path":        {args: []string{"-http-allow-anonymous", "health"}},
+		"old TLS":               {yaml: "httpNodes: {minTLS: \"1.0\"}\n"},
 		"unknown flag":          {args: []string{"-max-workers", "3"}},
 	}
 	for name, tc := range cases {
@@ -85,6 +88,24 @@ func TestLoadConfigRejectsBadValues(t *testing.T) {
 			assert.Error(t, err)
 		})
 	}
+}
+
+func TestHTTPNodesPolicy(t *testing.T) {
+	assert.Empty(t, defaultConfig().HTTPNodes.policy().AllowAnonymous, "no endpoint is open by default")
+
+	file := filepath.Join(t.TempDir(), "c.yaml")
+	require.NoError(t, os.WriteFile(file, []byte("httpNodes:\n  allowAnonymous: [/health]\n  minTLS: \"1.3\"\n  maxBodyBytes: 1000\n"), 0o600))
+	cfg, _, err := loadConfig([]string{"-config", file}, envOf(nil))
+	require.NoError(t, err)
+	assert.Equal(t, httpserver.Policy{AllowAnonymous: []string{"/health"}, MinTLS: "1.3", MaxBodyBytes: 1000}, cfg.HTTPNodes.policy())
+
+	cfg, _, err = loadConfig([]string{"-config", file}, envOf(map[string]string{"GORED_HTTP_ALLOW_ANONYMOUS": "/a, /b/*"}))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/a", "/b/*"}, cfg.HTTPNodes.AllowAnonymous)
+	cfg, _, err = loadConfig([]string{"-config", file, "-http-allow-anonymous", "*"}, envOf(nil))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"*"}, cfg.HTTPNodes.AllowAnonymous)
+	assert.Equal(t, "1.3", cfg.HTTPNodes.MinTLS)
 }
 
 func TestDefaultConfigIsValid(t *testing.T) {

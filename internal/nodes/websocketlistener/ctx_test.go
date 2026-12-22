@@ -17,6 +17,7 @@ import (
 func TestNode_SendContext_HonorsContext(t *testing.T) {
 	n := &Node{}
 	require.NoError(t, n.SetConfig(map[string]interface{}{"path": "/ws/ctx1"}))
+	require.NoError(t, n.Open(nil))
 	defer n.Close()
 
 	conn := dialTestClient(t, "/ws/ctx1")

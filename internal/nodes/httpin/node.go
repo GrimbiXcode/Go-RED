@@ -1,44 +1,27 @@
-// Package httpin provides the "http in" node implementation - registers a
-// (method, path) route on a shared HTTP listener and emits one message per
-// matching incoming request, pairing it with a *ResponseHandle so a
-// downstream "http response" node (internal/nodes/httpresponse) can
-// complete it.
+// Package httpin provides the "http in" node implementation - serves a
+// (method, path) endpoint and emits one message per request, pairing it
+// with a *ResponseHandle so a downstream "http response" node
+// (internal/nodes/httpresponse) can complete it.
 //
-// # Shared listener
-//
-// All "http in" nodes across every deployed flow share a single
-// *http.Server, started lazily on the first Deploy that includes one (see
-// server.go). It listens on GORED_HTTP_NODE_PORT (default 1880) -
-// deliberately separate from cmd/go-red's own -port editor/API server,
-// since node packages self-register via init() with no access to that
-// server's mux; see server.go's doc comment for the full rationale.
-//
-// # Security: request size, timeouts, slowloris
-//
-// Incoming bodies are capped at maxBodyBytes (10 MiB) to bound memory use
-// from a large or slow upload. If no "http response" node completes the
-// message within ResponseTimeoutMs (default 30s), this node itself writes
-// a 504 and unblocks the waiting HTTP handler goroutine - a flow that
-// forgets to wire an http response (or whose downstream logic hangs) can't
-// leak the underlying connection indefinitely. The shared *http.Server
-// also sets ReadHeaderTimeout and IdleTimeout (server.go) - net/http's
-// zero-value (unlimited) ReadHeaderTimeout is a well-known footgun that
-// lets a client hold a connection (and the goroutine/file descriptor
-// behind it) open indefinitely by sending headers one byte at a time
-// ("slowloris").
+// Ports, routing and all checks before the flow sees a request (access
+// profile, policy of the server, limits) are internal/nodes/httpserver's;
+// this node turns a request that passed into a message. If nothing answers
+// within ResponseTimeoutMs (default 30s) it answers 504 itself, so a flow
+// that forgets to cannot leak connections.
 package httpin
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
+	"slices"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/santhosh-tekuri/jsonschema/v6"
+
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
@@ -49,73 +32,81 @@ type Node struct {
 	Method            string
 	Path              string
 	ResponseTimeoutMs int64
-
-	mu  sync.Mutex
-	out registry.Output
-	// flowCtx is the Start context: a request still waiting for its
-	// "http response" when the flow is undeployed is completed with a 503
-	// instead of being held open until ResponseTimeoutMs.
-	flowCtx context.Context
+	// Listener and Auth are IDs of an http-listener and an http-auth node;
+	// empty means the default port and no profile.
+	Listener, Auth string
+	// Roles the caller needs; SubjectParam is a path parameter that must be
+	// the caller's name.
+	Roles        []string
+	SubjectParam string
+	// Upload splits multipart forms into fields and files.
+	Upload bool
+	schema *jsonschema.Schema // of the body, nil without one
 }
 
-// Start registers Method/Path on the shared router and serves matching
-// requests until ctx is cancelled, at which point the route is removed
-// (the shared listener itself keeps running for other nodes/flows) and
-// every request still pending on this node is answered with a 503.
+// Start serves the endpoint until ctx is cancelled; every request still
+// pending then is answered with a 503.
 func (n *Node) Start(ctx context.Context, out registry.Output) error {
-	if err := ensureServerStarted(); err != nil {
+	rt, _ := registry.RuntimeFromContext(ctx)
+	mounted, err := n.mount(ctx, rt, out)
+	if err != nil {
+		rt.Status(registry.Status{Fill: "red", Shape: "ring", Text: err.Error()})
 		return fmt.Errorf("http in: %w", err)
 	}
-
-	n.mu.Lock()
-	n.out = out
-	n.flowCtx = ctx
-	n.mu.Unlock()
-
-	r := sharedRouter.add(n.Method, n.Path, n.handle)
-	defer sharedRouter.remove(r)
-
-	if rt, ok := registry.RuntimeFromContext(ctx); ok {
-		rt.Status(registry.Status{Fill: "green", Shape: "dot", Text: "listening " + n.Method + " " + n.Path + " on " + SharedAddr()})
+	defer mounted.Unmount()
+	if mounted.Closed() {
+		rt.Status(registry.Status{Fill: "red", Shape: "ring", Text: "closed: no access profile"})
+		rt.Error(fmt.Errorf("http in: %s", mounted.ClosedText()), nil)
+	} else {
+		rt.Status(registry.Status{Fill: "green", Shape: "dot", Text: "listening " + mounted.String()})
 	}
-
 	<-ctx.Done()
 	return nil
 }
 
-func (n *Node) handle(w http.ResponseWriter, r *http.Request, params map[string]string) {
-	n.mu.Lock()
-	out := n.out
-	flowCtx := n.flowCtx
-	n.mu.Unlock()
-	if out == nil {
-		http.Error(w, "node not ready", http.StatusServiceUnavailable)
+func (n *Node) mount(ctx context.Context, rt *registry.NodeRuntime, out registry.Output) (*httpserver.Mounted, error) {
+	listener, profile, err := httpserver.Resolve(rt.GetNode, n.Listener, n.Auth)
+	if err != nil {
+		return nil, err
+	}
+	ep := httpserver.Endpoint{
+		NodeType:     "http in",
+		Method:       n.Method,
+		Path:         n.Path,
+		Listener:     listener,
+		Profile:      profile,
+		Roles:        n.Roles,
+		SubjectParam: n.SubjectParam,
+		Handler:      func(w http.ResponseWriter, r *httpserver.Request) { n.handle(ctx, out, w, r) },
+	}
+	if rt != nil {
+		ep.FlowID, ep.NodeID = rt.FlowID, rt.NodeID
+	}
+	return httpserver.Mount(ep)
+}
+
+// handle sends the request into the flow and waits for its answer. flowCtx
+// ends when the flow stops.
+func (n *Node) handle(flowCtx context.Context, out registry.Output, w http.ResponseWriter, r *httpserver.Request) {
+	payload, files, ok := n.payload(w, r)
+	if !ok {
 		return
 	}
-	if flowCtx == nil {
-		flowCtx = context.Background()
-	}
-
-	body, _ := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
-	var payload interface{} = string(body)
-	if isJSON(r.Header.Get("Content-Type")) {
-		var v interface{}
-		if err := json.Unmarshal(body, &v); err == nil {
-			payload = v
-		}
-	}
-
 	handle := newResponseHandle(w)
-	msg := registry.Msg{
-		"payload": payload,
-		"req": map[string]interface{}{
-			"method":  r.Method,
-			"url":     r.URL.String(),
-			"headers": headerToMap(r.Header),
-			"query":   queryToMap(r.URL.Query()),
-			"params":  paramsToMap(params),
-		},
-		KeyResponseHandle: handle,
+	req := map[string]interface{}{
+		"method":  r.Method,
+		"url":     r.URL.String(),
+		"headers": headerToMap(r.FlowHeaders()),
+		"query":   queryToMap(r.URL.Query()),
+		"params":  paramsToMap(r.Params),
+		"ip":      r.Client.String(),
+	}
+	if files != nil {
+		req["files"] = files
+	}
+	msg := registry.Msg{"payload": payload, "req": req, KeyResponseHandle: handle}
+	if id := r.Identity; id != nil {
+		msg["auth"] = authToMap(id)
 	}
 	timeout := time.Duration(n.ResponseTimeoutMs) * time.Millisecond
 	if timeout <= 0 {
@@ -147,8 +138,17 @@ func (n *Node) handle(w http.ResponseWriter, r *http.Request, params map[string]
 	}
 }
 
-func isJSON(contentType string) bool {
-	return strings.Contains(strings.ToLower(contentType), "json")
+// authToMap is msg.auth. claims is there for tokens and certificates only.
+func authToMap(id *httpserver.Identity) map[string]interface{} {
+	scopes := make([]interface{}, len(id.Scopes))
+	for i, s := range id.Scopes {
+		scopes[i] = s
+	}
+	out := map[string]interface{}{"method": id.Method, "subject": id.Subject, "scopes": scopes}
+	if id.Claims != nil {
+		out["claims"] = registry.CloneValue(id.Claims)
+	}
+	return out
 }
 
 func headerToMap(h http.Header) map[string]interface{} {
@@ -177,28 +177,40 @@ func paramsToMap(params map[string]string) map[string]interface{} {
 	return out
 }
 
-// Validate checks that Path is set and absolute.
+// Validate checks the configuration.
 func (n *Node) Validate() error {
-	if n.Path == "" {
-		return fmt.Errorf("http in: path is required")
+	if err := httpserver.CheckPath(n.Path); err != nil {
+		return fmt.Errorf("http in: %w", err)
 	}
-	if !strings.HasPrefix(n.Path, "/") {
-		return fmt.Errorf("http in: path must start with /")
+	if !slices.Contains(methods, n.Method) {
+		return fmt.Errorf("http in: unknown method %q", n.Method)
 	}
 	return nil
 }
 
+var methods = []string{"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"}
+
 // SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
-	n.Method = "GET"
-	if v, ok := config["method"].(string); ok && v != "" {
-		n.Method = strings.ToUpper(v)
+	c := base.Config(config)
+	n.Method = strings.ToUpper(c.String("method", ""))
+	if n.Method == "" {
+		n.Method = "GET"
 	}
-	if v, ok := config["path"].(string); ok {
-		n.Path = v
-	}
-	if v, ok := config["responseTimeoutMs"].(float64); ok {
-		n.ResponseTimeoutMs = int64(v)
+	n.Path = c.String("path", "")
+	n.ResponseTimeoutMs = c.Int64("responseTimeoutMs", 0)
+	n.Listener = c.String("listener", "")
+	n.Auth = c.String("auth", "")
+	n.Roles = base.TrimmedList(c.StringSlice("roles"))
+	n.SubjectParam = strings.TrimPrefix(strings.TrimSpace(c.String("subjectParam", "")), ":")
+	n.Upload = c.Bool("upload", false)
+	n.schema = nil
+	if text := strings.TrimSpace(c.String("schema", "")); text != "" {
+		schema, err := compileSchema(text)
+		if err != nil {
+			return fmt.Errorf("http in: JSON schema: %w", err)
+		}
+		n.schema = schema
 	}
 	return n.Validate()
 }
@@ -222,7 +234,7 @@ func init() {
 				"method": {
 					Type:    "string",
 					Default: "GET",
-					Enum:    []string{"GET", "POST", "PUT", "DELETE", "PATCH"},
+					Enum:    methods,
 					Label:   "Method",
 					Order:   1,
 					Widget:  "select",
@@ -235,19 +247,51 @@ func init() {
 					Widget:      "text",
 					Placeholder: "/users/:id",
 				},
+				"listener": httpserver.ListenerProperty(3),
+				"auth":     httpserver.AuthProperty(4),
+				"roles":    httpserver.RolesProperty(5),
+				"subjectParam": {
+					Type:        "string",
+					Default:     "",
+					Label:       "Caller must be",
+					Placeholder: ":id",
+					Group:       "Access",
+					Order:       6,
+					Widget:      "text",
+					Description: "Path parameter that holds the caller's name",
+				},
+				"upload": {
+					Type:    "boolean",
+					Default: false,
+					Label:   "Accept file uploads",
+					Group:   "Request",
+					Order:   7,
+					Widget:  "boolean",
+				},
+				"schema": {
+					Type:        "string",
+					Default:     "",
+					Label:       "JSON schema of the body",
+					Group:       "Request",
+					Order:       8,
+					Widget:      "code",
+					Language:    "json",
+					Description: "Other bodies are refused",
+				},
 				"responseTimeoutMs": {
 					Type:    "number",
 					Default: float64(30000),
 					Min:     base.FloatPtr(1),
 					Label:   "Response timeout",
-					Order:   3,
+					Group:   "Request",
+					Order:   9,
 					Widget:  "duration",
 					Unit:    "ms",
 				},
 			},
 			Required: []string{"path"},
 		},
-		Help: "**Creates an HTTP endpoint.** Requests to the path become messages with `msg.payload` (body), `msg.req` (headers, query, params). Wire an `http response` node to answer; otherwise the request times out.\n\n`:id` in a path is a parameter: `/users/:id`.",
+		Help: helpText,
 		Icon: "cloud-download",
 		Tags: []string{"network", "http", "server", "endpoint"},
 	})
@@ -255,3 +299,8 @@ func init() {
 		panic(err)
 	}
 }
+
+const helpText = "**Creates an HTTP endpoint.** Requests to the path become messages with `msg.payload` (body) and `msg.req` (headers, query, params, ip). Wire an `http response` node to answer; otherwise the request times out.\n\n" +
+	"`:id` in a path is a parameter: `/users/:id`. `*` at the end stands for the rest, `msg.req.params[\"0\"]`. Two endpoints cannot have the same method and path. `GET` also answers `HEAD`.\n\n" +
+	"**Access.** The profile (`http-auth`) says who may call; without one the endpoint stays closed unless the server's administrator allows its path. The flow finds the caller in `msg.auth` (`method`, `subject`, `scopes`, `claims`). *Required roles* and *Caller must be* narrow it further: with `/machines/:id/state` and `:id`, press-07 only gets to `/machines/press-07/state`. The listener (`http-listener`) sets port and TLS.\n\n" +
+	"**Request.** With *Accept file uploads*, the fields of a form are the payload and its files `msg.req.files` (`fieldname`, `originalname`, `mimetype`, `size`, `buffer`). A body that is too large is answered with 413, one that does not match the JSON schema with 422 and the reasons."

@@ -553,6 +553,7 @@ over the limit the answer is `429` with `Retry-After: 1`.
 | `gored_node_dropped_total` | `flow`, `node`, `type` | messages lost at that node: the flow was full, or it was replaced |
 | `gored_flow_queued_messages` | `flow` | messages waiting in a running flow |
 | `gored_messages_dropped_total` | – | all lost messages since the server started, also those discarded when a flow stopped |
+| `gored_http_requests_refused_total` | `flow`, `node`, `type`, `reason` | requests refused before they reached a flow |
 | `gored_events_dropped_total` | – | runtime events dropped because the event queue was full |
 | `gored_websocket_clients` | – | connected editor clients |
 | `go_goroutines`, `process_start_time_seconds` | – | process health |
@@ -659,7 +660,7 @@ the file and the secret for a Node-RED export.
 | node `x`, `y` (center) | `position` (top-left, `x - 70`, `y - 15`); the export adds the offset back |
 | `wires[i][j]` | a connection from output port `i` to the target's `input`; port `0` is `output`, a switch's and a function's ports are `"0"`, `"1"`, … |
 | `d: true` | `disabled: true` |
-| config nodes (`mqtt-broker`, `tls-config`, `websocket-listener`, `websocket-client`, `http proxy`, anything without `wires`) | copied into every flow whose nodes reference them (`broker`, `server`, `tls`, `proxy`); exported without `z` |
+| config nodes (`mqtt-broker`, `tls-config`, `websocket-listener`, `websocket-client`, `http proxy`, anything without `wires`) | copied into every flow whose nodes reference them (`broker`, `server`, `tls`, `proxy`); exported without `z`. `listener`, `auth`, `roles`, `subjectParam` and `schema` of `http in` and `websocket-listener` and the nodes they name are kept in both directions. **Node-RED ignores them: an endpoint exported to Node-RED is open there** |
 | `subflow` | a `Subflow` with a fresh id `sf-<uuid>` (`name`, `info` → description, `category`, `color`, `icon`, `env`, `outputLabels` → output labels); its nodes (`z` = the subflow id) become the subflow's nodes; `in[0].wires` become connections from `$in`, `out[k].wires` connections to `$out` port `k` (a wire from the subflow's own id is `$in` → `$out`). A second input and the status output are dropped with a warning |
 | `subflow:<id>` | an instance node of type `subflow:<new id>`; `env` → `config.env`; output ports `"0"`, `"1"`, … |
 | `group` | a `Group` of its tab or subflow (`nodes`, `style`, `env`, `x`, `y`, `w`, `h`); members on another tab are dropped with a warning |
@@ -801,10 +802,45 @@ clears it or the flow is deleted. Undeploy therefore sends no per-node
 empty status hides the indicator. Nodes set all three themselves through
 `NodeRuntime.Status(registry.Status{Fill, Shape, Text})`; the engine passes
 them through unchanged. A Status node in the same flow emits
-`msg.status = {fill, shape, text, source: {id, type}}` as Node-RED does. `http in` nodes share one listener
-(`GORED_HTTP_NODE_PORT`, default 1880). Reporting nodes today: `mqtt in`
+`msg.status = {fill, shape, text, source: {id, type}}` as Node-RED does. Reporting nodes today: `mqtt in`
 (`connecting`, then `connected <topic>`), `http in` (`listening <METHOD>
-<path> on <addr>`), `tcp in` (`listening <addr>`).
+<path> on <addr>, <method of the profile>`; red when the endpoint is closed,
+taken or cannot listen), `tcp in` (`listening <addr>`).
+
+## Endpoints of flows
+
+`http in` and `websocket-listener` take `listener` (ID of an `http-listener`
+node; empty: `GORED_HTTP_NODE_PORT`), `auth` (ID of an `http-auth` node) and
+`roles`. A request passes these checks in this order, and the first that
+fails answers it; the flow never sees it:
+
+| Check | Answer | `reason` in `/metrics` |
+|---|---|---|
+| no endpoint has this method and path | `404` | – |
+| the endpoint has no profile and `httpNodes.allowAnonymous` does not cover it | `403` | `closed` |
+| browser's `Origin` (WebSocket only): same host or in the listener's list | `403` | `origin` |
+| caller's address is in the profile's list | `403` | `address` |
+| credentials; too many wrong passwords; the login service cannot be reached | `401`, `429`, `503` | `credentials`, `rate`, `unavailable` |
+| `roles`, and `subjectParam`: the path parameter that must hold the caller's name | `403` | `role` |
+| the profile's requests per second, per caller | `429` | `rate` |
+| size and time of the body | `413`, `408` | `body` |
+| content type, form or JSON, `schema` | `415`, `400`, `422` | `body` |
+
+`422` lists the problems: `{"error", "problems": [{"path", "message"}]}`.
+Every other refusal gives no reason away; the server's log has it.
+
+The flow gets `msg.auth = {method, subject, scopes, claims?}` when the profile
+asked who is calling, `msg.req.ip`, and with `upload` the files as
+`msg.req.files` (`{fieldname, originalname, mimetype, size, buffer}`).
+`Authorization`, `Proxy-Authorization` and the profile's key header are taken
+out of `msg.req.headers`. Connections of a `websocket-listener` are checked
+when they open, not again later, and carry no `msg.auth`.
+
+Paths are literal, `:param` or end in `*` (`msg.req.params["0"]`); the most
+specific endpoint answers. A `GET` endpoint also answers `HEAD`. A second
+endpoint with the same method and path on the same port is an error at its
+node, and the first keeps answering. Listeners of several flows share a port
+if their TLS settings are the same.
 
 ## Debug node
 

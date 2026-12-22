@@ -127,7 +127,7 @@ then the wiring: per instance and output port the target instances, port
 index from `registry.OutputPortIDs` (empty `SourcePort` = port 0; unknown
 ports and targets without input are dropped with a warning). The first
 failing node closes what was created and fails the deploy with
-`ErrNodeInit`. `start` launches every `registry.Starter` and waits for `EagerlyReadyNode`s to call `SignalReady` (at most
+`ErrNodeInit`. `start` calls every `registry.Opener`, then launches every `registry.Starter` (an error of either is reported at the node, `startFailed`; the flow runs on) and waits for `EagerlyReadyNode`s to call `SignalReady` (at most
 `eagerReadyTimeout` = 2 s).
 
 Messages: `nodeInstance.send` (the node's `Output`) adds `_msgid` when

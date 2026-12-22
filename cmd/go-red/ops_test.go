@@ -55,6 +55,7 @@ func TestMetricsEndpoint(t *testing.T) {
 	assert.Contains(t, body, "gored_node_dropped_total{")
 	assert.Contains(t, body, "gored_flow_queued_messages{")
 	assert.Contains(t, body, "gored_events_dropped_total 0")
+	assert.Contains(t, body, "# TYPE gored_http_requests_refused_total counter")
 	assert.Contains(t, body, "# TYPE go_goroutines gauge")
 	assert.Contains(t, body, "process_start_time_seconds ")
 }

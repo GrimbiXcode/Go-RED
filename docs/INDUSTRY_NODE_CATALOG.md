@@ -1,6 +1,6 @@
 # Katalog: Nodes und Pakete für den Industrieeinsatz
 
-Stand: 2026-12-22, Basis `main` (2c4415d) mit den Korrekturen zu F1, F3, F4 und F6. Dies ist ein
+Stand: 2026-12-22, Basis `main` (2c4415d) mit den Korrekturen zu F1, F3, F4 und F6 sowie H1 bis H3. Dies ist ein
 Planungsdokument: Gebaut ist nur, was mit **✔** (vorhanden) oder **◐** (teilweise vorhanden)
 markiert ist.
 
@@ -15,7 +15,7 @@ unabhängige Marktrecherche, danach Abgleich ([Abschnitt 8](#8-abgleich-eigene-a
    verschlüsselt abgelegt.
 2. **HTTP-Absicherung je Endpunkt ist die beste Chance, sich von Node-RED abzusetzen.** Node-RED kennt bis
    heute nur einen globalen Benutzer für alle Endpunkte. n8n und Ignition können es je
-   Endpunkt.
+   Endpunkt, Go-RED mit H1 bis H3 jetzt auch.
 3. **Mehr-Instanz-Betrieb ist das, wofür Firmen zahlen.** Bei n8n und FlowFuse liegen SSO,
    Umgebungen, Flotte und Hochverfügbarkeit in den Bezahlstufen, nicht die Konnektoren.
 4. **Vier Protokollpakete decken den größten Teil der Nachfrage:** Modbus, OPC UA, S7 und SQL.
@@ -64,18 +64,20 @@ laufenden Server geprüft.
 
 ## 3. HTTP und Web-Endpunkte (H)
 
-### 3.1 Was heute fehlt
+### 3.1 Ausgangslage
 
-`http in` kennt Methode, Pfad und Timeout. Alle Endpunkte und WebSocket-Listener teilen sich
+So war es vor H1 bis H3; alle vier Punkte unten sind behoben.
+
+`http in` kannte Methode, Pfad und Timeout. Alle Endpunkte und WebSocket-Listener teilten sich
 Port 1880, ohne TLS und ohne Anmeldung. `-auth-token` und `adminAuth` schützen nur den Editor, nicht diesen Port.
-Außerdem gilt:
+Außerdem galt:
 
-- Zwei Flows mit gleicher Methode und gleichem Pfad deployen beide erfolgreich; nur einer antwortet.
-- Ein Body über 10 MiB wird abgeschnitten und trotzdem verarbeitet, statt mit `413` abgelehnt.
-- `Authorization` und `Cookie` landen in `msg.req.headers` und damit im Debug-Feed.
-- Der WebSocket-Listener nimmt Verbindungen von jeder Herkunft an.
+- Zwei Flows mit gleicher Methode und gleichem Pfad deployten beide erfolgreich; nur einer antwortete.
+- Ein Body über 10 MiB wurde abgeschnitten und trotzdem verarbeitet, statt mit `413` abgelehnt.
+- `Authorization` landete in `msg.req.headers` und damit im Debug-Feed.
+- Der WebSocket-Listener nahm Verbindungen von jeder Herkunft an.
 
-### 3.2 Zielbild: zwei neue Config-Nodes
+### 3.2 Aufbau: zwei Config-Nodes
 
 ```mermaid
 flowchart LR
@@ -98,7 +100,7 @@ flowchart LR
   Lösung je Node ([Diskussion](https://discourse.nodered.org/t/enhancement-add-option-to-http-in-node-to-ignore-httpnodemiddleware/74052)).
 
 ```yaml
-# go-red.yaml (Vorschlag)
+# go-red.yaml
 httpNodes:
   allowAnonymous: ["/health"]   # überall sonst ist ein http-auth-Profil Pflicht
   minTLS: "1.2"
@@ -115,22 +117,32 @@ Beispiel mit vier Endpunkten in einer Instanz:
 | `GET /health` | intern, 1880 | keins, vom Admin freigegeben | 1 Anfrage/s je IP |
 
 Der Flow erhält `msg.auth = {method, subject, scopes, claims}`. Geheimnisse werden vorher aus
-`msg.req.headers` entfernt.
+`msg.req.headers` entfernt; `Cookie` bleibt, weil Flows ihn brauchen können. Vier Endpunkte dieser Art
+liefen am 2026-12-22 in einer Instanz mit den erwarteten Antworten; der Idempotenz-Schlüssel (H9)
+gehört noch nicht dazu.
+
+Beim Bauen anders entschieden als geplant:
+
+- Eine doppelte Route oder ein Endpunkt ohne Zugang ist ein Fehler **am Node** (rot, mit Eintrag im
+  Debug-Feed), kein Abbruch des Deploys. Sonst stünde nach einem Update der ganze Flow still.
+- Geforderte Rollen stehen am Endpunkt, nicht im Profil. So teilen sich Endpunkte ein Profil.
+- Listener und Profile gelten je Flow, bis es F8 gibt. Mehrere Flows können sich einen Port
+  teilen, wenn die TLS-Einstellungen gleich sind.
 
 ### 3.3 Katalog
 
 | ID | Node | Art | Inhalt | Prio | Größe | Braucht |
 |---|---|---|---|---|---|---|
-| H1 | `http-listener` | neu, Config | Port, Adresse, TLS mit Nachladen, Client-CA, CORS, Basispfad, vertrauenswürdige Proxys, Größen- und Zeitgrenzen | P0 | M | F8 |
-| H2 | `http-auth` | neu, Config | Basic, API-Key, Bearer, JWT/JWKS (OIDC), HMAC, mTLS; dazu IP-Liste, Rate-Limit, geforderte Rollen | P0 | M | F5, F8 |
-| H3 | `http in` | erweitern | Listener- und Profilwahl, `HEAD`/`OPTIONS`, Uploads, Wildcards, JSON-Schema; doppelte Route ist ein Deploy-Fehler; zu große Bodys `413`; Schloss-Symbol am Node | P0 | M | H1, H2 |
+| H1 ✔ | `http-listener` | Config | Port, Adresse, TLS mit Nachladen, Client-CA, CORS, Basispfad, vertrauenswürdige Proxys, Größen- und Zeitgrenzen. Offen: instanzweit nutzbar (F8) | P0 | M | F8 |
+| H2 ✔ | `http-auth` | Config | Basic, API-Key, Bearer, JWT/JWKS (OIDC), HMAC, mTLS; dazu IP-Liste, Rate-Limit, Rollen. Offen: instanzweit nutzbar (F8); Verlauf der Ablehnungen im Audit-Log (F14), heute Log und `/metrics` | P0 | M | F5, F8 |
+| H3 ✔ | `http in` | erweitert | Listener- und Profilwahl, `HEAD`/`OPTIONS`, Uploads, Wildcards, JSON-Schema; doppelte Route ist ein Fehler am Node; zu große Bodys `413`; Schloss-Symbol am Node | P0 | M | H1, H2 |
 | H4 | `http response` | erweitern | Header und Cookies als Felder, Sicherheits-Header, Datei und Stream | P1 | S | – |
-| H5 | `websocket-listener` | erweitern | dieselben Listener und Profile, Herkunftsprüfung, Senden an einzelne Clients | P0 | S | H1, H2 |
+| H5 ◐ | `websocket-listener` | erweitern | Vorhanden: dieselben Listener und Profile, Herkunftsprüfung. Offen: Senden an einzelne Clients, `msg.auth`, erneute Prüfung offener Verbindungen | P0 | S | H1, H2 |
 | H6 ◐ | `http request` | erweitern | Vorhanden: Basic, Digest, Bearer. Offen: wiederverwendbares Anmeldeprofil, API-Key, OAuth2 Client Credentials, Wiederholung mit Backoff, Paging; Zielregeln der Instanz gegen SSRF | P0 | M | F5, F6 |
 | H7 | `http-client` | neu, Config | Basis-URL, Anmeldung, Verbindungspool, Circuit Breaker gemeinsam für viele Requests | P1 | S | F8, H6 |
 | H8 | `openapi` | neu | Endpunkte aus einer Spezifikation erzeugen, bestehende als OpenAPI ausgeben | P2 | M | H3 |
 | H9 | `idempotency` | neu | Doppelte Anfragen anhand eines Schlüssels erkennen und die alte Antwort liefern | P2 | S | F9 |
-| H10 ◐ | `tls-config` | erweitern | Vorhanden: Passphrase, privater Schlüssel im Secrets-Speicher. Offen: auch für MQTT, TCP und Listener nutzbar (heute nur `http request`), PKCS#12, Warnung vor Ablauf | P0 | M | F5, F8 |
+| H10 ◐ | `tls-config` | erweitern | Vorhanden: Passphrase, privater Schlüssel im Secrets-Speicher. Nutzbar für `http request` und `http-listener`. Offen: auch für MQTT und TCP, PKCS#12, Warnung vor Ablauf | P0 | M | F5, F8 |
 
 ## 4. Mehr-Instanz-Betrieb (M)
 

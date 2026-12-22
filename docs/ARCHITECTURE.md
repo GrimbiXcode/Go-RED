@@ -23,7 +23,7 @@ flowchart LR
         WebUI["internal/webui<br/>embedded editor build"]
         Engine["internal/engine<br/>flows, dispatch, events"]
         Registry["internal/registry<br/>node types, schemas, NodeRuntime"]
-        Nodes["internal/nodes/*<br/>61 built-in nodes, shared base helpers"]
+        Nodes["internal/nodes/*<br/>63 built-in nodes, shared base helpers"]
         NodeRED["internal/nodered<br/>flows.json import/export"]
         State["internal/state<br/>flow files, backups, quarantine"]
     end
@@ -114,6 +114,15 @@ room only it can make; they may exceed the limit up to 100 times, which only a
 loop that multiplies messages reaches. Every loss, also of messages still
 queued when a flow stops or a node is replaced, is counted per node and shown
 in the debug sidebar.
+
+**Endpoints.** `internal/nodes/httpserver` owns every port that flows listen
+on. `http in` and `websocket-listener` mount an endpoint with a listener and
+an access profile; the package checks each request (server policy, origin,
+address, credentials, rate, roles, body size) before the node's handler sees
+it. It fails closed: an endpoint without a profile answers `403` unless the
+server's `httpNodes.allowAnonymous` covers it, and a reference to a missing
+listener or profile keeps the endpoint from opening. The order of the checks
+is in `PROTOCOL.md`.
 
 There is no engine-wide worker pool and no engine-wide lock on the hot path;
 the scheduler's own mutex is per flow and never held while node code runs.

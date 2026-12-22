@@ -452,6 +452,13 @@ func (fr *flowRuntime) start() {
 // its own with the instance's context, and waits until every
 // EagerlyReadyNode signalled ready (bounded by eagerReadyTimeout).
 func (fr *flowRuntime) startNodes(insts map[string]*nodeInstance) {
+	for _, inst := range insts {
+		if opener, ok := inst.node.(registry.Opener); ok {
+			if err := opener.Open(inst.rt); err != nil {
+				fr.startFailed(inst, err)
+			}
+		}
+	}
 	var ready sync.WaitGroup
 	for _, inst := range insts {
 		starter, ok := inst.node.(registry.Starter)
@@ -481,11 +488,21 @@ func (fr *flowRuntime) startNodes(insts map[string]*nodeInstance) {
 			defer fr.wg.Done()
 			defer close(inst.started)
 			if err := starter.Start(ctx, inst.rt); err != nil {
-				slog.Warn("node Start returned an error", "flow", fr.id, "node", inst.id, "err", err)
+				fr.startFailed(inst, err)
 			}
 		}(inst, starter, ctx)
 	}
 	ready.Wait()
+}
+
+// startFailed reports a node that could not start (a port in use, a missing
+// config node): the flow runs on without it, so whoever deployed it has to
+// see it in the editor.
+func (fr *flowRuntime) startFailed(inst *nodeInstance, err error) {
+	slog.Warn("node could not start", "flow", fr.id, "node", inst.id, "err", err)
+	if inst.ctx.Err() == nil {
+		inst.rt.Error(err, nil)
+	}
 }
 
 // execute runs one Receive call and reports its outcome: on return, or

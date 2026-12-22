@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
@@ -28,7 +29,7 @@ func TestNode_Start_CancelCompletesPendingRequest(t *testing.T) {
 		}))
 	}()
 
-	require.Eventually(t, func() bool { return SharedAddr() != "" }, 2*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return httpserver.DefaultAddr() != "" }, 2*time.Second, 5*time.Millisecond)
 	time.Sleep(50 * time.Millisecond) // let the route registration in Start run
 
 	type result struct {
@@ -71,7 +72,7 @@ func TestNode_Start_CancelCompletesPendingRequest(t *testing.T) {
 func TestNode_AFullFlowAnswers503(t *testing.T) {
 	n := &Node{Method: "GET", Path: "/api/busy", ResponseTimeoutMs: 100}
 	nodetest.Start(t, n, nil, nodetest.NewFullFlow())
-	require.Eventually(t, func() bool { return SharedAddr() != "" }, 2*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return httpserver.DefaultAddr() != "" }, 2*time.Second, 5*time.Millisecond)
 
 	var resp *http.Response
 	require.Eventually(t, func() bool {

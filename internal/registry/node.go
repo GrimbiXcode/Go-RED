@@ -68,6 +68,16 @@ type Starter interface {
 	Start(ctx context.Context, out Output) error
 }
 
+// Opener is a config node that needs other config nodes to open what it
+// offers (a WebSocket endpoint its listener and access profile): they cannot
+// be looked up in SetConfig yet. The engine calls Open once per instance,
+// after every node of the flow was configured and before any Start. An error
+// is reported like that of Start; the flow runs without the node.
+type Opener interface {
+	Node
+	Open(rt *NodeRuntime) error
+}
+
 // Closeable is a node holding resources (connections, timers, queued
 // messages) that must be released when its flow stops. The engine calls
 // Close exactly once per instance, after the flow context is cancelled,

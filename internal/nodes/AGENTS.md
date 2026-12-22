@@ -14,13 +14,14 @@ internal/nodes/
 ├── schema_test.go        checks every registered node's metadata (see below)
 ├── base/                 shared helpers: config.go, context.go, typed.go, values.go
 ├── mailutil/             server connection, login and OAuth of the e-mail nodes
+├── httpserver/           ports, routes and access checks of HTTP endpoints
 ├── nodetest/             test helpers: Recorder, Run, Single, Ports, Start, Runtime
 └── <package>/            node.go, node_test.go, ctx_test.go for network/timing nodes
-                          (httpin also has server.go and response_handle.go)
+                          (httpin also has body.go, schema.go and response_handle.go)
 ```
 
 Registered type, package and interfaces (`I` = `InputNode`, `S` = `Starter`,
-`C` = `Closeable`, `R` = `EagerlyReadyNode`; every node is a `registry.Node`):
+`O` = `Opener`, `C` = `Closeable`, `R` = `EagerlyReadyNode`; every node is a `registry.Node`):
 
 | Category | Type → package (interfaces) |
 |---|---|
@@ -32,7 +33,7 @@ Registered type, package and interfaces (`I` = `InputNode`, `S` = `Starter`,
 | `storage` | `file` (I), `file in` → `filein` (I), `watch` (S), `sqlite` → `sqlitenode` (I) |
 | `network` | `http in` → `httpin` (S), `http response` → `httpresponse` (I), `http request` → `httprequest` (I), `mqtt in` → `mqttin` (S), `mqtt out` → `mqttout` (I), `websocket in` → `websocketin` (S), `websocket out` → `websocketout` (I), `tcp in` → `tcpin` (S), `tcp out` → `tcpout` (I), `tcp request` → `tcprequest` (I), `udp in` → `udpin` (S), `udp out` → `udpout` (I), `e-mail` → `emailout` (I), `e-mail in` → `emailin` (I S), `serial in` → `serialin` (S), `serial out` → `serialout` (I S), `serial request` → `serialrequest` (I S), `feedparse` (S) |
 | `dashboard` | `point` (I S), `command` (S), `notify` (I S), `ask` (I C) |
-| `config` | `tls-config` → `tlsconfig`, `http proxy` → `httpproxy`, `mqtt-broker` → `mqttbroker` (C), `websocket-listener` → `websocketlistener` (C), `websocket-client` → `websocketclient` (C), `sqlitedb` (C), `serial-port` → `serialport` (C) |
+| `config` | `http-listener` → `httplistener`, `http-auth` → `httpauth`, `tls-config` → `tlsconfig`, `http proxy` → `httpproxy`, `mqtt-broker` → `mqttbroker` (C), `websocket-listener` → `websocketlistener` (O C), `websocket-client` → `websocketclient` (C), `sqlitedb` (C), `serial-port` → `serialport` (C) |
 
 Package names differ from the registered type where the type is a Go keyword
 (`switch`, `range`) or would shadow an import (`exec`, `json`, `yaml`, `csv`, `xml`,
@@ -141,10 +142,16 @@ fake clock instead of sleeping.
 
 ## Shared process-wide services
 
-- `httpin` owns one `*http.Server` for all `http in` and `websocket-listener` nodes,
-  started lazily on `GORED_HTTP_NODE_PORT` (default 1880, `0` for a random port in
-  tests), separate from the editor's `-port`. `httpin.RegisterHandler(path, handler)`
-  mounts extra handlers; `httpin.KeyResponseHandle` carries a `*httpin.ResponseHandle`
+- `httpserver` (no node) owns the ports of `http in` and `websocket-listener`:
+  `GORED_HTTP_NODE_PORT` (default 1880, `0` for a random port in tests), separate from the
+  editor's `-port`, and those of `http-listener` nodes. A node that serves HTTP takes its
+  properties from `ListenerProperty`/`AuthProperty`/`RolesProperty`, calls `Resolve`, then
+  `Mount`, and shows `Mounted.Closed()` in red. Never open a port or a mux beside it: the
+  checks before the handler (policy, credentials, limits) are what keeps endpoints shut.
+  Nothing is open without `httpserver.SetPolicy`, in tests too.
+- `httpauth` implements `httpserver.Profile`. A new method needs its secrets in
+  `SecretHeaders`, errors that name no secret, and comparisons in constant time.
+- `httpin.KeyResponseHandle` carries a `*httpin.ResponseHandle`
   on the message so `httpresponse` can answer the pending request.
 - `execnode` is disabled unless `GORED_ENABLE_EXEC` is set; it runs argv-based commands,
   never a shell. `httprequest` enforces timeouts, a response-size cap and a redirect cap

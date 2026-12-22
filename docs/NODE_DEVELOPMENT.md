@@ -32,6 +32,7 @@ type Starter interface {                                   // runs while deploye
 }
 type Closeable interface { Close() error }                 // release resources on undeploy
 type EagerlyReadyNode interface { Starter; EagerlyReady() } // Deploy waits for SignalReady
+type Opener interface { Open(rt *registry.NodeRuntime) error } // config node, before every Start
 
 func Defer(ctx context.Context) func(error)                // finish the current message later
 func AllowNext(ctx context.Context)                        // the rest needs no order, start the next message

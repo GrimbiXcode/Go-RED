@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpin"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,6 +15,7 @@ import (
 
 func TestMain(m *testing.M) {
 	os.Setenv("GORED_HTTP_NODE_PORT", "0")
+	_ = httpserver.SetPolicy(httpserver.Policy{AllowAnonymous: []string{"*"}})
 	os.Exit(m.Run())
 }
 
@@ -32,8 +33,8 @@ func TestNode_ConfigRoundTrip(t *testing.T) {
 
 func dialTestClient(t *testing.T, path string) *websocket.Conn {
 	t.Helper()
-	require.Eventually(t, func() bool { return httpin.SharedAddr() != "" }, 2*time.Second, 5*time.Millisecond)
-	addr := strings.Replace(httpin.SharedAddr(), "0.0.0.0", "127.0.0.1", 1)
+	require.Eventually(t, func() bool { return httpserver.DefaultAddr() != "" }, 2*time.Second, 5*time.Millisecond)
+	addr := strings.Replace(httpserver.DefaultAddr(), "0.0.0.0", "127.0.0.1", 1)
 	conn, _, err := websocket.DefaultDialer.Dial("ws://"+addr+path, nil)
 	require.NoError(t, err)
 	return conn
@@ -42,6 +43,7 @@ func dialTestClient(t *testing.T, path string) *websocket.Conn {
 func TestNode_UpgradeAndEcho(t *testing.T) {
 	n := &Node{}
 	require.NoError(t, n.SetConfig(map[string]interface{}{"path": "/ws/echo1"}))
+	require.NoError(t, n.Open(nil))
 	defer n.Close()
 
 	var mu sync.Mutex
@@ -72,6 +74,7 @@ func TestNode_UpgradeAndEcho(t *testing.T) {
 func TestNode_Send_BroadcastsToClient(t *testing.T) {
 	n := &Node{}
 	require.NoError(t, n.SetConfig(map[string]interface{}{"path": "/ws/broadcast1"}))
+	require.NoError(t, n.Open(nil))
 	defer n.Close()
 
 	conn := dialTestClient(t, "/ws/broadcast1")

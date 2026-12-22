@@ -27,7 +27,7 @@ Open <http://localhost:8080>, wire an **Inject** to a **Debug** node, press
 
 ## What you get
 
-- **Editor** with 61 built-in nodes, subflows, undo, search and Git projects (branches, sync, merging by node), in
+- **Editor** with 63 built-in nodes, subflows, undo, search and Git projects (branches, sync, merging by node), in
   English and German.
 - **Dashboards** for phone, tablet and desktop: right-click a node and choose
   *Show on dashboard*.

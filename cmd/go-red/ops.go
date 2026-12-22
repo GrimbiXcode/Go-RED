@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 )
 
 // handleVersion answers GET /api/version.
@@ -67,6 +68,11 @@ func (s *server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(&b, "gored_messages_dropped_total %d\n", s.engine.MessagesDropped())
 	header("gored_events_dropped_total", "Runtime events dropped because the event queue was full.", "counter")
 	fmt.Fprintf(&b, "gored_events_dropped_total %d\n", s.engine.EventsDropped())
+
+	header("gored_http_requests_refused_total", "Requests refused before they reached a flow, per endpoint and reason.", "counter")
+	for _, r := range httpserver.RefusedRequests() {
+		fmt.Fprintf(&b, "gored_http_requests_refused_total{flow=%s,node=%s,type=%s,reason=%s} %d\n", quoteLabel(r.FlowID), quoteLabel(r.NodeID), quoteLabel(r.NodeType), quoteLabel(string(r.Reason)), r.Count)
+	}
 
 	if counter, ok := s.notify.(interface{ ClientCount() int }); ok {
 		header("gored_websocket_clients", "Connected editor WebSocket clients.", "gauge")

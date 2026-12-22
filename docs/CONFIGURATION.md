@@ -51,8 +51,34 @@ Function node, `#:(file)::count` as a flow/global key in Change, Switch and
 other typed inputs. `localfilesystem` keeps its files under
 `<dataDir>/context/<store>/`.
 
-`http in` nodes listen on their own port, `GORED_HTTP_NODE_PORT` (default
-1880). The `exec` node is off unless `GORED_ENABLE_EXEC` is set.
+The `exec` node is off unless `GORED_ENABLE_EXEC` is set.
+
+## Endpoints of flows
+
+`http in` and `websocket-listener` nodes listen on their own port,
+`GORED_HTTP_NODE_PORT` (default 1880), or where an `http-listener` node says.
+Who may call an endpoint is set per endpoint with an `http-auth` node. The
+server's configuration holds what no flow can loosen:
+
+```yaml
+httpNodes:
+  allowAnonymous: ["/health", "/public/*"]   # default: none
+  minTLS: "1.2"                              # or "1.3"
+  maxBodyBytes: 10485760                     # a listener can only go lower
+```
+
+**An endpoint without a profile, or with one that asks nothing, is closed**
+(`403`, red in the editor) unless `allowAnonymous` covers its path; the rest
+of its flow runs. The paths are written like those of `http in`: literal,
+`:param` for one segment, `*` at the end for the rest, `*` alone for
+everything. The base path of a listener is part of the path. An entry must
+cover every request the endpoint would take: `/health` does not open an
+endpoint `/:page`.
+
+`-http-allow-anonymous` and `GORED_HTTP_ALLOW_ANONYMOUS` take the list
+separated by commas. Before this setting existed every endpoint was open;
+`-http-allow-anonymous '*'` brings that back until the endpoints have
+profiles.
 
 Flows do not get at the server's secrets: `GORED_*` variables read as unset
 in every node, a command of the `exec` node does not inherit them, and the

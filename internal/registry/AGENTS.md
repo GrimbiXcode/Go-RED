@@ -10,7 +10,7 @@ way round. Everything a node needs from the engine reaches it through
 
 | File | Contents |
 |---|---|
-| `node.go` | `Msg`, `Node`, `NodeFactory`, `Output`, `InputNode`, `Starter`, `Closeable`, `EagerlyReadyNode`, `OutputPortIDs`, `CloneMsg`, `Defer`/`AllowNext`/`WithExecution`, `SendWait`, `ErrFlowFull` |
+| `node.go` | `Msg`, `Node`, `NodeFactory`, `Output`, `InputNode`, `Starter`, `Opener`, `Closeable`, `EagerlyReadyNode`, `OutputPortIDs`, `CloneMsg`, `Defer`/`AllowNext`/`WithExecution`, `SendWait`, `ErrFlowFull` |
 | `runtime.go` | `NodeRuntime`, `RuntimeOptions`, `Status`, `DebugOutput`, `WithRuntime`, `RuntimeFromContext` |
 | `registry.go` | `Port`, `Property`, `Schema`, `NodeMetadata`, `NodeType`, `NodeRegistry` |
 | `schema.go` | schema v2: `Widget*`/`Typed*` constants, `Option`, `TypedInputOptions`, `Condition`, `OutputsFrom`, `Schema.Check`, `NodeMetadata.Check`, `Schema.Validate` |
@@ -26,6 +26,7 @@ type Node interface { SetConfig(config map[string]any) error }
 type Output interface { Send(port int, msg Msg) }
 type InputNode interface { Node; Receive(ctx context.Context, msg Msg, out Output) error }
 type Starter interface { Node; Start(ctx context.Context, out Output) error }
+type Opener interface { Node; Open(rt *NodeRuntime) error } // config node that needs others: runs before every Start
 type Closeable interface { Close() error }
 type EagerlyReadyNode interface { Starter; EagerlyReady() }
 type NodeFactory func() Node
