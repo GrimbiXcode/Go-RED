@@ -41,6 +41,7 @@ export interface Node {
   position: Position;
   config: Record<string, any>;
   disabled: boolean;
+  processing?: string;
 }
 
 export interface Connection {
@@ -72,6 +73,7 @@ export interface Group {
 export interface FlowConfig {
   maxConcurrency: number;
   environment: Record<string, string>;
+  overflow?: string;
 }
 
 export interface Flow {
@@ -641,6 +643,7 @@ export interface DebugMessage {
 export interface NodeMetrics {
   messages: number;
   errors: number;
+  dropped: number;
 }
 
 export interface FlowMetricsEvent {

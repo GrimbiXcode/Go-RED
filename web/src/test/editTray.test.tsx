@@ -229,6 +229,27 @@ describe('NodeEditTray', () => {
   });
 });
 
+describe('NodeEditTray order of messages', () => {
+  it('saves the order of a node with an input and has none for sources', () => {
+    useNodeTypesStore.setState({ serverTypes: [functionType, httpInType], nodeTypes: [functionType, httpInType] });
+    const onSave = vi.fn();
+    const node = { id: 'n', type: 'function', name: '', position: { x: 0, y: 0 }, config: {}, disabled: false };
+    const { unmount } = render(<NodeEditTray node={node} onClose={vi.fn()} onSave={onSave} />);
+    const select = screen.getByLabelText('Order of messages');
+    expect((select as HTMLSelectElement).value).toBe('');
+    fireEvent.change(select, { target: { value: 'topic' } });
+    expect(screen.getByText(/same msg.topic run one after the other/)).toBeTruthy();
+    fireEvent.click(screen.getByTestId('config-done'));
+    expect(onSave.mock.calls[0][0].processing).toBe('topic');
+    unmount();
+
+    render(<NodeEditTray node={{ ...node, type: 'http in', config: { path: '/a' } }} onClose={vi.fn()} onSave={onSave} />);
+    expect(screen.queryByLabelText('Order of messages')).toBeNull();
+    fireEvent.click(screen.getByTestId('config-done'));
+    expect(onSave.mock.calls[1][0]).not.toHaveProperty('processing');
+  });
+});
+
 describe('NodeEditTray credentials', () => {
   const brokerType: NodeMetadata = {
     id: 'mqtt-broker',

@@ -45,6 +45,9 @@ type DebugMessage struct {
 type NodeMetrics struct {
 	Messages uint64 `json:"messages"`
 	Errors   uint64 `json:"errors"`
+	// Dropped counts messages lost before or after the node, e.g. because
+	// too many were waiting in the flow.
+	Dropped uint64 `json:"dropped"`
 }
 
 // FlowMetricsEvent is the payload of flow:metrics.
@@ -127,7 +130,7 @@ func DebugLogToWire(entries []engine.DebugEvent) []DebugMessage {
 func MetricsToWire(metrics map[string]engine.NodeMetrics) map[string]NodeMetrics {
 	out := make(map[string]NodeMetrics, len(metrics))
 	for id, m := range metrics {
-		out[id] = NodeMetrics{Messages: m.Messages, Errors: m.Errors}
+		out[id] = NodeMetrics{Messages: m.Messages, Errors: m.Errors, Dropped: m.Dropped}
 	}
 	return out
 }

@@ -171,6 +171,11 @@ function NodeDetails({ flow, node }: { flow: Flow; node: FlowNode }) {
                 <div className={`text-lg font-semibold ${metrics.errors > 0 ? 'text-danger-text' : 'text-fg'}`}>{metrics.errors}</div>
               </div>
             </div>
+            {metrics.dropped > 0 && (
+              <div className="mt-2 text-xs text-danger-text bg-danger-soft rounded p-2" data-testid="node-dropped">
+                {t('sidebar.dropped', { count: metrics.dropped })}
+              </div>
+            )}
           </Field>
         )}
       </div>
@@ -181,6 +186,7 @@ function NodeDetails({ flow, node }: { flow: Flow; node: FlowNode }) {
 function FlowDetails({ flow }: { flow: Flow }) {
   const { t } = useTranslation();
   const renameFlow = useFlowStore((state) => state.renameFlow);
+  const updateFlowConfig = useFlowStore((state) => state.updateFlowConfig);
   // A subflow has no state of its own: it runs inside the flows that place it.
   const isSubflow = useFlowStore((state) => !!state.subflow);
   const [name, setName] = useState(flow.name);
@@ -239,6 +245,21 @@ function FlowDetails({ flow }: { flow: Flow }) {
             <div className={`text-sm p-2 rounded text-center font-medium ${statusClass}`} data-testid="flow-status">
               {t(`flowStatus.${flow.status}`)}
             </div>
+          </Field>
+        )}
+
+        {!isSubflow && (
+          <Field label={t('sidebar.overflow.label')}>
+            <select
+              className="w-full px-2 py-1.5 text-sm border border-line rounded focus:outline-none focus:ring-2 focus:ring-accent"
+              value={flow.config?.overflow || ''}
+              onChange={(event) => updateFlowConfig({ overflow: event.target.value || undefined })}
+              aria-label={t('sidebar.overflow.label')}
+            >
+              <option value="">{t('sidebar.overflow.wait')}</option>
+              <option value="drop">{t('sidebar.overflow.drop')}</option>
+            </select>
+            <p className="mt-1 text-2xs text-faint">{t(`sidebar.overflow.${flow.config?.overflow || 'wait'}Hint`)}</p>
           </Field>
         )}
 

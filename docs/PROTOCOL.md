@@ -95,12 +95,18 @@ the server log).
 
 `Flow.status` is one of `draft`, `running`, `error`. `Flow.config.maxConcurrency` bounds how many node executions
 of the flow run at the same time; `0` (the default) means the server-wide
-`-max-inflight` value. `Flow.order` (also on `FlowSummary`) is the tab position;
+`-max-inflight` value. `Flow.config.overflow` says what happens to messages
+from outside while `-max-messages` messages wait in the flow: absent, their
+source waits; `drop`, they are lost and counted. `Flow.order` (also on `FlowSummary`) is the tab position;
 `GET /api/flows` is sorted by it (then by `createdAt`), a new flow gets
 `max + 1`, and the editor writes new positions with `PUT {order}` when tabs
 are dragged. It is omitted while it is `0` (flows persisted before it
 existed). A `Node` in a flow is `{id, type, name?, description?,
-position, config, disabled}`: `description` is the user's own note on the
+position, config, disabled, processing?}`: `processing` is the order in which the
+node handles its messages: absent (as they come; a node that waits for an
+answer lets the next one start), `ordered` (one after the other), `topic` (one
+after the other per `msg.topic`) or `parallel`; an unknown value fails the
+deploy, and a Node-RED export leaves both settings out. `description` is the user's own note on the
 node instance (Markdown); a node with `disabled: true` stays in the
 definition but is neither started on deploy nor routed to, and cannot be
 injected into. A draft differs from what is running when
@@ -544,7 +550,9 @@ over the limit the answer is `429` with `Retry-After: 1`.
 | `gored_flows` | `status` (`running`, `draft`, `error`) | known flows by status |
 | `gored_node_messages_total` | `flow`, `node`, `type` | messages a node handled since its flow was deployed |
 | `gored_node_errors_total` | `flow`, `node`, `type` | failed executions of that node |
-| `gored_messages_dropped_total` | – | messages dropped because a flow queue was full |
+| `gored_node_dropped_total` | `flow`, `node`, `type` | messages lost at that node: the flow was full, or it was replaced |
+| `gored_flow_queued_messages` | `flow` | messages waiting in a running flow |
+| `gored_messages_dropped_total` | – | all lost messages since the server started, also those discarded when a flow stopped |
 | `gored_events_dropped_total` | – | runtime events dropped because the event queue was full |
 | `gored_websocket_clients` | – | connected editor clients |
 | `go_goroutines`, `process_start_time_seconds` | – | process health |
@@ -605,7 +613,7 @@ context to the flow with most of the tab's nodes (from the installation's
 (also the nodes inside subflow instances) is listed as skipped.
 
 Flows are persisted one file per flow under `<dataDir>/flows/<id>.json`:
-the flow's JSON object plus a top-level `schemaVersion` (currently 6; files
+the flow's JSON object plus a top-level `schemaVersion` (currently 7; files
 without it count as version 1 and are migrated on load). Version 6 moved
 the inline private key of a `tls-config` with `certType: "pem"` from the
 plain `key` to the secret `keyPem` (which loading then moves into
@@ -770,7 +778,7 @@ was away.
 | `flow:snapshot` | `FlowSnapshot {flowId, status, nodeStatus, metrics, debug}` | answer to `subscribe`: the latest `NodeStatus` per node, the counters per node and the debug history the server still has |
 | `node:status` | `NodeStatusEvent {flowId, nodeId, status: NodeStatus}` | whenever a node reports its status (see below) |
 | `debug:message` | `DebugMessage {id, flowId, nodeId, nodeName?, nodeType?, level, topic?, payload, timestamp}` | every message a Debug node receives (`level: "debug"`) and every node execution error (`level: "error"`, `payload` is the error text). The server keeps the last 200 entries per flow and sends them in the snapshot; the browser keeps 500. |
-| `flow:metrics` | `FlowMetricsEvent {flowId, nodes: {nodeId: {messages, errors}}, timestamp}` | once per second while the flow runs, whenever a counter changed. Counters start at zero on every deploy. |
+| `flow:metrics` | `FlowMetricsEvent {flowId, nodes: {nodeId: {messages, errors, dropped}}, timestamp}` | once per second while the flow runs, whenever a counter changed. Counters start at zero on every deploy. |
 
 When `flow:status` says a flow is no longer `running`, the client drops the
 flow's node status and counters; the debug history stays until the user

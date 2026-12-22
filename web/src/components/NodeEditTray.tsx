@@ -31,6 +31,9 @@ export interface NodeEditTrayProps {
   onEditSubflow?: () => void;
 }
 
+/** In which order a node handles its messages (engine.Processing). */
+const PROCESSING = ['', 'ordered', 'topic', 'parallel'];
+
 const tabClass = (active: boolean) =>
   `px-3 py-1.5 text-xs border-b-2 ${active ? 'border-accent text-accent-text font-medium' : 'border-transparent text-muted hover:text-fg'}`;
 
@@ -55,6 +58,7 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
   const [name, setName] = useState(node.name || '');
   const [description, setDescription] = useState(node.description || '');
   const [disabled, setDisabled] = useState(!!node.disabled);
+  const [processing, setProcessing] = useState(node.processing || '');
   const [tab, setTab] = useState<EditTab>('properties');
   const [invalid, setInvalidState] = useState<Record<string, string>>({});
 
@@ -99,10 +103,14 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
       name !== (node.name || '') ||
       description !== (node.description || '') ||
       disabled !== !!node.disabled ||
+      processing !== (node.processing || '') ||
       (point !== null && !suggested) ||
       (typed.current && Object.keys(invalid).length > 0);
     if (!changed) onClose();
   });
+
+  // A subflow instance only passes messages on to the nodes inside.
+  const hasOrder = !!metadata?.inputs?.length && !node.type.startsWith('subflow:');
 
   const submit = async () => {
     if (!canSave) return;
@@ -114,7 +122,7 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
         return;
       }
     }
-    onSave({ config, name: name.trim(), description: description.trim(), disabled });
+    onSave({ config, name: name.trim(), description: description.trim(), disabled, ...(hasOrder && { processing }) });
   };
 
   const category = metadata?.category || 'custom';
@@ -156,6 +164,23 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
           </label>
         </div>
         <input id="node-name" type="text" value={name} onChange={(event) => setName(event.target.value)} className={inputClass} placeholder={metadata?.name || node.type} />
+        {hasOrder && (
+          <div className="mt-2">
+            <label htmlFor="node-processing" className="block mb-1 text-xs font-medium text-muted">
+              {t('config.processing.label')}
+            </label>
+            <select id="node-processing" className={inputClass} value={processing} onChange={(event) => setProcessing(event.target.value)} aria-describedby="node-processing-hint">
+              {PROCESSING.map((value) => (
+                <option key={value} value={value}>
+                  {t(`config.processing.${value || 'auto'}`)}
+                </option>
+              ))}
+            </select>
+            <p id="node-processing-hint" className="mt-1 text-2xs text-faint">
+              {t(`config.processing.${processing || 'auto'}Hint`)}
+            </p>
+          </div>
+        )}
         {onEditSubflow && (
           <button type="button" className="mt-2 text-xs text-accent-text hover:underline" onClick={onEditSubflow} data-testid="config-edit-subflow">
             {t('config.editSubflow')}

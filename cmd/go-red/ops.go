@@ -2,8 +2,10 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,7 +53,17 @@ func (s *server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(&b, "gored_node_errors_total{flow=%s,node=%s,type=%s} %d\n", quoteLabel(st.FlowID), quoteLabel(st.NodeID), quoteLabel(st.NodeType), st.Errors)
 	}
 
-	header("gored_messages_dropped_total", "Messages dropped because a flow queue was full.", "counter")
+	header("gored_node_dropped_total", "Messages lost per node of every running flow since its deploy.", "counter")
+	for _, st := range stats {
+		fmt.Fprintf(&b, "gored_node_dropped_total{flow=%s,node=%s,type=%s} %d\n", quoteLabel(st.FlowID), quoteLabel(st.NodeID), quoteLabel(st.NodeType), st.Dropped)
+	}
+	header("gored_flow_queued_messages", "Messages waiting in every running flow.", "gauge")
+	queued := s.engine.QueuedMessages()
+	for _, id := range slices.Sorted(maps.Keys(queued)) {
+		fmt.Fprintf(&b, "gored_flow_queued_messages{flow=%s} %d\n", quoteLabel(id), queued[id])
+	}
+
+	header("gored_messages_dropped_total", "Messages lost since the server started, because a flow was full or stopped.", "counter")
 	fmt.Fprintf(&b, "gored_messages_dropped_total %d\n", s.engine.MessagesDropped())
 	header("gored_events_dropped_total", "Runtime events dropped because the event queue was full.", "counter")
 	fmt.Fprintf(&b, "gored_events_dropped_total %d\n", s.engine.EventsDropped())
