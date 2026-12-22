@@ -228,7 +228,7 @@ func TestReadsVersion1(t *testing.T) {
 	require.NoError(t, m.Put(Definition{Path: "s", Control: &Control{Kind: ControlSwitch}}))
 	raw, err := os.ReadFile(data.Points())
 	require.NoError(t, err)
-	assert.Contains(t, string(raw), `"schemaVersion": 4`)
+	assert.Contains(t, string(raw), `"schemaVersion": 5`)
 	m, err = Open(data)
 	require.NoError(t, err)
 	p, _ := m.Get("s")

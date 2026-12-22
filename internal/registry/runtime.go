@@ -33,7 +33,7 @@ type PointCommand struct {
 	ID    uint64
 	Path  string
 	Name  string
-	Value any // bool, float64 or string
+	Value any // bool, float64, string or, of a form, map[string]any
 	User  string
 	At    time.Time
 }
@@ -96,6 +96,8 @@ type RuntimeOptions struct {
 	Debug func(DebugOutput)
 	// Points takes values for the dashboards.
 	Points PointSink
+	// Notices shows notices and questions on the dashboards.
+	Notices NoticeSink
 	// Error reports a failed message; nil publishes a NodeErrorEvent on
 	// Events instead.
 	Error func(err error, msg Msg)

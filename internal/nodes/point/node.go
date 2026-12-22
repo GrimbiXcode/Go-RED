@@ -91,7 +91,7 @@ func init() {
 		Help: `Writes a value of the message to a **data point**. Dashboards show data points; the flow does not need to know which.
 
 - **Data point**: its path, such as ` + "`livingroom/temperature`" + `. A path that is not in use yet creates the point. Points are shared by all flows, so two nodes with the same path write the same point.
-- **Value**: what to write, normally ` + "`msg.payload`" + `. Numbers may come as text (` + "`\"21.5\"`" + `).
+- **Value**: what to write, normally ` + "`msg.payload`" + `. Numbers may come as text (` + "`\"21.5\"`" + `). An array of objects is shown as a **table**, the bytes of a picture (PNG, JPEG, GIF, WebP or BMP) or a data URL as an **image**; for a data URL choose the kind image.
 
 Name, unit, limits and how often a value is expected belong to the point and are set in this dialog; they apply at once, without a deploy.
 

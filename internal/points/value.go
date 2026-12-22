@@ -13,13 +13,26 @@ import (
 const maxText = 4096
 
 // normalize turns what a flow wrote into the value of a point of kind: a
-// float64, bool or string. Devices often send numbers as text, so "21.5"
+// float64, bool, string, Table or *Image. Devices often send numbers as text, so "21.5"
 // is a number, also for KindAuto.
 func normalize(kind Kind, v any) (any, Kind, error) {
 	switch t := v.(type) {
 	case nil:
 		return nil, "", fmt.Errorf("there is no value to write")
+	case Table:
+		if kind == KindAuto || kind == KindTable {
+			return t, KindTable, nil
+		}
+	case *Image:
+		if kind == KindAuto || kind == KindImage {
+			return t, KindImage, nil
+		}
+		return nil, "", fmt.Errorf("an image is no %s", kind)
 	case []byte:
+		if kind == KindImage || kind == KindAuto && imageType(t) != "" {
+			img, err := picture(t)
+			return img, KindImage, err
+		}
 		if !utf8.Valid(t) {
 			return nil, "", fmt.Errorf("binary data cannot be shown")
 		}
@@ -38,6 +51,12 @@ func normalize(kind Kind, v any) (any, Kind, error) {
 			return b, KindBoolean, nil
 		}
 		return nil, "", fmt.Errorf("the point holds true or false, but got %s", describe(v))
+	case KindTable:
+		rows, err := table(v)
+		return rows, KindTable, err
+	case KindImage:
+		img, err := picture(v)
+		return img, KindImage, err
 	case KindText:
 		return text(v), KindText, nil
 	}
@@ -49,6 +68,10 @@ func normalize(kind Kind, v any) (any, Kind, error) {
 	}
 	if s, ok := v.(string); ok && (s == "true" || s == "false") {
 		return s == "true", KindBoolean, nil
+	}
+	if isRows(v) {
+		rows, err := table(v)
+		return rows, KindTable, err
 	}
 	return text(v), KindText, nil
 }

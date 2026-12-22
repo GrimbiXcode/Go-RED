@@ -1,6 +1,7 @@
 package points
 
 import (
+	"encoding/json"
 	"math"
 	"slices"
 	"sync"
@@ -49,7 +50,7 @@ func (m *Manager) Operate(path string, value any, user string) (Point, error) {
 		e.mu.Unlock()
 		return Point{}, ErrNoControl
 	}
-	value, err := c.accept(value)
+	value, payload, form, err := c.accept(value)
 	if err != nil {
 		e.mu.Unlock()
 		return Point{}, err
@@ -58,18 +59,18 @@ func (m *Manager) Operate(path string, value any, user string) (Point, error) {
 		e.mu.Unlock()
 		return Point{}, ErrNoListener
 	}
-	if e.cmd != nil && e.cmd.Status == CommandPending && e.cmd.Value == value {
+	if e.cmd != nil && e.cmd.Status == CommandPending && e.cmd.Value == value && e.cmd.form == form {
 		e.mu.Unlock()
 		return Point{}, ErrPending
 	}
 	e.dropCommand(CommandReplaced)
-	cmd := &Command{ID: m.lastCommand.Add(1), Value: value, User: user, At: m.now().UTC(), Status: CommandPending}
+	cmd := &Command{ID: m.lastCommand.Add(1), Value: value, User: user, At: m.now().UTC(), Status: CommandPending, form: form}
 	// Pending before the flow gets it: the report may be faster than this
 	// function.
 	e.cmd, e.before = cmd, e.value
 	e.timer = time.AfterFunc(c.Wait(), func() { e.expire(cmd) })
 	listeners := e.listeners
-	out := registry.PointCommand{ID: cmd.ID, Path: path, Name: e.def.Label(), Value: value, User: user, At: cmd.At}
+	out := registry.PointCommand{ID: cmd.ID, Path: path, Name: e.def.Label(), Value: payload, User: user, At: cmd.At}
 	e.changed()
 	e.mu.Unlock()
 
@@ -91,7 +92,7 @@ func (m *Manager) Operate(path string, value any, user string) (Point, error) {
 		case c.NoFeedback:
 			e.timer.Stop()
 			cmd.Status = CommandSent
-			if c.Kind != ControlButton {
+			if !c.triggers() {
 				// The definition may have changed meanwhile, then e.cmd
 				// would not be cmd any more.
 				e.value, e.shows, e.updated, e.source = value, e.def.Kind, m.now().UTC(), listeners[0].src
@@ -149,10 +150,10 @@ func (e *entry) confirm() {
 }
 
 // reached reports whether value fulfils a command for target. A slider
-// allows for a device that rounds to its own steps. A button has no target:
-// it is confirmed when the point changes.
+// allows for a device that rounds to its own steps. A button or form has no
+// target: it is confirmed when the point changes.
 func (c *Control) reached(target, before, value any) bool {
-	if c.Kind == ControlButton {
+	if c.triggers() {
 		return value != before
 	}
 	a, ok1 := target.(float64)
@@ -163,23 +164,32 @@ func (c *Control) reached(target, before, value any) bool {
 	return target == value
 }
 
-// accept checks a value that somebody sent for the control.
-func (c *Control) accept(value any) (any, error) {
+// accept checks what somebody sent for the control. value is what the point
+// shall get and what everybody sees, payload what the flow gets. They only
+// differ for a form, whose content is also returned as JSON.
+func (c *Control) accept(in any) (value, payload any, form string, err error) {
 	switch c.Kind {
 	case ControlButton:
-		return true, nil
+		return true, true, "", nil
+	case ControlForm:
+		fields, err := AcceptForm(c.Fields, in)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		data, err := json.Marshal(fields)
+		return true, fields, string(data), err
 	case ControlSwitch:
-		if v, ok := value.(bool); ok {
-			return v, nil
+		if v, ok := in.(bool); ok {
+			return v, v, "", nil
 		}
 	case ControlSlider:
-		if v, ok := value.(float64); ok && v >= c.Min && v <= c.Max {
-			return v, nil
+		if v, ok := in.(float64); ok && v >= c.Min && v <= c.Max {
+			return v, v, "", nil
 		}
 	case ControlSelect:
-		if v, ok := value.(string); ok && slices.ContainsFunc(c.Options, func(o Option) bool { return o.Value == v }) {
-			return v, nil
+		if v, ok := in.(string); ok && slices.ContainsFunc(c.Options, func(o Option) bool { return o.Value == v }) {
+			return v, v, "", nil
 		}
 	}
-	return nil, ErrValue
+	return nil, nil, "", ErrValue
 }

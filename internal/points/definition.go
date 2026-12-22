@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -29,10 +30,12 @@ const (
 	KindNumber  Kind = "number"
 	KindBoolean Kind = "boolean"
 	KindText    Kind = "text"
+	KindTable   Kind = "table"
+	KindImage   Kind = "image"
 )
 
 // Kinds are all kinds, for the generated wire types.
-var Kinds = []string{string(KindAuto), string(KindNumber), string(KindBoolean), string(KindText)}
+var Kinds = []string{string(KindAuto), string(KindNumber), string(KindBoolean), string(KindText), string(KindTable), string(KindImage)}
 
 // Limits are the values from which a number is a warning or an alarm. A
 // nil limit is not set.
@@ -64,6 +67,9 @@ type Definition struct {
 	TrueText  string `json:"trueText,omitempty"`
 	FalseText string `json:"falseText,omitempty"`
 	Limits    Limits `json:"limits"`
+	// Columns are the columns of a table in their order; without them every
+	// property of the rows is one.
+	Columns []Column `json:"columns,omitempty"`
 	// Range is nil when it is not known.
 	Range *Range `json:"range,omitempty"`
 	// ExpectedEvery is the period in seconds in which a new value should
@@ -128,7 +134,7 @@ func (d *Definition) Validate() error {
 	switch d.Kind {
 	case "":
 		d.Kind = KindAuto
-	case KindAuto, KindNumber, KindBoolean, KindText:
+	case KindAuto, KindNumber, KindBoolean, KindText, KindTable, KindImage:
 	default:
 		return bad("unknown kind")
 	}
@@ -142,6 +148,15 @@ func (d *Definition) Validate() error {
 	}
 	if d.Decimals != nil && (*d.Decimals < 0 || *d.Decimals > maxDecimals) {
 		return bad("decimals must be between 0 and %d", maxDecimals)
+	}
+	if len(d.Columns) > maxColumns {
+		return bad("a table may have at most %d columns", maxColumns)
+	}
+	for i, c := range d.Columns {
+		if c.Key == "" || utf8.RuneCountInString(c.Key) > maxLabel || utf8.RuneCountInString(c.Label) > maxLabel ||
+			slices.ContainsFunc(d.Columns[:i], func(o Column) bool { return o.Key == c.Key }) {
+			return bad("the columns of a table need different properties of at most %d characters", maxLabel)
+		}
 	}
 	if d.ExpectedEvery < 0 || d.ExpectedEvery > maxExpected {
 		return bad("expectedEvery must be between 0 and %d seconds", maxExpected)

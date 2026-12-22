@@ -26,7 +26,8 @@ import (
 //	   keeps an older build from dropping the controls
 //	3: Definition.Range, likewise
 //	4: Definition.History, likewise
-const schemaVersion = 4
+//	5: KindTable, KindImage, Definition.Columns and ControlForm, likewise
+const schemaVersion = 5
 
 type file struct {
 	SchemaVersion int          `json:"schemaVersion"`
@@ -41,7 +42,7 @@ type Point struct {
 	// Shows is the kind of the current value; for KindAuto it follows the
 	// values, otherwise it is Kind.
 	Shows Kind
-	// Value is a float64, bool or string, nil while there is none.
+	// Value is a float64, bool, string, Table or *Image, nil while there is none.
 	Value     any
 	UpdatedAt time.Time
 	// Source is who wrote the value last, or will write it.

@@ -5,23 +5,26 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
 // ControlKind is how a point is operated.
 type ControlKind string
 
 // The controls. Each works on one kind of value: a switch on a boolean, a
-// slider on a number, a select on a text. A button only triggers and goes
-// with any kind.
+// slider on a number, a select on a text. A button and a form only trigger
+// and go with any kind; a form also hands over its fields.
 const (
 	ControlSwitch ControlKind = "switch"
 	ControlButton ControlKind = "button"
 	ControlSlider ControlKind = "slider"
 	ControlSelect ControlKind = "select"
+	ControlForm   ControlKind = "form"
 )
 
 // ControlKinds are all controls, for the generated wire types.
-var ControlKinds = []string{string(ControlSwitch), string(ControlButton), string(ControlSlider), string(ControlSelect)}
+var ControlKinds = []string{string(ControlSwitch), string(ControlButton), string(ControlSlider), string(ControlSelect), string(ControlForm)}
 
 // Guard is what protects a control from being operated by accident. It is
 // the dashboard that asks; the server cannot tell.
@@ -48,7 +51,7 @@ type Option struct {
 // part of a Definition.
 type Control struct {
 	Kind ControlKind `json:"kind"`
-	// Label is the text on a button.
+	// Label is the text on a button, also on the one that opens a form.
 	Label string `json:"label,omitempty"`
 	// Min, Max and Step are the range of a slider.
 	Min  float64 `json:"min,omitempty"`
@@ -56,6 +59,8 @@ type Control struct {
 	Step float64 `json:"step,omitempty"`
 	// Options are the choices of a select.
 	Options []Option `json:"options,omitempty"`
+	// Fields are the fields of a form.
+	Fields []registry.FormField `json:"fields,omitempty"`
 	// NoFeedback is for devices that do not report back: a command counts
 	// as the actual value once a flow has taken it.
 	NoFeedback bool `json:"noFeedback,omitempty"`
@@ -71,6 +76,9 @@ const (
 	maxTimeout     = 600
 	maxOptions     = 50
 )
+
+// triggers reports whether a command has no value the point could take.
+func (c *Control) triggers() bool { return c.Kind == ControlButton || c.Kind == ControlForm }
 
 // Wait is how long a command waits for its confirmation.
 func (c *Control) Wait() time.Duration {
@@ -119,6 +127,10 @@ func (d *Definition) validateControl(bad func(string, ...any) error) error {
 			seen[o.Value] = true
 		}
 	case ControlButton:
+	case ControlForm:
+		if err := ValidateFields(c.Fields); err != nil {
+			return bad("%s", err)
+		}
 	default:
 		return bad("unknown control")
 	}
@@ -168,11 +180,15 @@ var CommandStatuses = []string{string(CommandPending), string(CommandConfirmed),
 // Command is the last command of a point: what somebody wants it to be.
 type Command struct {
 	ID uint64
-	// Value is a bool, float64 or string; true for a button.
+	// Value is a bool, float64 or string; true for a button. What somebody
+	// filled into a form goes to the flow only, not to every dashboard and
+	// the log: here it is true.
 	Value  any
 	User   string
 	At     time.Time
 	Status CommandStatus
 	// taken says that a flow took it; only then it is logged.
 	taken bool
+	// form is what was filled in, as JSON, to recognize the same command.
+	form string
 }
