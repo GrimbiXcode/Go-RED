@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ReactFlowProvider } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
@@ -15,6 +15,7 @@ import { ConfigNodesPanel } from './ConfigNodesPanel';
 import { SearchDialog } from './SearchDialog';
 import { ChangesDialog } from './ChangesDialog';
 import { LibraryDialog } from './LibraryDialog';
+import { DevicesDialog } from './DevicesDialog';
 import { VersionsDialog } from './VersionsDialog';
 import { SidebarTabs, InfoTabIcon, DebugTabIcon, ContextTabIcon, ConfigTabIcon, PointsTabIcon } from './SidebarTabs';
 import { StatusBar } from './StatusBar';
@@ -110,6 +111,7 @@ export function FlowEditor() {
   const setShowChanges = useEditorStore((state) => state.setShowChanges);
   const showLibrary = useEditorStore((state) => state.showLibrary);
   const setShowLibrary = useEditorStore((state) => state.setShowLibrary);
+  const [showDevices, setShowDevices] = useState(false);
   const showVersions = useEditorStore((state) => state.showVersions);
   const setShowVersions = useEditorStore((state) => state.setShowVersions);
   const closeVersions = useCallback(() => setShowVersions(false), [setShowVersions]);
@@ -408,6 +410,7 @@ export function FlowEditor() {
         onSearch={() => openSearch()}
         onLibrary={() => setShowLibrary(true)}
         onVersions={() => setShowVersions(true)}
+        onDevices={() => setShowDevices(true)}
         onShowChanges={() => setShowChanges(true)}
       />
 
@@ -498,6 +501,7 @@ export function FlowEditor() {
         />
       )}
 
+      {showDevices && <DevicesDialog onClose={() => setShowDevices(false)} />}
       {showVersions && <VersionsDialog onClose={closeVersions} />}
 
       <ShortcutHelp isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />

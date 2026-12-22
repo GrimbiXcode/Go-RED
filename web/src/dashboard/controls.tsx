@@ -69,11 +69,12 @@ export function useOperation(path: string): Operation {
 const wanted = (point: PointState, operation: Operation): PointValue | undefined => (operation.sending ? operation.sending.value : isPending(point) ? point.command?.value : undefined);
 
 /** What there is to say about operating the point. */
-export function useOperationNote(point: PointState, operation: Operation, now: number, online: boolean): string {
+export function useOperationNote(point: PointState, operation: Operation, now: number, online: boolean, locked = false): string {
   const { t } = useTranslation();
   const { full } = usePointTexts();
   const { control } = point.definition;
   if (!control || !online) return '';
+  if (locked) return t('dashboard.viewOnly');
   if (operation.refusal) return t(`dashboard.refused.${operation.refusal}`);
   const want = wanted(point, operation);
   if (want !== undefined) return control.kind === 'slider' || control.kind === 'select' ? t('dashboard.waitsFor', { value: full(point, want) }) : t('dashboard.waits');
@@ -446,12 +447,12 @@ function Select({ point, control, operation, disabled }: ControlProps) {
 const CONTROLS = { switch: Switch, button: Trigger, slider: Slider, select: Select };
 
 /** The control of an operable point. */
-export function Control({ point, operation, online }: { point: PointState; operation: Operation; online: boolean }) {
+export function Control({ point, operation, online, locked = false }: { point: PointState; operation: Operation; online: boolean; locked?: boolean }) {
   const control = point.definition.control!;
   const Kind = CONTROLS[control.kind];
   return (
     <div className="db-control" data-testid="tile-control">
-      <Kind point={point} control={control} operation={operation} disabled={!online || !point.listening} />
+      <Kind point={point} control={control} operation={operation} disabled={!online || locked || !point.listening} />
     </div>
   );
 }

@@ -7,7 +7,7 @@ import type {
   NodeMetadata,
   DeployResponse,
 } from '../types/api';
-import type { AddTileRequest, ConfigNode, Dashboard, DeployAllResponse, DeployedFlow, LibraryEntry, LibraryItem, LinkTarget, PointDefinition, PointState, PointUsage, ProjectContent, ProjectVersion, RestoreRequest, SaveVersionRequest, ScheduleResponse, SearchResponse, Subflow } from '../types/generated';
+import type { AddTileRequest, ConfigNode, Dashboard, DashboardSummary, DeployAllResponse, DeployedFlow, Device, DeviceRequest, LibraryEntry, LibraryItem, LinkTarget, PointDefinition, PointState, PointUsage, ProjectContent, ProjectVersion, RestoreRequest, SaveVersionRequest, ScheduleResponse, SearchResponse, Subflow } from '../types/generated';
 
 import { authHeaders, authRequired } from '../lib/auth';
 
@@ -287,6 +287,15 @@ export interface ImportResult {
 }
 
 /** Node-RED's flows_cred.json and the credentialSecret that decrypts it, imported with a Node-RED export. */
+export const fetchDashboards = (): Promise<DashboardSummary[]> => apiRequest<DashboardSummary[]>('GET', '/dashboards');
+
+/** The paired devices; 404 on a server without logins. */
+export const fetchDevices = (): Promise<Device[]> => apiRequest<Device[]>('GET', '/devices');
+/** Approves the device that shows the code. */
+export const approveDevice = (request: DeviceRequest): Promise<Device> => apiRequest<Device, DeviceRequest>('POST', '/devices', request);
+export const updateDevice = (id: string, request: DeviceRequest): Promise<Device> => apiRequest<Device, DeviceRequest>('PUT', `/devices/${encodeURIComponent(id)}`, request);
+export const revokeDevice = (id: string): Promise<void> => apiRequest<void>('DELETE', `/devices/${encodeURIComponent(id)}`);
+
 export interface ImportCredentials {
   file: File;
   secret: string;

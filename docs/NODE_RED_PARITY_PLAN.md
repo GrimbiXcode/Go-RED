@@ -591,7 +591,7 @@ Abweichungen von Node-RED und vom Plan:
 
 - **Kein OIDC und keine eigenen Strategien** (`adminAuth.type: strategy`, Passport); nur
   Benutzer aus der Konfiguration. Kein `tokens`-Callback für eigene Token-Prüfung.
-- **Nur die Rechte `*` und `read`.** Feinere Scopes wie `flows.read` werden beim Start
+- **Nur die Rechte `*` und `read`** (dazu `dashboard:<id>` und `dashboard:<id>:operate`). Feinere Scopes wie `flows.read` werden beim Start
   abgelehnt, statt still ignoriert zu werden.
 - **Kein `httpAdminRoot`:** Die Admin-API liegt immer an der Wurzel.
 - **`/nodes`** antwortet nur mit JSON; Module installieren, aktivieren oder entfernen geht
@@ -642,7 +642,7 @@ Erweiterungsmodell ist ein Prototyp.
   - SQLite: keine ladbaren Erweiterungen (`msg.extension`); Text in `DATE`-, `DATETIME`- und
     `TIMESTAMP`-Spalten kommt als `YYYY-MM-DD HH:MM:SS` zurück.
   - Das Programm wächst dadurch von 25 auf 31 MB (`-s -w`), vor allem durch SQLite.
-- **In Arbeit:** Dashboard (Phasen D1 bis D4 fertig: Datenpunkte, Ansicht, Bedienen, Editor, Verlauf), siehe [`DASHBOARD_PLAN.md`](DASHBOARD_PLAN.md).
+- **In Arbeit:** Dashboard (Phasen D1 bis D5 fertig: Datenpunkte, Ansicht, Bedienen, Editor, Verlauf, Rechte und Geräte), siehe [`DASHBOARD_PLAN.md`](DASHBOARD_PLAN.md).
 
 ### Phase 8 — Editor-Parität (L16–L18)
 

@@ -9,7 +9,7 @@ import type { CommandRequest, Dashboard, LiveMessage, PointState } from '../type
  * not get from the server in this visit.
  */
 
-export type LiveStatus = 'connecting' | 'live' | 'offline' | 'missing';
+export type LiveStatus = 'connecting' | 'live' | 'offline' | 'missing' | 'forbidden';
 
 interface LiveState {
   status: LiveStatus;
@@ -74,6 +74,7 @@ export function connectDashboard(id: string): () => void {
       if (!current()) return;
       if (response.status === 401) return authRequired();
       if (response.status === 404) return useLiveStore.setState({ status: 'missing' });
+      if (response.status === 403) return useLiveStore.setState({ status: 'forbidden' });
       if (!response.ok) return lost();
     } catch {
       if (current()) lost();

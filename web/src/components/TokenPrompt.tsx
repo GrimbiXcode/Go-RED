@@ -1,14 +1,17 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type ComponentType, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { KeyRound } from 'lucide-react';
-import { fetchLoginMethod, login, LoginFailed, setToken, useAuthStore, type LoginMethod } from '../lib/auth';
+import { clearToken, fetchLoginMethod, login, LoginFailed, setToken, useAuthStore, type LoginMethod } from '../lib/auth';
 
 interface TokenPromptProps {
   /** Runs after a token was stored; defaults to reloading the page so every request and the socket use it. */
   onDone?: () => void;
+  /** Another way in, for a page that has one: pairing the device with a code. */
+  pairing?: ComponentType<{ onToken: (token: string) => void }>;
 }
 
 const inputClass = 'w-full px-2 py-1.5 text-sm bg-sunken text-fg border border-line rounded focus:outline-none focus:border-accent';
+const linkClass = 'text-xs text-accent-text hover:underline';
 
 /**
  * Asks how to get in after a request came back unauthorized: a user name
@@ -16,11 +19,13 @@ const inputClass = 'w-full px-2 py-1.5 text-sm bg-sunken text-fg border border-l
  * otherwise (-auth-token). A server with users may also have a static
  * token, so the user can switch to it.
  */
-export function TokenPrompt({ onDone = () => window.location.reload() }: TokenPromptProps) {
+export function TokenPrompt({ onDone = () => window.location.reload(), pairing: Pairing }: TokenPromptProps) {
   const { t } = useTranslation();
   const required = useAuthStore((state) => state.required);
+  const optional = useAuthStore((state) => state.optional);
   const setRequired = useAuthStore((state) => state.setRequired);
   const [method, setMethod] = useState<LoginMethod | null>(null);
+  const [pair, setPair] = useState(false);
   const [value, setValue] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -45,12 +50,15 @@ export function TokenPrompt({ onDone = () => window.location.reload() }: TokenPr
     onDone();
   };
 
-  const submitToken = (event: FormEvent) => {
-    event.preventDefault();
-    const token = value.trim();
-    if (!token) return;
+  const enter = (token: string) => {
+    clearToken(); // and the name of whoever was signed in
     setToken(token);
     finish();
+  };
+
+  const submitToken = (event: FormEvent) => {
+    event.preventDefault();
+    if (value.trim()) enter(value.trim());
   };
 
   const submitLogin = async (event: FormEvent) => {
@@ -78,7 +86,9 @@ export function TokenPrompt({ onDone = () => window.location.reload() }: TokenPr
           <h3 className="font-semibold text-sm text-fg">{t('auth.title')}</h3>
         </div>
         <div className="p-4 space-y-3">
-          {credentials ? (
+          {pair && Pairing ? (
+            <Pairing onToken={enter} />
+          ) : credentials ? (
             <>
               <p className="text-sm text-muted">{t('auth.loginText')}</p>
               <input
@@ -126,24 +136,39 @@ export function TokenPrompt({ onDone = () => window.location.reload() }: TokenPr
           )}
         </div>
         <div className="flex items-center justify-between gap-2 px-4 py-3 border-t border-line">
-          <button
-            type="button"
-            className="text-xs text-accent-text hover:underline"
-            onClick={() => {
-              setError('');
-              setMethod(credentials ? 'token' : 'credentials');
-            }}
-            data-testid="login-switch"
-          >
-            {credentials ? t('auth.useToken') : t('auth.useLogin')}
-          </button>
-          <button
-            type="submit"
-            className="px-3 py-1.5 bg-accent text-accent-fg rounded hover:bg-accent-strong text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed"
-            disabled={!canSubmit}
-          >
-            {t('auth.submit')}
-          </button>
+          <span className="flex flex-wrap gap-x-4 gap-y-1">
+            <button
+              type="button"
+              className={linkClass}
+              onClick={() => {
+                setError('');
+                if (pair) setPair(false);
+                else setMethod(credentials ? 'token' : 'credentials');
+              }}
+              data-testid="login-switch"
+            >
+              {pair ? t('auth.back') : credentials ? t('auth.useToken') : t('auth.useLogin')}
+            </button>
+            {Pairing && !pair && (
+              <button type="button" className={linkClass} onClick={() => setPair(true)} data-testid="login-pair">
+                {t('auth.pair')}
+              </button>
+            )}
+            {optional && (
+              <button type="button" className={linkClass} onClick={() => setRequired(false)}>
+                {t('auth.cancel')}
+              </button>
+            )}
+          </span>
+          {!pair && (
+            <button
+              type="submit"
+              className="px-3 py-1.5 bg-accent text-accent-fg rounded hover:bg-accent-strong text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+              disabled={!canSubmit}
+            >
+              {t('auth.submit')}
+            </button>
+          )}
         </div>
       </form>
     </div>

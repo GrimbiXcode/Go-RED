@@ -190,7 +190,7 @@ describe('the dashboard page', () => {
   it('removes a tile after asking', async () => {
     await show([point('a')]);
     fireEvent.click(within(screen.getByTestId('tile')).getByRole('button'));
-    const button = screen.getByTestId('tile-remove');
+    const button = await screen.findByTestId('tile-remove');
     fireEvent.click(button);
     expect(button).toHaveTextContent('Really remove?');
     fireEvent.click(button);

@@ -276,7 +276,7 @@ describe('editing', () => {
     render(<DashboardApp id="home" />);
     publish();
     expect(screen.getAllByTestId('tile')).toHaveLength(2);
-    fireEvent.click(screen.getByText('Continue draft'));
+    fireEvent.click(await screen.findByText('Continue draft'));
     await screen.findByTestId('dashboard-editor');
     expect(sectionsNow()).toEqual(['House: lamp', 'Garden: ']);
     expect(screen.getByTestId('draft-changes')).toHaveTextContent('Draft, 1 change');
@@ -368,6 +368,7 @@ describe('the page', () => {
       { id: 'garden', name: 'Garden', tiles: 0 },
       { id: 'home', name: '', tiles: 2 },
     ];
+    answers.set('GET /api/me', () => ({ status: 200, body: { editor: true, edit: true, dashboards: list.map((d) => ({ id: d.id, name: d.name, operate: true })) } }));
     answers.set('POST /api/dashboards', (body) => ({ status: 201, body: { id: 'new', ...body } }));
     answers.set('POST /api/dashboards/import', () => ({ status: 201, body: { dashboard: { id: 'in', name: '', revision: 1, sections: [] }, created: [], kept: ['house/temp'] } }));
     await open(SECTIONS, 'garden');
@@ -396,10 +397,10 @@ describe('the page', () => {
   });
 
   it('offers no editing to somebody who may only look', async () => {
-    localStorage.setItem('go-red.user', 'guest');
-    answers.set('GET /settings', () => ({ status: 200, body: { user: { username: 'guest', permissions: 'read' } } }));
+    answers.set('GET /api/me', () => ({ status: 200, body: { user: 'guest', editor: true, edit: false, dashboards: [] } }));
     render(<DashboardApp id="home" />);
     publish();
-    await waitFor(() => expect(screen.queryByTestId('dashboard-edit')).not.toBeInTheDocument());
+    expect(await screen.findByText('Open editor')).toBeInTheDocument();
+    expect(screen.queryByTestId('dashboard-edit')).not.toBeInTheDocument();
   });
 });

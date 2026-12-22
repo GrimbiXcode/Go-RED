@@ -1,5 +1,5 @@
 import { authHeaders, authRequired } from '../lib/auth';
-import type { Dashboard, DashboardImport, DashboardRequest, DashboardSummary, PointHistory, PointState } from '../types/generated';
+import type { Dashboard, DashboardImport, DashboardRequest, LoggedCommand, PointHistory, PointState } from '../types/generated';
 
 /** The requests of the dashboard page besides its live connection (live.ts). */
 
@@ -25,7 +25,6 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 const url = (id: string) => `/api/dashboards/${encodeURIComponent(id)}`;
 
-export const fetchDashboards = () => request<DashboardSummary[]>('GET', '/api/dashboards');
 export const fetchDashboard = (id: string) => request<Dashboard>('GET', url(id));
 export const fetchPoints = () => request<PointState[]>('GET', '/api/points');
 export const publishDashboard = (id: string, body: DashboardRequest) => request<Dashboard>('PUT', url(id), body);
@@ -39,6 +38,9 @@ export function fetchHistory(dashboardId: string | null, path: string, hours: nu
   return request<PointHistory>('GET', dashboardId === null ? `/api/point-history/${path.split('/').map(encodeURIComponent).join('/')}?${query}` : `${url(dashboardId)}/history?point=${encodeURIComponent(path)}&${query}`);
 }
 
+/** Who operated a point that the dashboard shows. */
+export const fetchCommands = (id: string, path: string) => request<LoggedCommand[]>('GET', `${url(id)}/commands?point=${encodeURIComponent(path)}`);
+
 /** Saves the published dashboard and its points as a file. */
 export async function downloadDashboard(id: string): Promise<void> {
   const content = await request<unknown>('GET', `${url(id)}/export`);
@@ -48,16 +50,6 @@ export async function downloadDashboard(id: string): Promise<void> {
   link.download = `dashboard-${id}.json`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(file), 1000);
-}
-
-/** Whether the user may change dashboards. Only the server decides; this is for hiding what would be refused. */
-export async function mayEdit(): Promise<boolean> {
-  try {
-    const settings = await request<{ user?: { permissions?: string } }>('GET', '/settings');
-    return settings.user?.permissions !== 'read';
-  } catch {
-    return true;
-  }
 }
 
 export const dashboardHref = (id: string) => `/d/${encodeURIComponent(id)}`;

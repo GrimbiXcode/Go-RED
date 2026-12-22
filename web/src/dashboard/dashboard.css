@@ -520,6 +520,22 @@
   text-underline-offset: 6px;
 }
 
+/* Pairing and who operated */
+.db-code {
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--sunken);
+  text-align: center;
+  font-size: 40px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+}
+.db-more {
+  min-height: 44px;
+  color: var(--accent-text);
+}
+
 /* Editing */
 .db-bar {
   position: sticky;

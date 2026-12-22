@@ -4,10 +4,12 @@ import { FlowEditor } from './components/FlowEditor';
 import { ToastHost } from './components/ToastNotification';
 import { TokenPrompt } from './components/TokenPrompt';
 import { StyleGuide } from './pages/StyleGuide';
+import { leaveEditorIfClosed } from './lib/access';
 import { bindServerEvents } from './store/bindServerEvents';
 
 function App() {
   useEffect(() => bindServerEvents(), []);
+  useEffect(() => void leaveEditorIfClosed(), []);
 
   return (
     <div className="h-screen w-full bg-app text-fg">

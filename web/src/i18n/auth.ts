@@ -13,6 +13,10 @@ export const authEn = {
   useLogin: 'Sign in with a user name',
   signedInAs: 'Signed in as {{user}}',
   signOut: 'Sign out',
+  signIn: 'Sign in',
+  back: 'Back',
+  cancel: 'Cancel',
+  pair: 'Pair this device',
 };
 
 export const authDe: typeof authEn = {
@@ -29,4 +33,8 @@ export const authDe: typeof authEn = {
   useLogin: 'Mit Benutzernamen anmelden',
   signedInAs: 'Angemeldet als {{user}}',
   signOut: 'Abmelden',
+  signIn: 'Anmelden',
+  back: 'Zurück',
+  cancel: 'Abbrechen',
+  pair: 'Dieses Gerät koppeln',
 };

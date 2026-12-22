@@ -1,4 +1,4 @@
-# Users for e2e/auth.spec.ts (password of both: e2e-password).
+# Users for e2e/auth.spec.ts (password of all: e2e-password).
 adminAuth:
   type: credentials
   users:
@@ -8,3 +8,6 @@ adminAuth:
     - username: viewer
       password: "$2a$10$lLf5BPfR/YaJYkS6fcGjy.ePEd0ix.GRikLT.LiIRPv6WNlme8ena"
       permissions: read
+    - username: family
+      password: "$2a$10$lLf5BPfR/YaJYkS6fcGjy.ePEd0ix.GRikLT.LiIRPv6WNlme8ena"
+      permissions: dashboard:home

@@ -138,13 +138,21 @@ export function wsProtocols(): string[] {
 interface AuthState {
   /** The server answered 401: the user has to enter a token. */
   required: boolean;
+  /** The user asked for it and may go back. */
+  optional: boolean;
   setRequired: (required: boolean) => void;
 }
 
 export const useAuthStore = create<AuthState>((set) => ({
   required: false,
-  setRequired: (required) => set({ required }),
+  optional: false,
+  setRequired: (required) => set({ required, optional: false }),
 }));
+
+/** Offers to log in where that is not needed. */
+export function offerLogin(): void {
+  useAuthStore.setState({ required: true, optional: true });
+}
 
 /** Called by the API layer when a request came back unauthorized. */
 export function authRequired(): void {

@@ -75,6 +75,8 @@ export interface TileProps {
   point: PointState;
   now: number;
   online: boolean;
+  /** The login may only look at the dashboard. */
+  locked?: boolean;
   onOpen?: () => void;
   /** While editing: the tools above the tile, whose content does nothing then. */
   tools?: ReactNode;
@@ -82,14 +84,17 @@ export interface TileProps {
   drag?: { dragged: boolean; drop?: string };
 }
 
-export function Tile({ tile, point, now, online, onOpen, tools, drag }: TileProps) {
+export function Tile({ tile, point, now, online, locked = false, onOpen, tools, drag }: TileProps) {
   const { status } = usePointTexts();
   const tone = online ? toneOf(point, now) : 'offline';
   const text = online ? status(point, now) : '';
   const operation = useOperation(point.path);
-  const note = useOperationNote(point, operation, now, online);
+  const note = useOperationNote(point, operation, now, online, locked);
   const view = viewOf(tile, point);
-  const operable = !!point.definition.control && view === '';
+  const { control } = point.definition;
+  // Who may only look sees the value, not a control that does nothing. A
+  // button has nothing else to show.
+  const operable = !!control && view === '' && (!locked || control.kind === 'button');
   return (
     <div className="db-tile" data-size={tile.size} data-tone={tone} data-testid="tile" id={tileElementId(tile.id)} data-tile={tile.id} data-dragged={drag?.dragged || undefined} data-drop={drag?.drop}>
       {tools}
@@ -98,7 +103,7 @@ export function Tile({ tile, point, now, online, onOpen, tools, drag }: TileProp
         <button type="button" className="db-name" onClick={onOpen}>
           {point.name}
         </button>
-        {operable ? <Control point={point} operation={operation} online={online} /> : view === 'bar' ? <Bar point={point} /> : <Reading tile={tile} point={point} tone={tone} any={!!tools} />}
+        {operable ? <Control point={point} operation={operation} online={online} locked={locked} /> : view === 'bar' ? <Bar point={point} /> : <Reading tile={tile} point={point} tone={tone} any={!!tools} />}
         {text && (
           <span className="db-status" data-testid="tile-status">
             <StatusIcon point={point} now={now} /> {text}

@@ -19,6 +19,9 @@ the code wins and this file needs a fix.
   connection and the points, `condition.ts` decides what a tile may claim
   about its value, `DashboardApp.tsx` renders. Both entries share `lib/auth`,
   `lib/points`, `lib/theme` and `TokenPrompt`.
+- `dashboard/Pairing.tsx` shows the code of a device that waits for approval,
+  `dashboard/CommandLog.tsx` who operated a point. `lib/access.ts` asks
+  `GET /api/me`; it only hides what the server would refuse.
 - `dashboard/controls.tsx`: switch, button, slider and select of a tile. They
   show a new state only when the server says the device confirmed it; a
   command is sent once and never retried or queued.

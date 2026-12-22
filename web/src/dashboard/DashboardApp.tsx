@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { TokenPrompt } from '../components/TokenPrompt';
-import { getUser } from '../lib/auth';
+import { fetchAccess } from '../lib/access';
+import { logout, offerLogin } from '../lib/auth';
 import { DASHBOARD_URL, HOME_DASHBOARD } from '../lib/points';
-import type { DashboardSummary, DashboardTile, PointState } from '../types/generated';
-import { dashboardHref, fetchDashboards, mayEdit } from './api';
+import type { Access, DashboardTile, PointState } from '../types/generated';
+import { dashboardHref } from './api';
+import { CommandLog } from './CommandLog';
 import { ageOf, formatAge, summarize } from './condition';
 import { Dialog } from './Dialog';
 import { HistoryView } from './History';
@@ -12,6 +14,7 @@ import { hasHistory } from './historyData';
 import { firstOnSmall, loadDraft } from './draft';
 import type { EditorProps } from './Editor';
 import { connectDashboard, removeTile, useLiveStore } from './live';
+import { Pairing } from './Pairing';
 import { usePointTexts, Value } from './texts';
 import { StatusIcon, Tile, tileElementId, toneOf } from './Tile';
 
@@ -30,9 +33,9 @@ function useServerTime(): number {
   return Math.max(now, Date.now()) + offset;
 }
 
-function Details({ tile, point, dashboardId, now, online, onClose }: { tile: DashboardTile; point: PointState; dashboardId: string; now: number; online: boolean; onClose: () => void }) {
+function Details({ tile, point, dashboardId, now, online, mayEdit, onClose }: { tile: DashboardTile; point: PointState; dashboardId: string; now: number; online: boolean; mayEdit: boolean; onClose: () => void }) {
   const { t } = useTranslation();
-  const { limit, status, target, language } = usePointTexts();
+  const { limit, status, language } = usePointTexts();
   const [sure, setSure] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -80,14 +83,7 @@ function Details({ tile, point, dashboardId, now, online, onClose }: { tile: Das
         )}
         <dt>{t('dashboard.updated')}</dt>
         <dd>{!online ? t('dashboard.unknown') : point.updatedAt ? formatAge(ageOf(point, now), language) : t('dashboard.never')}</dd>
-        {point.command && (
-          <>
-            <dt>{t('dashboard.lastCommand')}</dt>
-            <dd data-testid="last-command">
-              {[target(point, point.command.value), point.command.user, formatAge(Math.max(0, now - Date.parse(point.command.at)), language), t(`dashboard.commandStatus.${point.command.status}`)].filter(Boolean).join(', ')}
-            </dd>
-          </>
-        )}
+        {point.definition.control && <CommandLog point={point} dashboardId={dashboardId} now={now} />}
         {!!point.definition.expectedEvery && (
           <>
             <dt>{t('dashboard.expected')}</dt>
@@ -105,9 +101,11 @@ function Details({ tile, point, dashboardId, now, online, onClose }: { tile: Das
           </>
         )}
       </dl>
-      <button type="button" className="db-button" disabled={!online} onClick={() => void remove()} data-testid="tile-remove">
-        {sure ? t('dashboard.removeSure') : t('dashboard.remove')}
-      </button>
+      {mayEdit && (
+        <button type="button" className="db-button" disabled={!online} onClick={() => void remove()} data-testid="tile-remove">
+          {sure ? t('dashboard.removeSure') : t('dashboard.remove')}
+        </button>
+      )}
       {failed && <p role="alert">{t('dashboard.removeFailed')}</p>}
     </Dialog>
   );
@@ -164,33 +162,24 @@ function useSmall(page: RefObject<HTMLElement>): boolean {
   return small;
 }
 
-/** Every dashboard of the server, the start dashboard first; renewed with every version of the open one. */
-function useDashboards(live: boolean, revision: number | undefined): DashboardSummary[] {
-  const [list, setList] = useState<DashboardSummary[]>([]);
-  useEffect(() => {
-    if (!live) return;
-    let active = true;
-    fetchDashboards()
-      .then((all) => active && setList([...all.filter((d) => d.id === HOME_DASHBOARD), ...all.filter((d) => d.id !== HOME_DASHBOARD)]))
-      .catch(() => undefined); // The links are a convenience.
-    return () => {
-      active = false;
-    };
-  }, [live, revision]);
-  return list;
-}
+const EVERYTHING: Access = { editor: true, edit: true, dashboards: [] };
 
-/** Hides editing from somebody who may only look. */
-function useMayEdit(): boolean {
-  const [may, setMay] = useState(true);
+/**
+ * What the login may do, null until it is known; asked again with every
+ * connection and every version of the dashboard. If the server does not say,
+ * nothing is hidden: it refuses what is not allowed anyway.
+ */
+function useAccess(settled: boolean, revision: number | undefined): Access | null {
+  const [access, setAccess] = useState<Access | null>(null);
   useEffect(() => {
+    if (!settled) return;
     let active = true;
-    if (getUser()) void mayEdit().then((answer) => active && setMay(answer));
+    void fetchAccess().then((answer) => active && setAccess((old) => answer ?? old ?? EVERYTHING));
     return () => {
       active = false;
     };
-  }, []);
-  return may;
+  }, [settled, revision]);
+  return access;
 }
 
 /** The dashboard page (/d/:id). */
@@ -208,8 +197,18 @@ export function DashboardApp({ id }: { id: string }) {
   useEffect(() => connectDashboard(id), [id]);
 
   const online = status === 'live';
-  const dashboards = useDashboards(online, dashboard?.revision);
-  const canEdit = useMayEdit();
+  const access = useAccess(online || status === 'forbidden' || status === 'missing', dashboard?.revision);
+  const dashboards = useMemo(() => {
+    const all = access?.dashboards ?? [];
+    return [...all.filter((d) => d.id === HOME_DASHBOARD), ...all.filter((d) => d.id !== HOME_DASHBOARD)];
+  }, [access]);
+  const locked = !!access && !access.edit && !access.dashboards.find((d) => d.id === id)?.operate;
+  const canEdit = !!access?.edit;
+  // The start address leads to what the login may see.
+  const elsewhere = status === 'forbidden' && id === HOME_DASHBOARD ? dashboards[0]?.id : undefined;
+  useEffect(() => {
+    if (elsewhere) window.location.replace(dashboardHref(elsewhere));
+  }, [elsewhere]);
   const title = dashboard?.name || t('dashboard.title');
   useEffect(() => {
     document.title = title;
@@ -237,7 +236,7 @@ export function DashboardApp({ id }: { id: string }) {
   return (
     <main ref={page} className="db-page" data-status={status} data-testid="dashboard">
       <nav className="db-nav">
-        {dashboards.length > 1 ? (
+        {dashboards.length > (status === 'forbidden' ? 0 : 1) ? (
           <span className="db-links">
             {dashboards.map((entry) => (
               <a key={entry.id} href={dashboardHref(entry.id)} aria-current={entry.id === id ? 'page' : undefined}>
@@ -254,11 +253,21 @@ export function DashboardApp({ id }: { id: string }) {
               {loadDraft(id) ? t('dashboard.edit.continue') : t('dashboard.edit.start')}
             </button>
           )}
-          <a href="/">{t('dashboard.editor')}</a>
+          {access?.editor && <a href="/">{t('dashboard.editor')}</a>}
+          {access?.anonymous && (
+            <button type="button" onClick={offerLogin}>
+              {t('auth.signIn')}
+            </button>
+          )}
+          {access?.user && !access.device && (
+            <button type="button" title={t('auth.signedInAs', { user: access.user })} onClick={() => void logout().then(() => window.location.reload())}>
+              {t('auth.signOut')}
+            </button>
+          )}
         </span>
       </nav>
       {loadFailed && <p role="alert">{t('dashboard.edit.loadFailed')}</p>}
-      {editing && Editor && dashboard && status !== 'missing' ? (
+      {editing && Editor && dashboard && status !== 'missing' && status !== 'forbidden' ? (
         <Editor id={id} published={dashboard} now={now} online={online} onClose={() => setEditing(false)} />
       ) : (
         <>
@@ -268,6 +277,11 @@ export function DashboardApp({ id }: { id: string }) {
               <p>
                 <a href={DASHBOARD_URL}>{t('dashboard.toHome')}</a>
               </p>
+            </div>
+          ) : status === 'forbidden' ? (
+            <div className="db-headline">
+              <h1>{t('dashboard.forbidden')}</h1>
+              <p>{dashboards.length > 0 ? t('dashboard.forbiddenOthers') : t('dashboard.forbiddenAll')}</p>
             </div>
           ) : status === 'connecting' ? (
             <div className="db-headline" role="status">
@@ -282,19 +296,19 @@ export function DashboardApp({ id }: { id: string }) {
             <Headline points={shown} tiles={tiles} now={now} />
           )}
           <div className="db-sections">
-            {sections.map((section) => (
+            {status !== 'forbidden' && sections.map((section) => (
               <section key={section.id} aria-label={section.name || undefined}>
                 {section.name && <h2>{section.name}</h2>}
                 <div className="db-sheet">
-                  {section.tiles.map((tile) => points[tile.point] && <Tile key={tile.id} tile={tile} point={points[tile.point]} now={now} online={online} onOpen={() => setOpen(tile.id)} />)}
+                  {section.tiles.map((tile) => points[tile.point] && <Tile key={tile.id} tile={tile} point={points[tile.point]} now={now} online={online} locked={locked} onOpen={() => setOpen(tile.id)} />)}
                 </div>
               </section>
             ))}
           </div>
-          {openTile && <Details key={openTile.id} tile={openTile} point={points[openTile.point]} dashboardId={id} now={now} online={online} onClose={() => setOpen(null)} />}
+          {openTile && status !== 'forbidden' && <Details key={openTile.id} tile={openTile} point={points[openTile.point]} dashboardId={id} now={now} online={online} mayEdit={canEdit} onClose={() => setOpen(null)} />}
         </>
       )}
-      <TokenPrompt />
+      <TokenPrompt pairing={Pairing} />
     </main>
   );
 }

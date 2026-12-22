@@ -221,7 +221,7 @@ describe('a button', () => {
     expect(sent()).toMatchObject([{ value: true }]);
     expect(note()).toHaveTextContent('Sent');
     fireEvent.click(screen.getByRole('button', { name: 'Lamp' }));
-    expect(screen.getByTestId('last-command')).toHaveTextContent('Open, 0 sec. ago, sent, no feedback');
+    expect(screen.getByTestId('command-log')).toHaveTextContent('Open, 0 sec. ago, sent, no feedback');
   });
 
   it('is no missing value while a flow listens', () => {

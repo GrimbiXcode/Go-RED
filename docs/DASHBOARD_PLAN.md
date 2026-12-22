@@ -1,6 +1,6 @@
 # Go-RED: Plan für das Dashboard
 
-Stand: 2026-12-22, Basis `63180e2`. **Status: D0 freigegeben, D1 bis D4 fertig.**
+Stand: 2026-12-22, Basis `63180e2`. **Status: D0 freigegeben, D1 bis D5 fertig.**
 Alles unter „Konzept“ beschreibt Absichten; was gebaut ist, steht bei den Phasen und in
 `docs/PROTOCOL.md`.
 
@@ -321,6 +321,23 @@ Entscheidungen und Abweichungen vom Konzept:
 - **Abnahme:** Test, der mit einem Dashboard-Benutzer jeden Endpunkt des Routers und den
   Editor-WebSocket aufruft und überall 401/403 erwartet, außer bei den erlaubten.
 
+**Stand:** fertig. Der Abnahmetest ist `cmd/go-red/access_test.go`; er bekommt die Liste der
+Endpunkte vom Router selbst.
+
+Entscheidungen:
+- Rechte stehen bei Benutzern in der Konfiguration, bei Geräten vergibt sie ein Administrator im
+  Editor („Geräte…“). Benutzer im Editor zu verwalten gibt es nicht.
+- `read` sieht alle Dashboards, bedient aber keines; `[read, dashboard:home:operate]` ergänzt das.
+- Wer nur ansehen darf, sieht den Wert statt eines Schalters, der nichts tut.
+- Dashboard-Benutzer erfahren keine Namen von Flows und Nodes, auch nicht in den Details.
+- Kopplung: Das Gerät zeigt sechs Zeichen, der Administrator tippt sie ein und wählt die Dashboards.
+  Der Zugang läuft nicht ab, lässt sich ändern und entziehen; eine offene Seite merkt das in
+  höchstens zehn Sekunden.
+- Bedienprotokoll: die letzten 100 Befehle je Punkt in `history.db`, sichtbar in den Details der
+  Kachel. Befehle, die kein Flow annahm, stehen nicht darin.
+- Ohne Anmeldung am Server (weder `adminAuth` noch `authToken`) gibt es keine Rechte und keine
+  Kopplung: Dann darf jeder alles, wie bisher.
+
 ### D6 — Hinweise, Fragen, eigene Kacheln
 - Nodes `notify` und `ask`, Zusammenfassungszeile, Tabelle, Formular, Bild, Sandbox-Kachel.
 
@@ -337,8 +354,7 @@ Entscheidungen und Abweichungen vom Konzept:
 | D6 | D2 |
 | D7 | D2, D3, D4 |
 
-**Vor D5 gilt:** Dashboards sind nur für Benutzer, die auch den Editor sehen dürfen. Das steht
-bis dahin in der Doku.
+Seit D5 braucht ein Dashboard-Benutzer keinen Zugang zum Editor mehr.
 
 ## 6. Bewusst nicht
 
