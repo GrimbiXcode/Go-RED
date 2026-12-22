@@ -149,6 +149,9 @@ const de: TranslationResource = {
     loading: 'Flow wird geladen…',
     inject: 'Jetzt eine Nachricht injizieren',
     lastInject: 'Zuletzt: {{time}}',
+    guarded: 'Zugang mit {{profile}}',
+    accessProfile: 'einem Zugangsprofil',
+    unguarded: 'Ohne Anmeldung: offen für alle, oder geschlossen, wenn der Server das nicht erlaubt',
   },
   sidebar: {
     context: 'Kontext',

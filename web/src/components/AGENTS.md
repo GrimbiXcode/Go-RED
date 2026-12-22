@@ -34,7 +34,8 @@ path. Components export only named symbols (no default exports).
 | `canvasTypes.ts` | `CanvasNodeData` (`label`, `node`, `metadata`, `outputs`, `flowId`) and `CanvasNode`. |
 | `NodeShell.tsx` | Visual shell of a node: category color through `--node-color`, icon well, label, optional control, Node-RED style status line; geometry lives in the `.gr-node*` CSS rules. |
 | `NodeHandles.tsx` | Input and output handles from `outputs`, evenly spaced, labels for multi-output nodes (`port-label`). When the set of ports changes (`portLayoutKey`) it has xyflow measure the node again, since the node keeps its size and xyflow would keep the old handle positions. |
-| `NodeComponent.tsx` | Generic node: `NodeShell` plus `NodeHandles`. |
+| `NodeComponent.tsx` | Generic node: `NodeShell` plus `NodeHandles`, and for endpoints `EndpointLock`. |
+| `EndpointLock.tsx` | Lock on a node whose schema has `auth` selecting an `http-auth` node: closed with a profile that asks who is calling, open otherwise. |
 | `InjectNode.tsx` | Inject node whose icon well is the trigger button (sends `message:send` through `wsClient`); off in a subflow, a toast when the flow is stopped or the server unreachable. |
 | `DebugNode.tsx` | Debug node rendering; no interactive control. |
 | `CategoryIcon.tsx` | `CategoryIcon` and `NodeIcon` (icon by name from `icons.ts`, category fallback). |

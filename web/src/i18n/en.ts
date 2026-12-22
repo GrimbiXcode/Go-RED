@@ -148,6 +148,9 @@ const en = {
     loading: 'Loading flow…',
     inject: 'Inject a message now',
     lastInject: 'Last: {{time}}',
+    guarded: 'Access with {{profile}}',
+    accessProfile: 'an access profile',
+    unguarded: 'Asks nobody who they are: open to everyone, or closed if the server does not allow that',
   },
   sidebar: {
     context: 'Context',
