@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
-import { fetchVersion } from '../utils/api';
+import { ApiError, fetchFlow, fetchSubflow, fetchVersion } from '../utils/api';
 import { errorMessage } from '../utils/errors';
 import { diffFlows, isEmptyDiff, type ChangeKind, type FlowDiff } from '../lib/flowDiff';
 import { HOME_DASHBOARD } from '../lib/points';
@@ -15,6 +15,7 @@ import type { Flow } from '../types/flow';
 import type { NodeMetadata } from '../types/node';
 import type { ProjectContent } from '../types/generated';
 import { inputClass } from './config/types';
+import { SECRET_PLACEHOLDER } from './config/widgets';
 import { Dialog } from './Dialog';
 import { FlowDiffView } from './FlowDiffView';
 
@@ -52,9 +53,24 @@ export function compareVersions(before: ProjectContent | null, after: ProjectCon
 }
 
 /**
+ * Whether a restore drops secrets: versions hold none, and only nodes that
+ * exist in both keep theirs.
+ */
+async function losesSecrets(kind: 'flow' | 'subflow', id: string, nodes: Record<string, { type: string }>): Promise<boolean> {
+  try {
+    const now = await (kind === 'flow' ? fetchFlow(id) : fetchSubflow(id));
+    return Object.values(now.nodes).some((node) => nodes[node.id]?.type !== node.type && Object.values(node.config ?? {}).includes(SECRET_PLACEHOLDER));
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return false; // deleted: there is nothing to lose
+    throw error;
+  }
+}
+
+/**
  * Versions of all flows, dashboards and data points: save the current
  * state, look at what a version changed or how it differs from now, and
- * bring back single flows and dashboards.
+ * bring back single flows and dashboards. Restoring saves the current state
+ * as a version first, so nothing that is in a version gets lost by it.
  */
 export function VersionsDialog({ onClose }: { onClose: () => void }) {
   const { t, i18n } = useTranslation();
@@ -115,6 +131,8 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
   const points = useMemo(() => (sides ? comparePoints(sides.before, sides.after) : []), [sides]);
   const unchanged = items?.length === 0 && dashboards.length === 0 && points.length === 0;
 
+  const dashboardTitle = (id: string, name: string) => t('versions.dashboard', { name: name || (id === HOME_DASHBOARD ? '' : id) }).trim();
+
   const run = useCallback(async (action: () => Promise<void>, failed: string) => {
     setBusy(true);
     try {
@@ -127,9 +145,12 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
     }
   }, [t]);
 
+  /** The message of a version nobody describes: what changed in it. */
+  const changed = [...(items ?? []).map((item) => item.name), ...dashboards.map((d) => dashboardTitle(d.id, d.name)), ...(points.length > 0 ? [t('versions.points', { count: points.length })] : [])].join(', ').slice(0, 200);
+
   const saveVersion = () =>
     run(async () => {
-      await save(message.trim());
+      await save(message.trim() || changed);
       setMessage('');
       notify('success', t('versions.saved'));
     }, 'versions.saveFailed');
@@ -139,9 +160,12 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
   const sourceContent = selected === CURRENT || againstNow ? sides?.before : sides?.after;
   const canRestore = (kind: RestoreKind, id: string) => !!sourceContent?.[`${kind}s`]?.some((entry) => entry.id === id);
   const restoreItem = (kind: RestoreKind, id: string, name: string) => {
-    if (!source || !window.confirm(t(kind === 'dashboard' ? 'versions.confirmRestoreDashboard' : 'versions.confirmRestore', { name }))) return;
+    if (!source || (kind === 'dashboard' && !window.confirm(t('versions.confirmRestoreDashboard', { name })))) return;
     void run(async () => {
-      await restore(source, kind, id);
+      const nodes = kind === 'dashboard' ? undefined : sourceContent?.[`${kind}s`].find((entry) => entry.id === id)?.nodes;
+      if (kind !== 'dashboard' && nodes && (await losesSecrets(kind, id, nodes)) && !window.confirm(t('versions.confirmSecrets', { name }))) return;
+      await restore(source, kind, id, t('versions.beforeRestore', { name }));
+      if (selected !== CURRENT && !useProjectStore.getState().versions?.some((v) => v.hash === selected)) setSelected(CURRENT);
       notify('success', t('versions.restored', { name }));
     }, 'versions.restoreFailed');
   };
@@ -158,7 +182,7 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
   const rowClass = (active: boolean) => `w-full text-left px-3 py-2 border-b border-line ${active ? 'bg-accent-soft' : 'hover:bg-surface'}`;
 
   return (
-    <Dialog title={t('versions.title')} onClose={onClose} testId="versions-dialog" wide>
+    <Dialog title={t('versions.title')} onClose={onClose} testId="versions-dialog" size="wide" dirty={message.trim() !== ''}>
       <div className="flex h-[65vh]">
         <div className="w-64 shrink-0 border-r border-line overflow-y-auto">
           <button className={rowClass(selected === CURRENT)} onClick={() => setSelected(CURRENT)} aria-pressed={selected === CURRENT}>
@@ -194,13 +218,13 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
                 value={message}
                 maxLength={500}
                 onChange={(event) => setMessage(event.target.value)}
-                placeholder={t('versions.message')}
+                placeholder={changed || t('versions.message')}
                 aria-label={t('versions.message')}
               />
               <button
                 type="submit"
                 className="px-3 py-1.5 shrink-0 bg-accent text-accent-fg rounded hover:bg-accent-strong text-xs font-medium disabled:opacity-40"
-                disabled={busy || message.trim() === '' || !items || unchanged}
+                disabled={busy || !items || unchanged}
               >
                 {t('versions.save')}
               </button>
@@ -235,19 +259,17 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
               );
             })}
             {dashboards.map((dashboard) => {
-              const name = dashboard.name || (dashboard.id === HOME_DASHBOARD ? '' : dashboard.id);
               return (
                 <li key={`dashboard:${dashboard.id}`} className="border-b border-line flex items-center gap-2 px-3 py-2" data-testid="version-dashboard">
                   <div className="flex-1 min-w-0 flex items-center gap-1.5 text-xs text-fg">
-                    <span className="truncate">{t('versions.dashboard', { name }).trim()}</span>
+                    <span className="truncate">{dashboardTitle(dashboard.id, dashboard.name)}</span>
                     <span className="text-2xs text-faint shrink-0">{t(`diff.kind.${dashboard.change}`)}</span>
                   </div>
-                  {restoreButton('dashboard', dashboard.id, name || t('pointsPanel.home'))}
+                  {restoreButton('dashboard', dashboard.id, dashboard.name || (dashboard.id === HOME_DASHBOARD ? t('pointsPanel.home') : dashboard.id))}
                 </li>
               );
             })}
           </ul>
-          {dashboards.some((dashboard) => canRestore('dashboard', dashboard.id)) && <div className="px-3 py-2 text-2xs text-muted">{t('versions.dashboardHint')}</div>}
           {points.length > 0 && (
             <details className="px-3 py-2 text-xs text-fg" data-testid="version-points">
               <summary className="cursor-pointer">{t('versions.points', { count: points.length })}</summary>

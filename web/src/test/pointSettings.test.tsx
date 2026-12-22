@@ -74,7 +74,8 @@ describe('operating a point', () => {
   it('offers what fits the control and sets the kind', async () => {
     const onSave = await open('point', state('auto'));
     fireEvent.change(control(), { target: { value: 'switch' } });
-    expect(screen.getByLabelText('Kind')).toBeDisabled();
+    expect(screen.queryByLabelText('Kind')).toBeNull();
+    expect(screen.getByText('No running flow receives this.')).toBeInTheDocument();
     change('Protection against accidents', 'hold');
     fireEvent.change(control(), { target: { value: 'slider' } });
     expect(screen.getByLabelText('Protection against accidents')).toHaveValue('confirm');
@@ -95,7 +96,7 @@ describe('operating a point', () => {
     change('Label (optional) 2', 'Night');
     fireEvent.click(screen.getByTestId('point-option-add'));
     fireEvent.click(screen.getByRole('button', { name: 'Remove option 3' }));
-    fireEvent.click(screen.getByLabelText('The device does not report back'));
+    fireEvent.click(screen.getByLabelText('Wait for confirmation'));
     expect(screen.queryByLabelText('Time for the confirmation (seconds)')).toBeNull();
     expect(await done(onSave)).toMatchObject({ kind: 'text', control: { kind: 'select', noFeedback: true, options: [{ value: 'day' }, { value: 'night', label: 'Night' }] } });
   });
@@ -112,10 +113,32 @@ describe('operating a point', () => {
     const onSave = await open('point', state('boolean'));
     fireEvent.change(control(), { target: { value: 'button' } });
     change('Text on the button', 'Open');
-    fireEvent.click(screen.getByTestId('config-tab-description'));
+    fireEvent.click(screen.getByTestId('config-tab-help'));
     fireEvent.click(screen.getByTestId('config-tab-properties'));
     expect(await screen.findByLabelText('Text on the button')).toHaveValue('Open');
     expect(await done(onSave)).toMatchObject({ control: { kind: 'button', label: 'Open' } });
+  });
+
+  it('shows number settings of a button only when there are some', async () => {
+    await open('point', state('auto', { control: { kind: 'button' } }));
+    expect(screen.queryByLabelText('Unit')).toBeNull();
+    fireEvent.change(control(), { target: { value: '' } });
+    change('Unit', 'K');
+    fireEvent.change(control(), { target: { value: 'button' } });
+    expect(screen.getByLabelText('Unit')).toHaveValue('K');
+  });
+
+  it('Escape closes the tray with a mere suggestion, but not with a change', async () => {
+    api.fetchPoint.mockResolvedValue(state('auto'));
+    const onClose = vi.fn();
+    render(<NodeEditTray node={{ id: 'n', type: 'command', name: '', position: { x: 0, y: 0 }, config: { path: 'a/b' }, disabled: false }} onClose={onClose} onSave={vi.fn()} />);
+    await screen.findByTestId('point-settings');
+    await waitFor(() => expect(control().value).toBe('switch'));
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    change('Name on the dashboard', 'Lamp');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('has the same strings in both languages', () => {

@@ -43,6 +43,29 @@ describe('ImportModal credentials', () => {
     await waitFor(() => expect(importFlow).toHaveBeenCalledWith(flows, { file: creds, secret: 's3cret' }));
   });
 
+  it('can be tried again after the server refused it, and Escape keeps the chosen file', async () => {
+    const onClose = vi.fn();
+    render(<ImportModal isOpen onClose={onClose} onFlowImported={() => {}} />);
+    await chooseFlows();
+    importFlow.mockRejectedValueOnce(new Error('wrong secret'));
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    expect(await screen.findByText('Error: wrong secret')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it('closes on Escape while nothing is chosen, and refuses other files', () => {
+    const onClose = vi.fn();
+    render(<ImportModal isOpen onClose={onClose} onFlowImported={() => {}} />);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByLabelText('Flow file'), { target: { files: [new File(['x'], 'photo.png')] } });
+    expect(screen.getByText(/Please select a JSON file/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled();
+  });
+
   it('imports without credentials when none are chosen', async () => {
     render(<ImportModal isOpen onClose={() => {}} onFlowImported={() => {}} />);
     const flows = await chooseFlows();

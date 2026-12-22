@@ -77,7 +77,7 @@ export function SearchDialog({ initialQuery, onClose, onPick }: SearchDialogProp
           aria-label={t('search.title')}
           data-testid="search-input"
         />
-        <div className="mt-1.5 text-2xs text-faint">{t('search.hint')}</div>
+        {(query.trim() === '' || result?.hits.length === 0) && <div className="mt-1.5 text-2xs text-faint">{t('search.hint')}</div>}
       </div>
       {error && <div className="px-4 py-3 text-xs text-danger-text">{error}</div>}
       {result && hits.length === 0 && !error && <div className="px-4 py-3 text-xs text-muted">{t('search.none')}</div>}

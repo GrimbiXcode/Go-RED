@@ -8,11 +8,12 @@ import { PointControlSettings, requiredKind, suggestedControl, withControl } fro
 
 export interface PointSettingsProps {
   path: string;
-  /** The flow being edited, to tell when another one writes the point too. */
+  /** The flow being edited, to tell when another one writes the point too; empty without a node around it. */
   flowId: string;
   /** What was changed here, or null; the tray saves it on Done. */
   edited: PointDefinition | null;
-  onEdit: (point: PointDefinition | null) => void;
+  /** suggested: nobody changed anything yet, it is a proposal for a command node. */
+  onEdit: (point: PointDefinition | null, suggested?: boolean) => void;
   error: string;
   /** The node takes commands for the point (command) instead of writing it: a point without a control gets a suggestion. */
   operates?: boolean;
@@ -44,7 +45,7 @@ function PointColumns({ columns, onEdit }: { columns: PointColumn[]; onEdit: (co
       <button type="button" className={smallButtonClass} onClick={() => onEdit([...columns, { key: '' }])}>
         + {t('point.columns.add')}
       </button>
-      <div className="mt-1 text-2xs text-muted">{t('point.columns.hint')}</div>
+      {columns.length === 0 && <div className="mt-1 text-2xs text-muted">{t('point.columns.hint')}</div>}
     </div>
   );
 }
@@ -77,7 +78,7 @@ export function PointSettings({ path, flowId, edited, onEdit, error, operates = 
           if (!operates || editedRef.current || loaded?.definition.control) return;
           const definition: PointDefinition = loaded?.definition ?? { path, kind: 'auto', limits: {} };
           const kind = definition.kind === 'auto' ? (loaded?.kind ?? 'auto') : definition.kind;
-          onEdit(withControl(definition, suggestedControl(kind)));
+          onEdit(withControl(definition, suggestedControl(kind)), true);
         })
         .catch(() => active && setState(undefined));
     }, 250);
@@ -91,6 +92,8 @@ export function PointSettings({ path, flowId, edited, onEdit, error, operates = 
 
   const point: PointDefinition = edited ?? state?.definition ?? { path, kind: 'auto', limits: {} };
   const kind = point.kind === 'auto' ? (state?.kind ?? 'auto') : point.kind;
+  /** Settings that are there stay in sight, also where they make no sense. */
+  const hasNumberSettings = !!point.unit || point.decimals !== undefined || !!point.range || Object.values(point.limits).some((limit) => limit !== undefined && limit !== null);
   const edit = (patch: Partial<PointDefinition>) => onEdit({ ...point, ...patch, path });
   /** While one end is empty the range is incomplete; the server says so when it is saved like that. */
   const editRange = (patch: { min?: number; max?: number }) => {
@@ -111,37 +114,37 @@ export function PointSettings({ path, flowId, edited, onEdit, error, operates = 
   const text = (key: 'name' | 'unit' | 'trueText' | 'falseText', placeholder = '') => (
     <input id={`point-${key}`} type="text" className={inputClass} value={point[key] ?? ''} placeholder={placeholder} onChange={(event) => edit({ [key]: event.target.value })} />
   );
-  const number = (key: string, current: number | undefined, onChange: (value: number | undefined) => void, step = 'any', min?: number) => (
-    <input id={`point-${key}`} type="number" step={step} min={min} className={inputClass} value={current ?? ''} onChange={(event) => onChange(numeric(event.target.value))} />
+  const number = (key: string, current: number | undefined, onChange: (value: number | undefined) => void, step = 'any', min?: number, placeholder?: string) => (
+    <input id={`point-${key}`} type="number" step={step} min={min} placeholder={placeholder} className={inputClass} value={current ?? ''} onChange={(event) => onChange(numeric(event.target.value))} />
   );
 
   return (
-    <fieldset className="mt-4 bg-surface rounded p-3 space-y-3" data-testid="point-settings">
-      <legend className="sr-only">{t('point.title')}</legend>
+    <fieldset className="mt-4 bg-surface rounded p-3 space-y-3" aria-label={t('point.title')} data-testid="point-settings">
       <div>
         <div className="text-xs font-semibold text-fg">{t('point.title')}</div>
-        <div className="text-2xs text-muted">{t(operates ? 'point.commandHint' : 'point.hint')}</div>
+        {flowId && <div className="text-2xs text-muted">{t('point.hint')}</div>}
       </div>
       <div className="text-xs text-fg" data-testid="point-current">
         {!state ? t('point.fresh') : value === null ? t('point.noValue') : t('point.current', { value: `${value} ${unitOf(state)}`.trim() })}
       </div>
       {!operates && flowId && state?.active && state.source && state.source.flowId !== flowId && <div className="text-xs text-warn-text">{t('point.otherSource', { flow: state.source.flowName })}</div>}
       {field('name', t('point.name'), text('name', path.slice(path.lastIndexOf('/') + 1)))}
-      {field(
-        'kind',
-        t('point.kind'),
-        <select id="point-kind" className={inputClass} value={point.kind} disabled={!!requiredKind(point)} onChange={(event) => edit({ kind: event.target.value as PointKind })}>
-          {KINDS.map((k) => (
-            <option key={k} value={k}>
-              {t(`point.kinds.${k}`)}
-            </option>
-          ))}
-        </select>
-      )}
-      {requiredKind(point) && <div className="text-2xs text-muted">{t('point.control.kindHint')}</div>}
-      <PointControlSettings point={point} onEdit={(next) => onEdit({ ...next, path })} />
+      <PointControlSettings point={point} listening={operates || !!state?.listening} onEdit={(next) => onEdit({ ...next, path })} />
+      {/* The control may leave no choice. */}
+      {!requiredKind(point) &&
+        field(
+          'kind',
+          t('point.kind'),
+          <select id="point-kind" className={inputClass} value={point.kind} onChange={(event) => edit({ kind: event.target.value as PointKind })}>
+            {KINDS.map((k) => (
+              <option key={k} value={k}>
+                {t(`point.kinds.${k}`)}
+              </option>
+            ))}
+          </select>
+        )}
       {kind === 'table' && <PointColumns columns={point.columns ?? []} onEdit={(columns) => edit({ columns })} />}
-      {(kind === 'number' || kind === 'auto') && (
+      {(kind === 'number' || (kind === 'auto' && (hasNumberSettings || !['button', 'form'].includes(point.control?.kind ?? '')))) && (
         <>
           <div className="grid grid-cols-2 gap-2">
             {field('unit', t('point.unit'), text('unit'))}
@@ -157,7 +160,6 @@ export function PointSettings({ path, flowId, edited, onEdit, error, operates = 
               {field('range-min', t('point.rangeMin'), number('range-min', point.range?.min, (min) => editRange({ min })))}
               {field('range-max', t('point.rangeMax'), number('range-max', point.range?.max, (max) => editRange({ max })))}
             </div>
-            <div className="mt-1 text-2xs text-muted">{t('point.rangeHint')}</div>
           </div>
         </>
       )}
@@ -168,7 +170,7 @@ export function PointSettings({ path, flowId, edited, onEdit, error, operates = 
         </div>
       )}
       <div>
-        {field('expectedEvery', t('point.expectedEvery'), number('expectedEvery', point.expectedEvery || undefined, (every) => edit({ expectedEvery: every ?? 0 }), '1', 0))}
+        {field('expectedEvery', t('point.expectedEvery'), number('expectedEvery', point.expectedEvery || undefined, (every) => edit({ expectedEvery: every ?? 0 }), '1', 0, t('point.expectedNever')))}
         <div className="mt-1 text-2xs text-muted">{t('point.expectedHint')}</div>
       </div>
       {!['text', 'table', 'image'].includes(kind) && (
@@ -187,7 +189,6 @@ export function PointSettings({ path, flowId, edited, onEdit, error, operates = 
                 ))}
             </select>
           )}
-          <div className="mt-1 text-2xs text-muted">{t('point.historyHint')}</div>
         </div>
       )}
       {error && (

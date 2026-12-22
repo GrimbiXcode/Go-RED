@@ -85,10 +85,32 @@ describe('TokenPrompt', () => {
     fireEvent.change(input, { target: { value: '  my-token-1234567890  ' } });
     fireEvent.submit(screen.getByTestId('token-prompt'));
 
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
     expect(getToken()).toBe('my-token-1234567890');
-    expect(onDone).toHaveBeenCalledTimes(1);
     expect(useAuthStore.getState().required).toBe(false);
     expect(screen.queryByTestId('token-prompt')).not.toBeInTheDocument();
+  });
+
+  it('refuses a wrong token without storing it, and offers no login where there are no users', async () => {
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url === '/auth/login') return { ok: true, status: 200, json: async () => ({}) };
+      expect(url).toBe('/api/me');
+      const right = (init?.headers as Record<string, string>).Authorization === 'Bearer right';
+      return { ok: right, status: right ? 200 : 401, json: async () => ({}) };
+    });
+    const onDone = vi.fn();
+    render(<TokenPrompt onDone={onDone} />);
+    act(() => useAuthStore.getState().setRequired(true));
+    fireEvent.change(await screen.findByTestId('token-input'), { target: { value: 'wrong' } });
+    expect(screen.queryByTestId('login-switch')).toBeNull();
+    fireEvent.submit(screen.getByTestId('token-prompt'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Wrong access token.');
+    expect(getToken()).toBeNull();
+    expect(onDone).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByTestId('token-input'), { target: { value: 'right' } });
+    fireEvent.submit(screen.getByTestId('token-prompt'));
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    expect(getToken()).toBe('right');
   });
 });
 

@@ -39,7 +39,7 @@ function PointTray({ point, onClose, onSaved }: { point: PointState; onClose: ()
     }
   };
   return (
-    <SideTray title={point.name} subtitle={point.path} testId="point-tray" onClose={onClose} onDone={() => void save()} doneDisabled={busy}>
+    <SideTray title={point.name} subtitle={point.path} testId="point-tray" onClose={onClose} onDone={() => void save()} doneDisabled={busy} dirty={edited !== null}>
       <PointSettings path={point.path} flowId="" edited={edited} onEdit={setEdited} error={error} />
     </SideTray>
   );

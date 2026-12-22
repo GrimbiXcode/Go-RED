@@ -510,7 +510,7 @@ export const useFlowStore = create<FlowState>((set, get) => {
             });
           } catch (error) {
             const conflict = (error as { status?: unknown } | null)?.status === 409; // api.ApiError
-            set({ saveState: 'error', saveError: errorMessage(error), conflict });
+            set({ saveState: 'error', saveError: conflict ? i18n.t('conflict.title') : errorMessage(error), conflict });
             throw error;
           }
         });

@@ -136,8 +136,9 @@ its node status and metrics. Selectors: `selectNodeStatus`,
 ### `contextStore.ts`, `libraryStore.ts`, `projectStore.ts`
 
 Context values, library entries and saved versions, loaded when their panel
-or dialog opens. `projectStore.restore` saves pending edits first and then
-reloads the open flow (`flowStore.reloadDocument`).
+or dialog opens. `projectStore.restore` saves pending edits and
+then a version of the current state first (without one it restores nothing),
+and afterwards reloads the open flow (`flowStore.reloadDocument`).
 
 ### `pointStore.ts`
 
@@ -176,7 +177,7 @@ from `utils/id.generateId`.
   singleton `wsClient`. `ConnectionState` is
   `{ connected, connecting, error, attempts }`.
 - `auth.ts`: `getToken`/`setToken`/`clearToken` (`localStorage`
-  `go-red.token`), `authHeaders()`, `wsProtocols()`, `useAuthStore`
+  `go-red.token`), `checkToken()`, `authHeaders()`, `wsProtocols()`, `useAuthStore`
   (`required`), `authRequired()`.
 - `theme.ts`: `useThemeStore`, `initTheme()`, `applyTheme`; preference
   `system | light | dark` in `localStorage` `go-red.theme`, written as

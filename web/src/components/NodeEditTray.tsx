@@ -1,5 +1,6 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useEscape } from '../hooks/useEscape';
 import type { FlowNode } from '../types/flow';
 import { getCategoryColor } from '../utils/nodeCategories';
 import { renderMarkdown } from '../utils/markdown';
@@ -19,7 +20,7 @@ import type { PointDefinition } from '../types/generated';
 import { SchedulePreview } from './SchedulePreview';
 import { TEXT_LIBRARIES, TextLibrary } from './TextLibrary';
 
-export type EditTab = 'properties' | 'description' | 'appearance';
+export type EditTab = 'properties' | 'help';
 
 export interface NodeEditTrayProps {
   node: FlowNode;
@@ -37,7 +38,8 @@ const tabClass = (active: boolean) =>
  * Node edit tray: slides in at the right, like Node-RED's edit dialog but
  * without blocking the canvas. Properties are rendered from the node
  * type's schema (web/src/schema), validated on every change, and Done is
- * only enabled while the form is valid.
+ * only enabled while the form is valid. Escape closes it while nothing was
+ * changed.
  */
 export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }: NodeEditTrayProps) {
   const { t } = useTranslation();
@@ -78,9 +80,29 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
 
   // The data point of a point or command node, once its settings were changed here.
   const [point, setPoint] = useState<PointDefinition | null>(null);
+  /** The settings of the point are only what a command node suggests. */
+  const [suggested, setSuggested] = useState(false);
+  const editPoint = useCallback((next: PointDefinition | null, suggestion = false) => {
+    setPoint(next);
+    setSuggested(suggestion);
+  }, []);
   const [pointError, setPointError] = useState('');
 
   const hasPoint = node.type === 'point' || node.type === 'command';
+
+  const initial = useRef(JSON.stringify(config));
+  /** Something was typed, so an invalid field may hold text the config has not. */
+  const typed = useRef(false);
+  useEscape(() => {
+    const changed =
+      JSON.stringify(config) !== initial.current ||
+      name !== (node.name || '') ||
+      description !== (node.description || '') ||
+      disabled !== !!node.disabled ||
+      (point !== null && !suggested) ||
+      (typed.current && Object.keys(invalid).length > 0);
+    if (!changed) onClose();
+  });
 
   const submit = async () => {
     if (!canSave) return;
@@ -104,8 +126,7 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
 
   const tabs: { id: EditTab; label: string }[] = [
     { id: 'properties', label: t('config.tabs.properties') },
-    { id: 'description', label: t('config.tabs.description') },
-    { id: 'appearance', label: t('config.tabs.appearance') },
+    { id: 'help', label: t('config.tabs.help') },
   ];
 
   return (
@@ -127,10 +148,14 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
       </div>
 
       <div className="px-3 pt-3">
-        <label htmlFor="node-name" className="block text-xs font-medium text-muted mb-1">
-          {t('config.nodeName')}
-        </label>
-        <input id="node-name" type="text" value={name} onChange={(event) => setName(event.target.value)} className={inputClass} placeholder={t('config.nodeNamePlaceholder')} />
+        <div className="flex items-center justify-between mb-1 text-xs font-medium text-muted">
+          <label htmlFor="node-name">{t('config.nodeName')}</label>
+          <label className="flex items-center gap-1.5">
+            <input id="node-enabled" type="checkbox" className="h-4 w-4 accent-accent" checked={!disabled} onChange={(event) => setDisabled(!event.target.checked)} />
+            {t('config.enabled')}
+          </label>
+        </div>
+        <input id="node-name" type="text" value={name} onChange={(event) => setName(event.target.value)} className={inputClass} placeholder={metadata?.name || node.type} />
         {onEditSubflow && (
           <button type="button" className="mt-2 text-xs text-accent-text hover:underline" onClick={onEditSubflow} data-testid="config-edit-subflow">
             {t('config.editSubflow')}
@@ -159,6 +184,7 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
           event.preventDefault();
           void submit();
         }}
+        onInputCapture={() => (typed.current = true)}
         className="flex-1 overflow-y-auto p-3"
       >
         {tab === 'properties' &&
@@ -166,12 +192,10 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
             <PropertyFields schema={schema} config={config} onChange={handleChange} errors={errors} context={context} setInvalid={setInvalid} />
           ) : (
             <div className="space-y-2">
-              {isMissingType(node.type, metadata, typesLoaded) ? (
+              {isMissingType(node.type, metadata, typesLoaded) && (
                 <div className="text-xs text-danger-text bg-danger-soft rounded p-2" data-testid="missing-type">
                   {t('canvas.missingType', { type: node.type })}
                 </div>
-              ) : (
-                <div className="text-xs text-muted">{t('config.noSchema')}</div>
               )}
               <label className="block text-xs font-medium text-muted">{t('config.customJson')}</label>
               <JsonWidget
@@ -187,7 +211,7 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
 
         {tab === 'properties' && node.type === 'inject' && <SchedulePreview config={config} setInvalid={setInvalid} />}
         {tab === 'properties' && hasPoint && (
-          <PointSettings path={String(config.path ?? '').trim()} flowId={flow?.id ?? ''} edited={point} onEdit={setPoint} error={pointError} operates={node.type === 'command'} />
+          <PointSettings path={String(config.path ?? '').trim()} flowId={flow?.id ?? ''} edited={point} onEdit={editPoint} error={pointError} operates={node.type === 'command'} />
         )}
         {tab === 'properties' && textLibrary && (
           <TextLibrary
@@ -198,11 +222,12 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
           />
         )}
 
-        {tab === 'description' && (
+        {tab === 'help' && (
           <div className="space-y-3">
+            {helpHtml && <div className="markdown text-xs text-fg bg-surface rounded p-2" data-testid="node-type-help" dangerouslySetInnerHTML={{ __html: helpHtml }} />}
             <div>
               <label htmlFor="node-description" className="block text-xs font-medium text-muted mb-1">
-                {t('config.tabs.description')}
+                {t('config.notes')}
               </label>
               <textarea
                 id="node-description"
@@ -210,41 +235,8 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
                 rows={6}
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
-                placeholder={t('config.descriptionPlaceholder')}
+                placeholder="Markdown"
               />
-            </div>
-            <div>
-              <div className="text-xs font-medium text-muted mb-1">{t('config.about', { type: metadata?.name || node.type })}</div>
-              {helpHtml ? (
-                <div className="markdown text-xs text-fg bg-surface rounded p-2" data-testid="node-type-help" dangerouslySetInnerHTML={{ __html: helpHtml }} />
-              ) : (
-                <div className="text-xs text-faint">{t('config.noHelp')}</div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {tab === 'appearance' && (
-          <div className="space-y-4">
-            <div>
-              <div className="flex items-center gap-2">
-                <input id="node-enabled" type="checkbox" className="h-4 w-4 accent-accent" checked={!disabled} onChange={(event) => setDisabled(!event.target.checked)} />
-                <label htmlFor="node-enabled" className="text-xs font-medium text-muted">
-                  {t('config.enabled')}
-                </label>
-              </div>
-              <div className="mt-1 text-2xs text-faint leading-snug">{t('config.enabledHelp')}</div>
-            </div>
-            <div className="text-xs text-muted space-y-1">
-              <div>
-                <span className="text-faint">{t('sidebar.type')}: </span>
-                {metadata?.name || node.type} <span className="font-mono text-faint">({node.type})</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-faint">{t('config.category')}: </span>
-                <span className={`inline-block w-3 h-3 rounded-sm ${color.swatch}`} style={metadata?.color ? { backgroundColor: metadata.color } : undefined} />
-                {category}
-              </div>
             </div>
           </div>
         )}

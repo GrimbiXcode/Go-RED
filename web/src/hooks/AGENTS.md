@@ -1,6 +1,6 @@
 # web/src/hooks
 
-Two hooks exist: `useConnectionState` and `useEditorShortcuts`. Application
+Three hooks exist: `useConnectionState`, `useEditorShortcuts` and `useEscape`. Application
 state does not live in hooks; it lives in the Zustand stores under
 `src/store/`. Hooks here only bind browser or connection concerns to React.
 There is no barrel file; import each hook from its module.
@@ -48,7 +48,19 @@ handlers that are absent leave the browser default in place. Mounted once by
 
 Keys handled elsewhere: arrows (nudge), Ctrl/Cmd+A (select all), zoom and
 delete in `components/FlowCanvas.tsx`; `/` (focus search) in
-`components/NodePalette.tsx`; Escape in the dialogs and menus themselves.
+`components/NodePalette.tsx`; Escape in `useEscape` (dialogs and trays) and
+in the menus themselves.
+
+## `useEscape.ts`
+
+```ts
+export function useEscape(onEscape: () => void, active?: boolean): void;
+```
+
+Escape for dialogs and trays: only the newest open one gets it, and not
+while a menu is open or a widget used the key (`defaultPrevented`). Callers
+with changed fields ignore it, so Escape never throws input away; a handler
+that does nothing blocks it for everything underneath (`ConflictDialog`).
 
 ## Adding a hook
 

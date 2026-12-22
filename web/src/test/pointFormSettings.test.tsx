@@ -11,7 +11,7 @@ describe('a form control', () => {
     function Host() {
       const [point, setPoint] = useState<PointDefinition>({ path: 'p', kind: 'auto', limits: {} });
       seen(point);
-      return <PointControlSettings point={point} onEdit={setPoint} />;
+      return <PointControlSettings point={point} listening onEdit={setPoint} />;
     }
     render(<Host />);
     fireEvent.change(screen.getByLabelText('Operation'), { target: { value: 'form' } });

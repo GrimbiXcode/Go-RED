@@ -21,7 +21,7 @@ export interface ChangesDialogProps {
 /** Shows what a deploy of the open flow would change, compared with what runs. */
 export function ChangesDialog({ flow, canDeploy, onDeploy, onClose, onPick }: ChangesDialogProps) {
   const { t } = useTranslation();
-  const [deployed, setDeployed] = useState<DeployedFlow | null>(null);
+  const [deployed, setDeployed] = useState<DeployedFlow | 'nothing' | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const nodeTypes = useNodeTypesStore((state) => state.nodeTypes);
   const flushSave = useFlowStore((state) => state.flushSave);
@@ -35,17 +35,23 @@ export function ChangesDialog({ flow, canDeploy, onDeploy, onClose, onPick }: Ch
       .then((result) => active && setDeployed(result))
       .catch((error) => {
         if (!active) return;
-        setMessage(error instanceof ApiError && error.status === 409 ? t('diff.notRunning') : errorMessage(error));
+        // Nothing runs, so a deploy starts everything there is.
+        if (error instanceof ApiError && error.status === 409) setDeployed('nothing');
+        else setMessage(errorMessage(error));
       });
     return () => {
       active = false;
     };
-  }, [flowId, flushSave, t]);
+  }, [flowId, flushSave]);
 
   const diff = useMemo(
-    () => (deployed ? diffFlows(deployed.flow as Flow, flow, nodeTypes, deployed.changedSecrets) : null),
+    () =>
+      deployed === 'nothing'
+        ? diffFlows({ ...flow, nodes: {}, connections: [], groups: {} }, flow, nodeTypes)
+        : deployed && diffFlows(deployed.flow as Flow, flow, nodeTypes, deployed.changedSecrets),
     [deployed, flow, nodeTypes]
   );
+  const running = deployed === 'nothing' ? null : deployed;
 
   return (
     <Dialog
@@ -67,10 +73,10 @@ export function ChangesDialog({ flow, canDeploy, onDeploy, onClose, onPick }: Ch
       }
     >
       {message && <div className="px-4 py-3 text-sm text-muted">{message}</div>}
-      {deployed && deployed.changedSubflows.length > 0 && (
-        <div className="px-4 pt-3 text-xs text-warn-text">{t('diff.subflows', { names: deployed.changedSubflows.map((sf) => sf.name).join(', ') })}</div>
+      {running && running.changedSubflows.length > 0 && (
+        <div className="px-4 pt-3 text-xs text-warn-text">{t('diff.subflows', { names: running.changedSubflows.map((sf) => sf.name).join(', ') })}</div>
       )}
-      {diff && <FlowDiffView diff={diff} nodes={{ ...(deployed!.flow.nodes as Flow['nodes']), ...flow.nodes }} onPick={onPick} />}
+      {diff && <FlowDiffView diff={diff} nodes={{ ...(running?.flow.nodes as Flow['nodes'] | undefined), ...flow.nodes }} onPick={onPick} />}
     </Dialog>
   );
 }

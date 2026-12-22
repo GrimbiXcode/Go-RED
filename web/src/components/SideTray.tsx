@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useEscape } from '../hooks/useEscape';
 
 export interface SideTrayProps {
   title: string;
@@ -9,6 +10,8 @@ export interface SideTrayProps {
   onClose: () => void;
   onDone: () => void;
   doneDisabled?: boolean;
+  /** Fields were changed: Escape keeps the tray open. */
+  dirty: boolean;
   /** Extra buttons at the left of the footer (Ungroup, Delete). */
   footerStart?: ReactNode;
   children: ReactNode;
@@ -16,11 +19,15 @@ export interface SideTrayProps {
 
 /**
  * The right-hand tray shell shared by the group and subflow property
- * trays: header with title, scrolling body, Cancel and Done. The node edit
+ * trays: header with title, scrolling body, Cancel and Done. Escape closes
+ * it while nothing was changed. The node edit
  * tray has its own (tabs, validation) but the same geometry.
  */
-export function SideTray({ title, subtitle, swatch, testId, onClose, onDone, doneDisabled, footerStart, children }: SideTrayProps) {
+export function SideTray({ title, subtitle, swatch, testId, onClose, onDone, doneDisabled, dirty, footerStart, children }: SideTrayProps) {
   const { t } = useTranslation();
+  useEscape(() => {
+    if (!dirty) onClose();
+  });
   return (
     <div
       className="fixed top-11 bottom-6 right-9 w-96 bg-panel border-l border-line shadow-xl z-30 flex flex-col animate-slide-in-right"

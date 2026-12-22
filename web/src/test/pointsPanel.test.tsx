@@ -73,8 +73,8 @@ describe('PointsPanel', () => {
     api.savePoint.mockRejectedValueOnce(new Error('the range is wrong'));
     render(<PointsPanel onOpen={vi.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit temp' }));
-    fireEvent.change(await screen.findByLabelText('Range from'), { target: { value: '10' } });
-    fireEvent.change(screen.getByLabelText('Range to'), { target: { value: '30' } });
+    fireEvent.change(await screen.findByLabelText('Bar from'), { target: { value: '10' } });
+    fireEvent.change(screen.getByLabelText('Bar to'), { target: { value: '30' } });
     fireEvent.click(screen.getByTestId('point-tray-done'));
     expect(await screen.findByRole('alert')).toHaveTextContent('the range is wrong');
     fireEvent.click(screen.getByTestId('point-tray-done'));

@@ -108,8 +108,8 @@ ESLint rules to know: `no-console` (only `warn` and `error` allowed),
   in `localStorage` (`go-red.token`, with `go-red.user` after a user login);
   after a 401 the prompt asks `GET /auth/login` how to log in: user name and
   password (`POST /auth/token`, client `node-red-editor`) when the server
-  has users, the static token otherwise (the user can switch), and reloads
-  the page once in. The main menu shows the user and signs out
+  has users, the static token otherwise (with users, a link switches), checks
+  a token before it keeps it, and reloads the page once in. The main menu shows the user and signs out
   (`POST /auth/revoke`). Vite proxies `/auth` like `/api`.
 - Types (`src/types/`): `generated.ts` comes from
   `go generate ./internal/dto/...` and is never edited by hand; the other
