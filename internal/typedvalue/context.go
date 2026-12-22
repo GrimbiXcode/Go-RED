@@ -2,6 +2,8 @@ package typedvalue
 
 import (
 	"strings"
+
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
 // ContextStores selects a named context store (Node-RED's contextStorage)
@@ -48,20 +50,22 @@ func contextKey(key string) (string, []Segment) {
 }
 
 // contextGet reads a key from a context store. Like Node-RED, a nested
-// key reads into the stored value.
+// key reads into the stored value. The result is a copy, since it usually
+// ends up in a message, which nodes may change.
 func contextGet(s ContextGetter, key string) (interface{}, bool) {
 	root, path := contextKey(key)
 	v, ok := s.Get(root)
-	if !ok || len(path) == 0 {
-		return v, ok
+	if ok && len(path) > 0 {
+		v, ok = get(v, path)
 	}
-	return get(v, path)
+	return registry.CloneValue(v), ok
 }
 
-// contextSet writes value at key. A nested key replaces the stored value
+// contextSet writes a copy of value at key. A nested key replaces the stored value
 // with a copy that has the property set (objects and arrays along the
 // path are copied, so readers holding the old value never see it change).
 func contextSet(s ContextAccessor, key string, value interface{}) {
+	value = registry.CloneValue(value)
 	root, path := contextKey(key)
 	if len(path) == 0 {
 		s.Set(root, value)

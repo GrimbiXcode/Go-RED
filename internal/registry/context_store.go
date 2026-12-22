@@ -15,6 +15,10 @@ import (
 // errors: a persistent store keeps its working set in memory and writes it
 // out in the background (as Node-RED's localfilesystem store does), so a
 // read or write never waits for the disk.
+//
+// A store may share its values with every reader: do not change what Get
+// returned or what was passed to Set, nor put it into a message. Copy it
+// with CloneValue first, as typed values and the Function node do.
 type ContextStore interface {
 	Get(key string) (any, bool)
 	Set(key string, value any)
