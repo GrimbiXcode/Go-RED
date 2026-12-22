@@ -4,6 +4,12 @@
 // Git nor the engine.
 package flowmerge
 
+import (
+	"cmp"
+	"slices"
+	"strings"
+)
+
 // Kind says what a file holds and so how it is merged.
 type Kind string
 
@@ -50,5 +56,59 @@ type Conflict struct {
 // Conflicts without a resolution (by Conflict.Path) are returned, and merged
 // has our side there.
 func Merge(kind Kind, base, ours, theirs []byte, resolutions map[string]Resolution) (merged []byte, conflicts []Conflict, err error) {
-	panic("not implemented")
+	b, o, t := parse(kind, base), parse(kind, ours), parse(kind, theirs)
+	switch {
+	case o.same(t), b.same(t):
+		return ours, nil, nil
+	case b.same(o):
+		return theirs, nil, nil
+	case ours == nil && b.sameButOrder(t), theirs == nil && b.sameButOrder(o):
+		return nil, nil, nil
+	}
+	m := &merger{resolutions: resolutions, seen: map[string]bool{}, overruled: map[string]Side{}}
+	if o.root != nil && t.root != nil {
+		merged, err = encode(m.root(kind, asValue(b.root), o.root, t.root))
+	} else {
+		merged = m.file(kind, b, o, t)
+	}
+	if err = cmp.Or(m.err, err); err != nil {
+		return nil, nil, err
+	}
+	slices.SortFunc(m.conflicts, func(a, b Conflict) int { return strings.Compare(a.Path, b.Path) })
+	return merged, m.conflicts, nil
+}
+
+// file merges files as a whole: one was removed, or is not what its kind
+// says.
+func (m *merger) file(kind Kind, b, o, t file) []byte {
+	c := Conflict{}
+	switch {
+	case o.data == nil:
+		c.Removed = Ours
+	case t.data == nil:
+		c.Removed = Theirs
+	}
+	if b.isText() && o.isText() && t.isText() {
+		if c.Removed == "" {
+			merged, ok := mergeLines(string(b.data), string(o.data), string(t.data))
+			// Lines that merge well can still leave broken JSON behind.
+			if ok && (kind == Other || parse(kind, []byte(merged)).root != nil) {
+				return []byte(merged)
+			}
+		}
+		c.Base, c.Ours, c.Theirs = b.text(), o.text(), t.text()
+		c.Text = isMultiline(c.Base, c.Ours, c.Theirs)
+	}
+	switch chosen := m.conflict(c, o, t).(type) {
+	case file:
+		return chosen.data
+	case string:
+		if kind != Other && parse(kind, []byte(chosen)).root == nil {
+			m.fail("the resolution is not a valid %s", kind)
+		}
+		return []byte(chosen)
+	default:
+		m.fail("the resolution of a whole file must be a text")
+		return nil
+	}
 }
