@@ -342,7 +342,8 @@ implementation:
   with Shift by one grid step.
 - **Context menus** (`components/ContextMenu.tsx`) on nodes, selections,
   wires and the empty canvas; a double-click on the canvas opens
-  **Quick-Add** (`components/QuickAdd.tsx`, search and Enter); dropping a
+  **Quick-Add** (`components/QuickAdd.tsx`, search and Enter); a click on a
+  palette entry adds the node in the middle of the visible canvas; dropping a
   palette entry or an unconnected node onto a wire splices it in
   (`insertNodeOnEdge`, `spliceNodeIntoEdge`).
 - **Shortcuts** (`hooks/useEditorShortcuts.ts`): `Ctrl+Z/Y`, `Ctrl+S`

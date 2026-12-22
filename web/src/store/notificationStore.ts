@@ -7,18 +7,19 @@ export interface Toast {
   type: ToastType;
   message: string;
   duration: number;
-  /** A link that opens in a new tab. */
-  link?: ToastLink;
+  /** What can be done about it: a link (opens in a new tab) or an action. */
+  links: ToastLink[];
 }
 
 export interface ToastLink {
   label: string;
-  href: string;
+  href?: string;
+  onClick?: () => void;
 }
 
 interface NotificationState {
   toasts: Toast[];
-  notify: (type: ToastType, message: string, duration?: number, link?: ToastLink) => void;
+  notify: (type: ToastType, message: string, duration?: number, ...links: ToastLink[]) => void;
   dismiss: (id: string) => void;
 }
 
@@ -37,14 +38,14 @@ const DEFAULT_DURATION: Record<ToastType, number> = {
  */
 export const useNotificationStore = create<NotificationState>((set) => ({
   toasts: [],
-  notify: (type, message, duration, link) => {
+  notify: (type, message, duration, ...links) => {
     const id = String(++nextToastId);
     set((state) => ({
-      toasts: [...state.toasts, { id, type, message, duration: duration ?? DEFAULT_DURATION[type], link }],
+      toasts: [...state.toasts, { id, type, message, duration: duration ?? DEFAULT_DURATION[type], links }],
     }));
   },
   dismiss: (id) => set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== id) })),
 }));
 
-export const notify = (type: ToastType, message: string, duration?: number, link?: ToastLink) =>
-  useNotificationStore.getState().notify(type, message, duration, link);
+export const notify = (type: ToastType, message: string, duration?: number, ...links: ToastLink[]) =>
+  useNotificationStore.getState().notify(type, message, duration, ...links);

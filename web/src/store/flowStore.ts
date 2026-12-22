@@ -550,11 +550,16 @@ export const useFlowStore = create<FlowState>((set, get) => {
 
     deployAll: async () => {
       let count = 0;
+      const inSubflow = !!get().subflow;
       if (selectCanDeploy(get())) {
         await get().deploy();
         count++;
+      } else if (inSubflow) {
+        await get().flushSave();
+        if (get().saveState === 'error') throw new Error(get().saveError || 'Saving the subflow failed');
       }
-      if (selectModifiedOtherFlows(get()).length > 0) {
+      // The save of a subflow just now may have changed flows the list does not show as changed yet.
+      if (inSubflow || selectModifiedOtherFlows(get()).length > 0) {
         const response = await api.deployAllFlows(get().deployMode === 'nodes' ? 'nodes' : 'flows');
         count += applyDeployResults(response.results.filter((result) => result.flowId !== get().selectedFlowId));
       }

@@ -3,10 +3,12 @@ import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import type { NodeMetadata } from '../types/node';
 import { NodeIcon } from './CategoryIcon';
-import { getCategoryColor, sortCategories } from '../utils/nodeCategories';
+import { getCategoryColor, nodeTypeStyle, sortCategories } from '../utils/nodeCategories';
 import { useNodeTypesStore } from '../store/nodeTypesStore';
 import { useFlowStore } from '../store/flowStore';
-import { isHiddenType, subflowIdOf } from '../lib/subflows';
+import { useSubflowStore } from '../store/subflowStore';
+import { useEditorStore } from '../store/editorStore';
+import { placeableTypes, subflowIdOf } from '../lib/subflows';
 
 const COLLAPSED_KEY = 'go-red.palette.collapsed';
 
@@ -27,17 +29,27 @@ export function groupByCategory(nodeTypes: NodeMetadata[]): Record<string, NodeM
   return grouped;
 }
 
-/** Filters node types by name, type, description or tag. */
+/** 0 for an exact name or type, up to 3 for a match in the description or a tag only. */
+function matchRank(node: NodeMetadata, needle: string): number {
+  const names = [node.name.toLowerCase(), node.type.toLowerCase()];
+  if (names.includes(needle)) return 0;
+  if (names.some((name) => name.startsWith(needle))) return 1;
+  return names.some((name) => name.includes(needle)) ? 2 : 3;
+}
+
+/** Filters node types by name, type, description or tag; matches in the name come first. */
 export function filterNodeTypes(nodeTypes: NodeMetadata[], query: string): NodeMetadata[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return nodeTypes;
-  return nodeTypes.filter(
-    (node) =>
-      node.name.toLowerCase().includes(needle) ||
-      node.description?.toLowerCase().includes(needle) ||
-      node.type.toLowerCase().includes(needle) ||
-      node.tags?.some((tag) => tag.toLowerCase().includes(needle))
-  );
+  return nodeTypes
+    .filter(
+      (node) =>
+        node.name.toLowerCase().includes(needle) ||
+        node.description?.toLowerCase().includes(needle) ||
+        node.type.toLowerCase().includes(needle) ||
+        node.tags?.some((tag) => tag.toLowerCase().includes(needle))
+    )
+    .sort((a, b) => matchRank(a, needle) - matchRank(b, needle));
 }
 
 function readCollapsed(): Set<string> {
@@ -71,7 +83,11 @@ export interface SubflowActions {
   onDelete: (subflowId: string) => void;
 }
 
-/** A palette row is a miniature of the node: icon well in the category color plus the label. */
+/**
+ * A palette row is a miniature of the node: icon well in the category color
+ * plus the label. A click (or Enter) adds the node to the visible part of
+ * the canvas, dragging puts it where it is dropped.
+ */
 function NodePaletteItem({ node, subflowActions }: { node: NodeMetadata; subflowActions?: SubflowActions }) {
   const { t } = useTranslation();
   const subflowId = subflowIdOf(node.type);
@@ -83,7 +99,7 @@ function NodePaletteItem({ node, subflowActions }: { node: NodeMetadata; subflow
     [node.type]
   );
 
-  const color = getCategoryColor(node.category);
+  const requestAdd = useEditorStore((state) => state.requestAdd);
 
   return (
     <div
@@ -92,12 +108,24 @@ function NodePaletteItem({ node, subflowActions }: { node: NodeMetadata; subflow
       onDragStart={handleDragStart}
       title={node.description || node.name}
       data-testid={`palette-node-${node.type}`}
-      onDoubleClick={subflowId && subflowActions ? () => subflowActions.onEdit(subflowId) : undefined}
     >
-      <span className="flex items-center justify-center w-7 h-full text-white shrink-0" style={{ background: node.color || color.fill }}>
-        <NodeIcon icon={node.icon} category={node.category} className="w-3.5 h-3.5" />
-      </span>
-      <span className="px-2 text-xs text-fg truncate flex-1">{node.name}</span>
+      {/* Not a <button>: Firefox cannot drag from one. */}
+      <div
+        role="button"
+        tabIndex={0}
+        className="flex items-center flex-1 min-w-0 h-full rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+        onClick={() => requestAdd(node.type)}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          requestAdd(node.type);
+        }}
+      >
+        <span className="flex items-center justify-center w-7 h-full shrink-0" style={nodeTypeStyle(node.category, node.color)}>
+          <NodeIcon icon={node.icon} category={node.category} className="w-3.5 h-3.5" />
+        </span>
+        <span className="px-2 text-xs text-fg truncate flex-1">{node.name}</span>
+      </div>
       {subflowId && subflowActions && (
         <span className="flex items-center pr-1 gap-0.5">
           <button
@@ -133,7 +161,6 @@ interface CategorySectionProps {
 }
 
 function CategorySection({ category, nodes, isExpanded, onToggle, subflowActions }: CategorySectionProps) {
-  const { t } = useTranslation();
   const color = getCategoryColor(category);
   const Chevron = isExpanded ? ChevronDown : ChevronRight;
 
@@ -143,7 +170,6 @@ function CategorySection({ category, nodes, isExpanded, onToggle, subflowActions
         className="flex items-center w-full gap-2 px-1 py-1 rounded text-xs font-medium text-fg hover:bg-surface"
         onClick={onToggle}
         aria-expanded={isExpanded}
-        title={isExpanded ? t('palette.collapse') : t('palette.expand')}
       >
         <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ background: color.fill }} aria-hidden="true" />
         <span className="capitalize">{category}</span>
@@ -180,12 +206,9 @@ export function NodePalette(props: NodePaletteProps) {
   const storeNodeTypes = useNodeTypesStore((state) => state.nodeTypes);
   const storeLoading = useNodeTypesStore((state) => state.loading);
   const allNodeTypes = props.nodeTypes ?? storeNodeTypes;
-  // A subflow cannot contain itself: its own instance type is left out while it is open.
-  const openSubflowId = useFlowStore((state) => state.subflow?.id);
-  const nodeTypes = useMemo(
-    () => allNodeTypes.filter((node) => !isHiddenType(node.type) && (!openSubflowId || subflowIdOf(node.type) !== openSubflowId)),
-    [allNodeTypes, openSubflowId]
-  );
+  const openSubflowId = useFlowStore((state) => state.subflow?.id ?? null);
+  const subflows = useSubflowStore((state) => state.subflows);
+  const nodeTypes = useMemo(() => placeableTypes(allNodeTypes, subflows, openSubflowId), [allNodeTypes, subflows, openSubflowId]);
   const subflowActions = props.subflowActions;
   const loading = props.loading ?? storeLoading;
 
@@ -250,7 +273,7 @@ export function NodePalette(props: NodePaletteProps) {
           }}
         />
         {!searching && (
-          <kbd className="absolute right-2 top-1/2 -translate-y-1/2 px-1 rounded border border-line text-2xs text-faint font-mono" title={t('palette.shortcut')}>
+          <kbd className="absolute right-2 top-1/2 -translate-y-1/2 px-1 rounded border border-line text-2xs text-faint font-mono" aria-hidden="true">
             /
           </kbd>
         )}
@@ -273,19 +296,18 @@ export function NodePalette(props: NodePaletteProps) {
         </div>
       )}
 
-      <div className="mt-2 pt-2 border-t border-line">
-        {subflowActions && (
+      {subflowActions && (
+        <div className="mt-2 pt-2 border-t border-line">
           <button
-            className="mb-2 w-full flex items-center justify-center gap-1 px-2 py-1 rounded-md border border-dashed border-line-strong text-xs text-muted hover:text-fg hover:bg-surface"
+            className="w-full flex items-center justify-center gap-1 px-2 py-1 rounded-md border border-dashed border-line-strong text-xs text-muted hover:text-fg hover:bg-surface"
             onClick={subflowActions.onCreate}
             data-testid="palette-new-subflow"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             {t('palette.newSubflow')}
           </button>
-        )}
-        <div className="text-2xs text-faint">{t('palette.hint')}</div>
-      </div>
+        </div>
+      )}
     </div>
   );
 }

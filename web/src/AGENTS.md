@@ -121,7 +121,8 @@ tray is open at a time),
 `sidebarTab` (`'info' | 'debug' | 'context' | 'config' | null`), `showExport`, `showImport`,
 `showShortcuts`, `showChanges`, `showLibrary`, `showVersions`,
 `searchQuery` (null = closed), `pendingSelection` (applied by the canvas
-after a paste), `pendingReveal` (a node to select and centre, survives
+after a paste), `pendingAdd` (a node type clicked in the palette, added in the
+middle of the visible canvas), `pendingReveal` (a node to select and centre, survives
 opening its flow).
 `resetForFlow()` forgets per-flow UI state when another flow opens.
 
@@ -146,7 +147,8 @@ change all the time.
 
 ### `notificationStore.ts`
 
-Toasts. `notify(type, message, duration?, link?)` works outside React so stores and
+Toasts. `notify(type, message, duration?, ...links)` works outside React (a link has
+an `href` or an `onClick`; `deployLink()` in `editorActions` is the Deploy button) so stores and
 the event binding can raise one; `ToastHost` renders them.
 
 ### `bindServerEvents.ts`
@@ -230,7 +232,7 @@ Node types describe their configuration in `NodeMetadata.configSchema`
 `index.ts` initializes i18next with `en` and `de` (`detectLanguage`: stored
 `go-red.language`, else the browser language, else English; `setLanguage`).
 Keys are grouped by surface: `app`, `language`, `header`, `context`,
-`quickAdd`, `shortcuts`, `theme`, `empty`, `tabs`, `palette`, `canvas`,
+`quickAdd`, `shortcuts`, `keys` (names on the keyboard), `theme`, `empty`, `tabs`, `palette`, `canvas`,
 `sidebar`, `debug`, `config`, `validation`, `widgets`, `export`, `import`,
 `status`, `toast`, `flowStatus`, `auth`, `common`. Add every key to both
 files; `de.ts` is typed as `TranslationResource` (the shape of `en.ts`), so

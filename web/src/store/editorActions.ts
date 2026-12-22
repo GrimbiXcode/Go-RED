@@ -2,7 +2,7 @@ import i18n from '../i18n';
 import { hasUndeployedChanges, useFlowStore } from './flowStore';
 import { generateId } from '../utils/id';
 import { useEditorStore } from './editorStore';
-import { notify } from './notificationStore';
+import { notify, type ToastLink } from './notificationStore';
 import { clipFromSelection, materializeClip, readClipboard, writeClipboard, type Clip } from '../lib/clipboard';
 import { withConfigNodes } from '../lib/configNodes';
 import { useLibraryStore } from './libraryStore';
@@ -26,6 +26,19 @@ import type { LibraryItem } from '../types/generated';
  */
 
 const t = (key: string, options?: Record<string, unknown>) => i18n.t(key, options);
+
+/** Deploys the open flow and says how it went. */
+export async function deployOpenFlow(): Promise<void> {
+  try {
+    await useFlowStore.getState().deploy();
+    notify('success', t('toast.deployed'));
+  } catch (error) {
+    notify('error', t('toast.deployFailed', { message: errorMessage(error) }));
+  }
+}
+
+/** The Deploy button of a toast that says something is not running yet. */
+export const deployLink = (): ToastLink => ({ label: t('header.deploy'), onClick: () => void deployOpenFlow() });
 
 /** The selected nodes, without a subflow's input and output pseudo nodes (they cannot be copied, grouped or moved into a subflow). */
 function selection(): string[] {
@@ -223,10 +236,7 @@ export async function showOnDashboard(source: { nodeId?: string; connectionId?: 
   const wire = flow.connections.find((c) => c.id === source.connectionId);
   const from = flow.nodes[wire?.sourceNode ?? source.nodeId ?? ''];
   if (!from) return null;
-  if (!canShowOnDashboard(from)) {
-    notify('info', t('toast.noPoint')); // the wire of a command node without a data point
-    return null;
-  }
+  if (!canShowOnDashboard(from)) return null; // the menus do not offer it
   const port = wire?.sourcePort ?? outputPortIds(metadataOf(from.type), from.config)[0];
   const name = from.name || metadataOf(from.type)?.name || from.type;
   const points = usePointStore.getState();
@@ -260,7 +270,8 @@ export async function showOnDashboard(source: { nodeId?: string; connectionId?: 
       await points.addTile(HOME_DASHBOARD, { point: path, section: flow.name });
       deployed = flow.status === 'running' && !hasUndeployedChanges(useFlowStore.getState());
     }
-    notify(deployed ? 'success' : 'info', t(deployed ? 'toast.onDashboard' : 'toast.onDashboardDeploy', { name }), 12000, { label: t('toast.openDashboard'), href: DASHBOARD_URL });
+    // Without a deploy the tile stays empty: offer it.
+    notify(deployed ? 'success' : 'info', t('toast.onDashboard', { name }), 12000, ...(deployed ? [] : [deployLink()]), { label: t('toast.openDashboard'), href: DASHBOARD_URL });
     return path;
   } catch (error) {
     notify('error', t('toast.dashboardFailed', { error: errorMessage(error) }));

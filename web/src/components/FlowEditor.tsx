@@ -45,7 +45,7 @@ import { errorMessage } from '../utils/errors';
 import { NoFlowsState } from './EmptyStates';
 import { ShortcutHelp } from './ShortcutHelp';
 import type { NodeContainer } from '../types/generated';
-import { copySelection, duplicateSelection, insertFromLibrary, pasteClipboard } from '../store/editorActions';
+import { copySelection, deployOpenFlow, duplicateSelection, insertFromLibrary, pasteClipboard } from '../store/editorActions';
 import { useEditorShortcuts } from '../hooks/useEditorShortcuts';
 
 export function FlowEditor() {
@@ -64,8 +64,10 @@ export function FlowEditor() {
   const loadSubflows = useSubflowStore((state) => state.loadSubflows);
   const createSubflow = useSubflowStore((state) => state.createSubflow);
   const deleteSubflow = useSubflowStore((state) => state.deleteSubflow);
+  const usersOf = useSubflowStore((state) => state.usersOf);
   const saveState = useFlowStore((state) => state.saveState);
   const saveError = useFlowStore((state) => state.saveError);
+  const conflict = useFlowStore((state) => state.conflict);
   const canDeploy = useFlowStore(selectCanDeploy);
   const canUndeploy = useFlowStore(selectCanUndeploy);
   const canUndo = useFlowStore(selectCanUndo);
@@ -77,7 +79,6 @@ export function FlowEditor() {
   const selectFlow = useFlowStore((state) => state.selectFlow);
   const createFlow = useFlowStore((state) => state.createFlow);
   const deleteFlow = useFlowStore((state) => state.deleteFlow);
-  const deploy = useFlowStore((state) => state.deploy);
   const deployAll = useFlowStore((state) => state.deployAll);
   const restartAll = useFlowStore((state) => state.restartAll);
   const deployMode = useFlowStore((state) => state.deployMode);
@@ -169,8 +170,15 @@ export function FlowEditor() {
       onEdit: editSubflow,
       onDelete: async (id: string) => {
         const target = useSubflowStore.getState().subflows.find((sf) => sf.id === id);
-        if (!window.confirm(t('subflow.confirmDelete', { name: target?.name || id }))) return;
+        const name = target?.name || id;
         try {
+          await flushSave(); // the open flow may just have got or lost an instance
+          const users = await usersOf(id);
+          if (users.length > 0) {
+            notify('warning', t('subflow.inUse', { name, users: users.join(', ') }));
+            return;
+          }
+          if (!window.confirm(t('subflow.confirmDelete', { name }))) return;
           await deleteSubflow(id);
           notify('success', t('toast.subflowDeleted'));
           if (id === subflowId) navigate('/', { replace: true });
@@ -179,7 +187,7 @@ export function FlowEditor() {
         }
       },
     }),
-    [createSubflow, deleteSubflow, editSubflow, navigate, subflowId, t]
+    [createSubflow, deleteSubflow, usersOf, flushSave, editSubflow, navigate, subflowId, t]
   );
 
   const leaveSubflow = useCallback(() => {
@@ -220,18 +228,6 @@ export function FlowEditor() {
     [duplicateFlow, navigate, t]
   );
 
-  const handleDeploy = useCallback(async () => {
-    try {
-      await deploy();
-      notify('success', t('toast.deployed'));
-    } catch (error) {
-      notify('error', t('toast.deployFailed', { message: errorMessage(error) }));
-    }
-  }, [deploy, t]);
-
-  const shortcutDeploy = useCallback(() => {
-    if (canDeploy) void handleDeploy();
-  }, [canDeploy, handleDeploy]);
   const shortcutExport = useCallback(() => {
     if (flow) setShowExport(true);
   }, [flow, setShowExport]);
@@ -246,18 +242,6 @@ export function FlowEditor() {
     duplicateSelection();
   }, []);
   const shortcutSearch = useCallback(() => openSearch(), [openSearch]);
-
-  useEditorShortcuts({
-    undo,
-    redo,
-    deploy: shortcutDeploy,
-    exportFlow: shortcutExport,
-    help: shortcutHelp,
-    copy: shortcutCopy,
-    paste: shortcutPaste,
-    duplicate: shortcutDuplicate,
-    search: shortcutSearch,
-  });
 
   const handleSelectFlow = useCallback(
     (id: string) => {
@@ -302,12 +286,30 @@ export function FlowEditor() {
     }
   }, [deployAll, t]);
 
+  const shortcutDeploy = useCallback(() => {
+    if (subflow) {
+      if (modifiedFlows.length > 0) void handleDeployAll();
+    } else if (canDeploy) void deployOpenFlow();
+  }, [subflow, modifiedFlows, handleDeployAll, canDeploy]);
+
+  useEditorShortcuts({
+    undo,
+    redo,
+    deploy: shortcutDeploy,
+    exportFlow: shortcutExport,
+    help: shortcutHelp,
+    copy: shortcutCopy,
+    paste: shortcutPaste,
+    duplicate: shortcutDuplicate,
+    search: shortcutSearch,
+  });
+
   const runningFlows = useMemo(() => flows.filter((f) => f.status === 'running').length, [flows]);
 
   const handleRestartAll = useCallback(async () => {
     try {
       const count = await restartAll();
-      notify('success', t('toast.deployedAll', { count }));
+      notify('success', t('toast.restartedAll', { count }));
     } catch (error) {
       notify('error', t('toast.deployFailed', { message: errorMessage(error) }));
     }
@@ -390,13 +392,14 @@ export function FlowEditor() {
       <ConflictDialog />
       <Header
         hasFlow={!!flow && !subflow}
+        inSubflow={!!subflow}
         hasChanges={hasChanges}
         canDeploy={canDeploy}
         canUndeploy={canUndeploy}
         canUndo={canUndo}
         canRedo={canRedo}
         modifiedFlows={modifiedFlows.length}
-        onDeploy={handleDeploy}
+        onDeploy={() => void deployOpenFlow()}
         onDeployAll={handleDeployAll}
         onRestartAll={handleRestartAll}
         runningFlows={runningFlows}
@@ -405,12 +408,13 @@ export function FlowEditor() {
         onUndeploy={handleUndeploy}
         onUndo={undo}
         onRedo={redo}
-        onExport={() => (flow ? setShowExport(true) : notify('error', t('toast.noFlowToExport')))}
+        onExport={() => setShowExport(true)}
         onImport={() => setShowImport(true)}
         onSearch={() => openSearch()}
         onLibrary={() => setShowLibrary(true)}
         onVersions={() => setShowVersions(true)}
         onDevices={() => setShowDevices(true)}
+        onShortcuts={() => setShowShortcuts(true)}
         onShowChanges={() => setShowChanges(true)}
       />
 
@@ -454,7 +458,7 @@ export function FlowEditor() {
         <SidebarTabs activeTabId={sidebarTab} onSelectTab={(id) => toggleSidebarTab(id as SidebarTab)} tabs={sidebarTabs} />
       </div>
 
-      <StatusBar flow={flow} saveState={saveState} saveError={saveError} />
+      <StatusBar flow={flow} saveState={saveState} saveError={conflict ? t('conflict.title') : saveError} />
 
       {configGroup && <GroupEditTray key={configGroup.id} group={configGroup} onClose={closeConfig} />}
 
@@ -481,7 +485,7 @@ export function FlowEditor() {
         <ChangesDialog
           flow={flow}
           canDeploy={canDeploy}
-          onDeploy={() => void handleDeploy()}
+          onDeploy={() => void deployOpenFlow()}
           onClose={() => setShowChanges(false)}
           onPick={(nodeId) => {
             setShowChanges(false);

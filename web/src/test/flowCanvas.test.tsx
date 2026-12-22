@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { flowNodeToCanvasNode, connectionToEdge, mergeCanvasNodes, lostPorts } from '../components/FlowCanvas';
+import { freePosition } from '../lib/layout';
 import type { InternalNode } from '@xyflow/react';
 import type { CanvasNode } from '../components/canvasTypes';
 import type { FlowNode, NodeRegistry } from '../types/flow';
@@ -108,5 +109,16 @@ describe('lostPorts', () => {
     expect(lostPorts(canvasNode, internal({ source: [], target: [] }))).toBe(false);
     expect(lostPorts({ ...canvasNode, measured: undefined }, internal())).toBe(false);
     expect(lostPorts(canvasNode, undefined)).toBe(false);
+  });
+});
+
+describe('freePosition', () => {
+  it('centers the first node and puts the next ones beside it, never on top', () => {
+    const at = { x: 400, y: 300 };
+    const taken: { x: number; y: number }[] = [];
+    for (let i = 0; i < 12; i++) taken.push(freePosition(taken, at));
+    expect(taken[0]).toEqual({ x: 340, y: 280 });
+    expect(taken[1]).toEqual({ x: 520, y: 280 });
+    for (const a of taken) for (const b of taken) if (a !== b) expect(Math.abs(a.x - b.x) >= 140 || Math.abs(a.y - b.y) >= 36).toBe(true);
   });
 });

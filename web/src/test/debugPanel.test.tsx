@@ -42,15 +42,15 @@ describe('DebugPanel', () => {
     useFlowStore.setState({ flow: null });
   });
 
-  it('asks for a flow when none is open', () => {
+  it('stays empty when no flow is open', () => {
     render(<DebugPanel />);
-    expect(screen.getByText('Select a flow to view its details')).toBeInTheDocument();
+    expect(screen.queryByText('No messages')).not.toBeInTheDocument();
     expect(screen.queryByTestId('debug-live')).not.toBeInTheDocument();
   });
 
-  it('shows the empty hint, the live indicator and the entry count', () => {
+  it('shows that there are no messages, the live indicator and the entry count', () => {
     render(<DebugPanel flowId="f" />);
-    expect(screen.getByText(/Nothing yet/)).toBeInTheDocument();
+    expect(screen.getByText('No messages')).toBeInTheDocument();
     expect(screen.getByTestId('debug-live')).toHaveAttribute('data-live', 'false');
     expect(screen.getByTestId('debug-summary')).toHaveTextContent('0 entries');
 
@@ -112,7 +112,7 @@ describe('DebugPanel', () => {
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(screen.queryAllByTestId('debug-message')).toHaveLength(0);
-    expect(screen.getByText(/Nothing yet/)).toBeInTheDocument();
+    expect(screen.getByText('No messages')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Clear' })).toBeDisabled();
   });
 });

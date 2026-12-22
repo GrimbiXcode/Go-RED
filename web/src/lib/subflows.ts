@@ -113,6 +113,20 @@ export function isHiddenType(type: string): boolean {
   return type === SUBFLOW_IN_TYPE || type === SUBFLOW_OUT_TYPE;
 }
 
+/**
+ * The types that can be placed while `openSubflowId` is open (null in a
+ * flow): no pseudo nodes, and no subflow that is the open one or places it,
+ * directly or through others, because the server refuses such a loop.
+ */
+export function placeableTypes(types: NodeMetadata[], subflows: Subflow[], openSubflowId: string | null): NodeMetadata[] {
+  const loops = new Set<string>(openSubflowId ? [openSubflowId] : []);
+  for (let size = 0; size !== loops.size; ) {
+    size = loops.size;
+    for (const sf of subflows) if (Object.values(sf.nodes || {}).some((node) => loops.has(subflowIdOf(node.type) ?? ''))) loops.add(sf.id);
+  }
+  return types.filter((type) => !isHiddenType(type.type) && !loops.has(subflowIdOf(type.type) ?? ''));
+}
+
 /** Every node type the editor knows: the server's, the pseudo nodes and one per subflow. */
 export function mergeNodeTypes(serverTypes: NodeMetadata[], subflows: Subflow[]): NodeMetadata[] {
   return [...serverTypes, ...pseudoNodeTypes(), ...subflows.map(subflowNodeType)];

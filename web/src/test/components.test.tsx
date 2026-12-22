@@ -2,7 +2,8 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { Header } from '../components/Header';
 import { FlowTabs } from '../components/FlowTabs';
-import { NodePalette } from '../components/NodePalette';
+import { NodePalette, filterNodeTypes } from '../components/NodePalette';
+import { useEditorStore } from '../store/editorStore';
 import { StatusBar } from '../components/StatusBar';
 import type { NodeMetadata } from '../types/node';
 import type { FlowSummary } from '../types/api';
@@ -156,6 +157,22 @@ describe('NodePalette', () => {
 
     fireEvent.change(search, { target: { value: 'nothing-matches' } });
     expect(screen.getByText('No nodes match your search')).toBeInTheDocument();
+  });
+
+  it('asks the canvas for a node on a click or Enter', () => {
+    useEditorStore.setState({ pendingAdd: null });
+    render(<NodePalette nodeTypes={nodeTypes} loading={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Debug' }));
+    expect(useEditorStore.getState().pendingAdd).toBe('debug');
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Inject' }), { key: 'Enter' });
+    expect(useEditorStore.getState().pendingAdd).toBe('inject');
+    useEditorStore.setState({ pendingAdd: null });
+  });
+
+  it('ranks a match in the name before one in the description', () => {
+    const named = (type: string, name: string, description = '') => ({ ...nodeTypes[0], id: type, type, name, description, tags: [] });
+    const types = [named('tls-config', 'TLS Config', 'for mqtt'), named('mqtt-broker', 'MQTT Broker'), named('mqtt in', 'MQTT in'), named('mqtt', 'mqtt')];
+    expect(filterNodeTypes(types, 'mqtt').map((n) => n.type)).toEqual(['mqtt', 'mqtt-broker', 'mqtt in', 'tls-config']);
   });
 
   it('puts the node type into the drag payload', () => {
