@@ -50,6 +50,31 @@ messages per second per core. The old README claim of "> 100,000
 messages/second" is therefore true for simple Go-node flows and false for
 flows with a function node on one core; the table is what to quote.
 
+## Function node and large messages
+
+The Function node copies a message into JavaScript on demand: a property
+holding a large map, array or buffer (32 values or 4 KB and more) is
+converted when the code first reads it. What the code never reads is copied
+from Go to Go on the way out. The node alone, without an engine, with a
+payload of 1000 rows of three fields (2026-12-22, 4 vCPU Xeon @ 2.30 GHz,
+`-benchtime 0.4s -count 4`):
+
+```bash
+go test ./internal/nodes/function -run '^$' -bench Receive
+```
+
+| Code | Everything copied (before) | On demand |
+|---|---|---|
+| changes `msg.topic`, payload untouched | 2.1 ms | 0.35 ms |
+| reads `msg.payload.status` next to the rows | 2.1 – 2.3 ms | 0.35 ms |
+| sums up the rows, replaces the payload by the sum | 2.0 – 2.2 ms | 1.8 – 2.0 ms |
+| changes every row | 2.6 – 3.1 ms | 2.8 – 3.1 ms |
+| small message | 2.5 – 2.8 µs | 2.3 – 2.6 µs |
+
+An array is converted as a whole, so code that reads one row of
+`msg.payload` pays for all of them. Values from `flow.get` and `global.get`
+are still converted right away, because the context store may share them.
+
 ## Extensions
 
 Nodes in another process (`docs/EXTENSIONS.md`), small messages, source →

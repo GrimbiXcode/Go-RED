@@ -63,6 +63,7 @@ type Node struct {
 	usesDone bool
 
 	vm         *goja.Runtime
+	conv       *converter
 	onMessage  goja.Callable
 	onStart    goja.Callable
 	onStop     goja.Callable
@@ -132,6 +133,7 @@ func (n *Node) SetConfig(config map[string]any) error {
 	n.cfg = cfg
 	n.usesDone = strings.Contains(cfg.Code, "node.done")
 	n.vm = goja.New()
+	n.conv = &converter{vm: n.vm}
 	n.sem = semaphore.NewWeighted(1)
 	n.ready = make(chan struct{})
 	n.closing = make(chan struct{})
@@ -280,7 +282,7 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 		nodeArg = n.messageNode(done)
 	}
 
-	input := toJS(n.vm, msg)
+	input := n.conv.toJS(msg)
 	v, err := n.guard(ctx, func() (goja.Value, error) {
 		return n.onMessage(goja.Undefined(), input, nodeArg)
 	})
@@ -364,24 +366,24 @@ func rejection(v goja.Value) error {
 	return errors.New(v.String())
 }
 
-// sendResult sends a return value or node.send argument the Node-RED way.
-// Every message after the first is a deep copy: goja exports one JavaScript
-// object once, so [msg, msg] would otherwise send the same map twice.
+// sendResult sends the value the code returned.
 func (n *Node) sendResult(out registry.Output, v goja.Value) error {
-	sent := 0
-	send := func(port int, m registry.Msg) {
-		if sent > 0 {
-			m = registry.CloneMsg(m)
-		}
-		sent++
-		out.Send(port, m)
+	result, err := n.conv.fromJS(v)
+	if err != nil {
+		return errors.New(errorText(err))
 	}
-	switch t := fromJS(v).(type) {
+	return n.send(out, result)
+}
+
+// send sends an exported return value or node.send argument the Node-RED
+// way. The messages share nothing, also when [msg, msg] sends one twice.
+func (n *Node) send(out registry.Output, result any) error {
+	switch t := result.(type) {
 	case nil:
 		return nil
 	case map[string]any:
 		if n.cfg.Outputs > 0 {
-			send(0, t)
+			out.Send(0, t)
 		}
 		return nil
 	case []any:
@@ -392,13 +394,13 @@ func (n *Node) sendResult(out registry.Output, v goja.Value) error {
 			switch e := entry.(type) {
 			case nil:
 			case map[string]any:
-				send(port, e)
+				out.Send(port, e)
 			case []any:
 				for _, m := range e {
 					switch mm := m.(type) {
 					case nil:
 					case map[string]any:
-						send(port, mm)
+						out.Send(port, mm)
 					default:
 						return fmt.Errorf("function tried to send a message of type %s", jsType(m))
 					}
@@ -421,7 +423,10 @@ func (n *Node) sendLegacy(out registry.Output, v, input goja.Value) error {
 	if v == nil || goja.IsUndefined(v) {
 		v = input
 	}
-	result := fromJS(v)
+	result, err := n.conv.fromJS(v)
+	if err != nil {
+		return errors.New(errorText(err))
+	}
 	if m, ok := result.(map[string]any); ok {
 		out.Send(0, m)
 		return nil

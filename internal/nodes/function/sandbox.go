@@ -38,7 +38,7 @@ func (n *Node) installGlobals() {
 
 	util := vm.NewObject()
 	_ = util.Set("cloneMessage", func(call goja.FunctionCall) goja.Value {
-		return toJS(vm, fromJS(call.Argument(0)))
+		return n.conv.toJS(n.conv.mustFromJS(call.Argument(0)))
 	})
 	red := vm.NewObject()
 	_ = red.Set("util", util)
@@ -80,13 +80,13 @@ func (n *Node) fillNodeObject(obj *goja.Object) {
 	_ = obj.Set("outputCount", n.cfg.Outputs)
 
 	_ = obj.Set("send", func(call goja.FunctionCall) goja.Value {
-		if err := n.sendResult(n.out, call.Argument(0)); err != nil {
+		if err := n.send(n.out, n.conv.mustFromJS(call.Argument(0))); err != nil {
 			panic(vm.NewGoError(err))
 		}
 		return goja.Undefined()
 	})
 	_ = obj.Set("status", func(call goja.FunctionCall) goja.Value {
-		n.rt.Status(statusOf(call.Argument(0)))
+		n.rt.Status(statusOf(n.conv.mustFromJS(call.Argument(0))))
 		return goja.Undefined()
 	})
 	_ = obj.Set("log", func(call goja.FunctionCall) goja.Value {
@@ -101,7 +101,7 @@ func (n *Node) fillNodeObject(obj *goja.Object) {
 	})
 	_ = obj.Set("error", func(call goja.FunctionCall) goja.Value {
 		var msg registry.Msg
-		if m, ok := fromJS(call.Argument(1)).(map[string]any); ok {
+		if m, ok := n.conv.mustFromJS(call.Argument(1)).(map[string]any); ok {
 			msg = m
 		}
 		n.rt.Error(rejection(call.Argument(0)), msg)
@@ -125,8 +125,8 @@ func (n *Node) messageNode(done func(error)) *goja.Object {
 	return obj
 }
 
-func statusOf(v goja.Value) registry.Status {
-	switch t := fromJS(v).(type) {
+func statusOf(v any) registry.Status {
+	switch t := v.(type) {
 	case map[string]any:
 		s := registry.Status{}
 		s.Fill, _ = t["fill"].(string)
@@ -210,17 +210,17 @@ func (n *Node) contextObject(scope registry.ContextScope) *goja.Object {
 			return reply(cb, goja.Undefined())
 		}
 		name := storeArg(args, 1)
-		if keys, ok := fromJS(args[0]).([]any); ok {
+		if keys, ok := n.conv.mustFromJS(args[0]).([]any); ok {
 			values := make([]any, len(keys))
 			for i, k := range keys {
 				s, key := target(fmt.Sprint(k), name)
 				values[i] = contextGet(s, key)
 			}
-			return reply(cb, toJSOrUndefined(vm, values, true))
+			return reply(cb, n.toJSOrUndefined(values, true))
 		}
 		s, key := target(args[0].String(), name)
 		v := contextGet(s, key)
-		return reply(cb, toJSOrUndefined(vm, v, v != nil))
+		return reply(cb, n.toJSOrUndefined(v, v != nil))
 	})
 	_ = obj.Set("set", func(call goja.FunctionCall) goja.Value {
 		cb, args := callback(call.Arguments)
@@ -232,8 +232,8 @@ func (n *Node) contextObject(scope registry.ContextScope) *goja.Object {
 			value = args[1]
 		}
 		name := storeArg(args, 2)
-		if keys, ok := fromJS(args[0]).([]any); ok {
-			values, _ := fromJS(value).([]any)
+		if keys, ok := n.conv.mustFromJS(args[0]).([]any); ok {
+			values, _ := n.conv.mustFromJS(value).([]any)
 			for i, k := range keys {
 				var v any
 				if i < len(values) {
@@ -246,7 +246,7 @@ func (n *Node) contextObject(scope registry.ContextScope) *goja.Object {
 			return reply(cb, goja.Undefined())
 		}
 		if s, key := target(args[0].String(), name); s != nil {
-			contextSet(s, key, fromJS(value))
+			contextSet(s, key, n.conv.mustFromJS(value))
 		}
 		return reply(cb, goja.Undefined())
 	})
@@ -261,16 +261,18 @@ func (n *Node) contextObject(scope registry.ContextScope) *goja.Object {
 				keys = append(keys, k)
 			}
 		}
-		return reply(cb, toJS(vm, keys))
+		return reply(cb, n.conv.toJS(keys))
 	})
 	return obj
 }
 
-func toJSOrUndefined(vm *goja.Runtime, v any, present bool) goja.Value {
+// toJSOrUndefined converts a context value. The store keeps v and may hand it
+// to others, so nothing of it is left for later.
+func (n *Node) toJSOrUndefined(v any, present bool) goja.Value {
 	if !present {
 		return goja.Undefined()
 	}
-	return toJS(vm, v)
+	return n.conv.toJSNow(v)
 }
 
 // contextGet reads key (a path such as "a.b[0]") from s.
