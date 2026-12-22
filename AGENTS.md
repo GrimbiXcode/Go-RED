@@ -93,6 +93,7 @@ docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, pl
 
 ## Where to read more
 
+- `docs/CONFIGURATION.md` - flags, environment, YAML file, users
 - `docs/PROTOCOL.md` - REST, WebSocket, schemas, auth, config, persistence format
 - `docs/ARCHITECTURE.md` - components, dispatch, lifecycle, events, editor
 - `docs/NODE_DEVELOPMENT.md` - writing a node, `internal/nodes/base`, cancellation
