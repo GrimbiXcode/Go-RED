@@ -24,11 +24,13 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/cmd/go-red/websocket"
 	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
+	"github.com/GrimbiXcode/Go-RED/internal/dashboard"
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
 	"github.com/GrimbiXcode/Go-RED/internal/extension"
 	"github.com/GrimbiXcode/Go-RED/internal/history"
 	"github.com/GrimbiXcode/Go-RED/internal/nodered"
+	"github.com/GrimbiXcode/Go-RED/internal/points"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/state"
 	"github.com/GrimbiXcode/Go-RED/internal/webui"
@@ -62,6 +64,7 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/mqttbroker"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/mqttin"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/mqttout"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/point"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/rangenode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/rbe"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/serialin"
@@ -161,7 +164,19 @@ func main() {
 		os.Exit(1)
 	}
 
+	pointManager, err := points.Open(data)
+	if err != nil {
+		slog.Error("failed to open the data points", "err", err)
+		os.Exit(1)
+	}
+	dashboards, err := dashboard.Open(data)
+	if err != nil {
+		slog.Error("failed to open the dashboards", "err", err)
+		os.Exit(1)
+	}
+
 	flowEngine := engine.NewFlowEngine(engine.EngineConfig{
+		Points:              pointManager,
 		MessageBufferSize:   config.MaxMessages,
 		MaxInflightPerFlow:  config.MaxInflight,
 		DefaultTimeout:      30 * time.Second,
@@ -195,6 +210,8 @@ func main() {
 			WebDir:              config.WebUIDir,
 			Library:             state.NewLibrary(data),
 			Project:             newProject(data.Project()),
+			Points:              pointManager,
+			Dashboards:          dashboards,
 			AuthToken:           config.AuthToken,
 			AllowedOrigins:      config.AllowedOrigins,
 			RateLimitPerMinute:  config.RateLimit,
@@ -337,6 +354,11 @@ type server struct {
 	library *state.Library
 	// project is nil likewise.
 	project *history.Repo
+	// points and dashboards are nil likewise.
+	points     *points.Manager
+	dashboards *dashboard.Store
+	// allowedOrigins is the origin policy, for the dashboard socket.
+	allowedOrigins []string
 }
 
 // routerOptions is the part of the configuration the HTTP layer needs.
@@ -344,6 +366,8 @@ type routerOptions struct {
 	WebDir             string
 	Library            *state.Library
 	Project            *history.Repo
+	Points             *points.Manager
+	Dashboards         *dashboard.Store
 	AuthToken          string
 	AllowedOrigins     []string
 	RateLimitPerMinute int
@@ -362,7 +386,7 @@ func newRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.W
 	if ws != nil {
 		notify = ws
 	}
-	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, web: webHandler(opts.WebDir)}
+	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, points: opts.Points, dashboards: opts.Dashboards, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
 	limiter := newRateLimiter(opts.RateLimitPerMinute)
 	auth := newAuthenticator(opts)
 	logins := newRateLimiter(opts.RateLimitPerMinute)
@@ -399,6 +423,16 @@ func newRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.W
 	mux.HandleFunc("GET /api/library/{kind}/{path...}", s.handleGetLibraryItem)
 	mux.HandleFunc("PUT /api/library/{kind}/{path...}", s.handlePutLibraryItem)
 	mux.HandleFunc("DELETE /api/library/{kind}/{path...}", s.handleDeleteLibraryItem)
+	mux.HandleFunc("GET /api/points", s.handleListPoints)
+	mux.HandleFunc("POST /api/points", s.handleCreatePoint)
+	mux.HandleFunc("GET /api/points/{path...}", s.handleGetPoint)
+	mux.HandleFunc("PUT /api/points/{path...}", s.handlePutPoint)
+	mux.HandleFunc("DELETE /api/points/{path...}", s.handleDeletePoint)
+	mux.HandleFunc("GET /api/dashboards", s.handleListDashboards)
+	mux.HandleFunc("GET /api/dashboards/{id}", s.handleGetDashboard)
+	mux.HandleFunc("GET /api/dashboards/{id}/live", s.handleLive)
+	mux.HandleFunc("POST /api/dashboards/{id}/tiles", s.handleAddTile)
+	mux.HandleFunc("DELETE /api/dashboards/{id}/tiles/{tile}", s.handleRemoveTile)
 	mux.HandleFunc("GET /api/nodes", s.handleGetNodes)
 	mux.HandleFunc("GET /api/nodes/{type}", s.handleGetNode)
 	// Node-RED's admin API (adminapi.go, contextapi.go).
@@ -449,7 +483,8 @@ func webHandler(dir string) http.Handler {
 // spaHandler serves the built WebUI from fsys. Existing files are served
 // as-is; any other extension-less path falls back to index.html so
 // client-side routes survive a reload. Missing files with an extension are
-// a plain 404.
+// a plain 404. Dashboards (/d/...) are a page of their own,
+// dashboard.html.
 func spaHandler(fsys fs.FS) http.Handler {
 	files := http.FileServer(http.FS(fsys))
 
@@ -469,7 +504,11 @@ func spaHandler(fsys fs.FS) http.Handler {
 			return
 		}
 
-		f, err := fsys.Open("index.html")
+		page := "index.html"
+		if clean == "/d" || strings.HasPrefix(clean, "/d/") {
+			page = "dashboard.html"
+		}
+		f, err := fsys.Open(page)
 		if err != nil {
 			http.NotFound(w, r)
 			return
@@ -489,7 +528,7 @@ func spaHandler(fsys fs.FS) http.Handler {
 		// the request path at all: no "/index.html" redirect and no
 		// rejection of paths containing "..".
 		w.Header().Set("Cache-Control", "no-cache")
-		http.ServeContent(w, r, "index.html", info.ModTime(), content)
+		http.ServeContent(w, r, page, info.ModTime(), content)
 	})
 }
 

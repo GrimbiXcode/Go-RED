@@ -76,10 +76,14 @@ func newTestServer(t *testing.T) (*engine.FlowEngine, http.Handler) {
 func newTestServerWith(t *testing.T, opts routerOptions) (*engine.FlowEngine, http.Handler) {
 	t.Helper()
 	reg := registry.GetGlobalRegistry()
-	e := engine.NewFlowEngine(engine.EngineConfig{
+	config := engine.EngineConfig{
 		MessageBufferSize: 100,
 		DefaultTimeout:    5 * time.Second,
-	}, reg)
+	}
+	if opts.Points != nil {
+		config.Points = opts.Points
+	}
+	e := engine.NewFlowEngine(config, reg)
 	e.SetFlowStore(newMemoryFlowStore())
 	require.NoError(t, e.Start())
 	t.Cleanup(func() { e.Stop() })

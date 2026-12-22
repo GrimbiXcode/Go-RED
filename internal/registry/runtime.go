@@ -27,6 +27,21 @@ type DebugOutput struct {
 	Level string
 }
 
+// PointSource is the node that writes to a data point.
+type PointSource struct {
+	FlowID, NodeID, NodeName string
+}
+
+// PointSink takes the values of data points (internal/points), which
+// dashboards show.
+type PointSink interface {
+	// AttachPoint says that a running node writes to path, until detach is
+	// called.
+	AttachPoint(path string, src PointSource) (detach func())
+	// WritePoint sets the value of the point.
+	WritePoint(path string, value any, src PointSource) error
+}
+
 // RuntimeOptions are the services the engine wires into a NodeRuntime. Every
 // field is optional; a missing service makes the matching method a no-op,
 // which is what node unit tests rely on.
@@ -63,6 +78,8 @@ type RuntimeOptions struct {
 	GetNode func(nodeID string) (Node, bool)
 	// Debug writes a debug sidebar entry.
 	Debug func(DebugOutput)
+	// Points takes values for the dashboards.
+	Points PointSink
 	// Error reports a failed message; nil publishes a NodeErrorEvent on
 	// Events instead.
 	Error func(err error, msg Msg)
@@ -171,6 +188,28 @@ func (r *NodeRuntime) Error(err error, msg Msg) {
 			Err: err, Msg: msg, Timestamp: time.Now().UTC(),
 		})
 	}
+}
+
+func (r *NodeRuntime) pointSource() PointSource {
+	return PointSource{FlowID: r.FlowID, NodeID: r.NodeID, NodeName: r.NodeName}
+}
+
+// AttachPoint announces that the node writes to the data point path for as
+// long as it runs: call it from Start and detach when Start returns.
+// Dashboards show a point nobody is attached to as stopped.
+func (r *NodeRuntime) AttachPoint(path string) (detach func()) {
+	if r == nil || r.opts.Points == nil {
+		return func() {}
+	}
+	return r.opts.Points.AttachPoint(path, r.pointSource())
+}
+
+// WritePoint sets the value of the data point path, for the dashboards.
+func (r *NodeRuntime) WritePoint(path string, value any) error {
+	if r == nil || r.opts.Points == nil {
+		return nil
+	}
+	return r.opts.Points.WritePoint(path, value, r.pointSource())
 }
 
 // Status sets the node's status indicator (node.status). Status nodes in the

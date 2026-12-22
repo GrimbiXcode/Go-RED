@@ -39,7 +39,7 @@ writes through `WriteFileAtomic`. They do not grow `engine.FlowStore`:
 
 | File | Contents |
 |---|---|
-| `datadir.go` | `DataDir` (layout of the data directory: `Flows`, `Backups`, `Quarantine`, `Subflows`, `SubflowBackups`, `SubflowQuarantine`, `Library`, `Project`, `Context`), `OpenDataDir`, `WriteFileAtomic` |
+| `datadir.go` | `DataDir` (layout of the data directory: `Flows`, `Backups`, `Quarantine`, `Subflows`, `SubflowBackups`, `SubflowQuarantine`, `Library`, `Project`, `Points`, `Dashboards`, `Context`; `QuarantineFile`), `OpenDataDir`, `WriteFileAtomic` |
 | `library.go` | `Library`, `NewLibrary`, `List`, `Get`, `Put`, `Delete`; path rules that keep every entry inside its folder |
 | `docstore.go` | `docStore[T]`: path check, `save`/`write` (backup optional), `load`, `decode` (migrate + fill), `loadAll` with quarantine, `remove`, backup naming, rotation and pruning |
 | `context.go` | `FileContextStorage`, `NewFileContextStorage`, `DefaultContextFlushInterval` |
@@ -59,6 +59,8 @@ writes through `WriteFileAtomic`. They do not grow `engine.FlowStore`:
 ├── subflows/<id>.json                      live subflows
 ├── library/<kind>/<path>.json              library entries (flows, functions, templates)
 ├── project/                               Git repository with versions (internal/history)
+├── points.json                             definitions of data points (internal/points)
+├── dashboards/<id>.json                    dashboards (internal/dashboard)
 ├── backups/<flowID>.<UTC stamp>.json      earlier versions, rotated by SaveFlow
 ├── backups/subflows/<id>.<UTC stamp>.json earlier subflow versions
 ├── quarantine/<flowID>.<UTC stamp>.json   files LoadAllFlows could not parse

@@ -59,6 +59,16 @@ the server log).
 | `GET /api/library/{kind}/{path}` | – | `LibraryItem` | |
 | `PUT /api/library/{kind}/{path}` | `LibraryItem` | `204` | saves an entry, replacing one with the same path |
 | `DELETE /api/library/{kind}/{path}` | – | `204` | |
+| `GET /api/points` | – | `PointState[]` | see [Data points and dashboards](#data-points-and-dashboards) |
+| `POST /api/points` | `PointDefinition` | `201 PointState` | defines a point; `409` if it is defined already |
+| `GET /api/points/{path}` | – | `PointState` | the path contains slashes |
+| `PUT /api/points/{path}` | `PointDefinition` | `PointState` | defines a point or replaces its definition |
+| `DELETE /api/points/{path}` | – | `204` | removes definition and value |
+| `GET /api/dashboards` | – | `DashboardSummary[]` | |
+| `GET /api/dashboards/{id}` | – | `Dashboard` | |
+| `POST /api/dashboards/{id}/tiles` | `AddTileRequest` | `Dashboard` | a point the dashboard shows already gets no second tile |
+| `DELETE /api/dashboards/{id}/tiles/{tile}` | – | `204` | |
+| `GET /api/dashboards/{id}/live` | – | WebSocket | see [Live values](#live-values) |
 | `GET /api/nodes` | – | `NodeMetadata[]` | palette and config schemas |
 | `GET /api/nodes/{type}` | – | `NodeMetadata` | |
 
@@ -156,6 +166,50 @@ The server needs no git installation and knows neither branches nor
 remotes. It commits to whatever branch is checked out, so the git command
 line can add a remote and push. Commits made there show up as versions,
 but do not change a flow until it is restored.
+
+### Data points and dashboards
+
+A **data point** is a named value on the server, for example
+`livingroom/temperature`. Flows write it with the `point` node; dashboards
+show it. Paths have up to six parts and 160 characters.
+
+- The definition (`PointDefinition`: name, kind, unit, decimals, texts for
+  true and false, limits, `expectedEvery` in seconds) is in
+  `<dataDir>/points.json` and applies at once, without a deploy. A point
+  that a node writes without a definition exists too (`defined: false`).
+- The **value** is a number, a boolean or a text and lives in memory only.
+  After a restart it is `null` until a flow writes one.
+- `kind: "auto"` follows the values that arrive; text that is a number
+  counts as one. A value that does not fit the kind is an error of the node
+  (Catch nodes see it) and leaves the point as it was.
+- The server compares numbers with the limits: `level` is `normal`,
+  `warning` or `alarm`, `limit` and `limitHigh` say which limit was reached.
+- `active` is false when no running node writes the point. `staleAfter` is
+  1.5 × `expectedEvery`; an older value is stale. 0 means never.
+
+A **dashboard** is one file `<dataDir>/dashboards/<id>.json`: sections of
+tiles, each showing one point as `small`, `wide` or `large`. `home` always
+exists. The page is `/d/<id>`, a small bundle of its own. A damaged file
+goes to `quarantine/`, as with flows.
+
+There are no rights per dashboard yet: whoever may read the API may see
+every dashboard, and the other way round. Do not hand out a dashboard to
+someone who must not see the editor.
+
+#### Live values
+
+`GET /api/dashboards/{id}/live` is a WebSocket of its own (same
+authentication as `/ws`) that carries `LiveMessage`s from the server only:
+
+| `type` | Sent | Contents |
+|---|---|---|
+| `snapshot` | after connecting and when the dashboard changes | `dashboard` and all its `points` |
+| `points` | when points changed, at most five times a second | the changed points, newest value only |
+| `alive` | every 10 s | nothing; a browser is not told when its network is gone |
+
+`serverTime` in every message lets the page work out ages without trusting
+its own clock. The page takes 25 s of silence for a lost connection and then
+shows no value as current.
 
 ## Authentication and origins
 

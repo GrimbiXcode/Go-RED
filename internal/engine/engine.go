@@ -103,6 +103,9 @@ type EngineConfig struct {
 	// FlowContext and GlobalContext and behind keys without a store name.
 	// Empty means "default", or the only store when there is just one.
 	DefaultContextStore string
+
+	// Points takes the values nodes write to data points; nil drops them.
+	Points registry.PointSink
 }
 
 // DefaultEngineConfig returns a default EngineConfig.
@@ -491,6 +494,17 @@ func (e *FlowEngine) GetFlow(flowID string) (*Flow, error) {
 		return nil, fmt.Errorf("%w: %s", ErrFlowNotFound, flowID)
 	}
 	return e.maskedClone(def), nil
+}
+
+// FlowName returns the name of a flow, without copying its definition.
+func (e *FlowEngine) FlowName(flowID string) (string, bool) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	def, ok := e.flows[flowID]
+	if !ok {
+		return "", false
+	}
+	return def.Name, true
 }
 
 // GetAllFlows returns copies of every known flow definition, deployed or

@@ -6,6 +6,14 @@ export type MessageType = 'flow:list' | 'flow:get' | 'flow:delete' | 'flow:statu
 
 export type FlowStatus = 'draft' | 'running' | 'error';
 
+export type PointKind = 'auto' | 'number' | 'boolean' | 'text';
+
+export type PointLevel = 'normal' | 'warning' | 'alarm';
+
+export type TileSize = 'small' | 'wide' | 'large';
+
+export type LiveMessageType = 'snapshot' | 'points' | 'alive';
+
 export interface Position {
   x: number;
   y: number;
@@ -203,6 +211,86 @@ export interface RestoreRequest {
   version: string;
   kind: string;
   id: string;
+}
+
+export interface DashboardTile {
+  id: string;
+  point: string;
+  size: TileSize;
+}
+
+export interface DashboardSection {
+  id: string;
+  name: string;
+  tiles: DashboardTile[];
+}
+
+export interface Dashboard {
+  id: string;
+  name: string;
+  revision: number;
+  sections: DashboardSection[];
+}
+
+export interface PointSource {
+  flowId: string;
+  flowName: string;
+  nodeId: string;
+  nodeName?: string;
+}
+
+export interface PointLimits {
+  alarmLow?: number;
+  warnLow?: number;
+  warnHigh?: number;
+  alarmHigh?: number;
+}
+
+export interface PointDefinition {
+  path: string;
+  name?: string;
+  kind: PointKind;
+  unit?: string;
+  decimals?: number;
+  trueText?: string;
+  falseText?: string;
+  limits: PointLimits;
+  expectedEvery?: number;
+}
+
+export interface PointState {
+  path: string;
+  name: string;
+  kind: PointKind;
+  value: any;
+  updatedAt?: string;
+  staleAfter: number;
+  level: PointLevel;
+  limit?: number;
+  limitHigh?: boolean;
+  active: boolean;
+  source?: PointSource;
+  defined: boolean;
+  definition: PointDefinition;
+}
+
+export interface LiveMessage {
+  type: LiveMessageType;
+  serverTime: string;
+  dashboard?: Dashboard;
+  points: PointState[];
+}
+
+export interface DashboardSummary {
+  id: string;
+  name: string;
+  tiles: number;
+}
+
+export interface AddTileRequest {
+  point: string;
+  section: string;
+  size?: TileSize;
 }
 
 export interface DeployResponse {

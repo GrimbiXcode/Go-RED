@@ -11,6 +11,8 @@ internal/
 ├── dto/         wire types for REST/WebSocket; source of web/src/types/generated.ts
 ├── engine/      flow definitions, per-flow runtime, routing, runtime events
 ├── extension/   node types from other processes (JSON lines over stdin/stdout)
+├── points/      data points (definitions in points.json, values in memory), implements registry.PointSink
+├── dashboard/   dashboards/<id>.json: sections of tiles that show points
 ├── nodered/     Node-RED flows.json import/export (engine.Flow <-> Node-RED arrays; ExportAll/AdminID for the admin API)
 ├── nodes/       one package per built-in node type, plus nodes/base helpers
 ├── registry/    the node API (Node, InputNode, Starter, Output), NodeMetadata/schema, NodeRuntime
@@ -27,15 +29,18 @@ typedvalue   imports no other internal package
 webui        imports no other internal package
 engine       -> registry
 state        -> engine, registry (implements engine.FlowStore, registry.ContextStorage)
+points       -> registry, state
+dashboard    -> points, state
 nodered      -> engine
-dto          -> engine
+dto          -> engine, points, dashboard
 nodes/base   -> registry, typedvalue
 nodes/<x>    -> registry, nodes/base, typedvalue, and at most a sibling node package
                 (httprequest -> httpproxy, tlsconfig; httpresponse, websocketlistener -> httpin;
                  mqttin, mqttout -> mqttbroker; sqlitenode -> sqlitedb;
-                 serialin, serialout, serialrequest -> serialport; emailin, emailout -> mailutil)
+                 serialin, serialout, serialrequest -> serialport; emailin, emailout -> mailutil;
+                 point -> internal/points for the path check)
 extension    -> registry
-cmd/go-red   -> engine, registry, state, dto, nodered, extension, webui, nodes/* (blank imports)
+cmd/go-red   -> engine, registry, state, dto, points, dashboard, nodered, extension, webui, nodes/* (blank imports)
 cmd/gentypes -> dto, registry, cmd/go-red/websocket
 ```
 

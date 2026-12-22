@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // DataDir is the layout of the server's data directory (-data-dir). Every
@@ -15,6 +16,8 @@ import (
 //	subflows/<subflowID>.json            SubflowStore: subflow definitions
 //	backups/subflows/, quarantine/subflows/  SubflowStore's backups and quarantine
 //	context/<store>/...                  FileContextStorage: persistent context
+//	points.json                          points.Manager: definitions of the data points
+//	dashboards/<id>.json                 dashboard.Store: the dashboards
 //	credentials.json                     CredentialStore: encrypted secrets (0600)
 //	.credential-secret                   CredentialStore: generated key without credentialSecret (0600)
 //	.secrets-scrubbed                    ScrubSecrets: backups and quarantine are clean
@@ -60,6 +63,25 @@ func (d DataDir) Library() string { return filepath.Join(d.base, "library") }
 
 // Project is the Git repository with the versions of the flows.
 func (d DataDir) Project() string { return filepath.Join(d.base, "project") }
+
+// Points is the file with the definitions of the data points.
+func (d DataDir) Points() string { return filepath.Join(d.base, "points.json") }
+
+// Dashboards is the directory of the dashboard files.
+func (d DataDir) Dashboards() string { return filepath.Join(d.base, "dashboards") }
+
+// QuarantineFile moves a file that cannot be read to the quarantine as
+// <name>.<UTC stamp>.json and returns its new path.
+func (d DataDir) QuarantineFile(path, name string) (string, error) {
+	if err := os.MkdirAll(d.Quarantine(), 0o755); err != nil {
+		return "", fmt.Errorf("quarantine: %w", err)
+	}
+	to := filepath.Join(d.Quarantine(), name+"."+time.Now().UTC().Format("20060102T150405.000Z")+".json")
+	if err := os.Rename(path, to); err != nil {
+		return "", fmt.Errorf("quarantine: %w", err)
+	}
+	return to, nil
+}
 
 // Context is the directory of the localfilesystem context stores.
 func (d DataDir) Context() string { return filepath.Join(d.base, "context") }

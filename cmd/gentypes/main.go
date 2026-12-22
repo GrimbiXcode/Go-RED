@@ -20,7 +20,9 @@ import (
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/cmd/go-red/websocket"
+	"github.com/GrimbiXcode/Go-RED/internal/dashboard"
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
+	"github.com/GrimbiXcode/Go-RED/internal/points"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
@@ -179,6 +181,10 @@ func main() {
 	// Entry points; ensureStruct recursively pulls in every nested type
 	// (Position, NodeStatus, Node, Connection, FlowConfig, Port,
 	// Property, Schema, ...) so they don't need to be listed individually.
+	g.registerEnum(reflect.TypeOf(points.Kind("")), "PointKind", points.Kinds)
+	g.registerEnum(reflect.TypeOf(points.Level("")), "PointLevel", points.Levels)
+	g.registerEnum(reflect.TypeOf(dashboard.Size("")), "TileSize", dashboard.Sizes)
+	g.registerEnum(reflect.TypeOf(dto.LiveMessageType("")), "LiveMessageType", dto.LiveMessageTypes)
 	g.ensureStruct(reflect.TypeOf(dto.Flow{}))
 	g.ensureStruct(reflect.TypeOf(dto.FlowSummary{}))
 	g.ensureStruct(reflect.TypeOf(dto.FlowCreateRequest{}))
@@ -195,6 +201,9 @@ func main() {
 	g.ensureStruct(reflect.TypeOf(dto.ProjectContent{}))
 	g.ensureStruct(reflect.TypeOf(dto.SaveVersionRequest{}))
 	g.ensureStruct(reflect.TypeOf(dto.RestoreRequest{}))
+	g.ensureStruct(reflect.TypeOf(dto.LiveMessage{}))
+	g.ensureStruct(reflect.TypeOf(dto.DashboardSummary{}))
+	g.ensureStruct(reflect.TypeOf(dto.AddTileRequest{}))
 	g.ensureStruct(reflect.TypeOf(dto.DeployResponse{}))
 	g.ensureStruct(reflect.TypeOf(dto.DeployRequest{}))
 	g.ensureStruct(reflect.TypeOf(dto.DeployAllResponse{}))

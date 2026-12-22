@@ -38,6 +38,7 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/mqttbroker"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/mqttin"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/mqttout"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/point"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/rangenode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/rbe"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/serialin"
@@ -73,7 +74,7 @@ import (
 // order, and every node has help text.
 func TestEveryNodeSchemaIsWellFormed(t *testing.T) {
 	all := registry.GetGlobalRegistry().GetAllNodes()
-	require.GreaterOrEqual(t, len(all), 57, "all built-in nodes are registered")
+	require.GreaterOrEqual(t, len(all), 58, "all built-in nodes are registered")
 
 	for _, meta := range all {
 		t.Run(meta.Type, func(t *testing.T) {

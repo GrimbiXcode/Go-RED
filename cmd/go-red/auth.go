@@ -48,7 +48,7 @@ const (
 )
 
 // tokenFromRequest extracts the presented token: the Authorization bearer
-// header, or for the WebSocket handshake a "gored.token.<token>"
+// header, or for a WebSocket handshake a "gored.token.<token>"
 // subprotocol or the access_token query parameter.
 func tokenFromRequest(r *http.Request) string {
 	if auth := r.Header.Get("Authorization"); auth != "" {
@@ -58,7 +58,7 @@ func tokenFromRequest(r *http.Request) string {
 		}
 		return ""
 	}
-	if r.URL.Path != "/ws" {
+	if r.URL.Path != "/ws" && !isLivePath(r.URL.Path) {
 		return ""
 	}
 	for _, proto := range strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ",") {
