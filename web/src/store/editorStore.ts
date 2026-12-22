@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-export type SidebarTab = 'info' | 'debug' | 'context' | 'config';
+export type SidebarTab = 'info' | 'debug' | 'context' | 'config' | 'points';
 
 /** A node (or several) to select and bring into view, once its flow is open. */
 export interface RevealRequest {

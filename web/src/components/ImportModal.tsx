@@ -116,6 +116,8 @@ export function ImportModal({ isOpen, onClose, onFlowImported }: ImportModalProp
       if (result.warnings.length > 0) {
         notify('warning', t('import.warningsToast', { count: result.warnings.length, first: result.warnings[0] }), 12000);
       }
+      const kept = result.points?.kept ?? [];
+      if (kept.length > 0) notify('info', t('import.pointsKept', { count: kept.length, paths: kept.join(', ') }), 12000);
       onFlowImported(result.flowId);
       onClose();
     } catch (err) {

@@ -52,6 +52,24 @@ describe('VersionsDialog', () => {
     await waitFor(() => expect(api.restoreVersion).toHaveBeenCalledWith({ version: 'h2', kind: 'flow', id: 'g' }));
   });
 
+  it('lists dashboards and data points that differ and restores a dashboard', async () => {
+    const board = (name: string, revision: number, size = 'small') => ({ id: 'home', name, revision, sections: [{ id: 's', name: 'A', tiles: [{ id: 't', point: 'p', size }] }] });
+    const same = (revision: number) => ({ ...board('Same', revision), id: 'same' });
+    const point = (unit: string) => ({ path: 'a/p', kind: 'number', unit, limits: {} });
+    const now = { flows: [], subflows: [], dashboards: [board('House', 7, 'wide'), same(3)], points: [point('K')] };
+    const before = { flows: [], subflows: [], dashboards: [board('House', 1), same(1)], points: [point('°C')] };
+    api.fetchVersion.mockImplementation(async (id: string) => (id === 'current' ? now : before));
+    render(<VersionsDialog onClose={vi.fn()} />);
+    const item = await screen.findByTestId('version-dashboard');
+    expect(item).toHaveTextContent('Dashboard House');
+    expect(screen.getByTestId('version-points')).toHaveTextContent('1 data point differsa/p');
+    expect(screen.getByText(/visible at once/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('What changed?'), { target: { value: 'x' } });
+    expect(screen.getByRole('button', { name: 'Save version' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    await waitFor(() => expect(api.restoreVersion).toHaveBeenCalledWith({ version: 'h2', kind: 'dashboard', id: 'home' }));
+  });
+
   it('compares only after pending edits are saved, also when it is opened again', async () => {
     useProjectStore.setState({ versions });
     let saved = () => {};

@@ -7,7 +7,7 @@ import type {
   NodeMetadata,
   DeployResponse,
 } from '../types/api';
-import type { AddTileRequest, ConfigNode, Dashboard, DeployAllResponse, DeployedFlow, LibraryEntry, LibraryItem, LinkTarget, PointDefinition, PointState, ProjectContent, ProjectVersion, RestoreRequest, SaveVersionRequest, ScheduleResponse, SearchResponse, Subflow } from '../types/generated';
+import type { AddTileRequest, ConfigNode, Dashboard, DeployAllResponse, DeployedFlow, LibraryEntry, LibraryItem, LinkTarget, PointDefinition, PointState, PointUsage, ProjectContent, ProjectVersion, RestoreRequest, SaveVersionRequest, ScheduleResponse, SearchResponse, Subflow } from '../types/generated';
 
 import { authHeaders, authRequired } from '../lib/auth';
 
@@ -213,6 +213,12 @@ export const createPoint = (point: PointDefinition): Promise<PointState> => apiR
 
 export const savePoint = (point: PointDefinition): Promise<PointState> => apiRequest<PointState, PointDefinition>('PUT', pointPath(point.path), point);
 
+/** Removes the definition and the last value of a data point. A running node brings it back, without settings. */
+export const deletePoint = (path: string): Promise<void> => apiRequest<void>('DELETE', pointPath(path));
+
+/** Which nodes and dashboards use each data point. */
+export const fetchPointUsage = (): Promise<PointUsage[]> => apiRequest<PointUsage[]>('GET', '/point-usage');
+
 /** Puts a data point on a dashboard, once. */
 export const addTile = (dashboardId: string, tile: AddTileRequest): Promise<Dashboard> =>
   apiRequest<Dashboard, AddTileRequest>('POST', `/dashboards/${encodeURIComponent(dashboardId)}/tiles`, tile);
@@ -275,6 +281,8 @@ export interface ImportResult {
   flows: ImportedFlow[];
   subflows: ImportedSubflow[];
   warnings: string[];
+  /** The data points that came with a Go-RED flow: defined by the import, and left as they were because they exist with other settings. */
+  points?: { created: string[]; kept: string[] };
   message: string;
 }
 
@@ -305,6 +313,7 @@ export const importFlow = async (file: File, credentials?: ImportCredentials): P
     flows: response.flows || (response.flowId ? [{ flowId: response.flowId, originalId: '', name: response.name }] : []),
     subflows: response.subflows || [],
     warnings: response.warnings || [],
+    points: response.points,
     message: response.message,
   };
 };

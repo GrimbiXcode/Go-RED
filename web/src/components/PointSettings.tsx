@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatValue, unitOf } from '../lib/points';
 import { usePointStore } from '../store/pointStore';
-import type { PointDefinition, PointKind, PointLimits, PointState } from '../types/generated';
+import type { PointDefinition, PointKind, PointLimits, PointRange, PointState } from '../types/generated';
 import { inputClass } from './config/types';
 import { PointControlSettings, requiredKind, suggestedControl, withControl } from './PointControlSettings';
 
@@ -64,6 +64,11 @@ export function PointSettings({ path, flowId, edited, onEdit, error, operates = 
   const point: PointDefinition = edited ?? state?.definition ?? { path, kind: 'auto', limits: {} };
   const kind = point.kind === 'auto' ? (state?.kind ?? 'auto') : point.kind;
   const edit = (patch: Partial<PointDefinition>) => onEdit({ ...point, ...patch, path });
+  /** While one end is empty the range is incomplete; the server says so when it is saved like that. */
+  const editRange = (patch: { min?: number; max?: number }) => {
+    const range = { ...point.range, ...patch };
+    edit({ range: range.min === undefined && range.max === undefined ? undefined : (range as PointRange) });
+  };
   const numeric = (value: string) => (value.trim() === '' || !Number.isFinite(Number(value)) ? undefined : Number(value));
   const value = state && formatValue(state, i18n.language, { on: t('point.on'), off: t('point.off') });
 
@@ -92,7 +97,7 @@ export function PointSettings({ path, flowId, edited, onEdit, error, operates = 
       <div className="text-xs text-fg" data-testid="point-current">
         {!state ? t('point.fresh') : value === null ? t('point.noValue') : t('point.current', { value: `${value} ${unitOf(state)}`.trim() })}
       </div>
-      {!operates && state?.active && state.source && state.source.flowId !== flowId && <div className="text-xs text-warn-text">{t('point.otherSource', { flow: state.source.flowName })}</div>}
+      {!operates && flowId && state?.active && state.source && state.source.flowId !== flowId && <div className="text-xs text-warn-text">{t('point.otherSource', { flow: state.source.flowName })}</div>}
       {field('name', t('point.name'), text('name', path.slice(path.lastIndexOf('/') + 1)))}
       {field(
         'kind',
@@ -117,6 +122,13 @@ export function PointSettings({ path, flowId, edited, onEdit, error, operates = 
             {LIMITS.map((key) => (
               <div key={key}>{field(key, t(`point.${key}`), number(key, point.limits[key], (limit) => edit({ limits: { ...point.limits, [key]: limit } })))}</div>
             ))}
+          </div>
+          <div>
+            <div className="grid grid-cols-2 gap-2">
+              {field('range-min', t('point.rangeMin'), number('range-min', point.range?.min, (min) => editRange({ min })))}
+              {field('range-max', t('point.rangeMax'), number('range-max', point.range?.max, (max) => editRange({ max })))}
+            </div>
+            <div className="mt-1 text-2xs text-muted">{t('point.rangeHint')}</div>
           </div>
         </>
       )}

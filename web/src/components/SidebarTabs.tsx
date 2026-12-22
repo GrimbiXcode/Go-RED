@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Bug, Database, Info, Settings2 } from 'lucide-react';
+import { Bug, Database, Gauge, Info, Settings2 } from 'lucide-react';
 
 /**
  * Right-hand sidebar shell with a Node-RED-style vertical icon tab strip:
@@ -68,4 +68,8 @@ export function ContextTabIcon() {
 
 export function ConfigTabIcon() {
   return <Settings2 className="w-4 h-4" aria-hidden="true" />;
+}
+
+export function PointsTabIcon() {
+  return <Gauge className="w-4 h-4" aria-hidden="true" />;
 }

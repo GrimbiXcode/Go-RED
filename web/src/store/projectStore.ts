@@ -7,6 +7,8 @@ import { useSubflowStore } from './subflowStore';
 /** The page size of GET /api/project/versions. */
 const PAGE = 50;
 
+export type RestoreKind = 'flow' | 'subflow' | 'dashboard';
+
 interface ProjectState {
   /** Saved versions, newest first; null until loaded. */
   versions: ProjectVersion[] | null;
@@ -14,10 +16,10 @@ interface ProjectState {
   more: boolean;
   load: () => Promise<void>;
   loadMore: () => Promise<void>;
-  /** Saves every flow and subflow as a new version. */
+  /** Saves every flow, subflow, dashboard and data point as a new version. */
   save: (message: string) => Promise<void>;
-  /** Makes a flow or subflow what it was in a version; the open one is reloaded. */
-  restore: (version: string, kind: 'flow' | 'subflow', id: string) => Promise<void>;
+  /** Makes a flow, subflow or dashboard what it was in a version; the open flow is reloaded. */
+  restore: (version: string, kind: RestoreKind, id: string) => Promise<void>;
 }
 
 /** Versions of all flows, kept by the server in a Git repository. */
@@ -42,6 +44,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   restore: async (version, kind, id) => {
     await useFlowStore.getState().flushSave();
     await api.restoreVersion({ version, kind, id });
+    if (kind === 'dashboard') return;
     if (kind === 'subflow') await useSubflowStore.getState().loadSubflows();
     else await useFlowStore.getState().loadFlows();
     if (useFlowStore.getState().flow?.id === id) await useFlowStore.getState().reloadDocument();

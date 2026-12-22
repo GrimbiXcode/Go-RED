@@ -4,10 +4,12 @@ import { ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
 import { fetchVersion } from '../utils/api';
 import { errorMessage } from '../utils/errors';
 import { diffFlows, isEmptyDiff, type ChangeKind, type FlowDiff } from '../lib/flowDiff';
+import { HOME_DASHBOARD } from '../lib/points';
+import { compareDashboards, comparePoints } from '../lib/versionDiff';
 import { subflowToFlow } from '../lib/subflows';
 import { useFlowStore } from '../store/flowStore';
 import { useNodeTypesStore } from '../store/nodeTypesStore';
-import { useProjectStore } from '../store/projectStore';
+import { useProjectStore, type RestoreKind } from '../store/projectStore';
 import { notify } from '../store/notificationStore';
 import type { Flow } from '../types/flow';
 import type { NodeMetadata } from '../types/node';
@@ -50,8 +52,9 @@ export function compareVersions(before: ProjectContent | null, after: ProjectCon
 }
 
 /**
- * Versions of all flows: save the current state, look at what a version
- * changed or how it differs from now, and bring back single flows.
+ * Versions of all flows, dashboards and data points: save the current
+ * state, look at what a version changed or how it differs from now, and
+ * bring back single flows and dashboards.
  */
 export function VersionsDialog({ onClose }: { onClose: () => void }) {
   const { t, i18n } = useTranslation();
@@ -108,6 +111,10 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
 
   const items = useMemo(() => (sides ? compareVersions(sides.before, sides.after, nodeTypes) : null), [sides, nodeTypes]);
 
+  const dashboards = useMemo(() => (sides ? compareDashboards(sides.before, sides.after) : []), [sides]);
+  const points = useMemo(() => (sides ? comparePoints(sides.before, sides.after) : []), [sides]);
+  const unchanged = items?.length === 0 && dashboards.length === 0 && points.length === 0;
+
   const run = useCallback(async (action: () => Promise<void>, failed: string) => {
     setBusy(true);
     try {
@@ -130,14 +137,22 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
   /** The version an item can be brought back from: the selected one, or the last one for what changed since. */
   const source = selected === CURRENT ? versions?.[0]?.hash : selected;
   const sourceContent = selected === CURRENT || againstNow ? sides?.before : sides?.after;
-  const canRestore = (item: VersionItem) => !!sourceContent?.[item.kind === 'flow' ? 'flows' : 'subflows'].some((entry) => entry.id === item.id);
-  const restoreItem = (item: VersionItem) => {
-    if (!source || !window.confirm(t('versions.confirmRestore', { name: item.name }))) return;
+  const canRestore = (kind: RestoreKind, id: string) => !!sourceContent?.[`${kind}s`]?.some((entry) => entry.id === id);
+  const restoreItem = (kind: RestoreKind, id: string, name: string) => {
+    if (!source || !window.confirm(t(kind === 'dashboard' ? 'versions.confirmRestoreDashboard' : 'versions.confirmRestore', { name }))) return;
     void run(async () => {
-      await restore(source, item.kind, item.id);
-      notify('success', t('versions.restored', { name: item.name }));
+      await restore(source, kind, id);
+      notify('success', t('versions.restored', { name }));
     }, 'versions.restoreFailed');
   };
+
+  const restoreButton = (kind: RestoreKind, id: string, name: string) =>
+    canRestore(kind, id) && (
+      <button className="flex items-center gap-1 text-xs text-accent-text hover:underline disabled:opacity-40" onClick={() => restoreItem(kind, id, name)} disabled={busy}>
+        <RotateCcw className="w-3 h-3" aria-hidden="true" />
+        {t('versions.restore')}
+      </button>
+    );
 
   const date = new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeStyle: 'short' });
   const rowClass = (active: boolean) => `w-full text-left px-3 py-2 border-b border-line ${active ? 'bg-accent-soft' : 'hover:bg-surface'}`;
@@ -185,7 +200,7 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
               <button
                 type="submit"
                 className="px-3 py-1.5 shrink-0 bg-accent text-accent-fg rounded hover:bg-accent-strong text-xs font-medium disabled:opacity-40"
-                disabled={busy || message.trim() === '' || !items || items.length === 0}
+                disabled={busy || message.trim() === '' || !items || unchanged}
               >
                 {t('versions.save')}
               </button>
@@ -200,7 +215,7 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
             </div>
           )}
           {error && <div className="px-3 py-2 text-xs text-danger-text">{error}</div>}
-          {items?.length === 0 && !error && <div className="px-3 py-2 text-xs text-muted">{t(selected === CURRENT ? 'versions.unchanged' : 'diff.none')}</div>}
+          {unchanged && !error && <div className="px-3 py-2 text-xs text-muted">{t(selected === CURRENT ? 'versions.unchanged' : 'diff.none')}</div>}
           <ul>
             {items?.map((item) => {
               const key = `${item.kind}:${item.id}`;
@@ -213,18 +228,38 @@ export function VersionsDialog({ onClose }: { onClose: () => void }) {
                       <span className="truncate">{item.kind === 'subflow' ? t('search.inSubflow', { name: item.name }) : item.name}</span>
                       <span className="text-2xs text-faint shrink-0">{t(`diff.kind.${item.change}`)}</span>
                     </button>
-                    {canRestore(item) && (
-                      <button className="flex items-center gap-1 text-xs text-accent-text hover:underline disabled:opacity-40" onClick={() => restoreItem(item)} disabled={busy}>
-                        <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                        {t('versions.restore')}
-                      </button>
-                    )}
+                    {restoreButton(item.kind, item.id, item.name)}
                   </div>
                   {open === key && <FlowDiffView diff={item.diff} nodes={item.nodes} />}
                 </li>
               );
             })}
+            {dashboards.map((dashboard) => {
+              const name = dashboard.name || (dashboard.id === HOME_DASHBOARD ? '' : dashboard.id);
+              return (
+                <li key={`dashboard:${dashboard.id}`} className="border-b border-line flex items-center gap-2 px-3 py-2" data-testid="version-dashboard">
+                  <div className="flex-1 min-w-0 flex items-center gap-1.5 text-xs text-fg">
+                    <span className="truncate">{t('versions.dashboard', { name }).trim()}</span>
+                    <span className="text-2xs text-faint shrink-0">{t(`diff.kind.${dashboard.change}`)}</span>
+                  </div>
+                  {restoreButton('dashboard', dashboard.id, name || t('pointsPanel.home'))}
+                </li>
+              );
+            })}
           </ul>
+          {dashboards.some((dashboard) => canRestore('dashboard', dashboard.id)) && <div className="px-3 py-2 text-2xs text-muted">{t('versions.dashboardHint')}</div>}
+          {points.length > 0 && (
+            <details className="px-3 py-2 text-xs text-fg" data-testid="version-points">
+              <summary className="cursor-pointer">{t('versions.points', { count: points.length })}</summary>
+              <ul className="mt-1 font-mono text-2xs text-muted">
+                {points.map((path) => (
+                  <li key={path} className="break-all">
+                    {path}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </div>
       </div>
     </Dialog>

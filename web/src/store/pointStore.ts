@@ -1,11 +1,14 @@
 import { create } from 'zustand';
 import * as api from '../utils/api';
-import type { AddTileRequest, PointDefinition, PointState } from '../types/generated';
+import type { AddTileRequest, PointDefinition, PointState, PointUsage } from '../types/generated';
 
 interface PointStoreState {
   list: () => Promise<PointState[]>;
   /** A point, or null when nobody has defined or written it. */
   read: (path: string) => Promise<PointState | null>;
+  /** Which nodes and dashboards use each point. */
+  usage: () => Promise<PointUsage[]>;
+  remove: (path: string) => Promise<void>;
   create: (point: PointDefinition) => Promise<void>;
   save: (point: PointDefinition) => Promise<void>;
   addTile: (dashboardId: string, tile: AddTileRequest) => Promise<void>;
@@ -21,6 +24,10 @@ export const usePointStore = create<PointStoreState>(() => ({
       if (error instanceof api.ApiError && error.status === 404) return null;
       throw error;
     }
+  },
+  usage: () => api.fetchPointUsage(),
+  remove: async (path) => {
+    await api.deletePoint(path);
   },
   create: async (point) => {
     await api.createPoint(point);

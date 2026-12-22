@@ -10,12 +10,13 @@ import { FlowTabs } from './FlowTabs';
 import { NodeEditTray } from './NodeEditTray';
 import { DebugPanel } from './DebugPanel';
 import { ContextPanel } from './ContextPanel';
+import { PointsPanel } from './PointsPanel';
 import { ConfigNodesPanel } from './ConfigNodesPanel';
 import { SearchDialog } from './SearchDialog';
 import { ChangesDialog } from './ChangesDialog';
 import { LibraryDialog } from './LibraryDialog';
 import { VersionsDialog } from './VersionsDialog';
-import { SidebarTabs, InfoTabIcon, DebugTabIcon, ContextTabIcon, ConfigTabIcon } from './SidebarTabs';
+import { SidebarTabs, InfoTabIcon, DebugTabIcon, ContextTabIcon, ConfigTabIcon, PointsTabIcon } from './SidebarTabs';
 import { StatusBar } from './StatusBar';
 import { ExportModal } from './ExportModal';
 import { ImportModal } from './ImportModal';
@@ -358,6 +359,7 @@ export function FlowEditor() {
       { id: 'debug' as SidebarTab, label: t('sidebar.debug'), icon: <DebugTabIcon />, content: <DebugPanel flowId={flow?.id} /> },
       { id: 'context' as SidebarTab, label: t('sidebar.context'), icon: <ContextTabIcon />, content: <ContextPanel /> },
       { id: 'config' as SidebarTab, label: t('sidebar.configNodes'), icon: <ConfigTabIcon />, content: <ConfigNodesPanel onOpen={openNode} /> },
+      { id: 'points' as SidebarTab, label: t('sidebar.points'), icon: <PointsTabIcon />, content: <PointsPanel onOpen={openNode} /> },
     ],
     [t, flow?.id, openNode]
   );

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { ImportModal } from '../components/ImportModal';
 import { useFlowStore } from '../store/flowStore';
+import { useNotificationStore } from '../store/notificationStore';
 import { importFlow as apiImportFlow } from '../utils/api';
 
 const nodeRedExport = JSON.stringify([{ id: 't', type: 'tab', label: 'Tab' }]);
@@ -47,6 +48,16 @@ describe('ImportModal credentials', () => {
     const flows = await chooseFlows();
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
     await waitFor(() => expect(importFlow).toHaveBeenCalledWith(flows));
+  });
+
+  it('says which data points were kept', async () => {
+    useNotificationStore.setState({ toasts: [] });
+    const result = await importFlow();
+    importFlow.mockResolvedValueOnce({ ...result, points: { created: ['a'], kept: ['room/temp'] } } as typeof result);
+    render(<ImportModal isOpen onClose={() => {}} onFlowImported={() => {}} />);
+    await chooseFlows();
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    await waitFor(() => expect(useNotificationStore.getState().toasts.map((n) => n.message).join()).toContain('was not changed: room/temp'));
   });
 });
 
