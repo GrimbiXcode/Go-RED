@@ -127,7 +127,9 @@ credentialSecret, contextStorage, contextFlushInterval, adminAuth, extensions (t
 the root README; `adminAuth` is file only, checked by
 `AdminAuthConfig.users`). `-import-context`, `-import-context-flows` and
 `-import-context-store` are flags only (`yaml:"-"`): they turn the run
-into a one-off context import that exits; so does `-hash-password`. A new setting touches `Config`, `defaultConfig`,
+into a one-off context import that exits; so does `-hash-password`. Secrets are never logged, and
+secret flags are registered with `secretFlag`, so `-help` and the usage text after a mistyped flag never show
+them (`TestSecretsStayOutOfUsageText`). A new setting touches `Config`, `defaultConfig`,
 `applyEnv`, the flag list, `validate`, `config_test.go` and that table.
 
 ## The editor
