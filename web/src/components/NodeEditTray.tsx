@@ -76,13 +76,15 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
     setConfig((prev) => ({ ...prev, [key]: value }));
   }, []);
 
-  // The data point of a point node, once its settings were changed here.
+  // The data point of a point or command node, once its settings were changed here.
   const [point, setPoint] = useState<PointDefinition | null>(null);
   const [pointError, setPointError] = useState('');
 
+  const hasPoint = node.type === 'point' || node.type === 'command';
+
   const submit = async () => {
     if (!canSave) return;
-    if (point && node.type === 'point') {
+    if (point && hasPoint) {
       try {
         await usePointStore.getState().save(point);
       } catch (error) {
@@ -184,8 +186,8 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
           ))}
 
         {tab === 'properties' && node.type === 'inject' && <SchedulePreview config={config} setInvalid={setInvalid} />}
-        {tab === 'properties' && node.type === 'point' && (
-          <PointSettings path={String(config.path ?? '').trim()} flowId={flow?.id ?? ''} edited={point} onEdit={setPoint} error={pointError} />
+        {tab === 'properties' && hasPoint && (
+          <PointSettings path={String(config.path ?? '').trim()} flowId={flow?.id ?? ''} edited={point} onEdit={setPoint} error={pointError} operates={node.type === 'command'} />
         )}
         {tab === 'properties' && textLibrary && (
           <TextLibrary

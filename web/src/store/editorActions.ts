@@ -202,15 +202,18 @@ export async function insertFromLibrary(path: string): Promise<string[]> {
 }
 
 const metadataOf = (type: string) => useNodeTypesStore.getState().nodeTypes.find((nt) => nt.type === type);
-const pointOf = (node: FlowNode | undefined): string => (node?.type === 'point' ? String(node.config?.path ?? '').trim() : '');
+/** Nodes that belong to a data point: point writes it, command takes what was operated. */
+const hasPoint = (node: FlowNode | undefined): boolean => node?.type === 'point' || node?.type === 'command';
+const pointOf = (node: FlowNode | undefined): string => (node && hasPoint(node) ? String(node.config?.path ?? '').trim() : '');
 
-/** Whether showOnDashboard has something to show: a value that leaves the node, or a point it writes. */
-export const canShowOnDashboard = (node: FlowNode): boolean => !!pointOf(node) || (node.type !== 'point' && outputPortIds(metadataOf(node.type), node.config).length > 0);
+/** Whether showOnDashboard has something to show: a value that leaves the node, or the point it belongs to. */
+export const canShowOnDashboard = (node: FlowNode): boolean => !!pointOf(node) || (!hasPoint(node) && outputPortIds(metadataOf(node.type), node.config).length > 0);
 
 /**
  * Puts what leaves a node (its first output) or runs over a wire on the
  * home dashboard: a point node next to the source, its data point and a
- * tile. A source that has a point node already only gets the tile. When the
+ * tile. A source that has a point node already, or is a command node, only
+ * gets the tile. When the
  * flow runs without open changes, the new node is deployed at once;
  * otherwise that is left to the user, who may not want the rest to run yet.
  */
@@ -220,6 +223,10 @@ export async function showOnDashboard(source: { nodeId?: string; connectionId?: 
   const wire = flow.connections.find((c) => c.id === source.connectionId);
   const from = flow.nodes[wire?.sourceNode ?? source.nodeId ?? ''];
   if (!from) return null;
+  if (!canShowOnDashboard(from)) {
+    notify('info', t('toast.noPoint')); // the wire of a command node without a data point
+    return null;
+  }
   const port = wire?.sourcePort ?? outputPortIds(metadataOf(from.type), from.config)[0];
   const name = from.name || metadataOf(from.type)?.name || from.type;
   const points = usePointStore.getState();

@@ -64,6 +64,7 @@ import {
   Table,
   Terminal,
   Timer,
+  ToggleRight,
   Waypoints,
   Wifi,
   type LucideIcon,
@@ -130,6 +131,7 @@ export const ICONS: Record<string, LucideIcon> = {
   table: Table,
   terminal: Terminal,
   timer: Timer,
+  'toggle-right': ToggleRight,
   waypoints: Waypoints,
   wifi: Wifi,
 };

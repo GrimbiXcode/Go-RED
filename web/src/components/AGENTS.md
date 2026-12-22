@@ -56,7 +56,8 @@ path. Components export only named symbols (no default exports).
 | `ChangesDialog.tsx`, `FlowDiffView.tsx` | What a deploy would change (`lib/flowDiff` over `GET /api/flows/{id}/deployed`); `ConflictDialog` shows the same view against the server's version. |
 | `LibraryDialog.tsx`, `TextLibrary.tsx` | Library of flow parts, and the load/save buttons for function code and templates in the tray (`libraryStore`). |
 | `VersionsDialog.tsx` | Versions of all flows (`projectStore`): save, compare with the version before or with now, restore single flows and subflows. |
-| `PointSettings.tsx` | Settings of the data point a `point` node writes; the tray saves them on Done, without a deploy. |
+| `PointSettings.tsx` | Settings of the data point a `point` node writes or a `command` node listens to; the tray saves them on Done, without a deploy. |
+| `PointControlSettings.tsx` | How the point is operated (switch, button, slider, selection); sets the kind the control needs and suggests a control for a `command` node. |
 | `SchedulePreview.tsx` | Next times of an inject node in the tray; a schedule the server refuses blocks Done. |
 | `ShortcutHelp.tsx` | Keyboard reference opened with `?` (`shortcut-help`). |
 | `JsonTree.tsx` | Collapsible JSON view used by debug entries. |

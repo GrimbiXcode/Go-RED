@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatValue, unitOf } from '../lib/points';
 import { usePointStore } from '../store/pointStore';
 import type { PointDefinition, PointKind, PointLimits, PointState } from '../types/generated';
 import { inputClass } from './config/types';
+import { PointControlSettings, requiredKind, suggestedControl, withControl } from './PointControlSettings';
 
 export interface PointSettingsProps {
   path: string;
@@ -13,34 +14,50 @@ export interface PointSettingsProps {
   edited: PointDefinition | null;
   onEdit: (point: PointDefinition | null) => void;
   error: string;
+  /** The node takes commands for the point (command) instead of writing it: a point without a control gets a suggestion. */
+  operates?: boolean;
 }
 
 const KINDS: PointKind[] = ['auto', 'number', 'boolean', 'text'];
 const LIMITS: (keyof PointLimits)[] = ['alarmLow', 'warnLow', 'warnHigh', 'alarmHigh'];
 
-/** The settings of the data point a point node writes: they belong to the point, not to the node. */
-export function PointSettings({ path, flowId, edited, onEdit, error }: PointSettingsProps) {
+/** The settings of the data point a point node writes or a command node listens to: they belong to the point, not to the node. */
+export function PointSettings({ path, flowId, edited, onEdit, error, operates = false }: PointSettingsProps) {
   const { t, i18n } = useTranslation();
   /** undefined while loading, null for a new point. */
   const [state, setState] = useState<PointState | null | undefined>(undefined);
 
+  const editedRef = useRef(edited);
+  editedRef.current = edited;
+
   useEffect(() => {
     setState(undefined);
-    onEdit(null);
+    // Coming back from another tab of the tray keeps what was edited.
+    if (editedRef.current && editedRef.current.path !== path) {
+      editedRef.current = null;
+      onEdit(null);
+    }
     if (!path) return;
     let active = true;
     const timer = setTimeout(() => {
       usePointStore
         .getState()
         .read(path)
-        .then((point) => active && setState(point))
+        .then((loaded) => {
+          if (!active) return;
+          setState(loaded);
+          if (!operates || editedRef.current || loaded?.definition.control) return;
+          const definition: PointDefinition = loaded?.definition ?? { path, kind: 'auto', limits: {} };
+          const kind = definition.kind === 'auto' ? (loaded?.kind ?? 'auto') : definition.kind;
+          onEdit(withControl(definition, suggestedControl(kind)));
+        })
         .catch(() => active && setState(undefined));
     }, 250);
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [path, onEdit]);
+  }, [path, onEdit, operates]);
 
   if (!path || state === undefined) return null;
 
@@ -70,17 +87,17 @@ export function PointSettings({ path, flowId, edited, onEdit, error }: PointSett
       <legend className="sr-only">{t('point.title')}</legend>
       <div>
         <div className="text-xs font-semibold text-fg">{t('point.title')}</div>
-        <div className="text-2xs text-muted">{t('point.hint')}</div>
+        <div className="text-2xs text-muted">{t(operates ? 'point.commandHint' : 'point.hint')}</div>
       </div>
       <div className="text-xs text-fg" data-testid="point-current">
         {!state ? t('point.fresh') : value === null ? t('point.noValue') : t('point.current', { value: `${value} ${unitOf(state)}`.trim() })}
       </div>
-      {state?.active && state.source && state.source.flowId !== flowId && <div className="text-xs text-warn-text">{t('point.otherSource', { flow: state.source.flowName })}</div>}
+      {!operates && state?.active && state.source && state.source.flowId !== flowId && <div className="text-xs text-warn-text">{t('point.otherSource', { flow: state.source.flowName })}</div>}
       {field('name', t('point.name'), text('name', path.slice(path.lastIndexOf('/') + 1)))}
       {field(
         'kind',
         t('point.kind'),
-        <select id="point-kind" className={inputClass} value={point.kind} onChange={(event) => edit({ kind: event.target.value as PointKind })}>
+        <select id="point-kind" className={inputClass} value={point.kind} disabled={!!requiredKind(point)} onChange={(event) => edit({ kind: event.target.value as PointKind })}>
           {KINDS.map((k) => (
             <option key={k} value={k}>
               {t(`point.kinds.${k}`)}
@@ -88,6 +105,8 @@ export function PointSettings({ path, flowId, edited, onEdit, error }: PointSett
           ))}
         </select>
       )}
+      {requiredKind(point) && <div className="text-2xs text-muted">{t('point.control.kindHint')}</div>}
+      <PointControlSettings point={point} onEdit={(next) => onEdit({ ...next, path })} />
       {(kind === 'number' || kind === 'auto') && (
         <>
           <div className="grid grid-cols-2 gap-2">

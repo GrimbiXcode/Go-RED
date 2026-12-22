@@ -100,6 +100,22 @@ describe('show on dashboard', () => {
     expect(toast()).toMatchObject({ type: 'error' });
   });
 
+  it('gives a command node and the wire leaving it only a tile', async () => {
+    const command = node('cmd', { type: 'command', config: { path: 'house/lamp' } });
+    openFlow({ nodes: { cmd: command, sink: node('sink', { type: 'debug' }) }, connections: [{ id: 'w', sourceNode: 'cmd', sourcePort: 'output', targetNode: 'sink', targetPort: 'input' }] });
+    expect(await showOnDashboard({ nodeId: 'cmd' })).toBe('house/lamp');
+    expect(await showOnDashboard({ connectionId: 'w' })).toBe('house/lamp');
+    expect(api.addTile).toHaveBeenCalledTimes(2);
+    expect(api.addTile).toHaveBeenCalledWith('home', { point: 'house/lamp', section: 'My House' });
+    expect(api.createPoint).not.toHaveBeenCalled();
+    expect(pointNode()).toBeUndefined();
+    expect(canShowOnDashboard(command)).toBe(true);
+    expect(canShowOnDashboard(node('cmd', { type: 'command' }))).toBe(false);
+    openFlow({ nodes: { cmd: node('cmd', { type: 'command' }) } });
+    expect(await showOnDashboard({ nodeId: 'cmd' })).toBeNull();
+    expect(toast().message).toMatch(/no data point yet/);
+  });
+
   it('is only offered where there is a value', () => {
     expect(canShowOnDashboard(node('a'))).toBe(true);
     expect(canShowOnDashboard(node('a', { type: 'debug' }))).toBe(false);

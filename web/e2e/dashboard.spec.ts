@@ -100,6 +100,67 @@ test.describe('dashboard', () => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('2 values are missing');
   });
 
+  // The acceptance of phase D2: wanted and actual value stay apart.
+  test('a switch shows a new state only once the device confirms it, on every open page', async ({ page, context, request }) => {
+    const device = (delay: number) => ({
+      cmd: { id: 'cmd', type: 'command', name: 'Lamp', position: { x: 100, y: 100 }, config: { path: 'room/lamp' }, disabled: false },
+      wait: { id: 'wait', type: 'delay', name: 'Device', position: { x: 300, y: 100 }, config: { delayMs: delay }, disabled: false },
+      rep: { id: 'rep', type: 'point', name: 'Report', position: { x: 500, y: 100 }, config: { path: 'room/lamp' }, disabled: false },
+    });
+    const wires = [
+      { id: 'w1', sourceNode: 'cmd', sourcePort: 'output', targetNode: 'wait', targetPort: 'input' },
+      { id: 'w2', sourceNode: 'wait', sourcePort: 'output', targetNode: 'rep', targetPort: 'input' },
+    ];
+    const deploy = async (delay: number, connections = wires) => {
+      expect((await request.put(`/api/flows/${FLOW}`, { data: { nodes: device(delay), connections } })).ok()).toBeTruthy();
+      expect((await request.post(`/api/flows/${FLOW}/deploy`)).ok()).toBeTruthy();
+    };
+    await deploy(1500);
+
+    // The control is set up in the dialog of the command node.
+    await page.goto(`/flow/${FLOW}`);
+    await page.locator('.react-flow__node[data-id="cmd"]').dblclick();
+    await expect(page.locator('#point-control')).toHaveValue('switch');
+    await page.locator('#point-control-timeout').fill('3');
+    await page.getByTestId('config-done').click();
+    await expect(page.getByTestId('node-config')).toBeHidden();
+    await page.locator('.react-flow__node[data-id="cmd"]').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Show on dashboard' }).click();
+    await expect(page.getByTestId('toast-link')).toBeVisible();
+
+    await page.goto('/d/home');
+    const other = await context.newPage();
+    await other.goto('/d/home');
+    const lamp = page.getByRole('switch', { name: 'lamp' });
+    const otherLamp = other.getByRole('switch', { name: 'lamp' });
+    await expect(lamp).toBeEnabled();
+    await lamp.click();
+    await expect(lamp).toHaveAttribute('aria-checked', 'mixed');
+    await expect(otherLamp).toHaveAttribute('aria-checked', 'mixed');
+    await expect(lamp).toHaveAttribute('aria-checked', 'true');
+    await expect(otherLamp).toHaveAttribute('aria-checked', 'true');
+
+    // The device does not answer: back to what it really is.
+    await deploy(1500, wires.slice(0, 1));
+    await expect(lamp).toBeEnabled();
+    await lamp.click();
+    await expect(lamp).toHaveAttribute('aria-checked', 'mixed');
+    await expect(lamp).toHaveAttribute('aria-checked', 'true', { timeout: 8000 });
+    await expect(tile(page, 'lamp')).toContainText('Not confirmed');
+
+    // Without a running flow or without a connection there is nothing to operate.
+    expect((await request.post(`/api/flows/${FLOW}/undeploy`)).ok()).toBeTruthy();
+    await expect(lamp).toBeDisabled();
+    await deploy(100);
+    await expect(lamp).toBeEnabled();
+    await context.setOffline(true);
+    await expect(lamp).toBeDisabled();
+    await context.setOffline(false);
+    await expect(lamp).toBeEnabled();
+    const point = await (await request.get('/api/points/room/lamp')).json();
+    expect(point.value).toBe(true);
+  });
+
   test('an unknown dashboard says so', async ({ page }) => {
     await page.goto('/d/nope');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('This dashboard does not exist');
