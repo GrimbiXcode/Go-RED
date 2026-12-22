@@ -157,10 +157,13 @@ const (
 	// CommandSent is final for a point without feedback: a flow took the
 	// command, nothing more is known.
 	CommandSent CommandStatus = "sent"
+	// CommandReplaced means that another command came before the report.
+	// Only the log has it: a point shows its last command.
+	CommandReplaced CommandStatus = "replaced"
 )
 
 // CommandStatuses are all states, for the generated wire types.
-var CommandStatuses = []string{string(CommandPending), string(CommandConfirmed), string(CommandUnconfirmed), string(CommandSent)}
+var CommandStatuses = []string{string(CommandPending), string(CommandConfirmed), string(CommandUnconfirmed), string(CommandSent), string(CommandReplaced)}
 
 // Command is the last command of a point: what somebody wants it to be.
 type Command struct {
@@ -170,4 +173,6 @@ type Command struct {
 	User   string
 	At     time.Time
 	Status CommandStatus
+	// taken says that a flow took it; only then it is logged.
+	taken bool
 }

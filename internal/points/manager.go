@@ -58,6 +58,7 @@ type Point struct {
 // entry is a point in the manager. Its lock is never held while taking
 // Manager.mu.
 type entry struct {
+	m       *Manager
 	mu      sync.Mutex
 	def     Definition
 	defined bool
@@ -132,7 +133,7 @@ func Open(data state.DataDir) (*Manager, error) {
 		return m, nil
 	}
 	for _, d := range defs {
-		m.points[d.Path] = &entry{def: d, defined: true}
+		m.points[d.Path] = &entry{m: m, def: d, defined: true}
 	}
 	return m, nil
 }
@@ -190,7 +191,7 @@ func (m *Manager) find(path string, create bool) *entry {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if e = m.points[path]; e == nil {
-		e = &entry{def: Definition{Path: path, Kind: KindAuto}}
+		e = &entry{m: m, def: Definition{Path: path, Kind: KindAuto}}
 		m.points[path] = e
 	}
 	return e
@@ -229,6 +230,17 @@ func (e *entry) record() {
 	if e.past != nil {
 		e.past.Add(e.value, e.updated)
 	}
+}
+
+// log records the last command with its status. The caller holds e.mu.
+func (e *entry) log() {
+	if e.m.history != nil && e.cmd.taken {
+		e.m.history.Log(e.cmd.logged(e.def.Path))
+	}
+}
+
+func (c *Command) logged(path string) timeline.Command {
+	return timeline.Command{Path: path, ID: c.ID, At: c.At, User: c.User, Value: c.Value, Status: string(c.Status)}
 }
 
 // changed tells the subscribers. The caller holds e.mu.
@@ -395,7 +407,7 @@ func (m *Manager) apply(d Definition) {
 	}
 	e.past = past
 	if !reflect.DeepEqual(e.def.Control, d.Control) {
-		e.dropCommand()
+		e.dropCommand(CommandUnconfirmed)
 	}
 	e.def, e.defined = d, true
 	if e.value != nil {
@@ -430,7 +442,7 @@ func (m *Manager) Delete(path string) error {
 	e.past = nil
 	e.def, e.defined = Definition{Path: path, Kind: KindAuto}, false
 	e.value, e.shows, e.updated = nil, "", time.Time{}
-	e.dropCommand()
+	e.dropCommand(CommandUnconfirmed)
 	e.changed()
 	e.mu.Unlock() // removing the history may wait for the disk
 	if m.history != nil {

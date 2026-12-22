@@ -14,6 +14,7 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/state"
+	"github.com/GrimbiXcode/Go-RED/internal/timeline"
 )
 
 func operable(t *testing.T, c Control) (*Manager, chan registry.PointCommand, func()) {
@@ -234,4 +235,33 @@ func TestReadsVersion1(t *testing.T) {
 	require.NotNil(t, p.Control)
 	left, _ := filepath.Glob(filepath.Join(filepath.Dir(data.Points()), "quarantine", "*"))
 	assert.Empty(t, left)
+}
+
+func TestCommandsAreLogged(t *testing.T) {
+	data, err := state.OpenDataDir(t.TempDir())
+	require.NoError(t, err)
+	h, err := timeline.Open(data)
+	require.NoError(t, err)
+	defer h.Close()
+	m := NewManager()
+	m.SetHistory(h)
+	require.NoError(t, m.Put(Definition{Path: "p", Control: &Control{Kind: ControlSlider, Max: 100, Step: 1}}))
+	take := true
+	defer m.ListenPoint("p", src, func(registry.PointCommand) bool { return take })()
+
+	_, err = m.Operate("p", 10.0, "ada")
+	require.NoError(t, err)
+	_, err = m.Operate("p", 20.0, "bob")
+	require.NoError(t, err)
+	require.NoError(t, m.WritePoint("p", 20, src))
+	take = false
+	_, err = m.Operate("p", 30.0, "eve")
+	require.ErrorIs(t, err, ErrNoListener)
+
+	log, err := h.Commands("p", 10)
+	require.NoError(t, err)
+	require.Len(t, log, 2, "what no flow took is not in the log")
+	assert.Equal(t, []string{"bob", "ada"}, []string{log[0].User, log[1].User})
+	assert.EqualValues(t, CommandConfirmed, log[0].Status)
+	assert.EqualValues(t, CommandReplaced, log[1].Status)
 }

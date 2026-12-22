@@ -62,7 +62,7 @@ func (m *Manager) Operate(path string, value any, user string) (Point, error) {
 		e.mu.Unlock()
 		return Point{}, ErrPending
 	}
-	e.dropCommand()
+	e.dropCommand(CommandReplaced)
 	cmd := &Command{ID: m.lastCommand.Add(1), Value: value, User: user, At: m.now().UTC(), Status: CommandPending}
 	// Pending before the flow gets it: the report may be faster than this
 	// function.
@@ -82,10 +82,11 @@ func (m *Manager) Operate(path string, value any, user string) (Point, error) {
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	cmd.taken = taken
 	if e.cmd == cmd {
 		switch {
 		case !taken:
-			e.dropCommand()
+			e.dropCommand(CommandUnconfirmed)
 			e.changed()
 		case c.NoFeedback:
 			e.timer.Stop()
@@ -102,6 +103,10 @@ func (m *Manager) Operate(path string, value any, user string) (Point, error) {
 	if !taken {
 		return Point{}, ErrNoListener
 	}
+	// Not e.log: another command may have replaced this one already.
+	if m.history != nil {
+		m.history.Log(cmd.logged(path))
+	}
 	return e.snapshot(), nil
 }
 
@@ -111,12 +116,18 @@ func (e *entry) expire(cmd *Command) {
 	defer e.mu.Unlock()
 	if e.cmd == cmd && cmd.Status == CommandPending {
 		cmd.Status = CommandUnconfirmed
+		e.log()
 		e.changed()
 	}
 }
 
-// dropCommand forgets the command. The caller holds e.mu.
-func (e *entry) dropCommand() {
+// dropCommand forgets the command; one that still waits ends with status.
+// The caller holds e.mu.
+func (e *entry) dropCommand(status CommandStatus) {
+	if e.cmd != nil && e.cmd.Status == CommandPending {
+		e.cmd.Status = status
+		e.log()
+	}
 	if e.timer != nil {
 		e.timer.Stop()
 	}
@@ -133,6 +144,7 @@ func (e *entry) confirm() {
 	if e.def.Control.reached(e.cmd.Value, e.before, e.value) {
 		e.timer.Stop()
 		e.cmd.Status = CommandConfirmed
+		e.log()
 	}
 }
 

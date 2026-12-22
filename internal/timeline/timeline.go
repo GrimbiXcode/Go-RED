@@ -31,7 +31,7 @@ import (
 
 const (
 	// schemaVersion is the user_version of the file.
-	schemaVersion = 1
+	schemaVersion = 2
 
 	// MaxDays is the longest time a point can be kept.
 	MaxDays = 366
@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS series (id INTEGER PRIMARY KEY, path TEXT NOT NULL UN
 CREATE TABLE IF NOT EXISTS fine (series INTEGER, t INTEGER, min REAL, max REAL, sum REAL, n INTEGER, PRIMARY KEY (series, t)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS coarse (series INTEGER, t INTEGER, min REAL, max REAL, sum REAL, n INTEGER, PRIMARY KEY (series, t)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS changes (series INTEGER, t INTEGER, v INTEGER, PRIMARY KEY (series, t)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS commands (path TEXT NOT NULL, t INTEGER NOT NULL, id INTEGER NOT NULL, user TEXT NOT NULL, value TEXT NOT NULL, status TEXT NOT NULL, UNIQUE (path, t, id));
 CREATE TABLE IF NOT EXISTS alive (id INTEGER PRIMARY KEY CHECK (id = 1), t INTEGER NOT NULL);
 `
 
@@ -77,8 +78,9 @@ type change struct {
 }
 
 type batch struct {
-	rows    []row
-	changes []change
+	rows     []row
+	changes  []change
+	commands []Command
 }
 
 // Store is the history file.
@@ -88,6 +90,8 @@ type Store struct {
 
 	mu     sync.Mutex
 	series map[string]*Series
+	// commands are not written yet.
+	commands []Command
 
 	// writeMu serializes flushing, pruning and dropping.
 	writeMu sync.Mutex
@@ -146,10 +150,14 @@ func (s *Store) prepare() error {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version != 0 && version != schemaVersion {
+	if version < 0 || version > schemaVersion {
 		return errVersion
 	}
 	if _, err := s.db.Exec(schema + fmt.Sprintf("PRAGMA user_version = %d;", schemaVersion)); err != nil {
+		return err
+	}
+	// Nobody waits for these reports any more.
+	if _, err := s.db.Exec("UPDATE commands SET status = 'unconfirmed' WHERE status = 'pending'"); err != nil {
 		return err
 	}
 	// Nothing is known from the last sign of life until now.
@@ -231,6 +239,7 @@ func (s *Store) Drop(path string) error {
 		"DELETE FROM coarse WHERE series = (SELECT id FROM series WHERE path = ?)",
 		"DELETE FROM changes WHERE series = (SELECT id FROM series WHERE path = ?)",
 		"DELETE FROM series WHERE path = ?",
+		"DELETE FROM commands WHERE path = ?",
 	} {
 		if _, err := tx.Exec(q, path); err != nil {
 			return err
@@ -248,8 +257,10 @@ func (s *Store) flush() {
 	for _, x := range s.series {
 		x.take(&s.backlog)
 	}
+	s.backlog.commands = append(s.backlog.commands, s.commands...)
+	s.commands = nil
 	s.mu.Unlock()
-	if len(s.backlog.rows)+len(s.backlog.changes) == 0 {
+	if len(s.backlog.rows)+len(s.backlog.changes)+len(s.backlog.commands) == 0 {
 		return
 	}
 	if err := s.write(s.backlog); err != nil {
@@ -259,6 +270,7 @@ func (s *Store) flush() {
 		s.failing = true
 		s.backlog.rows = s.backlog.rows[max(0, len(s.backlog.rows)-maxBacklog):]
 		s.backlog.changes = s.backlog.changes[max(0, len(s.backlog.changes)-maxBacklog):]
+		s.backlog.commands = s.backlog.commands[max(0, len(s.backlog.commands)-maxBacklog):]
 		return
 	}
 	s.failing = false
@@ -292,6 +304,11 @@ func (s *Store) write(b batch) error {
 			return err
 		}
 	}
+	for _, c := range b.commands {
+		if err := c.write(tx); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.Exec("INSERT INTO alive (id, t) VALUES (1, ?) ON CONFLICT DO UPDATE SET t = excluded.t", s.now().UnixMilli()); err != nil {
 		return err
 	}
@@ -303,6 +320,9 @@ func (s *Store) prune() error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	now := s.now()
+	if err := s.pruneCommands(now); err != nil {
+		return err
+	}
 	rows, err := s.db.Query("SELECT id, days FROM series")
 	if err != nil {
 		return err
