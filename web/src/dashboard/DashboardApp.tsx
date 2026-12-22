@@ -14,7 +14,7 @@ import { HistoryView } from './History';
 import { hasHistory } from './historyData';
 import { firstOnSmall, loadDraft } from './draft';
 import type { EditorProps } from './Editor';
-import { connectDashboard, removeTile, useLiveStore } from './live';
+import { connectDashboard, useLiveStore } from './live';
 import { Notices } from './Notices';
 import { Pairing } from './Pairing';
 import { Content } from './rich';
@@ -36,11 +36,9 @@ function useServerTime(): number {
   return Math.max(now, Date.now()) + offset;
 }
 
-function Details({ tile, point, dashboardId, now, online, mayEdit, onClose }: { tile: DashboardTile; point: PointState; dashboardId: string; now: number; online: boolean; mayEdit: boolean; onClose: () => void }) {
+function Details({ point, dashboardId, now, online, technical, onClose }: { point: PointState; dashboardId: string; now: number; online: boolean; technical: boolean; onClose: () => void }) {
   const { t } = useTranslation();
   const { limit, status, language } = usePointTexts();
-  const [sure, setSure] = useState(false);
-  const [failed, setFailed] = useState(false);
 
   const { alarmLow, warnLow, warnHigh, alarmHigh } = point.definition.limits;
   const limits = [
@@ -51,17 +49,6 @@ function Details({ tile, point, dashboardId, now, online, mayEdit, onClose }: { 
   ].filter((text): text is string => !!text);
   const text = online ? status(point, now) : '';
 
-  const remove = async () => {
-    if (!sure) return setSure(true);
-    try {
-      await removeTile(dashboardId, tile.id);
-      onClose();
-    } catch {
-      setFailed(true);
-      setSure(false);
-    }
-  };
-
   return (
     <Dialog title={point.name} onClose={onClose} testId="tile-details">
       <Content point={point} />
@@ -70,11 +57,15 @@ function Details({ tile, point, dashboardId, now, online, mayEdit, onClose }: { 
           <StatusIcon point={point} now={now} /> {text}
         </p>
       )}
-      {point.definition.control && !point.listening && online && <p className="db-status">{t('dashboard.notListening')}</p>}
+      {point.definition.control && !point.listening && point.active && online && <p className="db-status">{t('dashboard.notListening')}</p>}
       {hasHistory(point) && <HistoryView point={point} />}
       <dl>
-        <dt>{t('dashboard.point')}</dt>
-        <dd>{point.path}</dd>
+        {technical && (
+          <>
+            <dt>{t('dashboard.point')}</dt>
+            <dd>{point.path}</dd>
+          </>
+        )}
         {point.source && (
           <>
             <dt>{t('dashboard.source')}</dt>
@@ -104,12 +95,6 @@ function Details({ tile, point, dashboardId, now, online, mayEdit, onClose }: { 
           </>
         )}
       </dl>
-      {mayEdit && (
-        <button type="button" className="db-button" disabled={!online} onClick={() => void remove()} data-testid="tile-remove">
-          {sure ? t('dashboard.removeSure') : t('dashboard.remove')}
-        </button>
-      )}
-      {failed && <p role="alert">{t('dashboard.removeFailed')}</p>}
     </Dialog>
   );
 }
@@ -122,7 +107,7 @@ function jumpTo(tileId: string) {
   element?.querySelector<HTMLElement>('.db-name, .db-frame')?.focus({ preventScroll: true });
 }
 
-/** One sentence that says how things are, with a way to every tile that needs a look. */
+/** One line that says how things are, with a way to every tile that needs a look. */
 function Headline({ points, tiles, now }: { points: PointState[]; tiles: DashboardTile[]; now: number }) {
   const { t, i18n } = useTranslation();
   const status = useLiveStore((state) => state.status);
@@ -131,23 +116,29 @@ function Headline({ points, tiles, now }: { points: PointState[]; tiles: Dashboa
   // A note is not something to look after; a question waits for somebody.
   const urgent = told.filter((notice) => !notice.question && notice.level !== 'info').length;
   const questions = told.filter((notice) => notice.question).length;
-  const { notices, missing } = summarize(points, now);
+  const { notices, missing, blocked } = summarize(points, now);
 
   if (status !== 'live') {
     return (
       <div className="db-headline" role="status">
         <h1>{t('dashboard.offline')}</h1>
-        <p>{lastContact ? t('dashboard.offlineSince', { time: new Date(lastContact).toLocaleTimeString(i18n.language, { hour: '2-digit', minute: '2-digit' }) }) : t('dashboard.offlineNever')}</p>
+        {lastContact > 0 && <p>{t('dashboard.offlineSince', { time: new Date(lastContact).toLocaleTimeString(i18n.language, { hour: '2-digit', minute: '2-digit' }) })}</p>}
       </div>
     );
   }
   const count = notices.length + urgent;
-  const title = count > 0 ? t('dashboard.notices', { count }) : questions > 0 ? t('dashboard.questions', { count: questions }) : missing.length > 0 ? t('dashboard.missing', { count: missing.length }) : t('dashboard.allGood');
+  const title = [
+    count > 0 && t('dashboard.notices', { count }),
+    questions > 0 && t('dashboard.questions', { count: questions }),
+    missing.length > 0 && t('dashboard.missing', { count: missing.length }),
+    blocked.length > 0 && t('dashboard.blocked', { count: blocked.length }),
+  ]
+    .filter(Boolean)
+    .join(', ');
   return (
     <div className="db-headline">
-      <h1 aria-live="polite">{title}</h1>
-      {count + missing.length === 0 && points.length > 0 && <p>{t('dashboard.values', { count: points.length })}</p>}
-      {[...notices, ...missing].map((point) => (
+      <h1 aria-live="polite">{title || t('dashboard.allGood')}</h1>
+      {[...notices, ...missing, ...blocked].map((point) => (
         <button key={point.path} type="button" className="db-jump" data-tone={toneOf(point, now)} onClick={() => jumpTo(tiles.find((tile) => pointsOf(tile).includes(point.path))!.id)}>
           <StatusIcon point={point} now={now} /> {point.name}
         </button>
@@ -200,7 +191,7 @@ export function DashboardApp({ id }: { id: string }) {
   const small = useSmall(page);
   // Editing is a chunk of its own, so the page that only shows stays small.
   const [Editor, setEditor] = useState<ComponentType<EditorProps> | null>(null);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<false | 'edit' | 'add'>(false);
   const [loadFailed, setLoadFailed] = useState(false);
   useEffect(() => connectDashboard(id), [id]);
 
@@ -230,12 +221,12 @@ export function DashboardApp({ id }: { id: string }) {
   const shown = useMemo(() => [...new Set(tiles.flatMap(pointsOf))].map((path) => points[path]).filter(Boolean), [tiles, points]);
   const openTile = tiles.find((tile) => tile.id === open && !tile.custom);
 
-  const edit = async () => {
+  const edit = async (how: 'edit' | 'add' = 'edit') => {
     setLoadFailed(false);
     try {
       const chunk = await import('./Editor');
       setEditor(() => chunk.Editor);
-      setEditing(true);
+      setEditing(how);
     } catch {
       setLoadFailed(true); // The server may have a newer version than this page.
     }
@@ -274,11 +265,18 @@ export function DashboardApp({ id }: { id: string }) {
           )}
         </span>
       </nav>
-      {loadFailed && <p role="alert">{t('dashboard.edit.loadFailed')}</p>}
+      {loadFailed && (
+        <div className="db-row" role="alert">
+          <p>{t('dashboard.edit.loadFailed')}</p>
+          <button type="button" className="db-button" onClick={() => window.location.reload()}>
+            {t('dashboard.edit.reload')}
+          </button>
+        </div>
+      )}
       {editing && Editor && dashboard && status !== 'missing' && status !== 'forbidden' ? (
         <>
           <Notices now={now} online={online} />
-          <Editor id={id} published={dashboard} now={now} online={online} onClose={() => setEditing(false)} />
+          <Editor id={id} published={dashboard} now={now} online={online} adding={editing === 'add'} onClose={() => setEditing(false)} />
         </>
       ) : (
         <>
@@ -292,7 +290,7 @@ export function DashboardApp({ id }: { id: string }) {
           ) : status === 'forbidden' ? (
             <div className="db-headline">
               <h1>{t('dashboard.forbidden')}</h1>
-              <p>{dashboards.length > 0 ? t('dashboard.forbiddenOthers') : t('dashboard.forbiddenAll')}</p>
+              {access && dashboards.length === 0 && <p>{t('dashboard.forbiddenAll')}</p>}
             </div>
           ) : status === 'connecting' ? (
             <div className="db-headline" role="status">
@@ -301,7 +299,11 @@ export function DashboardApp({ id }: { id: string }) {
           ) : online && tiles.length === 0 ? (
             <div className="db-headline">
               <h1>{t('dashboard.empty')}</h1>
-              <p>{t('dashboard.emptyHint')}</p>
+              {canEdit && (
+                <button type="button" className="db-button" onClick={() => void edit('add')} data-testid="dashboard-start">
+                  {t('dashboard.edit.addTile')}
+                </button>
+              )}
             </div>
           ) : (
             <Headline points={shown} tiles={tiles} now={now} />
@@ -323,7 +325,7 @@ export function DashboardApp({ id }: { id: string }) {
               </section>
             ))}
           </div>
-          {openTile && status !== 'forbidden' && <Details key={openTile.id} tile={openTile} point={points[openTile.point]} dashboardId={id} now={now} online={online} mayEdit={canEdit} onClose={() => setOpen(null)} />}
+          {openTile && status !== 'forbidden' && <Details key={openTile.id} point={points[openTile.point]} dashboardId={id} now={now} online={online} technical={!!access?.editor} onClose={() => setOpen(null)} />}
         </>
       )}
       <TokenPrompt pairing={Pairing} />

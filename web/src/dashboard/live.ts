@@ -126,13 +126,6 @@ export function connectDashboard(id: string): () => void {
   };
 }
 
-/** Takes a tile off the dashboard; the server sends the changed dashboard to every open page. */
-export async function removeTile(dashboardId: string, tileId: string): Promise<void> {
-  const response = await fetch(`${dashboardUrl(dashboardId)}/tiles/${encodeURIComponent(tileId)}`, { method: 'DELETE', headers: authHeaders() });
-  if (response.status === 401) authRequired();
-  if (!response.ok) throw new Error(response.statusText);
-}
-
 /** Why a command did nothing, or (`noAnswer`) may have done nothing. */
 export type Refusal = 'forbidden' | 'notTaken' | 'invalid' | 'noAnswer';
 

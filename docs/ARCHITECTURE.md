@@ -409,7 +409,8 @@ does not list to dashboard users. The same database keeps the log of commands
 (`timeline.Store.Log`), written in the same batches as the history.
 
 Dashboards are edited in that page (a chunk of its own, loaded on demand).
-The draft lives in the browser with undo; publishing replaces the dashboard
+The draft lives in the browser with undo and stays there when editing is
+closed; publishing replaces the dashboard
 as a whole under a revision check (`Store.Publish`), and `Watch` sends the
 result to every open page.
 

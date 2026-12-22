@@ -94,7 +94,7 @@ describe('a switch', () => {
     expect(sent()).toEqual([{ point: 'p', value: true, issuedAt: new Date(NOW).toISOString() }]);
     expect(answer.mock.calls[0][0]).toBe('/api/dashboards/home/commands');
     expect(toggle()).toHaveTextContent('Switching…');
-    expect(note()).toHaveTextContent('Waiting for the device');
+    expect(note()).toBeEmptyDOMElement();
     expect(screen.getByTestId('tile-pending')).toBeInTheDocument();
     fireEvent.click(toggle());
     expect(sent()).toHaveLength(1);
@@ -119,7 +119,7 @@ describe('a switch', () => {
   it('falls back and says for a while that nothing was confirmed', async () => {
     await show(off({ command: command({ status: 'unconfirmed', at: new Date(NOW - 5000).toISOString() }) }));
     expect(toggle()).toHaveAttribute('aria-checked', 'false');
-    expect(note()).toHaveTextContent('Not confirmed, still Off');
+    expect(note()).toHaveTextContent('Not confirmed');
     await tick(21_000);
     expect(note()).toBeEmptyDOMElement();
   });
@@ -128,7 +128,7 @@ describe('a switch', () => {
     await show(off({ value: null }, { noFeedback: true }));
     expect(toggle()).toHaveTextContent('Unknown');
     expect(toggle()).toHaveAttribute('aria-checked', 'mixed');
-    expect(note()).toHaveTextContent('No feedback from the device');
+    expect(note()).toHaveTextContent('Without feedback');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('All is well');
     fireEvent.click(toggle());
     expect(sent()[0].value).toBe(true);
@@ -137,7 +137,7 @@ describe('a switch', () => {
   it('is locked without a listening flow and without a connection', async () => {
     await show(off({ listening: false }));
     expect(toggle()).toBeDisabled();
-    expect(note()).toHaveTextContent('No running flow takes commands');
+    expect(note()).toHaveTextContent('Cannot be operated right now');
     say('points', off());
     expect(toggle()).toBeEnabled();
     act(() => FakeSocket.last.onclose?.());
@@ -149,7 +149,7 @@ describe('a switch', () => {
     [403, 'You are not allowed to operate this.'],
     [409, 'Not carried out. Please try again.'],
     [400, 'This value is not possible.'],
-    [500, 'No answer from the server.'],
+    [500, 'No answer. Unclear whether'],
   ])('says for a while why the server refused (%i)', async (status, text) => {
     answer.mockResolvedValue({ ok: false, status, json: async () => ({ error: 'internal words' }) });
     await show(off());
@@ -166,7 +166,7 @@ describe('a switch', () => {
     await show(off());
     fireEvent.click(toggle());
     await tick(5000);
-    expect(note()).toHaveTextContent('not certain that the command arrived');
+    expect(note()).toHaveTextContent('Unclear whether the command arrived');
     await tick(15_000);
     expect(sent()).toHaveLength(1);
   });
@@ -174,7 +174,7 @@ describe('a switch', () => {
   it('asks first when it is guarded, and takes the question back', async () => {
     await show(off({}, { guard: 'confirm' }));
     fireEvent.click(toggle());
-    expect(toggle()).toHaveTextContent('Really “On”?');
+    expect(toggle()).toHaveTextContent('Really On?');
     await tick(ASK_MS);
     expect(toggle()).toHaveTextContent('Off');
     fireEvent.click(toggle());
@@ -185,7 +185,7 @@ describe('a switch', () => {
 
   it('wants to be held when it is guarded that way; the keyboard presses twice', async () => {
     await show(off({}, { guard: 'hold' }));
-    const button = screen.getByRole('button', { name: 'Hold for “On”' });
+    const button = screen.getByRole('button', { name: 'Hold: On' });
     fireEvent.pointerDown(button);
     await tick(HOLD_MS - 100);
     fireEvent.pointerUp(button);
@@ -196,14 +196,14 @@ describe('a switch', () => {
     await tick(HOLD_MS);
     expect(sent()).toHaveLength(1);
     fireEvent.click(button);
-    expect(button).toHaveTextContent('Press again to confirm');
+    expect(button).toHaveTextContent('Really On?');
     fireEvent.click(button);
     expect(sent()).toHaveLength(2);
   });
 
   it('does not fire when it is locked while it is held', async () => {
     await show(off({}, { guard: 'hold' }));
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Hold for “On”' }));
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Hold: On' }));
     say('points', off({ listening: false }, { guard: 'hold' }));
     await tick(HOLD_MS);
     expect(sent()).toHaveLength(0);
@@ -220,8 +220,10 @@ describe('a button', () => {
     await tick();
     expect(sent()).toMatchObject([{ value: true }]);
     expect(note()).toHaveTextContent('Sent');
+    await tick(7000);
+    expect(note()).toBeEmptyDOMElement();
     fireEvent.click(screen.getByRole('button', { name: 'Lamp' }));
-    expect(screen.getByTestId('command-log')).toHaveTextContent('Open, 0 sec. ago, sent, no feedback');
+    expect(screen.getByTestId('command-log')).toHaveTextContent('Open, 7 sec. ago, sent, no feedback');
   });
 
   it('is no missing value while a flow listens', () => {
@@ -253,7 +255,7 @@ describe('a slider', () => {
     say('points', heat(19, {}, { command: command({ value: 23.5 }) }));
     await tick();
     expect(slider()).toHaveValue('23.5');
-    expect(note()).toHaveTextContent('Waiting for the device: 23.5 °C');
+    expect(note()).toHaveTextContent('Waiting for the device');
     say('points', heat(19, {}, { command: command({ value: 23.5, status: 'unconfirmed' }) }));
     expect(slider()).toHaveValue('19');
   });
@@ -287,7 +289,7 @@ describe('a slider', () => {
     move(25);
     letGo();
     expect(sent()).toHaveLength(0);
-    fireEvent.click(screen.getByRole('button', { name: /Really “25/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Really 25/ }));
     expect(sent()).toMatchObject([{ value: 25 }]);
   });
 });
@@ -304,7 +306,7 @@ describe('a selection', () => {
     await tick();
     expect(screen.getByRole('button', { name: 'Day' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: 'Night' })).toHaveAttribute('data-wait');
-    expect(note()).toHaveTextContent('Waiting for the device: Night');
+    expect(note()).toHaveTextContent('Waiting for the device');
     // The same again is no new command, another one is.
     fireEvent.click(screen.getByRole('button', { name: 'Night' }));
     expect(sent()).toHaveLength(1);
@@ -320,7 +322,7 @@ describe('a selection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(list).toHaveValue('a');
     fireEvent.change(list, { target: { value: 'c' } });
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Hold for “c”' }));
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Hold: c' }));
     await tick(HOLD_MS);
     expect(sent()).toMatchObject([{ value: 'c' }]);
   });

@@ -249,7 +249,7 @@ Entscheidungen und Abweichungen vom Konzept:
 - Einheit, Grenzen und erwarteter Abstand stehen im Dialog des `point`-Nodes und gelten sofort.
 - Deployt wird beim Schnellweg nur, wenn der Flow ohne offene Änderungen läuft, und dann nur der
   neue Node. Sonst bittet der Hinweis um ein Deploy.
-- Kacheln lassen sich schon in den Details entfernen.
+- Kacheln entfernt man im Bearbeiten-Modus, mit Undo.
 - Der Socket sendet alle 10 s ein Lebenszeichen: Browser merken ein stilles Netzende sonst nicht.
 - Nicht dabei: der Schnellweg in Subflows, Verwaltung sowie Export und Import von Punkten (D3).
 

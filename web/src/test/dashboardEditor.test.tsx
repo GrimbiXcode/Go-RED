@@ -111,6 +111,9 @@ describe('views', () => {
     expect(viewsFor(point('a', 5, { range: { min: 0, max: 10 } }))).toEqual(['', 'bar']);
     const slider = point('a', 5, { control: { kind: 'slider', max: 10, step: 1 } });
     expect(viewsFor(slider)).toEqual(['', 'value', 'bar']);
+    const button = { kind: 'button' as const, noFeedback: true };
+    expect(viewsFor(point('a', null, { control: button }))).toEqual(['']);
+    expect(viewsFor(point('a', null, { control: { ...button, noFeedback: false } }))).toEqual(['', 'value']);
     expect(scaleOf(slider)).toEqual({ min: 0, max: 10 });
     expect(viewOf(tile('a', { view: 'bar' }), point('a'))).toBe('');
   });
@@ -269,14 +272,19 @@ describe('editing', () => {
     expect(sectionsNow()).toEqual(['House: lamp, temp', 'Garden: ']);
   });
 
-  it('keeps a draft across a reload until it is discarded', async () => {
+  it('keeps a draft when it is closed and across a reload, until it is discarded', async () => {
     const view = await open();
+    expect(screen.getByTestId('draft-changes')).toBeEmptyDOMElement();
+    expect(screen.queryByTestId('draft-discard')).not.toBeInTheDocument();
     fireEvent.click(screen.getByLabelText('Remove temp'));
+    fireEvent.click(screen.getByTestId('draft-close'));
+    expect(screen.queryByTestId('dashboard-editor')).not.toBeInTheDocument();
+    expect(screen.getByText('Continue editing')).toBeInTheDocument();
     view.unmount();
     render(<DashboardApp id="home" />);
     publish();
     expect(screen.getAllByTestId('tile')).toHaveLength(2);
-    fireEvent.click(await screen.findByText('Continue draft'));
+    fireEvent.click(await screen.findByText('Continue editing'));
     await screen.findByTestId('dashboard-editor');
     expect(sectionsNow()).toEqual(['House: lamp', 'Garden: ']);
     expect(screen.getByTestId('draft-changes')).toHaveTextContent('Draft, 1 change');
@@ -284,6 +292,20 @@ describe('editing', () => {
     fireEvent.click(screen.getByTestId('draft-discard'));
     expect(screen.getAllByTestId('tile')).toHaveLength(2);
     expect(screen.getByText('Edit')).toBeInTheDocument();
+  });
+
+  it('keeps a draft without storage as long as the page lives', async () => {
+    const broken = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('full');
+    });
+    await open();
+    fireEvent.click(screen.getByLabelText('Remove temp'));
+    fireEvent.click(screen.getByTestId('draft-close'));
+    broken.mockRestore();
+    fireEvent.click(screen.getByText('Continue editing'));
+    await screen.findByTestId('dashboard-editor');
+    expect(sectionsNow()).toEqual(['House: lamp', 'Garden: ']);
+    expect(d.loadDraft('home')?.changes).toBe(1);
   });
 
   it('starts an empty dashboard', async () => {
@@ -308,9 +330,9 @@ describe('two people editing', () => {
 
     // Yet another version, of which this page has not heard.
     answers.set('GET /api/dashboards/home', () => ({ status: 200, body: { id: 'home', name: '', revision: 5, sections: SECTIONS } }));
-    fireEvent.click(screen.getByText('Publish mine'));
+    fireEvent.click(screen.getByText('Replace theirs with mine'));
     await waitFor(() => expect(puts()).toHaveLength(1));
-    fireEvent.click(await screen.findByText('Publish mine'));
+    fireEvent.click(await screen.findByText('Replace theirs with mine'));
     await waitFor(() => expect(screen.queryByTestId('dashboard-editor')).not.toBeInTheDocument());
     expect(puts().map((r) => r.body.revision)).toEqual([3, 5]);
   });
@@ -320,7 +342,7 @@ describe('two people editing', () => {
     fireEvent.click(screen.getByLabelText('Remove temp'));
     publish(SECTIONS, 2);
     fireEvent.click(screen.getByTestId('draft-publish'));
-    fireEvent.click(screen.getByText('Keep theirs, discard my draft'));
+    fireEvent.click(screen.getByText('Discard my draft'));
     expect(screen.queryByTestId('dashboard-editor')).not.toBeInTheDocument();
     expect(d.loadDraft('home')).toBeNull();
     expect(puts()).toHaveLength(0);
@@ -377,7 +399,7 @@ describe('the page', () => {
     expect(links[1]).toHaveAttribute('aria-current', 'page');
 
     fireEvent.click(screen.getByText('More…'));
-    fireEvent.change(screen.getByLabelText('Name of a new dashboard'), { target: { value: ' Cellar ' } });
+    fireEvent.change(screen.getByLabelText('New dashboard'), { target: { value: ' Cellar ' } });
     fireEvent.click(screen.getByText('Create'));
     await waitFor(() => expect(go).toHaveBeenCalledWith('new'));
     expect(requests.find((r) => r.method === 'POST')?.body.name).toBe('Cellar');
@@ -385,6 +407,7 @@ describe('the page', () => {
     await waitFor(() => expect(screen.getByTestId('dashboard-delete')).toBeEnabled());
     fireEvent.click(screen.getByTestId('dashboard-delete'));
     expect(requests.some((r) => r.method === 'DELETE')).toBe(false);
+    expect(screen.getByTestId('dashboard-delete')).toHaveTextContent('Delete “Dashboard”?');
     fireEvent.click(screen.getByTestId('dashboard-delete'));
     await waitFor(() => expect(go).toHaveBeenCalledWith('home'));
 

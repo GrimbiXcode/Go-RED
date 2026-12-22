@@ -20,7 +20,7 @@ export function usePointTexts() {
     const last = point.level === 'alarm' ? `, ${t('dashboard.lastAlarm')}` : point.level === 'warning' ? `, ${t('dashboard.lastWarning')}` : '';
     switch (conditionOf(point, now)) {
       case 'empty':
-        return point.active ? t('dashboard.waiting') : t('dashboard.stopped');
+        return point.active ? '' : t('dashboard.stopped');
       case 'stopped':
         return t('dashboard.stoppedAgo', { age }) + last;
       case 'stale':

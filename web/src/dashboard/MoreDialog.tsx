@@ -3,25 +3,26 @@ import { useTranslation } from 'react-i18next';
 import { HOME_DASHBOARD } from '../lib/points';
 import type { DashboardImport } from '../types/generated';
 import { createDashboard, dashboardHref, deleteDashboard, downloadDashboard, importDashboard, openDashboard, RequestError } from './api';
+import { useAsk } from './controls';
 import { Dialog } from './Dialog';
 
 /** What concerns whole dashboards: new, export, import, delete. */
-export function MoreDialog({ id, onDeleted, onClose }: { id: string; onDeleted: () => void; onClose: () => void }) {
+export function MoreDialog({ id, name: current, changed, onDeleted, onClose }: { id: string; name: string; changed: boolean; onDeleted: () => void; onClose: () => void }) {
   const { t } = useTranslation();
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
-  const [sure, setSure] = useState(false);
+  const sure = useAsk<true>();
   const [error, setError] = useState('');
   const [imported, setImported] = useState<DashboardImport | null>(null);
 
-  const run = async (action: () => Promise<void>) => {
+  const run = async (action: () => Promise<void>, invalid = t('dashboard.edit.actionFailed')) => {
     setBusy(true);
     setError('');
     try {
       await action();
     } catch (reason) {
       const status = reason instanceof RequestError ? reason.status : 0;
-      setError(status === 401 || status === 403 ? t('dashboard.edit.errors.forbidden') : status === 400 || reason instanceof SyntaxError ? t('dashboard.edit.badFile') : t('dashboard.edit.actionFailed'));
+      setError(status === 401 || status === 403 ? t('dashboard.edit.errors.forbidden') : status === 400 || reason instanceof SyntaxError ? invalid : t('dashboard.edit.actionFailed'));
     } finally {
       setBusy(false);
     }
@@ -35,7 +36,7 @@ export function MoreDialog({ id, onDeleted, onClose }: { id: string; onDeleted: 
       const result = await importDashboard(JSON.parse(await file.text()));
       if (result.kept.length > 0) setImported(result);
       else openDashboard(result.dashboard.id);
-    });
+    }, t('dashboard.edit.badFile'));
 
   if (imported) {
     return (
@@ -51,7 +52,7 @@ export function MoreDialog({ id, onDeleted, onClose }: { id: string; onDeleted: 
     );
   }
   return (
-    <Dialog title={t('dashboard.edit.moreTitle')} onClose={onClose} testId="dashboard-more">
+    <Dialog title={t('dashboard.edit.moreTitle')} onClose={onClose} testId="dashboard-more" input>
       <form className="db-row" onSubmit={create}>
         <input type="text" className="db-field" maxLength={120} aria-label={t('dashboard.edit.newName')} placeholder={t('dashboard.edit.newName')} value={name} onChange={(event) => setName(event.target.value)} />
         <button type="submit" className="db-button" disabled={busy || !name.trim()}>
@@ -60,7 +61,7 @@ export function MoreDialog({ id, onDeleted, onClose }: { id: string; onDeleted: 
       </form>
       <div className="db-row">
         <button type="button" className="db-button" disabled={busy} onClick={() => void run(() => downloadDashboard(id))}>
-          {t('dashboard.edit.export')}
+          {t(changed ? 'dashboard.edit.exportPublished' : 'dashboard.edit.export')}
         </button>
         <label className="db-button db-file" aria-disabled={busy || undefined}>
           {t('dashboard.edit.import')}
@@ -75,14 +76,17 @@ export function MoreDialog({ id, onDeleted, onClose }: { id: string; onDeleted: 
             }}
           />
         </label>
-        {id !== HOME_DASHBOARD && (
+      </div>
+      {id !== HOME_DASHBOARD && (
+        <div className="db-row">
           <button
             type="button"
-            className="db-button"
+            className="db-button db-danger"
             disabled={busy}
             data-testid="dashboard-delete"
             onClick={() => {
-              if (!sure) return setSure(true);
+              if (!sure.asked) return sure.ask(true);
+              sure.drop();
               void run(async () => {
                 await deleteDashboard(id);
                 onDeleted();
@@ -90,11 +94,10 @@ export function MoreDialog({ id, onDeleted, onClose }: { id: string; onDeleted: 
               });
             }}
           >
-            {sure ? t('dashboard.edit.deleteSure') : t('dashboard.edit.delete')}
+            {sure.asked ? t('dashboard.edit.deleteSure', { name: current }) : t('dashboard.edit.delete')}
           </button>
-        )}
-      </div>
-      <p className="db-note">{t('dashboard.edit.moreHint')}</p>
+        </div>
+      )}
       {error && <p role="alert">{error}</p>}
     </Dialog>
   );
