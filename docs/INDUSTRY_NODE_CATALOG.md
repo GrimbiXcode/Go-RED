@@ -1,6 +1,6 @@
 # Katalog: Nodes und Pakete für den Industrieeinsatz
 
-Stand: 2026-12-22, Basis `main` (2c4415d) mit den Korrekturen zu F1 und F6. Dies ist ein
+Stand: 2026-12-22, Basis `main` (2c4415d) mit den Korrekturen zu F1, F3, F4 und F6. Dies ist ein
 Planungsdokument: Gebaut ist nur, was mit **✔** (vorhanden) oder **◐** (teilweise vorhanden)
 markiert ist.
 
@@ -48,8 +48,8 @@ laufenden Server geprüft.
 |---|---|---|---|---|---|
 | F1 ✔ | **Function-Node: Laufzeitgrenze** | Code wird bei Timeout und Undeploy unterbrochen; ein Node, der sich nicht unterbrechen lässt, hält Undeploy, API und Shutdown höchstens rund sechs Sekunden auf | Offen: ein solcher Node belegt noch bis zu einer Minute einen Prozessorkern; Grenze für den Speicherverbrauch | P0 | S |
 | F2 ◐ | **Function-Node: korrekte Laufzeitumgebung** | Natives `Math`, `flow`, `global`, `context`, `env`, `node.*`, Timer, mehrere Ausgänge | `Buffer` fehlt noch (siehe F11) | P1 | S |
-| F3 | **Zustellung ohne stillen Verlust** | Volle Queue verwirft: Von 5000 Nachrichten in einem Schwung kamen 1436 an. Verluste stehen in Log und `/metrics`, nicht am Flow | Je Flow wählbar: verwerfen, Rückstau zur Quelle oder auf Platte auslagern. Verlust wird Node-Status und Ereignis | P0 | L |
-| F4 | **Reihenfolge** | Jede Ausführung läuft in einer eigenen Goroutine: Bei 900 Nachrichten in einem Schwung gab es über drei Hops 451 Vertauschungen | Je Node wählbar: parallel, streng der Reihe nach, oder der Reihe nach je Schlüssel (z. B. `msg.topic`). Für Quellen und Stellbefehle ist „der Reihe nach“ voreingestellt | P0 | L |
+| F3 ◐ | **Zustellung ohne stillen Verlust** | Quellen warten, solange zu viele Nachrichten im Flow stehen, und geben das weiter (TCP liest nicht, MQTT ab QoS 1 bestätigt später, HTTP antwortet mit 503). Je Flow umstellbar auf Verwerfen. Jeder Verlust steht am Node, im Debug-Feed und in `/metrics`. 5000 Nachrichten in einem Schwung kommen alle an | Offen: Auslagern auf Platte und Überleben eines Neustarts, beides mit Z1; wartende Nachrichten gehen beim Stopp (sichtbar) verloren | P0 | L |
+| F4 ✔ | **Reihenfolge** | Je Node wählbar: wie sie ankommen (Voreinstellung), streng nacheinander, nacheinander je `msg.topic`, gleichzeitig. Drei Hops mit 5000 Nachrichten ohne Vertauschung | Offen: nach einem Node, der auf Antworten wartet (`http request`), zählt die Reihenfolge der Antworten; wer es strenger braucht, stellt ihn um | P0 | L |
 | F5 ◐ | **Secrets-Speicher** | Verschlüsselte `credentials.json` getrennt vom Flow; Export und API ohne Werte, alte Backups bereinigt | Weitere Anbieter: Datei (Docker/K8s-Secret), später Vault | P1 | M |
 | F6 ◐ | **Grenzen für Flows** | `GORED_*` und die Dateien mit Geheimnissen des Servers sind für Flows gesperrt. Sonst liest ein Flow jede Variable und jede Datei, die der Serverbenutzer lesen darf; `exec` hat nur einen Ein/Aus-Schalter | Erlaubte Wurzelverzeichnisse, Liste freigegebener Variablen, Befehlsliste für `exec`, Node-Typen je Instanz sperrbar | P0 | M |
 | F7 | **Sicher ab Werk** | Ohne `-auth-token` oder `adminAuth` ist der Editor offen, auch wenn er im Netz lauscht. Kein TLS am Editor-Port | Ohne Zugangsschutz nur auf `localhost` lauschen; beim ersten Start Zugang anlegen; TLS eingebaut | P0 | M |
@@ -259,7 +259,7 @@ Regelkreise und Sicherheitsfunktionen gehören in die Steuerung, nicht in Go-RED
 
 | ID | Was | Prio | Größe |
 |---|---|---|---|
-| B1 | Laufzeit je Node als Histogramm, Queue-Füllstand und Verluste je Flow in `/metrics` (heute nur Verluste insgesamt) | P1 | S |
+| B1 ◐ | Laufzeit je Node als Histogramm. Füllstand je Flow und Verluste je Node stehen in `/metrics` | P1 | S |
 | B2 | OpenTelemetry: Spur einer Nachricht durch den Flow, Übergabe an HTTP und MQTT | P2 | M |
 | B3 | `health`-Node und `/api/ready`: Flow meldet sich selbst als gesund oder gestört | P1 | S |
 | B4 | Zertifikate, die bald ablaufen, als Metrik und Ereignis | P1 | S |
@@ -284,7 +284,7 @@ schon genannt:
 
 | Etappe | Inhalt | Fertig, wenn |
 |---|---|---|
-| **1 – Verlässlich** | F3, F4, F7, Rest von F6, `join`-Zeitlimit (F1 erledigt) | Hängender Code blockiert nichts dauerhaft; Lasttest ohne unbemerkten Verlust und in Reihenfolge; ohne Zugangsschutz ist der Server nur lokal erreichbar |
+| **1 – Verlässlich** | F7, Rest von F6, `join`-Zeitlimit (F1, F3 und F4 erledigt; Auslagern auf Platte kommt mit Z1) | Hängender Code blockiert nichts dauerhaft; Lasttest ohne unbemerkten Verlust und in Reihenfolge; ohne Zugangsschutz ist der Server nur lokal erreichbar |
 | **2 – Absicherbar** | F8, H1–H3, H5, H6, H10, D4 (TLS) | Die vier Endpunkte aus 3.2 laufen in einer Instanz; ein Flow kann die Mindestregel nicht umgehen |
 | **3 – Erste Industrieversion** | F10, F11, F15, Reste von F2 und F5, Z1–Z3, Z5, Z7, G1, G5, D1, D2, D4 (Rest), H4, H7, A1, A2, A4, A7, B1, B3, B4, dazu P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
 | **4 – Firmentauglich** | F13, F14, M1–M3, M10, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
