@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
@@ -117,6 +118,11 @@ func (n *Node) loadMaterial() (certPEM, keyPEM, caPEM []byte, err error) {
 	case "pem":
 		return []byte(n.Cert), []byte(n.KeyPEM), []byte(n.CA), nil
 	case "env":
+		for _, name := range []string{n.Cert, n.Key, n.CA} {
+			if hostguard.IsSetting(name) {
+				return nil, nil, nil, fmt.Errorf("tls-config: %s is a setting of the server and not available to flows", name)
+			}
+		}
 		return []byte(os.Getenv(n.Cert)), []byte(os.Getenv(n.Key)), []byte(os.Getenv(n.CA)), nil
 	default:
 		return nil, nil, nil, fmt.Errorf("tls-config: unsupported certType %q", n.CertType)

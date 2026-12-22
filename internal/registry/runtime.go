@@ -3,9 +3,10 @@ package registry
 import (
 	"context"
 	"fmt"
-	"os"
 	"sync"
 	"time"
+
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 )
 
 // Status is a node's status indicator in the editor, Node-RED's
@@ -277,12 +278,13 @@ func (r *NodeRuntime) Context(scope ContextScope, store string) ContextStore {
 }
 
 // Env returns the environment variable name as the node sees it: the flow's
-// environment first, then the process environment.
+// environment first, then the process environment without the server's own
+// settings (GORED_*, see internal/hostguard).
 func (r *NodeRuntime) Env(name string) (string, bool) {
 	if r != nil && r.opts.Env != nil {
 		return r.opts.Env(name)
 	}
-	return os.LookupEnv(name)
+	return hostguard.LookupEnv(name)
 }
 
 // OnError subscribes to failed messages of every node in the flow, for the

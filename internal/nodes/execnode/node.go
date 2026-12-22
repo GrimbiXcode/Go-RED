@@ -37,6 +37,7 @@ import (
 	"os/exec"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
@@ -118,6 +119,8 @@ func (n *Node) run(parent context.Context, msg registry.Msg) (registry.Msg, erro
 	// passing, not shell parsing - see the security note in the package
 	// doc for why this matters.
 	cmd := exec.CommandContext(execCtx, n.Command, args...)
+	// The server's settings (GORED_*) hold secrets the command has no use for.
+	cmd.Env = hostguard.Environ()
 	// After the context kills the process, Run still waits for the
 	// stdout/stderr pipes to close - which a grandchild that inherited them
 	// could hold open forever. WaitDelay bounds that wait.

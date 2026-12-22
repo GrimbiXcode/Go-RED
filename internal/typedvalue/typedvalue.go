@@ -20,11 +20,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"regexp"
 	"strconv"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/jsonata"
 )
 
@@ -145,7 +145,7 @@ func (v Value) Resolve(r Resolver) (interface{}, error) {
 	case TypeEnv:
 		lookup := r.Env
 		if lookup == nil {
-			lookup = os.LookupEnv
+			lookup = hostguard.LookupEnv
 		}
 		val, _ := lookup(v.Value)
 		return val, nil
@@ -230,7 +230,7 @@ func (v Value) Evaluate(r Resolver, extra ...map[string]any) (interface{}, bool,
 func (r Resolver) bindings() jsonata.Bindings {
 	lookup := r.Env
 	if lookup == nil {
-		lookup = os.LookupEnv
+		lookup = hostguard.LookupEnv
 	}
 	read := func(t Type, def ContextGetter) func(key, store string) any {
 		return func(key, store string) any {

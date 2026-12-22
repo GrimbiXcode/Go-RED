@@ -130,7 +130,8 @@ Function node) are looked up in this order: the built-ins `NR_NODE_ID`,
 `NR_SUBFLOW_PATH`; the node's groups, innermost first; inside a subflow the
 instance's overrides and the subflow's defaults, then everything that
 applies to the instance node itself; the flow's `config.environment`; the
-process environment. An `EnvVar` of type `env` names a variable that is
+process environment, without the server's own settings (`GORED_*`), which
+read as unset. An `EnvVar` of type `env` names a variable that is
 looked up one level further out.
 
 **Secrets.** Config properties whose schema widget is `credential` (the
@@ -844,7 +845,7 @@ each type resolves to when the node runs:
 | `re` | a regular expression (Go RE2 syntax) | a compiled expression |
 | `date` | `""`, `iso` or `object` | the current time as milliseconds since 1970, an ISO 8601 string (UTC), or a date |
 | `jsonata` | a JSONata expression | the expression's result against the message, with `$flowContext(key[, store])`, `$globalContext(key[, store])`, `$env(name)` and `$clone(value)` bound |
-| `env` | a variable name | the variable (flow, group, subflow environment, then the process) |
+| `env` | a variable name | the variable (flow, group, subflow environment, then the process without `GORED_*`) |
 | `msg` | a property expression | the message property |
 | `flow`, `global` | a context key, optionally `#:(store)::key` | the context value |
 

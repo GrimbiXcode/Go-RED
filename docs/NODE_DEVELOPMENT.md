@@ -100,7 +100,7 @@ no-op.
 | `Debug(registry.DebugOutput)` | – | debug sidebar entry (the debug node) |
 | `NodeContext`, `FlowContext`, `GlobalContext` | `context`, `flow`, `global` | `registry.ContextStore` (Get/Set/Delete/Keys) of the default store; context survives a redeploy |
 | `Context(scope, store)` | `flow.get(key, store)` | the same scope in a named context store (unknown name: default) |
-| `Env(name)` | `env.get` | flow environment first, then the process |
+| `Env(name)` | `env.get` | flow environment first, then the process without the server's own `GORED_*` settings |
 | `Deliver(nodeID, msg)` | – | hand a message to another node's input (link out); `flowId:nodeId` reaches a top-level `link in` of another running flow |
 | `FindLink(nameOrID)` | – | resolve a `link in` by ID or name, own scope first, then every running flow (dynamic link call) |
 | `GetNode(id)` | `RED.nodes.getNode` | a config node's live instance |
@@ -228,12 +228,17 @@ property expression or JSONata syntax error fails the deploy rather than
 every message; `Value.Evaluate(r, extra)` runs a `jsonata` value with
 additional bindings (`{"A": acc}` binds `$A`).
 
+A node that reads the environment or opens a file a flow names does it
+through `internal/hostguard`: `hostguard.LookupEnv` and `hostguard.Environ`
+(for child processes) leave the server's `GORED_*` settings out,
+`hostguard.CheckFile` refuses the files that hold its secrets.
+
 ## Context cancellation
 
 `Receive`'s context is cancelled when the flow stops and when the execution
 timeout expires; `Start`'s when the flow stops. The engine waits for both
-before it closes the node, so a node that ignores its context holds undeploy
-up and can leak a goroutine, timer or connection:
+for a few seconds before it closes the node, so a node that ignores its
+context holds undeploy up and can leak a goroutine, timer or connection:
 
 - dial with a context (`(&net.Dialer{}).DialContext(ctx, ...)`,
   `websocket.Dialer.DialContext`, `http.NewRequestWithContext`);

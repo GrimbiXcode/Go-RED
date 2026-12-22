@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
@@ -114,4 +115,14 @@ func TestNode_Receive_MissingFile_Errors(t *testing.T) {
 	n := &Node{Filename: typedvalue.Value{Type: typedvalue.TypeString, Value: "/nonexistent/path/does-not-exist.txt"}}
 	_, err := nodetest.Run(nil, n, map[string]interface{}{})
 	assert.Error(t, err)
+}
+
+func TestNode_Receive_RefusesFilesOfTheServer(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.key")
+	require.NoError(t, os.WriteFile(path, []byte("secret"), 0o600))
+	hostguard.Protect(path)
+	n := &Node{Filename: typedvalue.Value{Type: typedvalue.TypeString, Value: path}}
+	outputs, err := nodetest.Ports(nil, n, map[string]any{})
+	assert.ErrorIs(t, err, hostguard.ErrProtected)
+	assert.Empty(t, outputs)
 }

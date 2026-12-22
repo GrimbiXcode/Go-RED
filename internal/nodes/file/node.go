@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
@@ -64,6 +65,10 @@ func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Out
 	filename := toFilename(raw)
 	if filename == "" {
 		return nil
+	}
+
+	if err := hostguard.CheckFile(filename); err != nil {
+		return fmt.Errorf("file: %s: %w", filename, err)
 	}
 
 	n.mu.Lock()

@@ -54,6 +54,15 @@ other typed inputs. `localfilesystem` keeps its files under
 `http in` nodes listen on their own port, `GORED_HTTP_NODE_PORT` (default
 1880). The `exec` node is off unless `GORED_ENABLE_EXEC` is set.
 
+Flows do not get at the server's secrets: `GORED_*` variables read as unset
+in every node, a command of the `exec` node does not inherit them, and the
+file nodes refuse the config file, `credentials.json`,
+`.credential-secret`, `.sessions.json` and `.devices.json` as well as
+`environ` and `cmdline` below `/proc`. A flow that needs a value of its own
+gets a variable with another name, or one of its flow's environment. This is
+no sandbox: flows reach every other file the server's user can read, and with
+`GORED_ENABLE_EXEC` a command can do whatever that user can.
+
 Cross-site browser requests are refused unless their origin is allowed.
 `GET /api/health` and `GET /api/version` never need the token. The REST and
 WebSocket API is documented in [`PROTOCOL.md`](PROTOCOL.md).

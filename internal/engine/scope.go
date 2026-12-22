@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
@@ -73,7 +73,7 @@ func (sc *scope) init(e *FlowEngine, fr *flowRuntime) {
 			if v, ok := flowEnv[name]; ok {
 				return v, true
 			}
-			return os.LookupEnv(name)
+			return hostguard.LookupEnv(name)
 		}
 	} else {
 		sc.flowContextID = fr.id + "/" + sc.instance.id

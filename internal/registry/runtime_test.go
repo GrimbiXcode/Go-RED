@@ -108,8 +108,8 @@ func TestNodeRuntimeErrorPrefersTheEngine(t *testing.T) {
 }
 
 func TestNodeRuntimeEnvFallsBackToProcess(t *testing.T) {
-	t.Setenv("GORED_RUNTIME_TEST", "process")
-	v, ok := NewNodeRuntime(RuntimeOptions{}).Env("GORED_RUNTIME_TEST")
+	t.Setenv("RUNTIME_TEST", "process")
+	v, ok := NewNodeRuntime(RuntimeOptions{}).Env("RUNTIME_TEST")
 	assert.True(t, ok)
 	assert.Equal(t, "process", v)
 }
@@ -134,4 +134,11 @@ func TestNodeRuntimeContextStores(t *testing.T) {
 	var nilRT *NodeRuntime
 	assert.Nil(t, nilRT.Context(ContextScopeFlow, ""))
 	assert.Nil(t, NewNodeRuntime(RuntimeOptions{}).Context(ContextScopeFlow, "x"))
+}
+
+func TestNodeRuntimeEnvHidesServerSettings(t *testing.T) {
+	t.Setenv("GORED_AUTH_TOKEN", "secret")
+	v, ok := NewNodeRuntime(RuntimeOptions{}).Env("GORED_AUTH_TOKEN")
+	assert.False(t, ok)
+	assert.Empty(t, v)
 }

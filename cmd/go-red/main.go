@@ -31,6 +31,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
 	"github.com/GrimbiXcode/Go-RED/internal/extension"
 	"github.com/GrimbiXcode/Go-RED/internal/history"
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodered"
 	"github.com/GrimbiXcode/Go-RED/internal/notices"
 	"github.com/GrimbiXcode/Go-RED/internal/points"
@@ -141,6 +142,9 @@ func main() {
 	}
 	slog.Info("starting Go-RED", "version", version, "port", config.Port, "dataDir", config.DataDir, "webDir", config.WebUIDir,
 		"auth", config.AuthToken != "", "users", config.AdminAuth != nil, "allowedOrigins", config.AllowedOrigins, "rateLimit", config.RateLimit)
+
+	// Before any flow runs.
+	hostguard.Protect(config.secretFiles()...)
 
 	nodeRegistry := registry.GetGlobalRegistry()
 	// Before anything reads the flows: the types say which fields are secret.

@@ -172,3 +172,14 @@ func TestExtensionsFromConfigFile(t *testing.T) {
 	_, err = load("extensions:\n  - {name: a, command: [x]}\n  - {name: a, command: [y]}\n")
 	assert.ErrorContains(t, err, "two extensions")
 }
+
+func TestSecretFiles(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "go-red.yaml")
+	require.NoError(t, os.WriteFile(file, []byte("authToken: 0123456789abcdef\n"), 0o600))
+	cfg, _, err := loadConfig([]string{"-config", file, "-data-dir", "d"}, envOf(nil))
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{
+		filepath.Join("d", "credentials.json"), filepath.Join("d", ".credential-secret"),
+		filepath.Join("d", ".sessions.json"), filepath.Join("d", ".devices.json"), file,
+	}, cfg.secretFiles())
+}

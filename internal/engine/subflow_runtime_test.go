@@ -185,7 +185,7 @@ func runtimeOfDeliver(e *FlowEngine, flowID, fullID string) error {
 
 func TestSubflow_EnvChain(t *testing.T) {
 	e, sink := subflowTestEngine(t)
-	t.Setenv("GORED_TEST_PROC", "process")
+	t.Setenv("SUBFLOW_TEST_PROC", "process")
 	sf := newTestSubflow("sf", 1, map[string]string{"n": "tag"},
 		wire(SubflowInputNode, "", "n"),
 		NodeConnection{SourceNode: "n", SourcePort: "output", TargetNode: SubflowOutputNode, TargetPort: "0"})
@@ -206,26 +206,26 @@ func TestSubflow_EnvChain(t *testing.T) {
 	flow.Groups = map[string]*Group{"pg": {ID: "pg", Nodes: []string{"inst"}, Env: []EnvVar{{Name: "OUTER", Value: "group"}}}}
 	require.NoError(t, e.Deploy(flow))
 
-	names := []string{"COLOR", "SIZE", "FROM_PARENT", "SHAPE", "GORED_TEST_PROC",
+	names := []string{"COLOR", "SIZE", "FROM_PARENT", "SHAPE", "SUBFLOW_TEST_PROC",
 		"NR_NODE_ID", "NR_NODE_PATH", "NR_GROUP_ID", "NR_GROUP_NAME", "NR_FLOW_ID", "NR_FLOW_NAME",
 		"NR_SUBFLOW_ID", "NR_SUBFLOW_NAME", "NR_SUBFLOW_PATH"}
 	require.True(t, runtimeOf(e, "f").deliver("inst/n", registry.Msg{"env": names}))
 	seen := sink.waitFor(t, 1)[0]["seen"].(map[string]string)
 	assert.Equal(t, map[string]string{
-		"COLOR":           "green", // instance override over the subflow default
-		"SIZE":            "small", // subflow default
-		"FROM_PARENT":     "group", // "env" type resolved where the instance sits
-		"SHAPE":           "round", // group inside the subflow
-		"GORED_TEST_PROC": "process",
-		"NR_NODE_ID":      "n",
-		"NR_NODE_PATH":    "f/inst/n",
-		"NR_GROUP_ID":     "g",
-		"NR_GROUP_NAME":   "inner group",
-		"NR_FLOW_ID":      "f",
-		"NR_FLOW_NAME":    "Main",
-		"NR_SUBFLOW_ID":   "inst",
-		"NR_SUBFLOW_NAME": "my instance",
-		"NR_SUBFLOW_PATH": "f/inst",
+		"COLOR":             "green", // instance override over the subflow default
+		"SIZE":              "small", // subflow default
+		"FROM_PARENT":       "group", // "env" type resolved where the instance sits
+		"SHAPE":             "round", // group inside the subflow
+		"SUBFLOW_TEST_PROC": "process",
+		"NR_NODE_ID":        "n",
+		"NR_NODE_PATH":      "f/inst/n",
+		"NR_GROUP_ID":       "g",
+		"NR_GROUP_NAME":     "inner group",
+		"NR_FLOW_ID":        "f",
+		"NR_FLOW_NAME":      "Main",
+		"NR_SUBFLOW_ID":     "inst",
+		"NR_SUBFLOW_NAME":   "my instance",
+		"NR_SUBFLOW_PATH":   "f/inst",
 	}, seen)
 }
 

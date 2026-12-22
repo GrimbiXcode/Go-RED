@@ -15,6 +15,7 @@ internal/
 ├── points/      data points (definitions in points.json, values and commands in memory), implements registry.PointSink
 ├── timeline/    history.db: what data points were, condensed, and who operated them; written in batches
 ├── dashboard/   dashboards/<id>.json: sections of tiles that show points; publish under a revision check
+├── hostguard/   what flows may not get from the host: GORED_* variables, the server's secret files
 ├── nodered/     Node-RED flows.json import/export (engine.Flow <-> Node-RED arrays; ExportAll/AdminID for the admin API)
 ├── nodes/       one package per built-in node type, plus nodes/base helpers
 ├── registry/    the node API (Node, InputNode, Starter, Output), NodeMetadata/schema, NodeRuntime
@@ -26,10 +27,11 @@ internal/
 ## Dependency rules (verified against the imports)
 
 ```
-registry     imports no other internal package
-typedvalue   imports no other internal package
+hostguard    imports no other internal package
+registry     -> hostguard
+typedvalue   -> hostguard
 webui        imports no other internal package
-engine       -> registry
+engine       -> registry, hostguard
 state        -> engine, registry (implements engine.FlowStore, registry.ContextStorage)
 timeline     -> state
 points       -> registry, state, timeline
@@ -37,13 +39,13 @@ dashboard    -> points, state
 nodered      -> engine
 dto          -> engine, points, dashboard
 nodes/base   -> registry, typedvalue
-nodes/<x>    -> registry, nodes/base, typedvalue, and at most a sibling node package
+nodes/<x>    -> registry, nodes/base, typedvalue, hostguard, and at most a sibling node package
                 (httprequest -> httpproxy, tlsconfig; httpresponse, websocketlistener -> httpin;
                  mqttin, mqttout -> mqttbroker; sqlitenode -> sqlitedb;
                  serialin, serialout, serialrequest -> serialport; emailin, emailout -> mailutil;
                  point, command -> internal/points for the path check)
-extension    -> registry
-cmd/go-red   -> engine, registry, state, dto, points, dashboard, nodered, extension, webui, nodes/* (blank imports)
+extension    -> registry, hostguard
+cmd/go-red   -> engine, registry, hostguard, state, dto, points, dashboard, nodered, extension, webui, nodes/* (blank imports)
 cmd/gentypes -> dto, registry, cmd/go-red/websocket
 ```
 

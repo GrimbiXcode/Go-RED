@@ -18,6 +18,7 @@ internal/registry/     node types, schema v2, NodeRuntime, context stores
 internal/nodes/*/      61 built-in nodes, one package each; base/ = shared helpers
 internal/extension/    node types from other processes (JSON lines over stdin/stdout)
 extensions/            example extension and the host for Node-RED contrib nodes (JS)
+internal/hostguard/    keeps the server's own variables and secret files away from flows
 internal/nodered/      Node-RED flows.json import and export
 internal/state/        data directory layout, flow store (schemaVersion, backups, quarantine)
 internal/points/       data points: named values flows write and dashboards show

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
 	"github.com/GrimbiXcode/Go-RED/internal/extension"
+	"github.com/GrimbiXcode/Go-RED/internal/state"
 )
 
 // Config holds the server configuration. Values come from, in rising
@@ -80,6 +82,8 @@ type Config struct {
 	// password from standard input, print its bcrypt hash for adminAuth and
 	// exit.
 	HashPassword bool `yaml:"-"`
+	// File is the config file the values came from, empty without one.
+	File string `yaml:"-"`
 }
 
 // AdminAuthConfig is Node-RED's adminAuth setting in YAML:
@@ -181,6 +185,7 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 		if err := loadConfigFile(file, &cfg); err != nil {
 			return cfg, false, err
 		}
+		cfg.File = file
 	}
 
 	// 2. Environment.
@@ -228,6 +233,17 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 		return cfg, false, err
 	}
 	return cfg, *showVersion, nil
+}
+
+// secretFiles are the files that hold secrets of the server; flows may
+// neither read nor change them (hostguard.Protect).
+func (c Config) secretFiles() []string {
+	files := state.SecretFiles(c.DataDir)
+	files = append(files, filepath.Join(c.DataDir, sessionsFile), filepath.Join(c.DataDir, devicesFile))
+	if c.File != "" {
+		files = append(files, c.File)
+	}
+	return files
 }
 
 // configFileFromArgs finds -config in args without parsing the rest, so the

@@ -227,3 +227,13 @@ func TestNode_Start_ShowsThatTheServerDisabledIt(t *testing.T) {
 		assert.Equal(t, tt.want, got)
 	}
 }
+
+func TestNode_Receive_CommandGetsNoServerSettings(t *testing.T) {
+	t.Setenv(enableEnvVar, "1")
+	t.Setenv("GORED_AUTH_TOKEN", "secret")
+	t.Setenv("EXEC_TEST_PLAIN", "plain")
+	output, err := nodetest.Single(t, context.Background(), &Node{Command: "env", TimeoutMs: 5000}, map[string]any{})
+	require.NoError(t, err)
+	assert.Contains(t, output["payload"], "EXEC_TEST_PLAIN=plain")
+	assert.NotContains(t, output["payload"], "GORED_")
+}

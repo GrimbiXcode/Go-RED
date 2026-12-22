@@ -25,6 +25,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
@@ -57,6 +58,9 @@ func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Out
 		return nil
 	}
 
+	if err := hostguard.CheckFile(filename); err != nil {
+		return fmt.Errorf("filein: read %s: %w", filename, err)
+	}
 	data, err := os.ReadFile(filename)
 	if err != nil {
 		return fmt.Errorf("filein: read %s: %w", filename, err)

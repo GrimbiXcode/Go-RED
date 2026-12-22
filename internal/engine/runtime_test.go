@@ -304,7 +304,7 @@ func TestRuntimeServices(t *testing.T) {
 			rt.NodeContext.Set("count", n+1)
 			rt.FlowContext.Set("flow", "f")
 			rt.GlobalContext.Set("global", "g")
-			host, _ := rt.Env("GORED_ENGINE_TEST_HOST")
+			host, _ := rt.Env("ENGINE_TEST_HOST")
 			msg["host"] = host
 			msg["count"] = n + 1
 			rt.Status(registry.Status{Fill: "green", Shape: "ring", Text: "ok"})
@@ -315,11 +315,11 @@ func TestRuntimeServices(t *testing.T) {
 	})
 	registerSink(t, reg, "sink", sink)
 
-	t.Setenv("GORED_ENGINE_TEST_HOST", "process")
+	t.Setenv("ENGINE_TEST_HOST", "process")
 	e := newTestEngine(reg)
 	defer e.Stop()
 	flow := newFlow("services", map[string]string{"probe": "probe", "sink": "sink"}, wire("probe", "output", "sink"))
-	flow.Config.Environment = map[string]string{"GORED_ENGINE_TEST_HOST": "flow"}
+	flow.Config.Environment = map[string]string{"ENGINE_TEST_HOST": "flow"}
 	require.NoError(t, e.Deploy(flow))
 
 	// One after the other: the flow runs messages concurrently, and the
