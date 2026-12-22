@@ -39,7 +39,8 @@ writes through `WriteFileAtomic`. They do not grow `engine.FlowStore`:
 
 | File | Contents |
 |---|---|
-| `datadir.go` | `DataDir` (layout of the data directory: `Flows`, `Backups`, `Quarantine`, `Subflows`, `SubflowBackups`, `SubflowQuarantine`, `Context`), `OpenDataDir`, `WriteFileAtomic` |
+| `datadir.go` | `DataDir` (layout of the data directory: `Flows`, `Backups`, `Quarantine`, `Subflows`, `SubflowBackups`, `SubflowQuarantine`, `Library`, `Context`), `OpenDataDir`, `WriteFileAtomic` |
+| `library.go` | `Library`, `NewLibrary`, `List`, `Get`, `Put`, `Delete`; path rules that keep every entry inside its folder |
 | `docstore.go` | `docStore[T]`: path check, `save`/`write` (backup optional), `load`, `decode` (migrate + fill), `loadAll` with quarantine, `remove`, backup naming, rotation and pruning |
 | `context.go` | `FileContextStorage`, `NewFileContextStorage`, `DefaultContextFlushInterval` |
 | `credentials.go` | `CredentialStore`, `OpenCredentialStore`, `CredentialOptions`, `Credentials`, `ErrCredentialSecret` |
@@ -56,6 +57,7 @@ writes through `WriteFileAtomic`. They do not grow `engine.FlowStore`:
 <basePath>/
 ├── flows/<flowID>.json                    live flows
 ├── subflows/<id>.json                      live subflows
+├── library/<kind>/<path>.json              library entries (flows, functions, templates)
 ├── backups/<flowID>.<UTC stamp>.json      earlier versions, rotated by SaveFlow
 ├── backups/subflows/<id>.<UTC stamp>.json earlier subflow versions
 ├── quarantine/<flowID>.<UTC stamp>.json   files LoadAllFlows could not parse

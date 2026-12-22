@@ -9,6 +9,7 @@ export interface EditorShortcutHandlers {
   copy?: () => void;
   paste?: () => void;
   duplicate?: () => void;
+  search?: () => void;
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -25,7 +26,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
  * own copy/paste there). Canvas-local keys (arrows, zoom, select all) live
  * in FlowCanvas.
  */
-export function useEditorShortcuts({ undo, redo, deploy, exportFlow, help, copy, paste, duplicate }: EditorShortcutHandlers): void {
+export function useEditorShortcuts({ undo, redo, deploy, exportFlow, help, copy, paste, duplicate, search }: EditorShortcutHandlers): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (isEditableTarget(event.target)) return;
@@ -61,6 +62,9 @@ export function useEditorShortcuts({ undo, redo, deploy, exportFlow, help, copy,
         case 'v':
           run(paste);
           break;
+        case 'f':
+          if (event.shiftKey) run(search);
+          break;
         case 'd':
           run(duplicate);
           break;
@@ -68,5 +72,5 @@ export function useEditorShortcuts({ undo, redo, deploy, exportFlow, help, copy,
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [undo, redo, deploy, exportFlow, help, copy, paste, duplicate]);
+  }, [undo, redo, deploy, exportFlow, help, copy, paste, duplicate, search]);
 }

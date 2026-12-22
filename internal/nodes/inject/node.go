@@ -330,6 +330,33 @@ func hourRange(start, end int) string {
 	}
 }
 
+// NextFires returns the cron expression of a config's schedule and the next
+// count times it fires after now. Both are empty for a node without one
+// (none, interval); an error says what is wrong with the schedule. The
+// editor previews schedules with it.
+func NextFires(config map[string]interface{}, now time.Time, count int) (string, []time.Time, error) {
+	n := NewInjectNode()
+	if err := n.SetConfig(config); err != nil {
+		return "", nil, err
+	}
+	cron, ok := n.schedule.(*Cron)
+	if !ok {
+		return "", nil, nil
+	}
+	expr, err := n.config.CronExpression()
+	if err != nil {
+		return "", nil, err
+	}
+	var next []time.Time
+	for t := now; len(next) < count; {
+		if t = cron.Next(t); t.IsZero() {
+			break
+		}
+		next = append(next, t)
+	}
+	return expr, next, nil
+}
+
 // SetConfig implements registry.Node.
 func (n *InjectNode) SetConfig(config map[string]interface{}) error {
 	c := base.Config(config)
@@ -564,7 +591,7 @@ func init() {
 					Placeholder: "HH:MM",
 					Label:       "At",
 					Order:       6,
-					Widget:      registry.WidgetText,
+					Widget:      registry.WidgetTime,
 					VisibleWhen: repeatIs(RepeatTime),
 				},
 				"betweenEvery": {
@@ -602,13 +629,13 @@ func init() {
 				},
 				"days": {
 					Type:        "string",
-					Description: "Weekdays as a cron list: * every day, 1-5 Monday to Friday, 0,6 the weekend (0 = Sunday)",
+					Description: "Weekdays (server time zone)",
 					Default:     "*",
 					Pattern:     `^(\*|[0-7](-[0-7])?(,[0-7](-[0-7])?)*)$`,
 					Placeholder: "*",
 					Label:       "On days",
 					Order:       10,
-					Widget:      registry.WidgetText,
+					Widget:      registry.WidgetWeekdays,
 					VisibleWhen: repeatIs(RepeatTime, RepeatBetween),
 				},
 				"crontab": {

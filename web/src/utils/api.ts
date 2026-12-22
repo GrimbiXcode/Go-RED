@@ -7,11 +7,13 @@ import type {
   NodeMetadata,
   DeployResponse,
 } from '../types/api';
-import type { DeployAllResponse, LinkTarget, Subflow } from '../types/generated';
+import type { ConfigNode, DeployAllResponse, DeployedFlow, LibraryEntry, LibraryItem, LinkTarget, ScheduleResponse, SearchResponse, Subflow } from '../types/generated';
 
 import { authHeaders, authRequired } from '../lib/auth';
 
 const API_BASE_URL = (import.meta as any).env?.VITE_API_BASE_URL || '/api';
+/** The context endpoints are Node-RED's admin API, at the root. */
+const CONTEXT_BASE_URL = (import.meta as any).env?.VITE_CONTEXT_BASE_URL || '/context';
 
 /** A failed request; status is the HTTP status (409: the flow changed meanwhile). */
 export class ApiError extends Error {
@@ -27,6 +29,7 @@ export class ApiError extends Error {
 export interface RequestOptions {
   /** Let the request outlive the page (used to flush a save on unload). */
   keepalive?: boolean;
+  baseUrl?: string;
 }
 
 async function apiRequest<T, U = undefined>(
@@ -35,7 +38,7 @@ async function apiRequest<T, U = undefined>(
   data?: U,
   requestOptions: RequestOptions = {}
 ): Promise<T> {
-  const url = `${API_BASE_URL}${endpoint}`;
+  const url = `${requestOptions.baseUrl ?? API_BASE_URL}${endpoint}`;
   const options: RequestInit = {
     method,
     headers: {
@@ -154,6 +157,48 @@ export const deleteSubflow = async (id: string): Promise<void> => {
 
 /** Link In nodes at the top level of every flow, the targets of links across flows. */
 export const fetchLinkTargets = async (): Promise<LinkTarget[]> => (await apiRequest<LinkTarget[]>('GET', '/links')) || [];
+
+/** A context value as Node-RED's admin API encodes it: text plus the type ("number", "array[2]", ...). */
+export interface ContextValue {
+  msg: string;
+  format: string;
+}
+
+/** Context values by store and key. */
+export type ContextStores = Record<string, Record<string, ContextValue>>;
+
+/** Path of a context: "/global", "/flow/<id>" or "/node/<id>". */
+export type ContextPath = string;
+
+export const fetchContext = (path: ContextPath): Promise<ContextStores> => apiRequest<ContextStores>('GET', path, undefined, { baseUrl: CONTEXT_BASE_URL });
+
+export const deleteContextKey = (path: ContextPath, store: string, key: string): Promise<void> =>
+  apiRequest<void>('DELETE', `${path}/${encodeURIComponent(key)}?store=${encodeURIComponent(store)}`, undefined, { baseUrl: CONTEXT_BASE_URL });
+
+/** The next times an inject node with these schedule properties fires, or why the schedule is not valid. */
+export const fetchSchedule = (config: Record<string, string>): Promise<ScheduleResponse> =>
+  apiRequest<ScheduleResponse>('GET', `/nodes/inject/schedule?${new URLSearchParams(config)}`);
+
+/** Nodes of every flow and subflow that match a query (docs/PROTOCOL.md, "Search"). */
+export const searchNodes = (query: string): Promise<SearchResponse> => apiRequest<SearchResponse>('GET', `/search?q=${encodeURIComponent(query)}`);
+
+export const fetchConfigNodes = (): Promise<ConfigNode[]> => apiRequest<ConfigNode[]>('GET', '/config-nodes');
+
+/** What a running flow was deployed with; ApiError 409 when it does not run. */
+export const fetchDeployed = (flowId: string): Promise<DeployedFlow> => apiRequest<DeployedFlow>('GET', `/flows/${flowId}/deployed`);
+
+export type LibraryKind = 'flows' | 'functions' | 'templates';
+
+const libraryPath = (kind: LibraryKind, path: string) => `/library/${kind}/${path.split('/').map(encodeURIComponent).join('/')}`;
+
+export const fetchLibrary = (kind: LibraryKind): Promise<LibraryEntry[]> => apiRequest<LibraryEntry[]>('GET', `/library/${kind}`);
+
+export const fetchLibraryItem = (kind: LibraryKind, path: string): Promise<LibraryItem> => apiRequest<LibraryItem>('GET', libraryPath(kind, path));
+
+export const saveLibraryItem = (kind: LibraryKind, path: string, item: LibraryItem): Promise<void> =>
+  apiRequest<void, LibraryItem>('PUT', libraryPath(kind, path), item);
+
+export const deleteLibraryItem = (kind: LibraryKind, path: string): Promise<void> => apiRequest<void>('DELETE', libraryPath(kind, path));
 
 export const getWebSocketUrl = (): string => {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';

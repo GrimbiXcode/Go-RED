@@ -25,6 +25,8 @@ const (
 	WidgetJSON       = "json"       // JSON editor for a whole object/array
 	WidgetStringList = "stringList" // []string
 	WidgetNodeSelect = "nodeSelect" // ID of another node in the flow (or IDs, with Multiple)
+	WidgetTime       = "time"       // time of day, "HH:MM"
+	WidgetWeekdays   = "weekdays"   // weekday checkboxes, stored as a cron list ("*", "1-5", "0,6")
 )
 
 // Types a WidgetTypedInput may offer, matching internal/typedvalue.
@@ -54,7 +56,7 @@ var (
 		WidgetText: true, WidgetTextarea: true, WidgetNumber: true, WidgetBoolean: true,
 		WidgetSelect: true, WidgetTypedInput: true, WidgetCode: true, WidgetList: true,
 		WidgetKeyValue: true, WidgetCredential: true, WidgetDuration: true, WidgetJSON: true,
-		WidgetStringList: true, WidgetNodeSelect: true,
+		WidgetStringList: true, WidgetNodeSelect: true, WidgetTime: true, WidgetWeekdays: true,
 	}
 	knownLanguages  = map[string]bool{"javascript": true, "json": true, "mustache": true, "text": true}
 	knownUnits      = map[string]bool{"ms": true, "s": true, "min": true}

@@ -12,6 +12,8 @@ import { validateConfig } from '../schema/validate';
 import { PropertyFields } from './config/PropertyFields';
 import { widgetRegistry } from './config/widgets';
 import { inputClass } from './config/types';
+import { SchedulePreview } from './SchedulePreview';
+import { TEXT_LIBRARIES, TextLibrary } from './TextLibrary';
 
 export type EditTab = 'properties' | 'description' | 'appearance';
 
@@ -78,6 +80,7 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
   const category = metadata?.category || 'custom';
   const color = getCategoryColor(category);
   const context = useMemo(() => ({ flow, nodeTypes, nodeId: node.id }), [flow, nodeTypes, node.id]);
+  const textLibrary = TEXT_LIBRARIES[node.type];
   const JsonWidget = widgetRegistry.json;
   const helpHtml = useMemo(() => (metadata?.help ? renderMarkdown(metadata.help) : ''), [metadata?.help]);
 
@@ -163,6 +166,16 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
               />
             </div>
           ))}
+
+        {tab === 'properties' && node.type === 'inject' && <SchedulePreview config={config} setInvalid={setInvalid} />}
+        {tab === 'properties' && textLibrary && (
+          <TextLibrary
+            kind={textLibrary.kind}
+            text={String(config[textLibrary.property] ?? '')}
+            name={name.trim()}
+            onLoad={(text) => handleChange(textLibrary.property, text)}
+          />
+        )}
 
         {tab === 'description' && (
           <div className="space-y-3">

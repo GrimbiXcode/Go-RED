@@ -127,6 +127,60 @@ export interface LinkTarget {
   name?: string;
 }
 
+export interface NodeContainer {
+  kind: string;
+  id: string;
+  name: string;
+}
+
+export interface SearchHit {
+  container: NodeContainer;
+  nodeId: string;
+  type: string;
+  name?: string;
+  disabled?: boolean;
+  property?: string;
+  value?: string;
+}
+
+export interface SearchResponse {
+  hits: SearchHit[];
+  more: boolean;
+}
+
+export interface ConfigNode {
+  container: NodeContainer;
+  nodeId: string;
+  type: string;
+  name?: string;
+  disabled?: boolean;
+  usedBy: string[];
+}
+
+export interface DeployedFlow {
+  flow: Flow;
+  changedSecrets: Record<string, string[]>;
+  changedSubflows: NodeContainer[];
+}
+
+export interface ScheduleResponse {
+  cron: string;
+  next: string[];
+  zone: string;
+  error?: string;
+}
+
+export interface LibraryEntry {
+  path: string;
+  updatedAt: string;
+}
+
+export interface LibraryItem {
+  nodes?: Node[];
+  connections?: Connection[];
+  text?: string;
+}
+
 export interface DeployResponse {
   flowId: string;
   status: FlowStatus;

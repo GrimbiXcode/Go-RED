@@ -17,6 +17,8 @@ path. Components export only named symbols (no default exports).
 | `SidebarTabs.tsx` | Right-hand icon strip plus panel; clicking the active tab collapses the panel. Exports `InfoTabIcon`, `DebugTabIcon`. |
 | `Sidebar.tsx` | The Info tab: flow details, or the selected node's details, status, counters, settings (`settingsRows`), description and help (`renderMarkdown`). |
 | `DebugPanel.tsx` | The Debug tab: live feed from `runtimeStore` with node/text filter, pause and clear; exports `formatPayload`, `filterDebug`, `DebugEntry`. |
+| `ContextPanel.tsx` | The Context tab: selected node, open flow and global context per store (`contextStore`), refresh and delete. |
+| `ConfigNodesPanel.tsx` | The Config nodes tab: every config node with its usage; opens it, searches its users, deletes unused ones of the open flow. |
 | `EmptyStates.tsx` | `NoFlowsState` (create or import) and the empty-flow illustration. |
 | `ToastNotification.tsx` | `ToastHost` renders `notificationStore` toasts. |
 | `TokenPrompt.tsx` | Dialog shown while `useAuthStore.required`: user name and password when `GET /auth/login` offers credentials, else the static token (a link switches); stores the token and reloads. |
@@ -49,6 +51,11 @@ path. Components export only named symbols (no default exports).
 | `NodeEditTray.tsx` | Slide-in tray for `editorStore.configNodeId` with tabs `properties`, `description`, `appearance`; renders `PropertyFields` from `configSchema`, validates on every change (`validateConfig`), Done (`config-done`) only while valid; `onSave(patch: NodePatch)` (`NodePatch` from `lib/flowDocument`). For a subflow instance `onEditSubflow` adds a link to the definition; the env overrides come from the instance type's schema. |
 | `ExportModal.tsx` | Download as Go-RED JSON or Node-RED `flows.json` (`api.exportFlow`). |
 | `ImportModal.tsx` | File picker with preview (`previewNodeRed` lists unsupported types against `nodeTypesStore`); for a Node-RED export a second picker for `flows_cred.json` and the `credentialSecret` (sent together as one body by `api.importFlow`), then `flowStore.importFlow`, which also refreshes the flow list (and the subflows when the file had any; a file with only subflows opens no flow). |
+| `Dialog.tsx` | Modal frame (title, body, footer, Escape) for the dialogs below. |
+| `SearchDialog.tsx` | Search over all flows (Ctrl+Shift+F); picking a hit goes through `editorStore.requestReveal`, which `FlowCanvas` serves once the flow is drawn. |
+| `ChangesDialog.tsx`, `FlowDiffView.tsx` | What a deploy would change (`lib/flowDiff` over `GET /api/flows/{id}/deployed`); `ConflictDialog` shows the same view against the server's version. |
+| `LibraryDialog.tsx`, `TextLibrary.tsx` | Library of flow parts, and the load/save buttons for function code and templates in the tray (`libraryStore`). |
+| `SchedulePreview.tsx` | Next times of an inject node in the tray; a schedule the server refuses blocks Done. |
 | `ShortcutHelp.tsx` | Keyboard reference opened with `?` (`shortcut-help`). |
 | `JsonTree.tsx` | Collapsible JSON view used by debug entries. |
 
@@ -58,7 +65,8 @@ path. Components export only named symbols (no default exports).
   `context`, `setInvalid`), `WidgetContext`, shared input class names.
 - `widgets.tsx`: one component per `Widget` and `widgetRegistry` (`text`,
   `textarea`, `number`, `boolean`, `select`, `typedInput`, `code`, `list`,
-  `keyValue`, `credential`, `duration`, `json`, `stringList`, `nodeSelect`).
+  `keyValue`, `credential`, `duration`, `json`, `stringList`, `nodeSelect`,
+  `time`, `weekdays`).
   `credential` never shows a stored secret: the server sends it as
   `SECRET_PLACEHOLDER` (`"__PWRD__"`), the field stays empty with the
   *stored* hint and the marker goes back unchanged until the user types.

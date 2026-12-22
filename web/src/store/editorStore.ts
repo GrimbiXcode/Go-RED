@@ -1,6 +1,15 @@
 import { create } from 'zustand';
 
-export type SidebarTab = 'info' | 'debug';
+export type SidebarTab = 'info' | 'debug' | 'context' | 'config';
+
+/** A node (or several) to select and bring into view, once its flow is open. */
+export interface RevealRequest {
+  /** The flow or subflow the nodes live in. */
+  containerId: string;
+  nodeIds: string[];
+  /** Also open the edit tray of the (first) node. */
+  openConfig?: boolean;
+}
 
 interface EditorState {
   /** IDs of the nodes currently selected on the canvas. */
@@ -16,6 +25,14 @@ interface EditorState {
   showExport: boolean;
   showImport: boolean;
   showShortcuts: boolean;
+  /** Query of the open search dialog, or null when it is closed. */
+  searchQuery: string | null;
+  /** The dialog that compares the draft with what runs. */
+  showChanges: boolean;
+  /** The library of flow parts. */
+  showLibrary: boolean;
+  /** Survives resetForFlow, because it is set before the flow opens. */
+  pendingReveal: RevealRequest | null;
   /** Nodes the canvas should select on its next render (after a paste). */
   pendingSelection: string[] | null;
 
@@ -30,6 +47,13 @@ interface EditorState {
   setShowExport: (show: boolean) => void;
   setShowImport: (show: boolean) => void;
   setShowShortcuts: (show: boolean) => void;
+  /** Opens the search dialog, optionally with a query. */
+  openSearch: (query?: string) => void;
+  closeSearch: () => void;
+  setShowChanges: (show: boolean) => void;
+  setShowLibrary: (show: boolean) => void;
+  requestReveal: (request: RevealRequest) => void;
+  clearReveal: () => void;
   requestSelection: (ids: string[]) => void;
   clearPendingSelection: () => void;
   /** Forget UI state that belongs to a flow when another flow is opened. */
@@ -48,6 +72,10 @@ export const useEditorStore = create<EditorState>((set) => ({
   showExport: false,
   showImport: false,
   showShortcuts: false,
+  searchQuery: null,
+  showChanges: false,
+  showLibrary: false,
+  pendingReveal: null,
   pendingSelection: null,
 
   setSelection: (ids) =>
@@ -62,6 +90,12 @@ export const useEditorStore = create<EditorState>((set) => ({
   setShowExport: (show) => set({ showExport: show }),
   setShowImport: (show) => set({ showImport: show }),
   setShowShortcuts: (show) => set({ showShortcuts: show }),
+  openSearch: (query = '') => set({ searchQuery: query }),
+  closeSearch: () => set({ searchQuery: null }),
+  setShowChanges: (show) => set({ showChanges: show }),
+  setShowLibrary: (show) => set({ showLibrary: show }),
+  requestReveal: (request) => set({ pendingReveal: request }),
+  clearReveal: () => set({ pendingReveal: null }),
   requestSelection: (ids) => set({ pendingSelection: ids, selectedNodeIds: ids }),
   clearPendingSelection: () => set({ pendingSelection: null }),
   resetForFlow: () => set({ selectedNodeIds: [], configNodeId: null, configGroupId: null, showSubflowProperties: false, pendingSelection: null }),

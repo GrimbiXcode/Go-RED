@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Bug, Info } from 'lucide-react';
+import { Bug, Database, Info, Settings2 } from 'lucide-react';
 
 /**
  * Right-hand sidebar shell with a Node-RED-style vertical icon tab strip:
@@ -60,4 +60,12 @@ export function InfoTabIcon() {
 
 export function DebugTabIcon() {
   return <Bug className="w-4 h-4" aria-hidden="true" />;
+}
+
+export function ContextTabIcon() {
+  return <Database className="w-4 h-4" aria-hidden="true" />;
+}
+
+export function ConfigTabIcon() {
+  return <Settings2 className="w-4 h-4" aria-hidden="true" />;
 }

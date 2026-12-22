@@ -30,8 +30,10 @@ const SAMPLE_SCHEMA: Schema = {
     timeoutMs: prop({ type: 'number', label: 'Timeout', order: 3, widget: 'duration', unit: 'ms', default: 30000 }),
     property: prop({ type: 'object', label: 'Property', order: 4, widget: 'typedInput', typedInput: { types: ['msg', 'flow', 'global'], default: 'msg' }, default: { type: 'msg', path: 'payload' } }),
     retry: prop({ type: 'boolean', label: 'Retry on failure', order: 5, widget: 'boolean', default: true }),
-    headers: prop({ type: 'object', label: 'Headers', order: 6, widget: 'keyValue', group: 'Advanced' }),
-    code: prop({ label: 'Function', order: 7, widget: 'code', language: 'javascript', default: 'msg.payload = 42;\nreturn msg;', group: 'Advanced' }),
+    at: prop({ label: 'At', order: 6, widget: 'time', default: '07:30' }),
+    days: prop({ label: 'Weekdays', order: 7, widget: 'weekdays', default: '1-5' }),
+    headers: prop({ type: 'object', label: 'Headers', order: 8, widget: 'keyValue', group: 'Advanced' }),
+    code: prop({ label: 'Function', order: 9, widget: 'code', language: 'javascript', default: 'msg.payload = 42;\nreturn msg;', group: 'Advanced' }),
   },
   required: ['url'],
 };

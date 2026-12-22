@@ -47,6 +47,14 @@ the server log).
 | `PUT /api/subflows/{id}` | `Subflow` | `Subflow` | replaces the definition (the editor's working copy); validated like `POST`. Flows using the subflow, directly or nested, get a new `updatedAt` (they now differ from what runs); running flows keep the version they were deployed with |
 | `DELETE /api/subflows/{id}` | – | `{status: "deleted", subflowId}` | `409` while a flow or another subflow places it |
 | `GET /api/links` | – | `LinkTarget[]` (`flowId`, `flowName`, `nodeId`, `name?`) | the `link in` nodes at the top level of every flow (deployed or not), sorted by flow and node name; the editor's link pickers offer those of other flows as `flowId:nodeId` |
+| `GET /api/search?q=` | – | `SearchResponse` | nodes of every flow and subflow that match, see [Search](#search); at most 200 hits, `more` says that there are others |
+| `GET /api/config-nodes` | – | `ConfigNode[]` | the config nodes (category `config`) of every flow and subflow, with the IDs of the nodes that use them (`usedBy`) |
+| `GET /api/flows/{id}/deployed` | – | `DeployedFlow` | the definition a running flow was deployed with, to compare it with the draft. Secrets are masked, so `changedSecrets` lists per node the secret properties that differ; `changedSubflows` are subflows edited since. `409` when the flow does not run |
+| `GET /api/nodes/inject/schedule` | – | `ScheduleResponse` | the next five times an inject node fires. The query holds its schedule properties (`repeat`, `at`, `days`, `crontab`, `betweenEvery`, `betweenStart`, `betweenEnd`); times are RFC 3339 in the server's time zone. An invalid schedule answers `200` with `error` |
+| `GET /api/library/{kind}` | – | `LibraryEntry[]` | see [Library](#library) |
+| `GET /api/library/{kind}/{path}` | – | `LibraryItem` | |
+| `PUT /api/library/{kind}/{path}` | `LibraryItem` | `204` | saves an entry, replacing one with the same path |
+| `DELETE /api/library/{kind}/{path}` | – | `204` | |
 | `GET /api/nodes` | – | `NodeMetadata[]` | palette and config schemas |
 | `GET /api/nodes/{type}` | – | `NodeMetadata` | |
 
@@ -110,6 +118,25 @@ subflow responses and `subflow:list` mask set secrets of the nodes inside,
 a `PUT /api/subflows/{id}` that sends the placeholder back keeps the value,
 exports carry the subflows without secrets, and on disk the secrets live in
 `credentials.json` under the key `subflow:<id>`, never in subflow files.
+
+### Search
+
+A node matches when every word of the query is found, ignoring case, in its
+ID, name, type, description or a config value. A hit in the config carries
+the `property` and an excerpt (`value`). Three prefixes narrow a word:
+`type:mqtt` looks at the type only, `is:disabled` finds disabled nodes and
+`uses:<id>` the nodes whose config refers to a node. Secrets are not
+searched.
+
+### Library
+
+The library keeps reusable pieces outside of flows, in
+`<dataDir>/library/<kind>/<path>.json`. Kinds are `flows` (nodes and the
+connections between them), `functions` and `templates` (a `text`). A path
+has up to six parts separated by `/`; each starts with a letter or digit
+and holds letters, digits, spaces and `. _ - ( )`. Secrets are removed from
+nodes when they are saved. This is Go-RED's own format; Node-RED's
+`/library` endpoints are not served.
 
 ## Authentication and origins
 
@@ -475,7 +502,7 @@ string → text), so older schemas keep working.
 |---|---|
 | `label`, `description`, `placeholder` | caption, help text under the field, input placeholder |
 | `group`, `order` | section heading and sort position |
-| `widget` | `text`, `textarea`, `number`, `boolean`, `select`, `typedInput`, `code`, `list`, `keyValue`, `credential`, `duration`, `json`, `stringList`, `nodeSelect` |
+| `widget` | `text`, `textarea`, `number`, `boolean`, `select`, `typedInput`, `code`, `list`, `keyValue`, `credential`, `duration`, `json`, `stringList`, `nodeSelect`, `time` (`HH:MM`), `weekdays` (checkboxes, stored as a cron list) |
 | `options` | labelled choices for `select` (`enum` is the unlabelled form) |
 | `language` | syntax of a `code` field: `javascript`, `json`, `mustache`, `text` |
 | `unit` | unit a `duration` value is stored in: `ms`, `s` or `min` (the widget converts) |

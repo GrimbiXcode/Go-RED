@@ -29,6 +29,10 @@ export interface HeaderProps {
   onRedo: () => void;
   onExport: () => void;
   onImport: () => void;
+  onSearch?: () => void;
+  onLibrary?: () => void;
+  /** Compare the draft with what runs. */
+  onShowChanges?: () => void;
 }
 
 function MenuItem({ onClick, disabled, active, children }: { onClick: () => void; disabled?: boolean; active?: boolean; children: ReactNode }) {
@@ -95,6 +99,9 @@ export function Header({
   onRedo,
   onExport,
   onImport,
+  onSearch,
+  onLibrary,
+  onShowChanges,
 }: HeaderProps) {
   const { t, i18n } = useTranslation();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -133,7 +140,7 @@ export function Header({
         ? t('header.deploy')
         : t('header.nothingToDeploy');
   const canDeployAll = canDeploy || modifiedFlows > 0;
-  const canOpenDeployMenu = canDeployAll || runningFlows > 0 || !!onDeployModeChange;
+  const canOpenDeployMenu = canDeployAll || (hasFlow && !!onShowChanges) || runningFlows > 0 || !!onDeployModeChange;
 
   return (
     <header className="h-11 flex items-center justify-between gap-3 px-3 bg-header text-white shrink-0 shadow-panel" data-testid="app-header">
@@ -199,6 +206,11 @@ export function Header({
               <MenuItem onClick={runAndClose(() => onDeployAll?.())} disabled={!onDeployAll || (!canDeploy && modifiedFlows === 0)}>
                 {t('header.deployAll', { count: modifiedFlows + (canDeploy && hasFlow ? 1 : 0) })}
               </MenuItem>
+              {onShowChanges && (
+                <MenuItem onClick={runAndClose(onShowChanges)} disabled={!hasFlow}>
+                  {t('header.showChanges')}
+                </MenuItem>
+              )}
               <MenuItem onClick={runAndClose(() => onRestartAll?.())} disabled={!onRestartAll || runningFlows === 0}>
                 {t('header.restartAll')}
               </MenuItem>
@@ -239,6 +251,8 @@ export function Header({
                 {t('header.export')}
               </MenuItem>
               <MenuItem onClick={runAndClose(onImport)}>{t('header.import')}</MenuItem>
+              {onSearch && <MenuItem onClick={runAndClose(onSearch)}>{t('header.search')}</MenuItem>}
+              {onLibrary && <MenuItem onClick={runAndClose(onLibrary)}>{t('header.library')}</MenuItem>}
               <div className="my-1 border-t border-line" />
               <MenuSection label={t('language.label')} />
               {SUPPORTED_LANGUAGES.map((language: Language) => (

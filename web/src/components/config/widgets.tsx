@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ComponentType } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
 import { optionsOf } from '../../schema/properties';
 import type { Widget } from '../../schema/properties';
@@ -6,6 +6,7 @@ import { CodeEditor, type CodeLanguage } from './CodeEditor';
 import { TypedInputWidget } from './TypedInputWidget';
 import { ListWidget } from './ListWidget';
 import { fieldClass, smallButtonClass, type WidgetProps } from './types';
+import { formatWeekdays, parseWeekdays } from '../../lib/weekdays';
 import { fetchLinkTargets } from '../../utils/api';
 import type { LinkTarget } from '../../types/generated';
 
@@ -361,25 +362,88 @@ function CodeWidget({ id, property, value, onChange }: WidgetProps) {
   return <CodeEditor id={id} language={language} value={value === undefined || value === null ? '' : String(value)} onChange={onChange} placeholder={property.placeholder} aria-label={property.label || id} />;
 }
 
+/**
+ * Reports a problem of the text being typed. setInvalid is a new function
+ * on every render, so the problem is only withdrawn when the widget goes.
+ */
+function useInvalid(setInvalid: WidgetProps['setInvalid']): WidgetProps['setInvalid'] {
+  const latest = useRef(setInvalid);
+  latest.current = setInvalid;
+  useEffect(() => () => latest.current(null), []);
+  return useCallback((message) => latest.current(message), []);
+}
+
+/** Time of day, stored as "HH:MM". */
+function TimeWidget({ id, value, onChange, error }: WidgetProps) {
+  const [hours, minutes] = String(value ?? '').split(':');
+  const shown = minutes === undefined ? '' : `${hours.padStart(2, '0')}:${minutes}`;
+  return <input id={id} type="time" className={`${fieldClass(error)} !w-32`} value={shown} onChange={(event) => onChange(event.target.value)} />;
+}
+
+const MONDAY_FIRST = [1, 2, 3, 4, 5, 6, 0];
+
+/** Weekday checkboxes over a cron list; a list they cannot show ("1#2") is edited as text. */
+function WeekdaysWidget({ id, property, value, onChange, setInvalid, error, context }: WidgetProps) {
+  const { t, i18n } = useTranslation();
+  const report = useInvalid(setInvalid);
+  const [none, setNone] = useState(false);
+  const days = parseWeekdays(String(value ?? ''));
+  const names = useMemo(() => {
+    const short = new Intl.DateTimeFormat(i18n.language, { weekday: 'short', timeZone: 'UTC' });
+    // 2023-01-01 was a Sunday.
+    return [0, 1, 2, 3, 4, 5, 6].map((day) => short.format(new Date(Date.UTC(2023, 0, 1 + day))));
+  }, [i18n.language]);
+  if (!days) return <TextWidget id={id} property={property} value={value} onChange={onChange} setInvalid={setInvalid} error={error} context={context} />;
+  const selected = none ? new Set<number>() : days;
+  const toggle = (day: number, on: boolean) => {
+    const next = new Set(selected);
+    if (on) next.add(day);
+    else next.delete(day);
+    // An empty list would mean every day.
+    setNone(next.size === 0);
+    report(next.size === 0 ? t('widgets.noWeekday') : null);
+    if (next.size > 0) onChange(formatWeekdays(next));
+  };
+  return (
+    <div data-testid={`weekdays-${id}`}>
+      <div className="flex flex-wrap gap-x-3 gap-y-1">
+        {MONDAY_FIRST.map((day, index) => (
+          <label key={day} className="flex items-center gap-1 text-xs text-fg">
+            <input
+              id={index === 0 ? id : undefined}
+              type="checkbox"
+              className="h-3.5 w-3.5 accent-accent"
+              checked={selected.has(day)}
+              onChange={(event) => toggle(day, event.target.checked)}
+            />
+            {names[day]}
+          </label>
+        ))}
+      </div>
+      {none && <div className="mt-1 text-2xs text-danger-text">{t('widgets.noWeekday')}</div>}
+    </div>
+  );
+}
+
 /** JSON editor for a whole object or array; the parsed value is stored, parse errors block Done. */
 function JsonWidget({ id, property, value, onChange, setInvalid }: WidgetProps) {
   const { t } = useTranslation();
   const [text, setText] = useState(() => (value === undefined ? '' : JSON.stringify(value, null, 2)));
 
-  useEffect(() => () => setInvalid(null), [setInvalid]);
+  const report = useInvalid(setInvalid);
 
   const handleChange = (next: string) => {
     setText(next);
     if (next.trim() === '') {
-      setInvalid(null);
+      report(null);
       onChange(undefined);
       return;
     }
     try {
       onChange(JSON.parse(next));
-      setInvalid(null);
+      report(null);
     } catch {
-      setInvalid(t('validation.json'));
+      report(t('validation.json'));
     }
   };
 
@@ -401,4 +465,6 @@ export const widgetRegistry: Record<Widget, ComponentType<WidgetProps>> = {
   json: JsonWidget,
   stringList: StringListWidget,
   nodeSelect: NodeSelectWidget,
+  time: TimeWidget,
+  weekdays: WeekdaysWidget,
 };

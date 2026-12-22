@@ -7,6 +7,7 @@ import {
   SelectionMode,
   useNodesState,
   useEdgesState,
+  useNodesInitialized,
   useReactFlow,
   type Connection,
   type Edge,
@@ -28,6 +29,7 @@ import {
   AlignStartHorizontal,
   AlignStartVertical,
   AlignVerticalDistributeCenter,
+  BookMarked,
   ClipboardPaste,
   Boxes,
   Copy,
@@ -60,6 +62,7 @@ import {
   duplicateSelection,
   groupSelectedNodes,
   pasteClipboard,
+  saveSelectionToLibrary,
   toggleSelectionDisabled,
 } from '../store/editorActions';
 import { hasClipboard } from '../lib/clipboard';
@@ -227,6 +230,7 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
   const [nodes, setNodes, onNodesChange] = useNodesState<AnyCanvasNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const { screenToFlowPosition, zoomIn, zoomOut, fitView } = useReactFlow();
+  const nodesInitialized = useNodesInitialized();
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [quickAdd, setQuickAdd] = useState<{ x: number; y: number } | null>(null);
 
@@ -313,6 +317,25 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
     setNodes((current) => current.map((node) => ({ ...node, selected: wanted.has(node.id) })));
     clearPendingSelection();
   }, [pendingSelection, setNodes, clearPendingSelection]);
+
+  // Search, the config node list and the library ask for nodes to be shown.
+  // The canvas waits until it has drawn them, so its own first fitView does
+  // not move the view away again.
+  const pendingReveal = useEditorStore((state) => state.pendingReveal);
+  const clearReveal = useEditorStore((state) => state.clearReveal);
+  useEffect(() => {
+    if (!pendingReveal || !flow || flow.id !== pendingReveal.containerId) return;
+    const wanted = new Set(pendingReveal.nodeIds.filter((id) => flow.nodes[id]));
+    if (wanted.size === 0) {
+      clearReveal();
+      return;
+    }
+    if (!nodesInitialized || ![...wanted].every((id) => nodes.some((node) => node.id === id))) return;
+    clearReveal();
+    setNodes((current) => current.map((node) => ({ ...node, selected: wanted.has(node.id) })));
+    if (pendingReveal.openConfig) openConfig([...wanted][0]);
+    requestAnimationFrame(() => void fitView({ nodes: [...wanted].map((id) => ({ id })), maxZoom: 1, padding: 0.4, duration: 200 }));
+  }, [pendingReveal, flow, nodes, nodesInitialized, setNodes, clearReveal, openConfig, fitView]);
 
   const selectAll = useCallback(() => {
     setNodes((current) => current.map((node) => ({ ...node, selected: true })));
@@ -568,7 +591,8 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
       { id: 'toggle', label: allDisabled ? t('context.enable') : t('context.disable'), icon: <Power />, onSelect: toggleSelectionDisabled },
       { id: 'sep-group', label: '', separator: true },
       { id: 'group', label: t('context.group'), icon: <GroupIcon />, onSelect: () => groupSelectedNodes() },
-      { id: 'create-subflow', label: t('context.createSubflow'), icon: <Boxes />, onSelect: () => void createSubflowFromSelected() }
+      { id: 'create-subflow', label: t('context.createSubflow'), icon: <Boxes />, onSelect: () => void createSubflowFromSelected() },
+      { id: 'save-library', label: t('context.saveLibrary'), icon: <BookMarked />, onSelect: () => void saveSelectionToLibrary() }
     );
     if (ids.length >= 2) {
       items.push(

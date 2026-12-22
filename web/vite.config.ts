@@ -39,6 +39,9 @@ export default defineConfig({
       '/auth': {
         target: 'http://localhost:8080',
       },
+      '/context': {
+        target: 'http://localhost:8080',
+      },
       '/ws': {
         target: 'ws://localhost:8080',
         ws: true,

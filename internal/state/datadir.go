@@ -55,6 +55,9 @@ func (d DataDir) SubflowBackups() string { return filepath.Join(d.Backups(), "su
 // SubflowQuarantine is the directory unparseable subflow files are moved to.
 func (d DataDir) SubflowQuarantine() string { return filepath.Join(d.Quarantine(), "subflows") }
 
+// Library holds the library entries, one folder per kind.
+func (d DataDir) Library() string { return filepath.Join(d.base, "library") }
+
 // Context is the directory of the localfilesystem context stores.
 func (d DataDir) Context() string { return filepath.Join(d.base, "context") }
 

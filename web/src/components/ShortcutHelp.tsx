@@ -37,6 +37,7 @@ const GROUPS: { title: string; items: [string, string][] }[] = [
       ['Ctrl+S', 'shortcuts.deploy'],
       ['Ctrl+E', 'shortcuts.export'],
       ['Ctrl+F or /', 'shortcuts.find'],
+      ['Ctrl+Shift+F', 'shortcuts.search'],
       ['?', 'shortcuts.help'],
     ],
   },

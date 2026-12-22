@@ -52,7 +52,6 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpproxy"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httprequest"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpresponse"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/inject"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/join"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/jsonnode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/junction"
@@ -155,6 +154,13 @@ func main() {
 		os.Exit(1)
 	}
 
+	data, err := state.OpenDataDir(config.DataDir)
+	if err != nil {
+		slog.Error("failed to open the data directory", "err", err)
+		os.Exit(1)
+	}
+	library := state.NewLibrary(data)
+
 	flowEngine := engine.NewFlowEngine(engine.EngineConfig{
 		MessageBufferSize:   config.MaxMessages,
 		MaxInflightPerFlow:  config.MaxInflight,
@@ -187,6 +193,7 @@ func main() {
 		Addr: ":" + strconv.Itoa(config.Port),
 		Handler: newRouter(flowEngine, nodeRegistry, wsHandler, routerOptions{
 			WebDir:              config.WebUIDir,
+			Library:             library,
 			AuthToken:           config.AuthToken,
 			AllowedOrigins:      config.AllowedOrigins,
 			RateLimitPerMinute:  config.RateLimit,
@@ -325,11 +332,14 @@ type server struct {
 	// adminMu serializes the writes of the Node-RED admin API, so a rev
 	// check and the replace that follows see the same configuration.
 	adminMu sync.Mutex
+	// library is nil when the server runs without a data directory (tests).
+	library *state.Library
 }
 
 // routerOptions is the part of the configuration the HTTP layer needs.
 type routerOptions struct {
 	WebDir             string
+	Library            *state.Library
 	AuthToken          string
 	AllowedOrigins     []string
 	RateLimitPerMinute int
@@ -348,7 +358,7 @@ func newRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.W
 	if ws != nil {
 		notify = ws
 	}
-	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), web: webHandler(opts.WebDir)}
+	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, web: webHandler(opts.WebDir)}
 	limiter := newRateLimiter(opts.RateLimitPerMinute)
 	auth := newAuthenticator(opts)
 	logins := newRateLimiter(opts.RateLimitPerMinute)
@@ -373,6 +383,14 @@ func newRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.W
 	mux.HandleFunc("PUT /api/subflows/{id}", s.handleUpdateSubflow)
 	mux.HandleFunc("DELETE /api/subflows/{id}", s.handleDeleteSubflow)
 	mux.HandleFunc("GET /api/links", s.handleGetLinks)
+	mux.HandleFunc("GET /api/search", s.handleSearch)
+	mux.HandleFunc("GET /api/config-nodes", s.handleGetConfigNodes)
+	mux.HandleFunc("GET /api/flows/{id}/deployed", s.handleGetDeployed)
+	mux.HandleFunc("GET /api/nodes/inject/schedule", s.handleInjectSchedule)
+	mux.HandleFunc("GET /api/library/{kind}", s.handleListLibrary)
+	mux.HandleFunc("GET /api/library/{kind}/{path...}", s.handleGetLibraryItem)
+	mux.HandleFunc("PUT /api/library/{kind}/{path...}", s.handlePutLibraryItem)
+	mux.HandleFunc("DELETE /api/library/{kind}/{path...}", s.handleDeleteLibraryItem)
 	mux.HandleFunc("GET /api/nodes", s.handleGetNodes)
 	mux.HandleFunc("GET /api/nodes/{type}", s.handleGetNode)
 	// Node-RED's admin API (adminapi.go, contextapi.go).

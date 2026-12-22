@@ -9,7 +9,12 @@ import { Header } from './Header';
 import { FlowTabs } from './FlowTabs';
 import { NodeEditTray } from './NodeEditTray';
 import { DebugPanel } from './DebugPanel';
-import { SidebarTabs, InfoTabIcon, DebugTabIcon } from './SidebarTabs';
+import { ContextPanel } from './ContextPanel';
+import { ConfigNodesPanel } from './ConfigNodesPanel';
+import { SearchDialog } from './SearchDialog';
+import { ChangesDialog } from './ChangesDialog';
+import { LibraryDialog } from './LibraryDialog';
+import { SidebarTabs, InfoTabIcon, DebugTabIcon, ContextTabIcon, ConfigTabIcon } from './SidebarTabs';
 import { StatusBar } from './StatusBar';
 import { ExportModal } from './ExportModal';
 import { ImportModal } from './ImportModal';
@@ -36,7 +41,8 @@ import { notify } from '../store/notificationStore';
 import { errorMessage } from '../utils/errors';
 import { NoFlowsState } from './EmptyStates';
 import { ShortcutHelp } from './ShortcutHelp';
-import { copySelection, duplicateSelection, pasteClipboard } from '../store/editorActions';
+import type { NodeContainer } from '../types/generated';
+import { copySelection, duplicateSelection, insertFromLibrary, pasteClipboard } from '../store/editorActions';
 import { useEditorShortcuts } from '../hooks/useEditorShortcuts';
 
 export function FlowEditor() {
@@ -95,6 +101,14 @@ export function FlowEditor() {
   const showShortcuts = useEditorStore((state) => state.showShortcuts);
   const setShowShortcuts = useEditorStore((state) => state.setShowShortcuts);
   const resetForFlow = useEditorStore((state) => state.resetForFlow);
+  const searchQuery = useEditorStore((state) => state.searchQuery);
+  const openSearch = useEditorStore((state) => state.openSearch);
+  const closeSearch = useEditorStore((state) => state.closeSearch);
+  const showChanges = useEditorStore((state) => state.showChanges);
+  const setShowChanges = useEditorStore((state) => state.setShowChanges);
+  const showLibrary = useEditorStore((state) => state.showLibrary);
+  const setShowLibrary = useEditorStore((state) => state.setShowLibrary);
+  const requestReveal = useEditorStore((state) => state.requestReveal);
   const lastFlowId = useRef<string | null>(null);
   if (flowId) lastFlowId.current = flowId;
   const configGroupId = useEditorStore((state) => state.configGroupId);
@@ -123,6 +137,17 @@ export function FlowEditor() {
   }, [flowId, subflowId, flows, navigate]);
 
   const editSubflow = useCallback((id: string) => navigate(`/subflow/${id}`), [navigate]);
+
+  /** Shows a node of any flow or subflow on the canvas, opening its flow first. */
+  const revealNode = useCallback(
+    (container: NodeContainer, nodeId: string, openConfig = false) => {
+      closeSearch();
+      requestReveal({ containerId: container.id, nodeIds: [nodeId], openConfig });
+      if (container.id !== (subflowId ?? flowId)) navigate(`/${container.kind === 'subflow' ? 'subflow' : 'flow'}/${container.id}`);
+    },
+    [closeSearch, requestReveal, subflowId, flowId, navigate]
+  );
+  const openNode = useCallback((container: NodeContainer, nodeId: string) => revealNode(container, nodeId, true), [revealNode]);
 
   const subflowActions = useMemo(
     () => ({
@@ -213,6 +238,7 @@ export function FlowEditor() {
   const shortcutDuplicate = useCallback(() => {
     duplicateSelection();
   }, []);
+  const shortcutSearch = useCallback(() => openSearch(), [openSearch]);
 
   useEditorShortcuts({
     undo,
@@ -223,6 +249,7 @@ export function FlowEditor() {
     copy: shortcutCopy,
     paste: shortcutPaste,
     duplicate: shortcutDuplicate,
+    search: shortcutSearch,
   });
 
   const handleSelectFlow = useCallback(
@@ -325,8 +352,10 @@ export function FlowEditor() {
     () => [
       { id: 'info' as SidebarTab, label: t('sidebar.info'), icon: <InfoTabIcon />, content: <Sidebar /> },
       { id: 'debug' as SidebarTab, label: t('sidebar.debug'), icon: <DebugTabIcon />, content: <DebugPanel flowId={flow?.id} /> },
+      { id: 'context' as SidebarTab, label: t('sidebar.context'), icon: <ContextTabIcon />, content: <ContextPanel /> },
+      { id: 'config' as SidebarTab, label: t('sidebar.configNodes'), icon: <ConfigTabIcon />, content: <ConfigNodesPanel onOpen={openNode} /> },
     ],
-    [t, flow?.id]
+    [t, flow?.id, openNode]
   );
 
   if (flowsLoading && flows.length === 0) {
@@ -370,6 +399,9 @@ export function FlowEditor() {
         onRedo={redo}
         onExport={() => (flow ? setShowExport(true) : notify('error', t('toast.noFlowToExport')))}
         onImport={() => setShowImport(true)}
+        onSearch={() => openSearch()}
+        onLibrary={() => setShowLibrary(true)}
+        onShowChanges={() => setShowChanges(true)}
       />
 
       <div className="flex flex-1 overflow-hidden">
@@ -432,6 +464,32 @@ export function FlowEditor() {
       {flow && !subflow && <ExportModal flowId={flow.id} flowName={flow.name} isOpen={showExport} onClose={() => setShowExport(false)} />}
 
       <ImportModal isOpen={showImport} onClose={() => setShowImport(false)} onFlowImported={handleFlowImported} />
+
+      {searchQuery !== null && <SearchDialog key={searchQuery} initialQuery={searchQuery} onClose={closeSearch} onPick={revealNode} />}
+
+      {showChanges && flow && !subflow && (
+        <ChangesDialog
+          flow={flow}
+          canDeploy={canDeploy}
+          onDeploy={() => void handleDeploy()}
+          onClose={() => setShowChanges(false)}
+          onPick={(nodeId) => {
+            setShowChanges(false);
+            revealNode({ kind: 'flow', id: flow.id, name: flow.name }, nodeId);
+          }}
+        />
+      )}
+
+      {showLibrary && (
+        <LibraryDialog
+          kind="flows"
+          onClose={() => setShowLibrary(false)}
+          onPick={async (path) => {
+            await insertFromLibrary(path);
+          }}
+          disabled={!flow}
+        />
+      )}
 
       <ShortcutHelp isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />
     </div>
