@@ -8,14 +8,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// Cancelling the per-message context while Execute is blocked reading the
+// Cancelling the per-message context while Receive is blocked reading the
 // reply must close the connection and return promptly with an error that
 // wraps context.Canceled - not wait for TimeoutMs (5s here).
-func TestNode_Execute_CancelDuringRead_ReturnsPromptly(t *testing.T) {
+func TestNode_Receive_CancelDuringRead_ReturnsPromptly(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer ln.Close()
@@ -45,7 +47,7 @@ func TestNode_Execute_CancelDuringRead_ReturnsPromptly(t *testing.T) {
 	}()
 
 	start := time.Now()
-	_, err = n.Execute(ctx, map[string]interface{}{"payload": "hello"})
+	_, err = nodetest.Single(t, ctx, n, registry.Msg{"payload": "hello"})
 	elapsed := time.Since(start)
 
 	require.Error(t, err)

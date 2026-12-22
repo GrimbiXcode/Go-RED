@@ -286,25 +286,19 @@ func TestFlowEngineCreateDeployLifecycle(t *testing.T) {
 	// A flow created through the engine can be deployed by ID ...
 	require.NoError(t, engine.DeployFlow("lifecycle"))
 	assert.True(t, engine.IsDeployed("lifecycle"))
-	status, err := engine.GetFlowStatus("lifecycle")
-	require.NoError(t, err)
-	assert.Equal(t, FlowStatusActive, status)
+	assert.Equal(t, FlowStatusActive, flowStatus(t, engine, "lifecycle"))
 
 	// ... edited while running without affecting the runtime ...
 	_, err = engine.UpdateFlow("lifecycle", func(f *Flow) error {
 		return f.AddNode(&Node{ID: "node-2", Type: "debug"})
 	})
 	require.NoError(t, err)
-	engine.mu.RLock()
-	runtimeNodes := len(engine.active["lifecycle"].Flow.Nodes)
-	engine.mu.RUnlock()
+	runtimeNodes := len(runtimeOf(engine, "lifecycle").nodes())
 	assert.Equal(t, 1, runtimeNodes, "runtime keeps the deploy-time snapshot")
 
 	// ... redeployed to pick up the edit ...
 	require.NoError(t, engine.DeployFlow("lifecycle"))
-	engine.mu.RLock()
-	runtimeNodes = len(engine.active["lifecycle"].Flow.Nodes)
-	engine.mu.RUnlock()
+	runtimeNodes = len(runtimeOf(engine, "lifecycle").nodes())
 	assert.Equal(t, 2, runtimeNodes)
 
 	// ... undeployed without panicking, and deleted.
@@ -317,21 +311,21 @@ func TestFlowEngineCreateDeployLifecycle(t *testing.T) {
 	assert.ErrorIs(t, engine.DeployFlow("missing"), ErrFlowNotFound)
 }
 
-// memoryStateManager is an in-memory StateManager for engine tests.
-type memoryStateManager struct {
+// memoryFlowStore is an in-memory StateManager for engine tests.
+type memoryFlowStore struct {
 	flows map[string]*Flow
 }
 
-func newMemoryStateManager() *memoryStateManager {
-	return &memoryStateManager{flows: make(map[string]*Flow)}
+func newMemoryFlowStore() *memoryFlowStore {
+	return &memoryFlowStore{flows: make(map[string]*Flow)}
 }
 
-func (m *memoryStateManager) SaveFlow(flow *Flow) error {
+func (m *memoryFlowStore) SaveFlow(flow *Flow) error {
 	m.flows[flow.ID] = flow.Clone()
 	return nil
 }
 
-func (m *memoryStateManager) LoadFlow(flowID string) (*Flow, error) {
+func (m *memoryFlowStore) LoadFlow(flowID string) (*Flow, error) {
 	flow, ok := m.flows[flowID]
 	if !ok {
 		return nil, ErrFlowNotFound
@@ -339,7 +333,7 @@ func (m *memoryStateManager) LoadFlow(flowID string) (*Flow, error) {
 	return flow.Clone(), nil
 }
 
-func (m *memoryStateManager) LoadAllFlows() ([]*Flow, error) {
+func (m *memoryFlowStore) LoadAllFlows() ([]*Flow, error) {
 	flows := make([]*Flow, 0, len(m.flows))
 	for _, flow := range m.flows {
 		flows = append(flows, flow.Clone())
@@ -347,7 +341,7 @@ func (m *memoryStateManager) LoadAllFlows() ([]*Flow, error) {
 	return flows, nil
 }
 
-func (m *memoryStateManager) DeleteFlow(flowID string) error {
+func (m *memoryFlowStore) DeleteFlow(flowID string) error {
 	if _, ok := m.flows[flowID]; !ok {
 		return ErrFlowNotFound
 	}
@@ -357,7 +351,7 @@ func (m *memoryStateManager) DeleteFlow(flowID string) error {
 
 func TestFlowEngineLoadAllFlows(t *testing.T) {
 	t.Run("should load every flow and deploy only those that were running", func(t *testing.T) {
-		sm := newMemoryStateManager()
+		sm := newMemoryFlowStore()
 
 		running := NewFlow("was-running", "Was Running")
 		running.Nodes["node-1"] = &Node{ID: "node-1", Type: "debug"}
@@ -373,7 +367,7 @@ func TestFlowEngineLoadAllFlows(t *testing.T) {
 		sm.SaveFlow(broken)
 
 		engine := createTestEngine()
-		engine.SetStateManager(sm)
+		engine.SetFlowStore(sm)
 		engine.Start()
 		defer engine.Stop()
 
@@ -384,8 +378,7 @@ func TestFlowEngineLoadAllFlows(t *testing.T) {
 		assert.False(t, engine.IsDeployed("was-idle"))
 		assert.False(t, engine.IsDeployed("was-broken"))
 
-		status, _ := engine.GetFlowStatus("was-broken")
-		assert.Equal(t, FlowStatusError, status)
+		assert.Equal(t, FlowStatusError, flowStatus(t, engine, "was-broken"))
 
 		// Status changes are persisted so the next start restores them.
 		require.NoError(t, engine.Undeploy("was-running"))

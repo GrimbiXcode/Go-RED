@@ -10,6 +10,8 @@ export interface CanvasNodeData extends Record<string, unknown> {
   /** Output ports as currently configured (see schema/ports). */
   outputs: Port[];
   flowId?: string;
+  /** The server has no such node type: it runs as a placeholder that drops messages. */
+  missing?: boolean;
 }
 
 export type CanvasNode = Node<CanvasNodeData>;

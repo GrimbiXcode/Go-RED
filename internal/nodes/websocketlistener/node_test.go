@@ -86,8 +86,3 @@ func TestNode_Send_BroadcastsToClient(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "from-server", string(data))
 }
-
-func TestNode_Execute_NotSupported(t *testing.T) {
-	_, err := (&Node{}).Execute(nil, map[string]interface{}{})
-	assert.Error(t, err)
-}

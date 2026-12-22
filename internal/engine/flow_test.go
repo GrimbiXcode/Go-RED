@@ -2,7 +2,6 @@ package engine
 
 import (
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -88,14 +87,10 @@ func TestFlowCreation(t *testing.T) {
 		assert.Equal(t, FlowStatusInactive, flow.Status)
 		assert.NotZero(t, flow.CreatedAt)
 		assert.NotZero(t, flow.UpdatedAt)
-		assert.Equal(t, "1.0", flow.Version)
 
 		// Check default config
-		assert.Equal(t, 30*time.Second, flow.Config.Timeout)
 		assert.Equal(t, 0, flow.Config.MaxConcurrency)
-		assert.Equal(t, 3, flow.Config.RetryPolicy.MaxRetries)
-		assert.Equal(t, 1*time.Second, flow.Config.RetryPolicy.Backoff)
-		assert.Equal(t, 30*time.Second, flow.Config.RetryPolicy.MaxBackoff)
+		assert.NotNil(t, flow.Config.Environment)
 	})
 }
 
@@ -314,55 +309,6 @@ func TestFlowRemoveConnection(t *testing.T) {
 	})
 }
 
-func TestFlowGetConnectionsForNode(t *testing.T) {
-	flow := NewFlow("flow-1", "Test Flow")
-	node1 := &Node{ID: "node-1", Type: "function"}
-	node2 := &Node{ID: "node-2", Type: "debug"}
-	node3 := &Node{ID: "node-3", Type: "inject"}
-	flow.AddNode(node1)
-	flow.AddNode(node2)
-	flow.AddNode(node3)
-
-	// Add connections: node-1 -> node-2, node-3 -> node-2
-	conn1 := NodeConnection{
-		ID:         "conn-1",
-		SourceNode: "node-1",
-		TargetNode: "node-2",
-	}
-	conn2 := NodeConnection{
-		ID:         "conn-2",
-		SourceNode: "node-3",
-		TargetNode: "node-2",
-	}
-	flow.AddConnection(conn1)
-	flow.AddConnection(conn2)
-
-	t.Run("should get all connections for a node", func(t *testing.T) {
-		connections := flow.GetConnectionsForNode("node-2")
-		assert.Len(t, connections, 2)
-	})
-
-	t.Run("should get connections where node is source", func(t *testing.T) {
-		connections := flow.GetSourceConnections("node-1")
-		assert.Len(t, connections, 1)
-		assert.Equal(t, "conn-1", connections[0].ID)
-	})
-
-	t.Run("should get connections where node is target", func(t *testing.T) {
-		connections := flow.GetTargetConnections("node-2")
-		assert.Len(t, connections, 2)
-	})
-
-	t.Run("should return empty for node with no connections", func(t *testing.T) {
-		flow2 := NewFlow("flow-2", "Test Flow 2")
-		node := &Node{ID: "isolated", Type: "function"}
-		flow2.AddNode(node)
-
-		connections := flow2.GetConnectionsForNode("isolated")
-		assert.Len(t, connections, 0)
-	})
-}
-
 func TestFlowValidate(t *testing.T) {
 	t.Run("should validate flow with nodes and connections", func(t *testing.T) {
 		flow := NewFlow("flow-1", "Test Flow")
@@ -491,6 +437,4 @@ func TestFlowStatus(t *testing.T) {
 	assert.Equal(t, FlowStatus("inactive"), FlowStatusInactive)
 	assert.Equal(t, FlowStatus("active"), FlowStatusActive)
 	assert.Equal(t, FlowStatus("error"), FlowStatusError)
-	assert.Equal(t, FlowStatus("deploying"), FlowStatusDeploying)
-	assert.Equal(t, FlowStatus("undeploying"), FlowStatusUndeploying)
 }

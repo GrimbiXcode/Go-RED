@@ -1,17 +1,41 @@
 import { create } from 'zustand';
 
-export type SidebarTab = 'info' | 'debug';
+export type SidebarTab = 'info' | 'debug' | 'context' | 'config' | 'points';
+
+/** A node (or several) to select and bring into view, once its flow is open. */
+export interface RevealRequest {
+  /** The flow or subflow the nodes live in. */
+  containerId: string;
+  nodeIds: string[];
+  /** Also open the edit tray of the (first) node. */
+  openConfig?: boolean;
+}
 
 interface EditorState {
   /** IDs of the nodes currently selected on the canvas. */
   selectedNodeIds: string[];
   /** Node whose configuration tray is open, if any. */
   configNodeId: string | null;
+  /** Group whose edit tray is open, if any (only one tray at a time). */
+  configGroupId: string | null;
+  /** Whether the open subflow's properties tray is shown. */
+  showSubflowProperties: boolean;
   /** Open sidebar tab, or null when the sidebar is collapsed. */
   sidebarTab: SidebarTab | null;
   showExport: boolean;
   showImport: boolean;
   showShortcuts: boolean;
+  /** Query of the open search dialog, or null when it is closed. */
+  searchQuery: string | null;
+  /** The dialog that compares the draft with what runs. */
+  showChanges: boolean;
+  /** The library of flow parts. */
+  showLibrary: boolean;
+  showVersions: boolean;
+  /** Survives resetForFlow, because it is set before the flow opens. */
+  pendingReveal: RevealRequest | null;
+  /** Node type the canvas should add in the middle of what is visible (a click in the palette). */
+  pendingAdd: string | null;
   /** Nodes the canvas should select on its next render (after a paste). */
   pendingSelection: string[] | null;
 
@@ -19,11 +43,23 @@ interface EditorState {
   clearSelection: () => void;
   openConfig: (nodeId: string) => void;
   closeConfig: () => void;
+  openGroup: (groupId: string) => void;
+  setShowSubflowProperties: (show: boolean) => void;
   setSidebarTab: (tab: SidebarTab | null) => void;
   toggleSidebarTab: (tab: SidebarTab) => void;
   setShowExport: (show: boolean) => void;
   setShowImport: (show: boolean) => void;
   setShowShortcuts: (show: boolean) => void;
+  /** Opens the search dialog, optionally with a query. */
+  openSearch: (query?: string) => void;
+  closeSearch: () => void;
+  setShowChanges: (show: boolean) => void;
+  setShowLibrary: (show: boolean) => void;
+  setShowVersions: (show: boolean) => void;
+  requestReveal: (request: RevealRequest) => void;
+  clearReveal: () => void;
+  requestAdd: (type: string) => void;
+  clearAdd: () => void;
   requestSelection: (ids: string[]) => void;
   clearPendingSelection: () => void;
   /** Forget UI state that belongs to a flow when another flow is opened. */
@@ -36,23 +72,42 @@ const sameIds = (a: string[], b: string[]) => a.length === b.length && a.every((
 export const useEditorStore = create<EditorState>((set) => ({
   selectedNodeIds: [],
   configNodeId: null,
+  configGroupId: null,
+  showSubflowProperties: false,
   sidebarTab: 'info',
   showExport: false,
   showImport: false,
   showShortcuts: false,
+  searchQuery: null,
+  showChanges: false,
+  showLibrary: false,
+  showVersions: false,
+  pendingReveal: null,
+  pendingAdd: null,
   pendingSelection: null,
 
   setSelection: (ids) =>
     set((state) => (sameIds(state.selectedNodeIds, ids) ? state : { selectedNodeIds: ids })),
   clearSelection: () => set((state) => (state.selectedNodeIds.length === 0 ? state : { selectedNodeIds: [] })),
-  openConfig: (nodeId) => set({ configNodeId: nodeId }),
-  closeConfig: () => set({ configNodeId: null }),
+  openConfig: (nodeId) => set({ configNodeId: nodeId, configGroupId: null, showSubflowProperties: false }),
+  closeConfig: () => set({ configNodeId: null, configGroupId: null, showSubflowProperties: false }),
+  openGroup: (groupId) => set({ configNodeId: null, configGroupId: groupId, showSubflowProperties: false }),
+  setShowSubflowProperties: (show) => set({ configNodeId: null, configGroupId: null, showSubflowProperties: show }),
   setSidebarTab: (tab) => set({ sidebarTab: tab }),
   toggleSidebarTab: (tab) => set((state) => ({ sidebarTab: state.sidebarTab === tab ? null : tab })),
   setShowExport: (show) => set({ showExport: show }),
   setShowImport: (show) => set({ showImport: show }),
   setShowShortcuts: (show) => set({ showShortcuts: show }),
+  openSearch: (query = '') => set({ searchQuery: query }),
+  closeSearch: () => set({ searchQuery: null }),
+  setShowChanges: (show) => set({ showChanges: show }),
+  setShowLibrary: (show) => set({ showLibrary: show }),
+  setShowVersions: (show) => set({ showVersions: show }),
+  requestReveal: (request) => set({ pendingReveal: request }),
+  clearReveal: () => set({ pendingReveal: null }),
+  requestAdd: (type) => set({ pendingAdd: type }),
+  clearAdd: () => set({ pendingAdd: null }),
   requestSelection: (ids) => set({ pendingSelection: ids, selectedNodeIds: ids }),
   clearPendingSelection: () => set({ pendingSelection: null }),
-  resetForFlow: () => set({ selectedNodeIds: [], configNodeId: null, pendingSelection: null }),
+  resetForFlow: () => set({ selectedNodeIds: [], configNodeId: null, configGroupId: null, showSubflowProperties: false, pendingAdd: null, pendingSelection: null }),
 }));

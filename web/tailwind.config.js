@@ -1,6 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 export default {
-  content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
+  content: ['./index.html', './dashboard.html', './src/**/*.{js,ts,jsx,tsx}'],
   // Dark mode is a data attribute set by src/lib/theme.ts (system
   // preference by default, user override persisted), not a media query,
   // so a page can show both themes side by side (style guide).

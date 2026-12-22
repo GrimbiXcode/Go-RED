@@ -4,7 +4,7 @@ import { Search } from 'lucide-react';
 import type { NodeMetadata } from '../types/node';
 import { filterNodeTypes } from './NodePalette';
 import { NodeIcon } from './CategoryIcon';
-import { getCategoryColor } from '../utils/nodeCategories';
+import { nodeTypeStyle } from '../utils/nodeCategories';
 
 export interface QuickAddProps {
   x: number;
@@ -54,8 +54,8 @@ export function QuickAdd({ x, y, nodeTypes, onPick, onClose }: QuickAddProps) {
           ref={input}
           type="text"
           className="w-full pl-7 pr-2 py-2 text-xs bg-transparent text-fg placeholder:text-faint focus:outline-none"
-          placeholder={t('quickAdd.placeholder')}
-          aria-label={t('quickAdd.placeholder')}
+          placeholder={t('palette.search')}
+          aria-label={t('palette.search')}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
@@ -76,7 +76,6 @@ export function QuickAdd({ x, y, nodeTypes, onPick, onClose }: QuickAddProps) {
       <div className="max-h-64 overflow-y-auto py-1" role="listbox">
         {matches.length === 0 && <div className="px-3 py-2 text-xs text-muted">{t('palette.noMatch')}</div>}
         {matches.map((node, index) => {
-          const color = getCategoryColor(node.category);
           return (
             <button
               key={node.type}
@@ -87,7 +86,7 @@ export function QuickAdd({ x, y, nodeTypes, onPick, onClose }: QuickAddProps) {
               onClick={() => onPick(node.type)}
               data-testid={`quick-add-${node.type}`}
             >
-              <span className="flex items-center justify-center w-5 h-5 rounded text-white shrink-0" style={{ background: node.color || color.fill }}>
+              <span className="flex items-center justify-center w-5 h-5 rounded shrink-0" style={nodeTypeStyle(node.category, node.color)}>
                 <NodeIcon icon={node.icon} category={node.category} className="w-3 h-3" />
               </span>
               <span className="flex-1 truncate text-fg">{node.name}</span>

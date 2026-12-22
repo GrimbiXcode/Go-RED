@@ -25,6 +25,8 @@ export interface NodeShellProps {
   selected?: boolean;
   disabled?: boolean;
   status?: NodeStatus;
+  /** The node type is not available (drawn as a dashed placeholder). */
+  missing?: boolean;
   /** CSS color overriding the category color (NodeMetadata.color). */
   color?: string;
   /** Makes the icon well a button (the Inject node's trigger). */
@@ -50,7 +52,7 @@ export function hasVisibleStatus(status?: NodeStatus): status is NodeStatus {
   return !!status && (!!status.text || !!status.fill);
 }
 
-export function NodeShell({ category, label, icon, selected, disabled, status, color, wellAction, action, title, children }: NodeShellProps) {
+export function NodeShell({ category, label, icon, selected, disabled, missing, status, color, wellAction, action, title, children }: NodeShellProps) {
   const categoryColor = getCategoryColor(category);
   const showStatus = hasVisibleStatus(status);
   const fill = fillClass[status?.fill || ''] || fillClass.grey;
@@ -61,8 +63,8 @@ export function NodeShell({ category, label, icon, selected, disabled, status, c
   } as CSSProperties;
 
   return (
-    <div className="relative" style={style} title={title} data-testid="node-shell" data-category={category} data-disabled={disabled ? 'true' : undefined}>
-      <div className={`gr-node ${selected ? 'gr-node--selected' : ''} ${disabled ? 'gr-node--disabled' : ''}`}>
+    <div className="relative" style={style} title={title} data-testid="node-shell" data-category={category} data-disabled={disabled ? 'true' : undefined} data-missing={missing ? 'true' : undefined}>
+      <div className={`gr-node ${selected ? 'gr-node--selected' : ''} ${disabled ? 'gr-node--disabled' : ''} ${missing ? 'gr-node--missing' : ''}`}>
         {wellAction ? (
           <button
             type="button"

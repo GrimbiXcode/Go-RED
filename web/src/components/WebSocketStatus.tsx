@@ -1,11 +1,13 @@
 import { useTranslation } from 'react-i18next';
-import { useWebSocket } from '../hooks/useWebSocket';
+import { useConnectionState } from '../hooks/useConnectionState';
 
 export interface WebSocketStatusProps {
   /** 'dot' is a compact light-on-dark variant for the (Gopher Blue)
    * header; 'dot-light' is the same for light backgrounds (the bottom
    * status bar). */
   variant?: 'dot' | 'dot-light';
+  /** Shows nothing while everything is fine. */
+  onlyProblems?: boolean;
 }
 
 const dotColorsOnDark = {
@@ -22,11 +24,11 @@ const dotColorsOnLight = {
   unknown: 'bg-faint',
 };
 
-export function WebSocketStatus({ variant = 'dot-light' }: WebSocketStatusProps) {
+export function WebSocketStatus({ variant = 'dot-light', onlyProblems }: WebSocketStatusProps) {
   const { t } = useTranslation();
-  const { state } = useWebSocket();
-  const { connected, connecting, error } = state;
+  const { connected, connecting, error } = useConnectionState();
 
+  if (onlyProblems && connected) return null;
   const key = connected ? 'connected' : connecting ? 'connecting' : error ? 'disconnected' : 'unknown';
   const dotKey = key === 'disconnected' ? 'error' : key;
   const label = t(`status.${key}`);

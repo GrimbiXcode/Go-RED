@@ -23,16 +23,16 @@ func TestPhase5_WriteWatchReadRoundTrip(t *testing.T) {
 	path := filepath.Join(dir, "watched.txt")
 
 	reg := registry.NewNodeRegistry()
-	require.NoError(t, reg.RegisterFactory("up", func() registry.NodeExecutor { return passthroughNode{} }, registry.NodeMetadata{Type: "up"}))
-	require.NoError(t, reg.RegisterFactory("file", func() registry.NodeExecutor { return &file.Node{} }, registry.NodeMetadata{Type: "file"}))
-	require.NoError(t, reg.RegisterFactory("watch", func() registry.NodeExecutor { return &watch.Node{} }, registry.NodeMetadata{Type: "watch"}))
-	require.NoError(t, reg.RegisterFactory("readTrigger", func() registry.NodeExecutor { return passthroughNode{} }, registry.NodeMetadata{Type: "readTrigger"}))
-	require.NoError(t, reg.RegisterFactory("filein", func() registry.NodeExecutor { return &filein.Node{} }, registry.NodeMetadata{Type: "filein"}))
+	require.NoError(t, reg.RegisterFactory("up", passthrough, registry.NodeMetadata{Type: "up"}))
+	require.NoError(t, reg.RegisterFactory("file", func() registry.Node { return &file.Node{} }, registry.NodeMetadata{Type: "file"}))
+	require.NoError(t, reg.RegisterFactory("watch", func() registry.Node { return &watch.Node{} }, registry.NodeMetadata{Type: "watch"}))
+	require.NoError(t, reg.RegisterFactory("readTrigger", passthrough, registry.NodeMetadata{Type: "readTrigger"}))
+	require.NoError(t, reg.RegisterFactory("filein", func() registry.Node { return &filein.Node{} }, registry.NodeMetadata{Type: "filein"}))
 
 	watchSink := &captureSinkNode{}
 	readSink := &captureSinkNode{}
-	require.NoError(t, reg.RegisterFactory("watch-sink", func() registry.NodeExecutor { return watchSink }, registry.NodeMetadata{Type: "watch-sink"}))
-	require.NoError(t, reg.RegisterFactory("read-sink", func() registry.NodeExecutor { return readSink }, registry.NodeMetadata{Type: "read-sink"}))
+	require.NoError(t, reg.RegisterFactory("watch-sink", func() registry.Node { return watchSink }, registry.NodeMetadata{Type: "watch-sink"}))
+	require.NoError(t, reg.RegisterFactory("read-sink", func() registry.Node { return readSink }, registry.NodeMetadata{Type: "read-sink"}))
 
 	e := newTestEngine(reg)
 	defer e.Stop()

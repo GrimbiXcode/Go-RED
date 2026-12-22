@@ -1,5 +1,9 @@
 # Go-RED: Plan für das nächste Level
 
+> **Historisch.** Die Phasen dieses Plans sind abgeschlossen. Der Plan beschreibt, wie der
+> Stand vor `docs/NODE_RED_PARITY_PLAN.md` entstanden ist; für den aktuellen Code gelten
+> `docs/ARCHITECTURE.md`, `docs/PROTOCOL.md` und die `AGENTS.md`-Dateien.
+
 Stand: 2026-09-19, Branch `claude/projekt-analyse-verbesserung-znm6c6`, Basis `main` (0c19b3a).
 
 Dieses Dokument ist das Ergebnis einer vollständigen Analyse des Projekts (Backend, Frontend,

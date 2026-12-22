@@ -8,6 +8,7 @@
 package rangenode
 
 import (
+	"context"
 	"fmt"
 	"math"
 
@@ -28,19 +29,23 @@ type Node struct {
 	Round  bool
 }
 
-// Execute scales Property in a copy of input.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	output := base.CloneMap(input)
-	_, propResolver := base.Resolvers(ctx, output)
+// Receive implements registry.InputNode: it scales Property in msg and
+// sends msg on port 0 (unchanged when the property is missing).
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	if msg == nil {
+		msg = registry.Msg{}
+	}
+	_, propResolver := base.Resolvers(ctx, msg)
 
 	val, exists := n.Property.Get(propResolver)
 	if !exists {
-		return output, nil
+		out.Send(0, msg)
+		return nil
 	}
 
 	num, ok := base.ToFloat(val)
 	if !ok {
-		return nil, fmt.Errorf("range: property value %v is not numeric", val)
+		return fmt.Errorf("range: property value %v is not numeric", val)
 	}
 
 	result := scale(num, n.MinIn, n.MaxIn, n.MinOut, n.MaxOut)
@@ -55,9 +60,10 @@ func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[strin
 	}
 
 	if err := n.Property.Set(propResolver, result); err != nil {
-		return nil, fmt.Errorf("range: %w", err)
+		return fmt.Errorf("range: %w", err)
 	}
-	return output, nil
+	out.Send(0, msg)
+	return nil
 }
 
 func scale(v, minIn, maxIn, minOut, maxOut float64) float64 {
@@ -96,6 +102,7 @@ func roll(v, minOut, maxOut float64) float64 {
 	return minOut + m
 }
 
+// Validate checks the configuration.
 func (n *Node) Validate() error {
 	switch n.Action {
 	case "", "scale", "clamp", "roll":
@@ -105,18 +112,7 @@ func (n *Node) Validate() error {
 	}
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"property": base.PropertyRefToConfig(n.Property),
-		"minin":    n.MinIn,
-		"maxin":    n.MaxIn,
-		"minout":   n.MinOut,
-		"maxout":   n.MaxOut,
-		"action":   n.Action,
-		"round":    n.Round,
-	}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Property = base.ParsePropertyRef(config["property"], typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"})
 	c := base.Config(config)
@@ -137,7 +133,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("range", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("range", func() registry.Node {
 		return &Node{
 			Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"},
 			MinIn:    0, MaxIn: 100, MinOut: 0, MaxOut: 100,
@@ -158,66 +154,59 @@ func init() {
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
 				"property": {
-					Type:        "object",
-					Description: `Property to scale, e.g. {"type":"msg","path":"payload"}`,
-					Default:     map[string]interface{}{"type": "msg", "path": "payload"},
-					Label:       "Property",
-					Order:       1,
-					Widget:      "typedInput",
-					TypedInput:  &registry.TypedInputOptions{Types: registry.PropertyRefTypes, Default: "msg"},
+					Type:       "object",
+					Default:    map[string]interface{}{"type": "msg", "path": "payload"},
+					Label:      "Property",
+					Order:      1,
+					Widget:     "typedInput",
+					TypedInput: &registry.TypedInputOptions{Types: registry.PropertyRefTypes, Default: "msg"},
 				},
 				"action": {
-					Type:        "string",
-					Description: "scale, clamp, or roll",
-					Default:     "scale",
-					Label:       "Action",
-					Order:       2,
-					Widget:      "select",
-					Options:     []registry.Option{{Value: "scale", Label: "Scale"}, {Value: "clamp", Label: "Scale and limit"}, {Value: "roll", Label: "Scale and wrap"}},
+					Type:    "string",
+					Default: "scale",
+					Label:   "Action",
+					Order:   2,
+					Widget:  "select",
+					Options: []registry.Option{{Value: "scale", Label: "Scale"}, {Value: "clamp", Label: "Scale and limit"}, {Value: "roll", Label: "Scale and wrap"}},
 				},
 				"minin": {
-					Type:        "number",
-					Description: "Input range minimum",
-					Default:     float64(0),
-					Label:       "From",
-					Group:       "Input range",
-					Order:       3,
-					Widget:      "number",
+					Type:    "number",
+					Default: float64(0),
+					Label:   "From",
+					Group:   "Input range",
+					Order:   3,
+					Widget:  "number",
 				},
 				"maxin": {
-					Type:        "number",
-					Description: "Input range maximum",
-					Default:     float64(100),
-					Label:       "To",
-					Group:       "Input range",
-					Order:       4,
-					Widget:      "number",
+					Type:    "number",
+					Default: float64(100),
+					Label:   "To",
+					Group:   "Input range",
+					Order:   4,
+					Widget:  "number",
 				},
 				"minout": {
-					Type:        "number",
-					Description: "Output range minimum",
-					Default:     float64(0),
-					Label:       "From",
-					Group:       "Output range",
-					Order:       5,
-					Widget:      "number",
+					Type:    "number",
+					Default: float64(0),
+					Label:   "From",
+					Group:   "Output range",
+					Order:   5,
+					Widget:  "number",
 				},
 				"maxout": {
-					Type:        "number",
-					Description: "Output range maximum",
-					Default:     float64(100),
-					Label:       "To",
-					Group:       "Output range",
-					Order:       6,
-					Widget:      "number",
+					Type:    "number",
+					Default: float64(100),
+					Label:   "To",
+					Group:   "Output range",
+					Order:   6,
+					Widget:  "number",
 				},
 				"round": {
-					Type:        "boolean",
-					Description: "Round the result to the nearest integer",
-					Default:     false,
-					Label:       "Round to integer",
-					Order:       7,
-					Widget:      "boolean",
+					Type:    "boolean",
+					Default: false,
+					Label:   "Round to integer",
+					Order:   7,
+					Widget:  "boolean",
 				},
 			},
 		},

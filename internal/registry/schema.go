@@ -25,38 +25,50 @@ const (
 	WidgetJSON       = "json"       // JSON editor for a whole object/array
 	WidgetStringList = "stringList" // []string
 	WidgetNodeSelect = "nodeSelect" // ID of another node in the flow (or IDs, with Multiple)
+	WidgetTime       = "time"       // time of day, "HH:MM"
+	WidgetDashboard  = "dashboard"  // ID of a dashboard, "" for all
+	WidgetPoint      = "point"      // path of a data point, with the existing ones to pick from
+	WidgetWeekdays   = "weekdays"   // weekday checkboxes, stored as a cron list ("*", "1-5", "0,6")
 )
 
 // Types a WidgetTypedInput may offer, matching internal/typedvalue.
 const (
-	TypedMsg    = "msg"
-	TypedFlow   = "flow"
-	TypedGlobal = "global"
-	TypedString = "str"
-	TypedNumber = "num"
-	TypedBool   = "bool"
-	TypedJSON   = "json"
-	TypedEnv    = "env"
+	TypedMsg     = "msg"
+	TypedFlow    = "flow"
+	TypedGlobal  = "global"
+	TypedString  = "str"
+	TypedNumber  = "num"
+	TypedBool    = "bool"
+	TypedJSON    = "json"
+	TypedEnv     = "env"
+	TypedJSONata = "jsonata"
+	TypedDate    = "date"
+	TypedBin     = "bin"
+	TypedRegexp  = "re"
+	// TypedNothing is the choice of no value; the node gets an empty type.
+	TypedNothing = ""
 )
 
 // PropertyRefTypes are the TypedInput types for a location (typedvalue.PropertyRef).
 var PropertyRefTypes = []string{TypedMsg, TypedFlow, TypedGlobal}
 
 // ValueTypes are the TypedInput types for a value (typedvalue.Value).
-var ValueTypes = []string{TypedString, TypedNumber, TypedBool, TypedJSON, TypedEnv, TypedMsg, TypedFlow, TypedGlobal}
+var ValueTypes = []string{TypedString, TypedNumber, TypedBool, TypedJSON, TypedBin, TypedDate, TypedJSONata, TypedEnv, TypedMsg, TypedFlow, TypedGlobal}
 
 var (
 	knownWidgets = map[string]bool{
 		WidgetText: true, WidgetTextarea: true, WidgetNumber: true, WidgetBoolean: true,
 		WidgetSelect: true, WidgetTypedInput: true, WidgetCode: true, WidgetList: true,
 		WidgetKeyValue: true, WidgetCredential: true, WidgetDuration: true, WidgetJSON: true,
-		WidgetStringList: true, WidgetNodeSelect: true,
+		WidgetStringList: true, WidgetNodeSelect: true, WidgetTime: true, WidgetWeekdays: true,
+		WidgetDashboard: true, WidgetPoint: true,
 	}
 	knownLanguages  = map[string]bool{"javascript": true, "json": true, "mustache": true, "text": true}
-	knownUnits      = map[string]bool{"ms": true, "s": true}
+	knownUnits      = map[string]bool{"ms": true, "s": true, "min": true}
 	knownTypedTypes = map[string]bool{
 		TypedMsg: true, TypedFlow: true, TypedGlobal: true, TypedString: true,
 		TypedNumber: true, TypedBool: true, TypedJSON: true, TypedEnv: true,
+		TypedJSONata: true, TypedDate: true, TypedBin: true, TypedRegexp: true, TypedNothing: true,
 	}
 )
 
@@ -83,14 +95,18 @@ type Condition struct {
 	Values   []string `json:"values"`
 }
 
-// OutputsFrom derives a node's output ports from an array-typed config
-// property. Label is a template for each port's label with {{field}}
-// placeholders referring to the element (dotted paths allowed); the
-// element index plus one is used when it is empty or yields nothing.
+// OutputsFrom derives a node's output ports from a config property: one
+// port per element of an array property (Switch rules), or as many ports as
+// a number property says (the Function node's outputs). Label is a template
+// for each port's label with {{field}} placeholders referring to the array
+// element (dotted paths allowed); the port index plus one is used when it
+// is empty or yields nothing, and always for a number property.
 type OutputsFrom struct {
 	Property string `json:"property"`
 	Label    string `json:"label,omitempty"`
-	// Min is the number of ports shown while the array is shorter.
+	// Min is the number of ports shown while the array is shorter. For a
+	// number property it is the count used while the property is missing;
+	// a value that is set wins, even when it is below Min.
 	Min int `json:"min,omitempty"`
 }
 
@@ -164,7 +180,7 @@ func (p Property) check(parent Schema) error {
 }
 
 // Check extends Schema.Check with the metadata-level rules: OutputsFrom
-// must name an array property.
+// must name an array, number or integer property.
 func (m NodeMetadata) Check() error {
 	if err := m.ConfigSchema.Check(); err != nil {
 		return err
@@ -174,8 +190,10 @@ func (m NodeMetadata) Check() error {
 		if !ok {
 			return fmt.Errorf("outputsFrom refers to unknown property %q", m.OutputsFrom.Property)
 		}
-		if prop.Type != "array" {
-			return fmt.Errorf("outputsFrom property %q must be an array, is %q", m.OutputsFrom.Property, prop.Type)
+		switch prop.Type {
+		case "array", "number", "integer":
+		default:
+			return fmt.Errorf("outputsFrom property %q must be an array or a number, is %q", m.OutputsFrom.Property, prop.Type)
 		}
 	}
 	return nil
@@ -267,4 +285,34 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// SecretPlaceholder stands for a secret that is set but not shown: the
+// REST API returns it instead of the value of every credential property,
+// and a write that sends it back keeps the stored value (Node-RED's editor
+// uses the same marker for an unchanged password).
+const SecretPlaceholder = "__PWRD__"
+
+// SecretFields lists the config properties of m that hold secrets
+// (WidgetCredential), sorted. They are kept out of flow files, REST
+// responses and exports.
+func (m NodeMetadata) SecretFields() []string {
+	var out []string
+	for name, p := range m.ConfigSchema.Properties {
+		if p.Widget == WidgetCredential {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// SecretFields returns the secret config properties of a registered node
+// type (nil for an unknown type).
+func (r *NodeRegistry) SecretFields(nodeType string) []string {
+	meta, err := r.GetMetadata(nodeType)
+	if err != nil {
+		return nil
+	}
+	return meta.SecretFields()
 }

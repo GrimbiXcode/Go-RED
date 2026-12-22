@@ -1,10 +1,11 @@
 package batch
 
 import (
-	"context"
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -14,29 +15,18 @@ import (
 // nothing.
 func TestNode_Start_IntervalMode_DropsBufferOnCancel(t *testing.T) {
 	n := &Node{Mode: "interval", IntervalMs: 60000} // effectively never flushes
-	_, _ = n.ExecuteMulti(context.Background(), map[string]interface{}{"payload": "a"})
-	_, _ = n.ExecuteMulti(context.Background(), map[string]interface{}{"payload": "b"})
+	_, _ = nodetest.Run(nil, n, registry.Msg{"payload": "a"})
+	_, _ = nodetest.Run(nil, n, registry.Msg{"payload": "b"})
 
-	ctx, cancel := context.WithCancel(context.Background())
-	flushed := make(chan struct{}, 1)
-	done := make(chan error, 1)
-	go func() {
-		done <- n.Start(ctx, func(map[string]interface{}) { flushed <- struct{}{} })
-	}()
-
+	rec := &nodetest.Recorder{}
+	stop := nodetest.Start(t, n, nil, rec)
 	time.Sleep(20 * time.Millisecond)
-	cancel()
-	select {
-	case err := <-done:
-		assert.NoError(t, err)
-	case <-time.After(time.Second):
-		t.Fatal("Start did not return within 1s of cancellation")
-	}
+	stop() // asserts Start returns within 1s
 
 	n.mu.Lock()
 	assert.Empty(t, n.buffer, "the pending buffer should be released when the flow context ends")
 	n.mu.Unlock()
-	assert.Empty(t, flushed, "nothing should have been flushed")
+	assert.Zero(t, rec.Len(), "nothing should have been flushed")
 
 	// Close is also safe on an already-drained node.
 	require.NoError(t, n.Close())

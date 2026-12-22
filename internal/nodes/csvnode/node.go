@@ -8,6 +8,7 @@
 package csvnode
 
 import (
+	"context"
 	"encoding/csv"
 	"fmt"
 	"sort"
@@ -28,38 +29,46 @@ type Node struct {
 	// serializing objects, keys are taken from the first row and sorted for
 	// determinism (map iteration order is not stable).
 	Columns []string
-	// Delimiter is a single character, default ",".
+	// Delimiter is a single character, default ","; `\t` is a tab.
 	Delimiter string
 }
 
-// Execute parses input["payload"] if it's a string, or serializes it to a
-// CSV string if it's an array.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	output := base.CloneMap(input)
-
-	switch payload := input["payload"].(type) {
+// Receive parses msg.payload if it's a string, or serializes it to a CSV
+// string if it's an array, and sends the message on.
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	switch payload := msg["payload"].(type) {
 	case string:
 		parsed, err := n.parse(payload)
 		if err != nil {
-			return nil, fmt.Errorf("csv: %w", err)
+			return fmt.Errorf("csv: %w", err)
 		}
-		output["payload"] = parsed
+		msg["payload"] = parsed
 	case []interface{}:
 		serialized, err := n.serialize(payload)
 		if err != nil {
-			return nil, fmt.Errorf("csv: %w", err)
+			return fmt.Errorf("csv: %w", err)
 		}
-		output["payload"] = serialized
+		msg["payload"] = serialized
 	default:
-		return nil, fmt.Errorf("csv: payload must be a string (to parse) or an array (to serialize), got %T", payload)
+		return fmt.Errorf("csv: payload must be a string (to parse) or an array (to serialize), got %T", payload)
 	}
-	return output, nil
+	out.Send(0, msg)
+	return nil
+}
+
+// comma is the first character of Delimiter, which may be written as an
+// escape (\t).
+func (n *Node) comma() (rune, bool) {
+	for _, c := range base.Unescape(n.Delimiter) {
+		return c, true
+	}
+	return 0, false
 }
 
 func (n *Node) reader(text string) *csv.Reader {
 	r := csv.NewReader(strings.NewReader(text))
-	if n.Delimiter != "" {
-		r.Comma = rune(n.Delimiter[0])
+	if c, ok := n.comma(); ok {
+		r.Comma = c
 	}
 	return r
 }
@@ -109,8 +118,8 @@ func (n *Node) parse(text string) (interface{}, error) {
 func (n *Node) serialize(rows []interface{}) (string, error) {
 	var buf strings.Builder
 	w := csv.NewWriter(&buf)
-	if n.Delimiter != "" {
-		w.Comma = rune(n.Delimiter[0])
+	if c, ok := n.comma(); ok {
+		w.Comma = c
 	}
 
 	headers := n.Columns
@@ -157,21 +166,8 @@ func (n *Node) serialize(rows []interface{}) (string, error) {
 	return buf.String(), nil
 }
 
-func (n *Node) Validate() error { return nil }
-
-func (n *Node) GetConfig() map[string]interface{} {
-	columns := make([]interface{}, len(n.Columns))
-	for i, c := range n.Columns {
-		columns[i] = c
-	}
-	return map[string]interface{}{
-		"hasHeaderRow": n.HasHeaderRow,
-		"columns":      columns,
-		"delimiter":    n.Delimiter,
-	}
-}
-
-func (n *Node) SetConfig(config map[string]interface{}) error {
+// SetConfig implements registry.Node.
+func (n *Node) SetConfig(config map[string]any) error {
 	if h, ok := config["hasHeaderRow"].(bool); ok {
 		n.HasHeaderRow = h
 	}
@@ -186,12 +182,12 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 	if d, ok := config["delimiter"].(string); ok {
 		n.Delimiter = d
 	}
-	return n.Validate()
+	return nil
 }
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("csv", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("csv", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
 		ID:          "csv",
@@ -208,24 +204,21 @@ func init() {
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
 				"delimiter": {
-					Type:        "string",
-					Description: "Field delimiter character",
-					Default:     ",",
-					Label:       "Delimiter",
-					Order:       1,
-					Widget:      "text",
+					Type:    "string",
+					Default: ",",
+					Label:   "Delimiter",
+					Order:   1,
+					Widget:  "text",
 				},
 				"hasHeaderRow": {
-					Type:        "boolean",
-					Description: "First row is field names (parse) / write a header row (serialize)",
-					Default:     false,
-					Label:       "First row is the header",
-					Order:       2,
-					Widget:      "boolean",
+					Type:    "boolean",
+					Default: false,
+					Label:   "First row is the header",
+					Order:   2,
+					Widget:  "boolean",
 				},
 				"columns": {
 					Type:        "array",
-					Description: "Explicit column names/order; overrides the first row when parsing",
 					Default:     []interface{}{},
 					Label:       "Column names",
 					Placeholder: "name",
@@ -234,7 +227,7 @@ func init() {
 				},
 			},
 		},
-		Help: "**Converts between CSV text and objects.** A CSV string becomes an array of objects; an array of objects becomes CSV text.",
+		Help: "**Converts between CSV text and objects.** A CSV string becomes an array of objects; an array of objects becomes CSV text.\n\nWith *First row is the header* the names come from the first row, and a header row is written; otherwise *Column names* are used. When writing, *Column names* also set the order. `\\t` as the delimiter is a tab.",
 		Icon: "table",
 		Tags: []string{"parser", "csv"},
 	})

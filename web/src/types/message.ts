@@ -1,33 +1,6 @@
-// Message types for Go-RED flow communication
+// WebSocket envelope types for Go-RED.
 //
-// Message and WebSocketMessage/WebSocketMessageType are generated from the
-// Go backend (see internal/dto.Message and cmd/go-red/websocket) via
-// `go generate ./internal/dto/...` — do not hand-describe their shape here.
-// Message.metadata is Record<string, string> (Go cannot produce a richer,
-// per-key-typed metadata object) — this file previously declared a
-// MessageMetadata type with typed qos/retain fields that the backend never
-// actually populated; it has been removed.
-export type {
-  Message,
-  WebSocketMessage,
-  MessageType as WebSocketMessageType,
-} from './generated';
-
-import type { Message } from './generated';
-
-export interface MessageBatch {
-  messages: Message[];
-  timestamp: string;
-  flowId: string;
-}
-
-export interface NodeMessage extends Message {
-  nodeId: string;
-  port: string;
-  sequence?: number;
-}
-
-export interface FlowMessage extends Message {
-  nodeId: string;
-  port: string;
-}
+// WebSocketMessage and MessageType are generated from the Go backend
+// (cmd/go-red/websocket) via `go generate ./internal/dto/...`; do not
+// hand-describe their shape here.
+export type { WebSocketMessage, MessageType as WebSocketMessageType } from './generated';

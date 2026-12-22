@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ReactFlowProvider } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
@@ -9,36 +9,66 @@ import { Header } from './Header';
 import { FlowTabs } from './FlowTabs';
 import { NodeEditTray } from './NodeEditTray';
 import { DebugPanel } from './DebugPanel';
-import { SidebarTabs, InfoTabIcon, DebugTabIcon } from './SidebarTabs';
+import { ContextPanel } from './ContextPanel';
+import { PointsPanel } from './PointsPanel';
+import { ConfigNodesPanel } from './ConfigNodesPanel';
+import { SearchDialog } from './SearchDialog';
+import { ChangesDialog } from './ChangesDialog';
+import { LibraryDialog } from './LibraryDialog';
+import { DevicesDialog } from './DevicesDialog';
+import { ProjectDialog } from './project/ProjectDialog';
+import { SidebarTabs, InfoTabIcon, DebugTabIcon, ContextTabIcon, ConfigTabIcon, PointsTabIcon } from './SidebarTabs';
 import { StatusBar } from './StatusBar';
 import { ExportModal } from './ExportModal';
 import { ImportModal } from './ImportModal';
-import { useFlowStore, selectCanDeploy, selectCanRedo, selectCanUndeploy, selectCanUndo, hasUndeployedChanges, type NodePatch } from '../store/flowStore';
+import { ConflictDialog } from './ConflictDialog';
+import { SubflowBar } from './SubflowBar';
+import { SubflowPropertiesTray } from './SubflowPropertiesTray';
+import { GroupEditTray } from './GroupEditTray';
+import { useSubflowStore } from '../store/subflowStore';
+import { subflowIdOf } from '../lib/subflows';
+import {
+  useFlowStore,
+  selectCanDeploy,
+  selectCanRedo,
+  selectCanUndeploy,
+  selectCanUndo,
+  selectModifiedOtherFlows,
+  hasUndeployedChanges,
+} from '../store/flowStore';
+import { useNodeTypesStore } from '../store/nodeTypesStore';
+import type { NodePatch } from '../lib/flowDocument';
 import { connectionsOnMissingPorts, outputPortIds } from '../schema/ports';
 import { useEditorStore, type SidebarTab } from '../store/editorStore';
+import { useProjectStore } from '../store/projectStore';
 import { notify } from '../store/notificationStore';
-import { deployFlow } from '../utils/api';
+import { errorMessage } from '../utils/errors';
 import { NoFlowsState } from './EmptyStates';
 import { ShortcutHelp } from './ShortcutHelp';
-import { copySelection, duplicateSelection, pasteClipboard } from '../store/editorActions';
+import type { NodeContainer } from '../types/generated';
+import { copySelection, deployOpenFlow, duplicateSelection, insertFromLibrary, pasteClipboard } from '../store/editorActions';
 import { useEditorShortcuts } from '../hooks/useEditorShortcuts';
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 export function FlowEditor() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { flowId } = useParams<{ flowId: string }>();
+  const { flowId, subflowId } = useParams<{ flowId: string; subflowId: string }>();
 
   const flows = useFlowStore((state) => state.flows);
   const flowsLoading = useFlowStore((state) => state.flowsLoading);
   const flowsError = useFlowStore((state) => state.flowsError);
+  const selectedFlowId = useFlowStore((state) => state.selectedFlowId);
   const flow = useFlowStore((state) => state.flow);
   const flowError = useFlowStore((state) => state.flowError);
+  const subflow = useFlowStore((state) => state.subflow);
+  const selectSubflow = useFlowStore((state) => state.selectSubflow);
+  const loadSubflows = useSubflowStore((state) => state.loadSubflows);
+  const createSubflow = useSubflowStore((state) => state.createSubflow);
+  const deleteSubflow = useSubflowStore((state) => state.deleteSubflow);
+  const usersOf = useSubflowStore((state) => state.usersOf);
   const saveState = useFlowStore((state) => state.saveState);
   const saveError = useFlowStore((state) => state.saveError);
+  const conflict = useFlowStore((state) => state.conflict);
   const canDeploy = useFlowStore(selectCanDeploy);
   const canUndeploy = useFlowStore(selectCanUndeploy);
   const canUndo = useFlowStore(selectCanUndo);
@@ -46,11 +76,14 @@ export function FlowEditor() {
   const hasChanges = useFlowStore(hasUndeployedChanges);
 
   const loadFlows = useFlowStore((state) => state.loadFlows);
-  const loadNodeTypes = useFlowStore((state) => state.loadNodeTypes);
+  const loadNodeTypes = useNodeTypesStore((state) => state.loadNodeTypes);
   const selectFlow = useFlowStore((state) => state.selectFlow);
   const createFlow = useFlowStore((state) => state.createFlow);
   const deleteFlow = useFlowStore((state) => state.deleteFlow);
-  const deploy = useFlowStore((state) => state.deploy);
+  const deployAll = useFlowStore((state) => state.deployAll);
+  const restartAll = useFlowStore((state) => state.restartAll);
+  const deployMode = useFlowStore((state) => state.deployMode);
+  const setDeployMode = useFlowStore((state) => state.setDeployMode);
   const undeploy = useFlowStore((state) => state.undeploy);
   const undo = useFlowStore((state) => state.undo);
   const redo = useFlowStore((state) => state.redo);
@@ -59,7 +92,7 @@ export function FlowEditor() {
   const renameFlowById = useFlowStore((state) => state.renameFlowById);
   const duplicateFlow = useFlowStore((state) => state.duplicateFlow);
   const reorderFlows = useFlowStore((state) => state.reorderFlows);
-  const nodeTypes = useFlowStore((state) => state.nodeTypes);
+  const nodeTypes = useNodeTypesStore((state) => state.nodeTypes);
   const removeNodes = useFlowStore((state) => state.removeNodes);
 
   const sidebarTab = useEditorStore((state) => state.sidebarTab);
@@ -73,25 +106,105 @@ export function FlowEditor() {
   const showShortcuts = useEditorStore((state) => state.showShortcuts);
   const setShowShortcuts = useEditorStore((state) => state.setShowShortcuts);
   const resetForFlow = useEditorStore((state) => state.resetForFlow);
+  const searchQuery = useEditorStore((state) => state.searchQuery);
+  const openSearch = useEditorStore((state) => state.openSearch);
+  const closeSearch = useEditorStore((state) => state.closeSearch);
+  const showChanges = useEditorStore((state) => state.showChanges);
+  const setShowChanges = useEditorStore((state) => state.setShowChanges);
+  const showLibrary = useEditorStore((state) => state.showLibrary);
+  const setShowLibrary = useEditorStore((state) => state.setShowLibrary);
+  const [showDevices, setShowDevices] = useState(false);
+  const showVersions = useEditorStore((state) => state.showVersions);
+  const setShowVersions = useEditorStore((state) => state.setShowVersions);
+  const closeVersions = useCallback(() => setShowVersions(false), [setShowVersions]);
+  const requestReveal = useEditorStore((state) => state.requestReveal);
+  const lastFlowId = useRef<string | null>(null);
+  if (flowId) lastFlowId.current = flowId;
+  const configGroupId = useEditorStore((state) => state.configGroupId);
+  const showSubflowProperties = useEditorStore((state) => state.showSubflowProperties);
+  const setShowSubflowProperties = useEditorStore((state) => state.setShowSubflowProperties);
 
   // Initial data.
   useEffect(() => {
     void loadFlows();
     void loadNodeTypes();
-  }, [loadFlows, loadNodeTypes]);
+    void loadSubflows();
+  }, [loadFlows, loadNodeTypes, loadSubflows]);
 
-  // The URL is the source of truth for which flow is open.
+  // The URL is the source of truth for which flow or subflow is open.
   useEffect(() => {
     resetForFlow();
-    void selectFlow(flowId ?? null);
-  }, [flowId, selectFlow, resetForFlow]);
+    if (subflowId) void selectSubflow(subflowId);
+    else void selectFlow(flowId ?? null);
+  }, [flowId, subflowId, selectFlow, selectSubflow, resetForFlow]);
 
-  // With no flow in the URL, open the first one (Node-RED opens its first tab).
+  // With nothing in the URL, open the first flow (Node-RED opens its first tab).
   useEffect(() => {
-    if (!flowId && flows.length > 0) {
+    if (!flowId && !subflowId && flows.length > 0) {
       navigate(`/flow/${flows[0].id}`, { replace: true });
     }
-  }, [flowId, flows, navigate]);
+  }, [flowId, subflowId, flows, navigate]);
+
+  // A branch switch or merge can take the open flow or subflow away: go to another one.
+  const drafts = useProjectStore((state) => state.drafts);
+  useEffect(() => {
+    if (drafts === 0) return;
+    const known = subflowId ? useSubflowStore.getState().subflows : useFlowStore.getState().flows;
+    if ((subflowId || flowId) && !known.some(({ id }) => id === (subflowId ?? flowId))) navigate('/', { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drafts]);
+
+  const editSubflow = useCallback((id: string) => navigate(`/subflow/${id}`), [navigate]);
+
+  /** Shows a node of any flow or subflow on the canvas, opening its flow first. */
+  const revealNode = useCallback(
+    (container: NodeContainer, nodeId: string, openConfig = false) => {
+      closeSearch();
+      requestReveal({ containerId: container.id, nodeIds: [nodeId], openConfig });
+      if (container.id !== (subflowId ?? flowId)) navigate(`/${container.kind === 'subflow' ? 'subflow' : 'flow'}/${container.id}`);
+    },
+    [closeSearch, requestReveal, subflowId, flowId, navigate]
+  );
+  const openNode = useCallback((container: NodeContainer, nodeId: string) => revealNode(container, nodeId, true), [revealNode]);
+
+  const subflowActions = useMemo(
+    () => ({
+      onCreate: async () => {
+        try {
+          const created = await createSubflow({ name: t('subflow.defaultName') });
+          navigate(`/subflow/${created.id}`);
+        } catch (error) {
+          notify('error', t('toast.subflowCreateFailed', { message: errorMessage(error) }));
+        }
+      },
+      onEdit: editSubflow,
+      onDelete: async (id: string) => {
+        const target = useSubflowStore.getState().subflows.find((sf) => sf.id === id);
+        const name = target?.name || id;
+        try {
+          await flushSave(); // the open flow may just have got or lost an instance
+          const users = await usersOf(id);
+          if (users.length > 0) {
+            notify('warning', t('subflow.inUse', { name, users: users.join(', ') }));
+            return;
+          }
+          if (!window.confirm(t('subflow.confirmDelete', { name }))) return;
+          await deleteSubflow(id);
+          notify('success', t('toast.subflowDeleted'));
+          if (id === subflowId) navigate('/', { replace: true });
+        } catch (error) {
+          notify('error', t('toast.subflowDeleteFailed', { message: errorMessage(error) }));
+        }
+      },
+    }),
+    [createSubflow, deleteSubflow, usersOf, flushSave, editSubflow, navigate, subflowId, t]
+  );
+
+  const leaveSubflow = useCallback(() => {
+    // Back to the flow that was open before, else the first one.
+    const target = flows.find((f) => f.id === lastFlowId.current) || flows[0];
+    navigate(target ? `/flow/${target.id}` : '/');
+  }, [flows, navigate]);
 
   // Never lose a pending autosave to a reload or tab close.
   useEffect(() => {
@@ -125,18 +238,6 @@ export function FlowEditor() {
     [duplicateFlow, navigate, t]
   );
 
-  const handleDeploy = useCallback(async () => {
-    try {
-      await deploy();
-      notify('success', t('toast.deployed'));
-    } catch (error) {
-      notify('error', t('toast.deployFailed', { message: errorMessage(error) }));
-    }
-  }, [deploy, t]);
-
-  const shortcutDeploy = useCallback(() => {
-    if (canDeploy) void handleDeploy();
-  }, [canDeploy, handleDeploy]);
   const shortcutExport = useCallback(() => {
     if (flow) setShowExport(true);
   }, [flow, setShowExport]);
@@ -150,17 +251,7 @@ export function FlowEditor() {
   const shortcutDuplicate = useCallback(() => {
     duplicateSelection();
   }, []);
-
-  useEditorShortcuts({
-    undo,
-    redo,
-    deploy: shortcutDeploy,
-    exportFlow: shortcutExport,
-    help: shortcutHelp,
-    copy: shortcutCopy,
-    paste: shortcutPaste,
-    duplicate: shortcutDuplicate,
-  });
+  const shortcutSearch = useCallback(() => openSearch(), [openSearch]);
 
   const handleSelectFlow = useCallback(
     (id: string) => {
@@ -194,27 +285,45 @@ export function FlowEditor() {
     [flows, flowId, deleteFlow, navigate, t]
   );
 
-  const modifiedFlows = useMemo(
-    () => flows.filter((f) => f.id !== flowId && f.status === 'running' && !!f.deployedAt && f.updatedAt > f.deployedAt),
-    [flows, flowId]
-  );
+  const modifiedFlows = useMemo(() => selectModifiedOtherFlows({ flows, selectedFlowId }), [flows, selectedFlowId]);
 
   const handleDeployAll = useCallback(async () => {
-    let count = 0;
     try {
-      if (canDeploy) {
-        await deploy();
-        count++;
-      }
-      for (const target of modifiedFlows) {
-        await deployFlow(target.id);
-        count++;
-      }
+      const count = await deployAll();
       notify('success', t('toast.deployedAll', { count }));
     } catch (error) {
       notify('error', t('toast.deployFailed', { message: errorMessage(error) }));
     }
-  }, [canDeploy, deploy, modifiedFlows, t]);
+  }, [deployAll, t]);
+
+  const shortcutDeploy = useCallback(() => {
+    if (subflow) {
+      if (modifiedFlows.length > 0) void handleDeployAll();
+    } else if (canDeploy) void deployOpenFlow();
+  }, [subflow, modifiedFlows, handleDeployAll, canDeploy]);
+
+  useEditorShortcuts({
+    undo,
+    redo,
+    deploy: shortcutDeploy,
+    exportFlow: shortcutExport,
+    help: shortcutHelp,
+    copy: shortcutCopy,
+    paste: shortcutPaste,
+    duplicate: shortcutDuplicate,
+    search: shortcutSearch,
+  });
+
+  const runningFlows = useMemo(() => flows.filter((f) => f.status === 'running').length, [flows]);
+
+  const handleRestartAll = useCallback(async () => {
+    try {
+      const count = await restartAll();
+      notify('success', t('toast.restartedAll', { count }));
+    } catch (error) {
+      notify('error', t('toast.deployFailed', { message: errorMessage(error) }));
+    }
+  }, [restartAll, t]);
 
   const handleUndeploy = useCallback(async () => {
     try {
@@ -228,12 +337,15 @@ export function FlowEditor() {
   const handleFlowImported = useCallback(
     (id: string) => {
       notify('success', t('toast.imported'));
-      navigate(`/flow/${id}`);
+      // A file with only subflows creates no flow: they are in the palette now.
+      if (id) navigate(`/flow/${id}`);
     },
     [navigate, t]
   );
 
   const configNode = configNodeId && flow ? flow.nodes[configNodeId] : null;
+  const configSubflowId = configNode ? subflowIdOf(configNode.type) : null;
+  const configGroup = configGroupId && flow?.groups ? flow.groups[configGroupId] : null;
 
   const handleSaveNodeConfig = useCallback(
     (patch: NodePatch) => {
@@ -259,8 +371,11 @@ export function FlowEditor() {
     () => [
       { id: 'info' as SidebarTab, label: t('sidebar.info'), icon: <InfoTabIcon />, content: <Sidebar /> },
       { id: 'debug' as SidebarTab, label: t('sidebar.debug'), icon: <DebugTabIcon />, content: <DebugPanel flowId={flow?.id} /> },
+      { id: 'context' as SidebarTab, label: t('sidebar.context'), icon: <ContextTabIcon />, content: <ContextPanel /> },
+      { id: 'config' as SidebarTab, label: t('sidebar.configNodes'), icon: <ConfigTabIcon />, content: <ConfigNodesPanel onOpen={openNode} /> },
+      { id: 'points' as SidebarTab, label: t('sidebar.points'), icon: <PointsTabIcon />, content: <PointsPanel onOpen={openNode} /> },
     ],
-    [t, flow?.id]
+    [t, flow?.id, openNode]
   );
 
   if (flowsLoading && flows.length === 0) {
@@ -284,32 +399,44 @@ export function FlowEditor() {
 
   return (
     <div className="flex flex-col h-full w-full overflow-hidden">
+      <ConflictDialog />
       <Header
-        hasFlow={!!flow}
+        hasFlow={!!flow && !subflow}
+        inSubflow={!!subflow}
         hasChanges={hasChanges}
         canDeploy={canDeploy}
         canUndeploy={canUndeploy}
         canUndo={canUndo}
         canRedo={canRedo}
         modifiedFlows={modifiedFlows.length}
-        onDeploy={handleDeploy}
+        onDeploy={() => void deployOpenFlow()}
         onDeployAll={handleDeployAll}
+        onRestartAll={handleRestartAll}
+        runningFlows={runningFlows}
+        deployMode={deployMode}
+        onDeployModeChange={setDeployMode}
         onUndeploy={handleUndeploy}
         onUndo={undo}
         onRedo={redo}
-        onExport={() => (flow ? setShowExport(true) : notify('error', t('toast.noFlowToExport')))}
+        onExport={() => setShowExport(true)}
         onImport={() => setShowImport(true)}
+        onSearch={() => openSearch()}
+        onLibrary={() => setShowLibrary(true)}
+        onVersions={() => setShowVersions(true)}
+        onDevices={() => setShowDevices(true)}
+        onShortcuts={() => setShowShortcuts(true)}
+        onShowChanges={() => setShowChanges(true)}
       />
 
       <div className="flex flex-1 overflow-hidden">
         <div className="w-64 bg-panel border-r border-line overflow-y-auto shrink-0">
-          <NodePalette />
+          <NodePalette subflowActions={subflowActions} />
         </div>
 
         <div className="flex-1 flex flex-col overflow-hidden">
           <FlowTabs
             flows={flows}
-            selectedFlowId={flowId ?? null}
+            selectedFlowId={subflowId ? null : flowId ?? null}
             onSelectFlow={handleSelectFlow}
             onCreateFlow={handleCreateFlow}
             onDeleteFlow={handleDeleteFlow}
@@ -319,16 +446,21 @@ export function FlowEditor() {
           />
 
           <div className="flex-1 overflow-hidden">
-            {flows.length === 0 ? (
+            {flows.length === 0 && !subflowId ? (
               <NoFlowsState onCreate={() => void handleCreateFlow()} onImport={() => setShowImport(true)} />
             ) : flowError ? (
               <div className="flex h-full w-full items-center justify-center bg-canvas">
                 <div className="text-danger-text text-sm">{flowError}</div>
               </div>
             ) : (
-              <ReactFlowProvider>
-                <FlowCanvas flow={flow} />
-              </ReactFlowProvider>
+              <div className="flex flex-col h-full">
+                {subflow && flow && <SubflowBar subflow={subflow} flow={flow} onBack={leaveSubflow} />}
+                <div className="flex-1 overflow-hidden">
+                  <ReactFlowProvider>
+                    <FlowCanvas flow={flow} onEditSubflow={editSubflow} />
+                  </ReactFlowProvider>
+                </div>
+              </div>
             )}
           </div>
         </div>
@@ -336,21 +468,55 @@ export function FlowEditor() {
         <SidebarTabs activeTabId={sidebarTab} onSelectTab={(id) => toggleSidebarTab(id as SidebarTab)} tabs={sidebarTabs} />
       </div>
 
-      <StatusBar flow={flow} saveState={saveState} saveError={saveError} />
+      <StatusBar flow={flow} saveState={saveState} saveError={conflict ? t('conflict.title') : saveError} />
+
+      {configGroup && <GroupEditTray key={configGroup.id} group={configGroup} onClose={closeConfig} />}
+
+      {subflow && showSubflowProperties && <SubflowPropertiesTray key={subflow.id} subflow={subflow} onClose={() => setShowSubflowProperties(false)} />}
 
       {configNode && (
         <NodeEditTray
           key={configNode.id}
           node={configNode}
+          onEditSubflow={configSubflowId ? () => editSubflow(configSubflowId) : undefined}
           onClose={closeConfig}
           onSave={handleSaveNodeConfig}
           onDelete={handleDeleteConfiguredNode}
         />
       )}
 
-      {flow && <ExportModal flowId={flow.id} flowName={flow.name} isOpen={showExport} onClose={() => setShowExport(false)} />}
+      {flow && !subflow && <ExportModal flowId={flow.id} flowName={flow.name} isOpen={showExport} onClose={() => setShowExport(false)} />}
 
       <ImportModal isOpen={showImport} onClose={() => setShowImport(false)} onFlowImported={handleFlowImported} />
+
+      {searchQuery !== null && <SearchDialog key={searchQuery} initialQuery={searchQuery} onClose={closeSearch} onPick={revealNode} />}
+
+      {showChanges && flow && !subflow && (
+        <ChangesDialog
+          flow={flow}
+          canDeploy={canDeploy}
+          onDeploy={() => void deployOpenFlow()}
+          onClose={() => setShowChanges(false)}
+          onPick={(nodeId) => {
+            setShowChanges(false);
+            revealNode({ kind: 'flow', id: flow.id, name: flow.name }, nodeId);
+          }}
+        />
+      )}
+
+      {showLibrary && (
+        <LibraryDialog
+          kind="flows"
+          onClose={() => setShowLibrary(false)}
+          onPick={async (path) => {
+            await insertFromLibrary(path);
+          }}
+          disabled={!flow}
+        />
+      )}
+
+      {showDevices && <DevicesDialog onClose={() => setShowDevices(false)} />}
+      {showVersions && <ProjectDialog onClose={closeVersions} />}
 
       <ShortcutHelp isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />
     </div>

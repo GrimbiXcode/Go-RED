@@ -13,30 +13,46 @@ import (
 	"os"
 	"os/signal"
 	"path"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/GrimbiXcode/Go-RED/cmd/go-red/websocket"
+	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
+	"github.com/GrimbiXcode/Go-RED/internal/dashboard"
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
+	"github.com/GrimbiXcode/Go-RED/internal/extension"
+	"github.com/GrimbiXcode/Go-RED/internal/history"
 	"github.com/GrimbiXcode/Go-RED/internal/nodered"
+	"github.com/GrimbiXcode/Go-RED/internal/notices"
+	"github.com/GrimbiXcode/Go-RED/internal/points"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/state"
+	"github.com/GrimbiXcode/Go-RED/internal/timeline"
 	"github.com/GrimbiXcode/Go-RED/internal/webui"
 
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/ask"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/batch"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/catch"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/change"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/command"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/comment"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/complete"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/csvnode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/debug"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/delay"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/emailin"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/emailout"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/execnode"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/feedparse"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/file"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/filein"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/function"
@@ -45,19 +61,27 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpproxy"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httprequest"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpresponse"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/inject"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/join"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/jsonnode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/junction"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/linkcall"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/linkin"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/linkout"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/mqttbroker"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/mqttin"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/mqttout"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/notify"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/point"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/rangenode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/rbe"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/serialin"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/serialout"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/serialport"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/serialrequest"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/sortnode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/split"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/sqlitedb"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/sqlitenode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/status"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/switchnode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/tcpin"
@@ -94,31 +118,103 @@ func main() {
 		os.Exit(0)
 	}
 	setupLogging(config.LogLevel)
+	if config.HashPassword {
+		hash, err := hashPasswordFromStdin(os.Stdin)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "go-red: hash password:", err)
+			os.Exit(1)
+		}
+		fmt.Println(hash)
+		os.Exit(0)
+	}
+	if config.ImportContext != "" {
+		report, err := importNodeREDContext(config)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "go-red: import context:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("imported context: %d global keys, %d flows, %d nodes\n", report.Global, report.Flows, report.Nodes)
+		for _, s := range report.Skipped {
+			fmt.Println("skipped:", s)
+		}
+		os.Exit(0)
+	}
 	slog.Info("starting Go-RED", "version", version, "port", config.Port, "dataDir", config.DataDir, "webDir", config.WebUIDir,
-		"auth", config.AuthToken != "", "allowedOrigins", config.AllowedOrigins, "rateLimit", config.RateLimit)
+		"auth", config.AuthToken != "", "users", config.AdminAuth != nil, "allowedOrigins", config.AllowedOrigins, "rateLimit", config.RateLimit)
 
 	nodeRegistry := registry.GetGlobalRegistry()
+	// Before anything reads the flows: the types say which fields are secret.
+	extensions := startExtensions(config.Extensions, nodeRegistry)
 	slog.Info("node registry initialized", "nodeTypes", len(nodeRegistry.GetAllNodes()))
 
-	stateManager, err := state.NewFileStateManagerWithOptions(config.DataDir, state.Options{BackupKeep: config.BackupKeep, BackupMinInterval: config.BackupInterval})
+	flowStore, subflowStore, err := openFlowStore(config, nodeRegistry)
 	if err != nil {
-		slog.Error("failed to create state manager", "err", err)
+		slog.Error("failed to open the flow store", "err", err)
+		os.Exit(1)
+	}
+
+	users, sessions, anonymous, err := openAdminAuth(config)
+	if err != nil {
+		slog.Error("failed to set up the users", "err", err)
+		os.Exit(1)
+	}
+	devices, err := adminauth.OpenDevices(filepath.Join(config.DataDir, devicesFile))
+	if err != nil {
+		slog.Error("failed to open the devices", "err", err)
+		os.Exit(1)
+	}
+
+	contextStores, defaultContextStore, err := openContextStores(config)
+	if err != nil {
+		slog.Error("failed to open the context stores", "err", err)
+		os.Exit(1)
+	}
+
+	data, err := state.OpenDataDir(config.DataDir)
+	if err != nil {
+		slog.Error("failed to open the data directory", "err", err)
+		os.Exit(1)
+	}
+
+	noticeManager := notices.NewManager()
+	pointManager, err := points.Open(data)
+	if err != nil {
+		slog.Error("failed to open the data points", "err", err)
+		os.Exit(1)
+	}
+	history, err := timeline.Open(data)
+	if err != nil {
+		// Everything else works without it.
+		slog.Error("data points have no history", "err", err)
+	} else {
+		pointManager.SetHistory(history)
+	}
+	dashboards, err := dashboard.Open(data)
+	if err != nil {
+		slog.Error("failed to open the dashboards", "err", err)
 		os.Exit(1)
 	}
 
 	flowEngine := engine.NewFlowEngine(engine.EngineConfig{
-		MessageBufferSize:  config.MaxMessages,
-		MaxInflightPerFlow: config.MaxInflight,
-		MessageLogSize:     config.MessageLog,
-		DefaultTimeout:     30 * time.Second,
-		MaxRetries:         3,
-		RetryBackoff:       1 * time.Second,
+		Points:              pointManager,
+		Notices:             noticeManager,
+		MessageBufferSize:   config.MaxMessages,
+		MaxInflightPerFlow:  config.MaxInflight,
+		DefaultTimeout:      30 * time.Second,
+		ContextStores:       contextStores,
+		DefaultContextStore: defaultContextStore,
 	}, nodeRegistry)
-	flowEngine.SetStateManager(stateManager)
+	slog.Info("context stores", "stores", flowEngine.ContextStoreNames(), "default", defaultContextStore)
+	flowEngine.SetFlowStore(flowStore)
+	flowEngine.SetSubflowStore(subflowStore)
 
 	if err := flowEngine.Start(); err != nil {
 		slog.Error("failed to start flow engine", "err", err)
 		os.Exit(1)
+	}
+	// Subflows first: deploying a loaded flow needs the subflows it uses.
+	if err := flowEngine.LoadAllSubflows(); err != nil {
+		slog.Warn("failed to load existing subflows", "err", err)
 	}
 	if err := flowEngine.LoadAllFlows(); err != nil {
 		slog.Warn("failed to load existing flows", "err", err)
@@ -132,10 +228,21 @@ func main() {
 	server := &http.Server{
 		Addr: ":" + strconv.Itoa(config.Port),
 		Handler: newRouter(flowEngine, nodeRegistry, wsHandler, routerOptions{
-			WebDir:             config.WebUIDir,
-			AuthToken:          config.AuthToken,
-			AllowedOrigins:     config.AllowedOrigins,
-			RateLimitPerMinute: config.RateLimit,
+			WebDir:              config.WebUIDir,
+			Library:             state.NewLibrary(data),
+			Project:             newProject(data.Project()),
+			Credentials:         flowStore.Credentials(),
+			Points:              pointManager,
+			Notices:             noticeManager,
+			History:             history,
+			Dashboards:          dashboards,
+			AuthToken:           config.AuthToken,
+			AllowedOrigins:      config.AllowedOrigins,
+			RateLimitPerMinute:  config.RateLimit,
+			Users:               users,
+			Sessions:            sessions,
+			AnonymousPermission: anonymous,
+			Devices:             devices,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -160,7 +267,72 @@ func main() {
 		slog.Warn("http server shutdown", "err", err)
 	}
 	flowEngine.Stop()
+	for _, x := range extensions {
+		x.Close()
+	}
+	if history != nil {
+		if err := history.Close(); err != nil {
+			slog.Warn("history", "err", err)
+		}
+	}
 	slog.Info("shutdown complete")
+}
+
+// startExtensions starts the configured extensions, all at once. One that
+// fails is logged and left out; its nodes run as placeholders.
+func startExtensions(configs []extension.Config, reg *registry.NodeRegistry) []*extension.Extension {
+	started := make([]*extension.Extension, len(configs))
+	var wg sync.WaitGroup
+	for i, cfg := range configs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			x, err := extension.Start(cfg, reg)
+			if err != nil {
+				slog.Error("extension is not available", "err", err)
+				return
+			}
+			slog.Info("extension started", "extension", cfg.Name, "nodeTypes", x.Types())
+			started[i] = x
+		}()
+	}
+	wg.Wait()
+	return slices.DeleteFunc(started, func(x *extension.Extension) bool { return x == nil })
+}
+
+// openFlowStore opens the flow and subflow files and the encrypted
+// credential store and combines them, so secrets never land in a flow or
+// subflow file.
+func openFlowStore(config Config, reg *registry.NodeRegistry) (*state.CredentialFlowStore, *state.CredentialSubflowStore, error) {
+	opts := state.Options{BackupKeep: config.BackupKeep, BackupMinInterval: config.BackupInterval}
+	flows, err := state.NewFlowStoreWithOptions(config.DataDir, opts)
+	if err != nil {
+		return nil, nil, err
+	}
+	subflows, err := state.NewSubflowStore(config.DataDir, opts)
+	if err != nil {
+		return nil, nil, err
+	}
+	data, err := state.OpenDataDir(config.DataDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	creds, generated, err := state.OpenCredentialStore(data, state.CredentialOptions{Secret: config.CredentialSecret})
+	if err != nil {
+		return nil, nil, err
+	}
+	if generated {
+		slog.Warn("credentials are encrypted with a generated key stored in the data directory; " +
+			"set credentialSecret (-credential-secret, GORED_CREDENTIAL_SECRET) to keep the key elsewhere")
+	}
+	// Once per data directory: backups and quarantined files from before
+	// the credential store lose their secrets to it.
+	if n, err := state.ScrubSecrets(data, creds, reg.SecretFields); err != nil {
+		slog.Error("failed to move secrets out of backups; trying again at the next start", "cleaned", n, "err", err)
+	} else if n > 0 {
+		slog.Info("moved secrets from backups and quarantined files into the credential store", "files", n)
+	}
+	return state.NewCredentialFlowStore(flows, creds, reg.SecretFields), state.NewCredentialSubflowStore(subflows, creds, reg.SecretFields), nil
 }
 
 // setupLogging installs a leveled slog handler as the process-wide default.
@@ -187,62 +359,200 @@ func setupLogging(level string) {
 type Notifier interface {
 	FlowChanged(flowID string)
 	FlowDeleted(flowID string)
+	SubflowsChanged()
 }
 
 type noopNotifier struct{}
 
 func (noopNotifier) FlowChanged(string) {}
 func (noopNotifier) FlowDeleted(string) {}
+func (noopNotifier) SubflowsChanged()   {}
 
 // server bundles the dependencies the REST handlers need.
 type server struct {
+	auth      *authenticator // nil without logins
 	engine    *engine.FlowEngine
 	registry  *registry.NodeRegistry
 	notify    Notifier
 	webDir    string
 	startedAt time.Time
+	// web serves the editor (the SPA fallback included).
+	web http.Handler
+	// adminMu serializes the writes of the Node-RED admin API, so a rev
+	// check and the replace that follows see the same configuration.
+	adminMu sync.Mutex
+	// library is nil when the server runs without a data directory (tests).
+	library *state.Library
+	// project is nil likewise.
+	project *history.Repo
+	// credentials keeps the token of the remote repository and parked
+	// secrets; nil likewise.
+	credentials *state.CredentialStore
+	// projectMu serializes what reads the drafts and moves the project;
+	// remoteMu what talks to the remote repository, which can take long.
+	projectMu, remoteMu sync.Mutex
+	fetchedAt           atomic.Pointer[time.Time]
+	// points and dashboards are nil likewise.
+	points     *points.Manager
+	notices    *notices.Manager
+	history    *timeline.Store // nil: no history
+	dashboards *dashboard.Store
+	// allowedOrigins is the origin policy, for the dashboard socket.
+	allowedOrigins []string
 }
 
 // routerOptions is the part of the configuration the HTTP layer needs.
 type routerOptions struct {
 	WebDir             string
+	Library            *state.Library
+	Project            *history.Repo
+	Credentials        *state.CredentialStore
+	Points             *points.Manager
+	Notices            *notices.Manager
+	History            *timeline.Store
+	Dashboards         *dashboard.Store
 	AuthToken          string
 	AllowedOrigins     []string
 	RateLimitPerMinute int
+	// Users, Sessions and AnonymousPermission come from adminAuth; Users
+	// nil means no user logins.
+	Users               *adminauth.Users
+	Sessions            *adminauth.Sessions
+	AnonymousPermission adminauth.Permission
+	// Devices are the paired devices; nil keeps them in memory.
+	Devices *adminauth.Devices
 }
 
 // newRouter wires every REST route, the WebSocket endpoint (when ws is not
 // nil), the operational endpoints and the static WebUI with SPA fallback
 // into one handler, guarded by the origin policy and the optional token.
 func newRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.WebSocketHandler, opts routerOptions) http.Handler {
+	h, _ := buildRouter(e, reg, ws, opts)
+	return h
+}
+
+// buildRouter also returns the patterns of all routes, for the test that
+// checks every one of them against the rights of a dashboard user.
+func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.WebSocketHandler, opts routerOptions) (http.Handler, []string) {
 	var notify Notifier = noopNotifier{}
 	if ws != nil {
 		notify = ws
 	}
-	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now()}
+	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, credentials: opts.Credentials, points: opts.Points, notices: opts.Notices, history: opts.History, dashboards: opts.Dashboards, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
 	limiter := newRateLimiter(opts.RateLimitPerMinute)
+	auth := newAuthenticator(opts)
+	logins := newRateLimiter(opts.RateLimitPerMinute)
+
+	s.auth = auth
+	pairings := newRateLimiter(pairingRate)
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/health", s.handleHealth)
-	mux.HandleFunc("GET /api/version", s.handleVersion)
-	mux.HandleFunc("GET /metrics", s.handleMetrics)
-	mux.HandleFunc("GET /api/flows", s.handleGetFlows)
-	mux.HandleFunc("POST /api/flows", s.handleCreateFlow)
-	mux.HandleFunc("POST /api/flows/import", limiter.limit(s.handleImportFlow))
-	mux.HandleFunc("GET /api/flows/{id}", s.handleGetFlow)
-	mux.HandleFunc("PUT /api/flows/{id}", s.handleUpdateFlow)
-	mux.HandleFunc("DELETE /api/flows/{id}", s.handleDeleteFlow)
-	mux.HandleFunc("POST /api/flows/{id}/deploy", limiter.limit(s.handleDeployFlow))
-	mux.HandleFunc("POST /api/flows/{id}/undeploy", s.handleUndeployFlow)
-	mux.HandleFunc("GET /api/flows/{id}/export", s.handleExportFlow)
-	mux.HandleFunc("GET /api/nodes", s.handleGetNodes)
-	mux.HandleFunc("GET /api/nodes/{type}", s.handleGetNode)
-	mux.HandleFunc("GET /api/messages", s.handleGetMessages)
-	if ws != nil {
-		mux.HandleFunc("GET /ws", ws.ServeWebSocket)
+	var patterns []string
+	handle := func(pattern string, h http.HandlerFunc) {
+		patterns = append(patterns, pattern)
+		mux.HandleFunc(pattern, h)
 	}
-	mux.Handle("/", webHandler(opts.WebDir))
-	return corsMiddleware(opts.AllowedOrigins, requireAuth(opts.AuthToken, mux))
+	handle("GET /api/health", s.handleHealth)
+	handle("GET /api/version", s.handleVersion)
+	handle("GET /metrics", s.handleMetrics)
+	handle("GET /api/flows", s.handleGetFlows)
+	handle("POST /api/flows", s.handleCreateFlow)
+	handle("POST /api/flows/import", limiter.limit(s.handleImportFlow))
+	handle("GET /api/flows/{id}", s.handleGetFlow)
+	handle("PUT /api/flows/{id}", s.handleUpdateFlow)
+	handle("DELETE /api/flows/{id}", s.handleDeleteFlow)
+	handle("POST /api/flows/{id}/deploy", limiter.limit(s.handleDeployFlow))
+	handle("POST /api/flows/{id}/undeploy", s.handleUndeployFlow)
+	handle("POST /api/deploy", limiter.limit(s.handleDeployAll))
+	handle("GET /api/flows/{id}/export", s.handleExportFlow)
+	handle("GET /api/subflows", s.handleGetSubflows)
+	handle("POST /api/subflows", s.handleCreateSubflow)
+	handle("GET /api/subflows/{id}", s.handleGetSubflow)
+	handle("PUT /api/subflows/{id}", s.handleUpdateSubflow)
+	handle("DELETE /api/subflows/{id}", s.handleDeleteSubflow)
+	handle("GET /api/links", s.handleGetLinks)
+	handle("GET /api/search", s.handleSearch)
+	handle("GET /api/config-nodes", s.handleGetConfigNodes)
+	handle("GET /api/flows/{id}/deployed", s.handleGetDeployed)
+	handle("GET /api/nodes/inject/schedule", s.handleInjectSchedule)
+	handle("GET /api/project", s.handleProjectStatus)
+	handle("POST /api/project/branches", s.handleCreateBranch)
+	handle("DELETE /api/project/branches/{name...}", s.handleDeleteBranch)
+	handle("POST /api/project/switch", s.handleSwitchBranch)
+	handle("PUT /api/project/remote", limiter.limit(s.handlePutRemote))
+	handle("DELETE /api/project/remote", s.handleDeleteRemote)
+	handle("POST /api/project/fetch", s.handleFetch)
+	handle("POST /api/project/push", s.handlePush)
+	handle("POST /api/project/merge", s.handleMerge)
+	handle("GET /api/project/versions", s.handleListVersions)
+	handle("POST /api/project/versions", s.handleSaveVersion)
+	handle("GET /api/project/versions/{version}", s.handleGetVersion)
+	handle("POST /api/project/restore", s.handleRestoreVersion)
+	handle("GET /api/library/{kind}", s.handleListLibrary)
+	handle("GET /api/library/{kind}/{path...}", s.handleGetLibraryItem)
+	handle("PUT /api/library/{kind}/{path...}", s.handlePutLibraryItem)
+	handle("DELETE /api/library/{kind}/{path...}", s.handleDeleteLibraryItem)
+	handle("GET /api/points", s.handleListPoints)
+	handle("POST /api/points", s.handleCreatePoint)
+	handle("GET /api/points/{path...}", s.handleGetPoint)
+	handle("PUT /api/points/{path...}", s.handlePutPoint)
+	handle("DELETE /api/points/{path...}", s.handleDeletePoint)
+	handle("GET /api/point-history/{path...}", s.handlePointHistory)
+	handle("GET /api/dashboards/{id}/history", s.handleDashboardHistory)
+	handle("GET /api/dashboards", s.handleListDashboards)
+	handle("GET /api/point-usage", s.handlePointUsage)
+	handle("POST /api/dashboards", s.handleCreateDashboard)
+	handle("POST /api/dashboards/import", limiter.limit(s.handleImportDashboard))
+	handle("GET /api/dashboards/{id}", s.handleGetDashboard)
+	handle("PUT /api/dashboards/{id}", s.handlePublishDashboard)
+	handle("DELETE /api/dashboards/{id}", s.handleDeleteDashboard)
+	handle("GET /api/dashboards/{id}/export", s.handleExportDashboard)
+	handle("GET /api/dashboards/{id}/live", s.handleLive)
+	handle("POST /api/dashboards/{id}/commands", s.handleCommand)
+	handle("POST /api/dashboards/{id}/answers", s.handleAnswer)
+	handle("GET /api/dashboards/{id}/image", s.handleDashboardImage)
+	handle("GET /api/point-image/{path...}", s.handlePointImage)
+	handle("GET /api/dashboards/{id}/commands", s.handleCommandLog)
+	handle("POST /api/dashboards/{id}/tiles", s.handleAddTile)
+	handle("DELETE /api/dashboards/{id}/tiles/{tile}", s.handleRemoveTile)
+	handle("GET /api/nodes", s.handleGetNodes)
+	handle("GET /api/nodes/{type}", s.handleGetNode)
+	// Node-RED's admin API (adminapi.go, contextapi.go).
+	handle("GET /flows", s.handleAdminGetFlows)
+	handle("POST /flows", limiter.limit(s.handleAdminPostFlows))
+	handle("GET /flow/{id}", s.handleAdminGetFlow)
+	handle("POST /flow", limiter.limit(s.handleAdminAddFlow))
+	handle("PUT /flow/{id}", limiter.limit(s.handleAdminPutFlow))
+	handle("DELETE /flow/{id}", s.handleAdminDeleteFlow)
+	handle("GET /nodes", s.handleAdminGetNodes)
+	handle("GET /nodes/{module}", s.handleAdminGetModule)
+	handle("GET /nodes/{module}/{set}", s.handleAdminGetModule)
+	handle("POST /nodes", s.handleAdminNodesNotSupported)
+	handle("PUT /nodes/{module}", s.handleAdminNodesNotSupported)
+	handle("PUT /nodes/{module}/{set}", s.handleAdminNodesNotSupported)
+	handle("DELETE /nodes/{module}", s.handleAdminNodesNotSupported)
+	handle("GET /settings", s.handleAdminSettings)
+	handle("GET /context/global", s.handleAdminGetContext)
+	handle("GET /context/global/{key}", s.handleAdminGetContext)
+	handle("DELETE /context/global/{key}", s.handleAdminDeleteContext)
+	handle("GET /context/{scope}/{id}", s.handleAdminGetContext)
+	handle("GET /context/{scope}/{id}/{key}", s.handleAdminGetContext)
+	handle("DELETE /context/{scope}/{id}/{key}", s.handleAdminDeleteContext)
+	handle("GET /api/me", s.handleMe)
+	handle("GET /api/devices", s.handleListDevices)
+	handle("POST /api/devices", s.handleApproveDevice)
+	handle("PUT /api/devices/{id}", s.handleUpdateDevice)
+	handle("DELETE /api/devices/{id}", s.handleRevokeDevice)
+	handle("POST /auth/device", pairings.limit(s.handleBeginPairing))
+	handle("POST /auth/device/token", pairings.limit(s.handleCollectPairing))
+	handle("GET /auth/login", auth.handleLogin)
+	handle("POST /auth/token", logins.limit(auth.handleToken))
+	handle("POST /auth/revoke", auth.handleRevoke)
+	if ws != nil {
+		handle("GET /ws", ws.ServeWebSocket)
+	}
+	mux.Handle("/", s.web)
+	return corsMiddleware(opts.AllowedOrigins, auth.middleware(mux)), patterns
 }
 
 // webHandler serves the editor: from dir when one is configured (-web-dir,
@@ -262,7 +572,8 @@ func webHandler(dir string) http.Handler {
 // spaHandler serves the built WebUI from fsys. Existing files are served
 // as-is; any other extension-less path falls back to index.html so
 // client-side routes survive a reload. Missing files with an extension are
-// a plain 404.
+// a plain 404. Dashboards (/d/...) are a page of their own,
+// dashboard.html.
 func spaHandler(fsys fs.FS) http.Handler {
 	files := http.FileServer(http.FS(fsys))
 
@@ -282,7 +593,15 @@ func spaHandler(fsys fs.FS) http.Handler {
 			return
 		}
 
-		f, err := fsys.Open("index.html")
+		page := "index.html"
+		if clean == "/d" || strings.HasPrefix(clean, "/d/") {
+			page = "dashboard.html"
+			// A custom tile runs in a frame whose content is part of the page
+			// (srcdoc). It must not lead that frame to another address, which
+			// would carry values out.
+			w.Header().Set("Content-Security-Policy", "frame-src 'none'; object-src 'none'; base-uri 'self'")
+		}
+		f, err := fsys.Open(page)
 		if err != nil {
 			http.NotFound(w, r)
 			return
@@ -302,7 +621,7 @@ func spaHandler(fsys fs.FS) http.Handler {
 		// the request path at all: no "/index.html" redirect and no
 		// rejection of paths containing "..".
 		w.Header().Set("Cache-Control", "no-cache")
-		http.ServeContent(w, r, "index.html", info.ModTime(), content)
+		http.ServeContent(w, r, page, info.ModTime(), content)
 	})
 }
 
@@ -353,15 +672,18 @@ func writeError(w http.ResponseWriter, status int, message string) {
 // statusForError maps engine errors to HTTP status codes.
 func statusForError(err error) int {
 	switch {
-	case errors.Is(err, engine.ErrFlowNotFound):
+	case errors.Is(err, engine.ErrFlowNotFound), errors.Is(err, engine.ErrSubflowNotFound),
+		errors.Is(err, engine.ErrNodeNotFound):
 		return http.StatusNotFound
-	case errors.Is(err, engine.ErrFlowExists):
+	case errors.Is(err, engine.ErrFlowExists), errors.Is(err, engine.ErrSubflowExists),
+		errors.Is(err, engine.ErrSubflowInUse):
 		return http.StatusConflict
-	case errors.Is(err, engine.ErrFlowNotDeployed):
+	case errors.Is(err, engine.ErrFlowNotDeployed), errors.Is(err, engine.ErrConflict):
 		return http.StatusConflict
-	case errors.Is(err, engine.ErrInvalidFlowID):
+	case errors.Is(err, engine.ErrInvalidFlowID), errors.Is(err, engine.ErrUnknownContextStore):
 		return http.StatusBadRequest
-	case errors.Is(err, engine.ErrInvalidFlow), errors.Is(err, engine.ErrNodeInit):
+	case errors.Is(err, engine.ErrInvalidFlow), errors.Is(err, engine.ErrNodeInit),
+		errors.Is(err, engine.ErrInvalidSubflow):
 		return http.StatusUnprocessableEntity
 	default:
 		return http.StatusInternalServerError
@@ -465,8 +787,31 @@ func (s *server) handleUpdateFlow(w http.ResponseWriter, r *http.Request) {
 		node.Description = sanitizeString(node.Description)
 		request.Nodes[id] = node
 	}
+	for id, g := range request.Groups {
+		g.Name = sanitizeString(g.Name)
+		request.Groups[id] = g
+	}
 
-	flow, err := s.engine.UpdateFlow(r.PathValue("id"), func(f *engine.Flow) error {
+	flowID := r.PathValue("id")
+	if request.OnlyOrder() {
+		// Moving a tab is no edit: no new revision, no undeployed change.
+		if err := s.engine.SetFlowOrder(flowID, *request.Order); err != nil {
+			writeEngineError(w, err)
+			return
+		}
+		flow, err := s.engine.GetFlow(flowID)
+		if err != nil {
+			writeEngineError(w, err)
+			return
+		}
+		s.notify.FlowChanged(flow.ID)
+		writeJSON(w, http.StatusOK, dto.ToWire(flow))
+		return
+	}
+	flow, err := s.engine.UpdateFlow(flowID, func(f *engine.Flow) error {
+		if request.BaseRevision != nil && *request.BaseRevision != f.Revision() {
+			return engine.ErrConflict
+		}
 		request.ApplyTo(f)
 		return nil
 	})
@@ -492,11 +837,55 @@ func (s *server) handleDeployFlow(w http.ResponseWriter, r *http.Request) {
 	flowID := r.PathValue("id")
 	// Deploy and undeploy results reach clients as engine runtime events
 	// (flow:status); no REST-side notification needed.
-	if err := s.engine.DeployFlow(flowID); err != nil {
+	mode, err := engine.ParseDeployMode(r.URL.Query().Get("mode"))
+	if err != nil {
+		writeEngineError(w, err)
+		return
+	}
+	if err := s.engine.DeployFlowMode(flowID, mode); err != nil {
 		writeEngineError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, s.deployResponse(flowID, dto.FlowStatusRunning))
+}
+
+// handleDeployAll deploys every flow meant to run, or only the changed
+// ones (POST /api/deploy).
+func (s *server) handleDeployAll(w http.ResponseWriter, r *http.Request) {
+	var request dto.DeployRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	var results []engine.DeployResult
+	switch request.Mode {
+	case "full":
+		results = s.engine.DeployFlows(false, engine.DeployFull)
+	case "flows":
+		results = s.engine.DeployFlows(true, engine.DeployFull)
+	case "nodes":
+		results = s.engine.DeployFlows(true, engine.DeployNodes)
+	default:
+		writeError(w, http.StatusBadRequest, "mode must be full, flows or nodes")
+		return
+	}
+	response := dto.DeployAllResponse{Mode: request.Mode, Results: make([]dto.DeployResponse, 0, len(results))}
+	for _, result := range results {
+		if result.Err == nil {
+			response.Results = append(response.Results, s.deployResponse(result.FlowID, dto.FlowStatusRunning))
+			continue
+		}
+		// A failed deploy of modified nodes leaves the flow running.
+		entry := s.deployResponse(result.FlowID, "")
+		entry.Message = "internal error"
+		if statusForError(result.Err) != http.StatusInternalServerError {
+			entry.Message = result.Err.Error()
+		} else {
+			slog.Error("deploy failed", "flow", result.FlowID, "err", result.Err)
+		}
+		response.Results = append(response.Results, entry)
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (s *server) handleUndeployFlow(w http.ResponseWriter, r *http.Request) {
@@ -509,13 +898,16 @@ func (s *server) handleUndeployFlow(w http.ResponseWriter, r *http.Request) {
 }
 
 // deployResponse builds the response of deploy/undeploy from the flow's
-// current timestamps.
+// current timestamps; an empty status means the flow's current one.
 func (s *server) deployResponse(flowID string, status dto.FlowStatus) dto.DeployResponse {
 	resp := dto.DeployResponse{FlowID: flowID, Status: status}
 	if flow, err := s.engine.GetFlow(flowID); err == nil {
 		summary := dto.ToWireSummary(flow)
 		resp.UpdatedAt = summary.UpdatedAt
 		resp.DeployedAt = summary.DeployedAt
+		if status == "" {
+			resp.Status = summary.Status
+		}
 	}
 	return resp
 }
@@ -533,28 +925,10 @@ func (s *server) handleGetNode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, metadata)
 }
 
-func (s *server) handleGetMessages(w http.ResponseWriter, r *http.Request) {
-	flowID := r.URL.Query().Get("flowId")
-
-	var messages []engine.Message
-	if flowID != "" {
-		messages = s.engine.GetMessageLogForFlow(flowID)
-	} else {
-		messages = s.engine.GetMessageLog()
-	}
-
-	if limitStr := r.URL.Query().Get("limit"); limitStr != "" {
-		if limit, err := strconv.Atoi(limitStr); err == nil && limit > 0 && len(messages) > limit {
-			messages = messages[len(messages)-limit:]
-		}
-	}
-
-	writeJSON(w, http.StatusOK, dto.MessagesToWire(messages))
-}
-
 func (s *server) handleExportFlow(w http.ResponseWriter, r *http.Request) {
 	flowID := r.PathValue("id")
-	flow, err := s.engine.GetFlow(flowID)
+	// Exports never carry secrets (Node-RED's do not either).
+	flow, err := s.engine.ExportFlow(flowID)
 	if err != nil {
 		writeEngineError(w, err)
 		return
@@ -562,12 +936,34 @@ func (s *server) handleExportFlow(w http.ResponseWriter, r *http.Request) {
 
 	if r.URL.Query().Get("format") == "node-red" {
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=flow-%s.node-red.json", flowID))
-		writeJSON(w, http.StatusOK, nodered.Export(flow))
+		writeJSON(w, http.StatusOK, nodered.Export(flow, s.engine.SubflowsUsedBy(flow.Nodes)))
 		return
 	}
 
+	// The export carries the schema version so an import by a later build
+	// can run the same migrations as a flow file.
+	// The subflows the flow uses travel with it.
+	used := s.engine.SubflowsUsedBy(flow.Nodes)
+	subflows := make([]dto.Subflow, len(used))
+	groups := []map[string]*engine.Node{flow.Nodes}
+	for i, sf := range used {
+		subflows[i] = dto.SubflowToWire(sf)
+		groups = append(groups, sf.Nodes)
+	}
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=flow-%s.json", flowID))
-	writeJSON(w, http.StatusOK, dto.ToWire(flow))
+	writeJSON(w, http.StatusOK, struct {
+		SchemaVersion int `json:"schemaVersion"`
+		goREDExport
+	}{state.CurrentSchemaVersion(), goREDExport{Flow: dto.ToWire(flow), Subflows: subflows, Points: s.pointDefinitions(pointsOfNodes(groups...))}})
+}
+
+// goREDExport is the body of a Go-RED export (besides schemaVersion): the
+// flow, the subflows it uses and their data points.
+type goREDExport struct {
+	dto.Flow
+	Subflows []dto.Subflow `json:"subflows,omitempty"`
+	// Points are the definitions of the data points the nodes use.
+	Points []dto.PointDefinition `json:"points,omitempty"`
 }
 
 func (s *server) handleImportFlow(w http.ResponseWriter, r *http.Request) {
@@ -580,16 +976,28 @@ func (s *server) handleImportFlow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if nodered.IsExport(body) {
-		s.importNodeRED(w, body)
+		result, err := nodered.Import(body)
+		s.importNodeRED(w, result, err)
+		return
+	}
+	if env, ok := nodered.ParseEnvelope(body); ok {
+		// A Node-RED export with its flows_cred.json.
+		result, err := nodered.ImportEnvelope(env)
+		s.importNodeRED(w, result, err)
 		return
 	}
 
-	var importData dto.Flow
-	if err := json.Unmarshal(body, &importData); err != nil {
+	var export goREDExport
+	if err := decodeGoREDExport(body, &export); err != nil {
+		if errors.Is(err, state.ErrSchemaVersionTooNew) {
+			writeError(w, http.StatusBadRequest, "the flow was exported by a newer Go-RED")
+			return
+		}
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
 
+	importData := export.Flow
 	importData.Name = strings.TrimSpace(sanitizeString(importData.Name))
 	importData.Description = sanitizeString(importData.Description)
 	if importData.Name == "" {
@@ -604,40 +1012,114 @@ func (s *server) handleImportFlow(w http.ResponseWriter, r *http.Request) {
 	dto.PopulateFromWire(flow, importData)
 	s.sanitizeNodes(flow)
 
+	subflows := make([]*engine.Subflow, len(export.Subflows))
+	for i, sf := range export.Subflows {
+		subflows[i] = dto.SubflowFromWire(sf)
+	}
+	importedSubflows, err := s.importSubflows(subflows, []*engine.Flow{flow})
+	if err != nil {
+		writeEngineError(w, err)
+		return
+	}
+
 	if err := s.engine.AddFlow(flow); err != nil {
 		writeEngineError(w, err)
 		return
 	}
 	s.notify.FlowChanged(flow.ID)
 
+	// The flow is in already, so points that are not valid only warn.
+	warnings := []string{}
+	created, kept, err := s.importPoints(export.Points)
+	if err != nil {
+		slog.Warn("data points of an imported flow refused", "flow", flow.ID, "err", err)
+		warnings = append(warnings, "the settings of the data points could not be imported")
+		created, kept = []string{}, []string{}
+	}
+
 	writeJSON(w, http.StatusCreated, map[string]interface{}{
+		"points":     map[string]any{"created": created, "kept": kept},
 		"status":     "imported",
 		"format":     "go-red",
 		"flowId":     flow.ID,
 		"originalId": originalID,
 		"name":       flow.Name,
 		"flows":      []map[string]interface{}{{"flowId": flow.ID, "originalId": originalID, "name": flow.Name}},
-		"warnings":   []string{},
+		"subflows":   importedSubflows,
+		"warnings":   warnings,
 		"message":    "Flow imported successfully",
 	})
 }
 
-// importNodeRED imports every tab of a Node-RED export as its own flow.
-func (s *server) importNodeRED(w http.ResponseWriter, body []byte) {
-	result, err := nodered.Import(body)
+// decodeGoREDExport decodes a Go-RED export into out after upgrading it to
+// the current schema version (state.Migrate); exports without a
+// schemaVersion predate it and run the whole chain. The subflows in the
+// export run the same chain from the export's version.
+func decodeGoREDExport(body []byte, out *goREDExport) error {
+	var raw map[string]any
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return err
+	}
+	version := raw["schemaVersion"]
+	if err := state.Migrate(raw); err != nil {
+		return err
+	}
+	delete(raw, "schemaVersion")
+	subflows, _ := raw["subflows"].([]any)
+	for _, item := range subflows {
+		sf, ok := item.(map[string]any)
+		if !ok {
+			return errors.New("subflow is not an object")
+		}
+		sf["schemaVersion"] = version
+		if err := state.Migrate(sf); err != nil {
+			return err
+		}
+		delete(sf, "schemaVersion")
+	}
+	upgraded, err := json.Marshal(raw)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(upgraded, out)
+}
+
+// importNodeRED adds every tab of a parsed Node-RED export as its own flow.
+func (s *server) importNodeRED(w http.ResponseWriter, result *nodered.ImportResult, err error) {
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if len(result.Flows) == 0 {
+	if len(result.Flows) == 0 && len(result.Subflows) == 0 {
 		writeError(w, http.StatusBadRequest, "the export contains no flows")
 		return
 	}
 
-	imported := make([]map[string]interface{}, 0, len(result.Flows))
+	// Tab IDs are not valid flow IDs (they contain dots): every flow gets a
+	// new ID, and links across flows follow.
+	originalIDs := make([]string, len(result.Flows))
+	rename := make(map[string]string, len(result.Flows))
+	for i, flow := range result.Flows {
+		originalIDs[i] = flow.ID
+		rename[flow.ID] = uuid.New().String()
+		flow.ID = rename[originalIDs[i]]
+	}
 	for _, flow := range result.Flows {
-		originalID := flow.ID
-		flow.ID = uuid.New().String()
+		nodered.RenameLinkFlows(flow.Nodes, rename)
+	}
+	for _, sf := range result.Subflows {
+		nodered.RenameLinkFlows(sf.Nodes, rename)
+	}
+
+	importedSubflows, err := s.importSubflows(result.Subflows, result.Flows)
+	if err != nil {
+		writeEngineError(w, err)
+		return
+	}
+
+	imported := make([]map[string]interface{}, 0, len(result.Flows))
+	for i, flow := range result.Flows {
+		originalID := originalIDs[i]
 		flow.Name = strings.TrimSpace(sanitizeString(flow.Name))
 		if flow.Name == "" {
 			flow.Name = "Imported flow"
@@ -655,16 +1137,18 @@ func (s *server) importNodeRED(w http.ResponseWriter, body []byte) {
 	if warnings == nil {
 		warnings = []string{}
 	}
-	writeJSON(w, http.StatusCreated, map[string]interface{}{
-		"status":     "imported",
-		"format":     "node-red",
-		"flowId":     imported[0]["flowId"],
-		"originalId": imported[0]["originalId"],
-		"name":       imported[0]["name"],
-		"flows":      imported,
-		"warnings":   warnings,
-		"message":    fmt.Sprintf("%d flow(s) imported from Node-RED", len(imported)),
-	})
+	response := map[string]interface{}{
+		"status":   "imported",
+		"format":   "node-red",
+		"flows":    imported,
+		"subflows": importedSubflows,
+		"warnings": warnings,
+		"message":  fmt.Sprintf("%d flow(s) and %d subflow(s) imported from Node-RED", len(imported), len(importedSubflows)),
+	}
+	if len(imported) > 0 {
+		response["flowId"], response["originalId"], response["name"] = imported[0]["flowId"], imported[0]["originalId"], imported[0]["name"]
+	}
+	writeJSON(w, http.StatusCreated, response)
 }
 
 // sanitizeNodes strips control characters from user-visible node strings.

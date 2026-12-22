@@ -32,10 +32,10 @@ func TestSchemaCheck(t *testing.T) {
 	}{
 		{"unknown widget", Schema{Properties: map[string]Property{"x": {Widget: "slider"}}}, "unknown widget"},
 		{"unknown language", Schema{Properties: map[string]Property{"x": {Widget: WidgetCode, Language: "cobol"}}}, "unknown language"},
-		{"unknown unit", Schema{Properties: map[string]Property{"x": {Widget: WidgetDuration, Unit: "min"}}}, "unknown unit"},
+		{"unknown unit", Schema{Properties: map[string]Property{"x": {Widget: WidgetDuration, Unit: "week"}}}, "unknown unit"},
 		{"list without items", Schema{Properties: map[string]Property{"x": {Widget: WidgetList}}}, "needs Items"},
 		{"typed input without types", Schema{Properties: map[string]Property{"x": {Widget: WidgetTypedInput}}}, "needs TypedInput.Types"},
-		{"typed input unknown type", Schema{Properties: map[string]Property{"x": {Widget: WidgetTypedInput, TypedInput: &TypedInputOptions{Types: []string{"jsonata"}}}}}, "unknown typed input type"},
+		{"typed input unknown type", Schema{Properties: map[string]Property{"x": {Widget: WidgetTypedInput, TypedInput: &TypedInputOptions{Types: []string{"cron"}}}}}, "unknown typed input type"},
 		{"select without choices", Schema{Properties: map[string]Property{"x": {Widget: WidgetSelect}}}, "needs Enum or Options"},
 		{"visibleWhen unknown", Schema{Properties: map[string]Property{"x": {VisibleWhen: &Condition{Property: "nope", Values: []string{"1"}}}}}, "unknown property"},
 		{"required unknown", Schema{Required: []string{"nope"}}, "not defined"},
@@ -94,4 +94,19 @@ func TestSchemaValidate(t *testing.T) {
 	// Empty strings and empty collections count as missing.
 	problems = schema.Validate(map[string]interface{}{"url": "  ", "list": []interface{}{}})
 	assert.Equal(t, []string{"list is required", "url is required"}, problems)
+}
+
+func TestSecretFields(t *testing.T) {
+	meta := NodeMetadata{ConfigSchema: Schema{Properties: map[string]Property{
+		"user":     {Widget: WidgetText},
+		"password": {Widget: WidgetCredential},
+		"apiKey":   {Widget: WidgetCredential},
+	}}}
+	assert.Equal(t, []string{"apiKey", "password"}, meta.SecretFields())
+
+	reg := NewNodeRegistry()
+	meta.Type = "creds"
+	require.NoError(t, reg.RegisterFactory("creds", func() Node { return nil }, meta))
+	assert.Equal(t, []string{"apiKey", "password"}, reg.SecretFields("creds"))
+	assert.Nil(t, reg.SecretFields("unknown"))
 }

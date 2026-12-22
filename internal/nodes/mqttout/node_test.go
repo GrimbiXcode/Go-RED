@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/stretchr/testify/assert"
@@ -55,24 +56,19 @@ type fakeBroker struct{ client *fakeClient }
 func (b *fakeBroker) Client() mqtt.Client                 { return b.client }
 func (b *fakeBroker) OnConnect(handler func(mqtt.Client)) { handler(b.client) }
 
-func (b *fakeBroker) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	return nil, nil
-}
-func (b *fakeBroker) Validate() error                               { return nil }
-func (b *fakeBroker) GetConfig() map[string]interface{}             { return nil }
-func (b *fakeBroker) SetConfig(config map[string]interface{}) error { return nil }
+func (b *fakeBroker) SetConfig(map[string]any) error { return nil }
 
 func runtimeWithBroker(broker *fakeBroker) context.Context {
-	rt := registry.NewNodeRuntime("f1", "mqttout-1", "mqtt out", nil, nil, nil, nil, func(nodeID string) (registry.NodeExecutor, bool) {
+	rt := registry.NewNodeRuntime(registry.RuntimeOptions{FlowID: "f1", NodeID: "mqttout-1", NodeType: "mqtt out", GetNode: func(nodeID string) (registry.Node, bool) {
 		if nodeID == "b1" {
 			return broker, true
 		}
 		return nil, false
-	})
+	}})
 	return registry.WithRuntime(context.Background(), rt)
 }
 
-func TestNode_ConfigRoundTrip(t *testing.T) {
+func TestNode_SetConfig(t *testing.T) {
 	n := &Node{}
 	require.NoError(t, n.SetConfig(map[string]interface{}{"broker": "b1", "topic": "out/topic", "qos": float64(2), "retain": true}))
 	assert.Equal(t, "b1", n.Broker)
@@ -87,12 +83,12 @@ func TestNode_Validate(t *testing.T) {
 	assert.NoError(t, (&Node{Broker: "b1"}).Validate())
 }
 
-func TestNode_Execute_PublishesConfiguredTopic(t *testing.T) {
+func TestNode_Receive_PublishesConfiguredTopic(t *testing.T) {
 	fc := &fakeClient{}
 	ctx := runtimeWithBroker(&fakeBroker{client: fc})
 
 	n := &Node{Broker: "b1", Topic: "out/topic", QoS: 1, Retain: true}
-	out, err := n.Execute(ctx, map[string]interface{}{"payload": "hello", "topic": "ignored"})
+	out, err := nodetest.Single(t, ctx, n, registry.Msg{"payload": "hello", "topic": "ignored"})
 	require.NoError(t, err)
 	assert.Equal(t, "hello", out["payload"])
 
@@ -104,12 +100,12 @@ func TestNode_Execute_PublishesConfiguredTopic(t *testing.T) {
 	assert.Equal(t, []byte("hello"), fc.publishedData)
 }
 
-func TestNode_Execute_FallsBackToMsgTopic(t *testing.T) {
+func TestNode_Receive_FallsBackToMsgTopic(t *testing.T) {
 	fc := &fakeClient{}
 	ctx := runtimeWithBroker(&fakeBroker{client: fc})
 
 	n := &Node{Broker: "b1"}
-	_, err := n.Execute(ctx, map[string]interface{}{"payload": "x", "topic": "from-msg"})
+	_, err := nodetest.Single(t, ctx, n, registry.Msg{"payload": "x", "topic": "from-msg"})
 	require.NoError(t, err)
 
 	fc.mu.Lock()
@@ -117,21 +113,21 @@ func TestNode_Execute_FallsBackToMsgTopic(t *testing.T) {
 	assert.Equal(t, "from-msg", fc.publishedTopic)
 }
 
-func TestNode_Execute_NoTopic_Errors(t *testing.T) {
+func TestNode_Receive_NoTopic_Errors(t *testing.T) {
 	fc := &fakeClient{}
 	ctx := runtimeWithBroker(&fakeBroker{client: fc})
 
 	n := &Node{Broker: "b1"}
-	_, err := n.Execute(ctx, map[string]interface{}{"payload": "x"})
+	_, err := nodetest.Single(t, ctx, n, registry.Msg{"payload": "x"})
 	assert.Error(t, err)
 }
 
-func TestNode_Execute_JSONPayload(t *testing.T) {
+func TestNode_Receive_JSONPayload(t *testing.T) {
 	fc := &fakeClient{}
 	ctx := runtimeWithBroker(&fakeBroker{client: fc})
 
 	n := &Node{Broker: "b1", Topic: "t"}
-	_, err := n.Execute(ctx, map[string]interface{}{"payload": map[string]interface{}{"a": float64(1)}})
+	_, err := nodetest.Single(t, ctx, n, registry.Msg{"payload": map[string]interface{}{"a": float64(1)}})
 	require.NoError(t, err)
 
 	fc.mu.Lock()
@@ -139,12 +135,12 @@ func TestNode_Execute_JSONPayload(t *testing.T) {
 	assert.JSONEq(t, `{"a":1}`, string(fc.publishedData.([]byte)))
 }
 
-func TestNode_Execute_PublishError(t *testing.T) {
+func TestNode_Receive_PublishError(t *testing.T) {
 	fc := &fakeClient{publishErr: assertErr{}}
 	ctx := runtimeWithBroker(&fakeBroker{client: fc})
 
 	n := &Node{Broker: "b1", Topic: "t"}
-	_, err := n.Execute(ctx, map[string]interface{}{"payload": "x"})
+	_, err := nodetest.Single(t, ctx, n, registry.Msg{"payload": "x"})
 	assert.Error(t, err)
 }
 
@@ -152,15 +148,15 @@ type assertErr struct{}
 
 func (assertErr) Error() string { return "publish failed" }
 
-func TestNode_Execute_NoRuntime_Errors(t *testing.T) {
+func TestNode_Receive_NoRuntime_Errors(t *testing.T) {
 	n := &Node{Broker: "b1", Topic: "t"}
-	_, err := n.Execute(context.Background(), map[string]interface{}{"payload": "x"})
+	_, err := nodetest.Single(t, context.Background(), n, registry.Msg{"payload": "x"})
 	assert.Error(t, err)
 }
 
-func TestNode_Execute_UnknownBroker_Errors(t *testing.T) {
+func TestNode_Receive_UnknownBroker_Errors(t *testing.T) {
 	ctx := runtimeWithBroker(nil)
 	n := &Node{Broker: "wrong-id", Topic: "t"}
-	_, err := n.Execute(ctx, map[string]interface{}{"payload": "x"})
+	_, err := nodetest.Single(t, ctx, n, registry.Msg{"payload": "x"})
 	assert.Error(t, err)
 }

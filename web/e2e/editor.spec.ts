@@ -1,3 +1,5 @@
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 
 /**
@@ -17,7 +19,7 @@ const demoNodes: Record<string, SeedNode> = {
 };
 const demoConnections: SeedConnection[] = [
   { id: 'c1', sourceNode: 'n1', sourcePort: 'output', targetNode: 'n2', targetPort: 'input' },
-  { id: 'c2', sourceNode: 'n2', sourcePort: 'output', targetNode: 'n3', targetPort: 'input' },
+  { id: 'c2', sourceNode: 'n2', sourcePort: '0', targetNode: 'n3', targetPort: 'input' },
 ];
 
 async function seedFlow(request: APIRequestContext, nodes: Record<string, SeedNode>, connections: SeedConnection[]) {
@@ -66,7 +68,7 @@ async function dragNode(page: Page, nodeId: string, dx: number, dy: number) {
 }
 
 function openDebugTab(page: Page) {
-  return page.getByRole('button', { name: 'Debug', exact: true }).click();
+  return page.getByTestId('sidebar-tab-debug').click();
 }
 
 test.describe('flow editor', () => {
@@ -75,7 +77,9 @@ test.describe('flow editor', () => {
   });
 
   test('a flow URL survives a reload and the SPA fallback serves the app', async ({ page, request }) => {
-    const response = await request.get(`/flow/${FLOW_ID}`);
+    // A browser navigation gets the editor; without text/html the same path
+    // is Node-RED's admin API.
+    const response = await request.get(`/flow/${FLOW_ID}`, { headers: { Accept: 'text/html' } });
     expect(response.status()).toBe(200);
     expect(await response.text()).toContain('<div id="root">');
 
@@ -255,7 +259,7 @@ test.describe('flow editor', () => {
       request,
       {
         h1: { id: 'h1', type: 'http in', name: 'Hook', position: { x: 80, y: 120 }, config: { method: 'POST', path: '' }, disabled: false },
-        fn: { id: 'fn', type: 'function', name: 'Transform', position: { x: 320, y: 120 }, config: { code: 'return input;' }, disabled: false },
+        fn: { id: 'fn', type: 'function', name: 'Transform', position: { x: 320, y: 120 }, config: { code: 'return input;', useMsg: false }, disabled: false },
       },
       [{ id: 'c1', sourceNode: 'h1', sourcePort: 'output', targetNode: 'fn', targetPort: 'input' }]
     );
@@ -264,20 +268,21 @@ test.describe('flow editor', () => {
     await page.locator('.react-flow__node[data-id="h1"]').dblclick();
     const tray = page.getByTestId('node-config');
     await expect(tray.getByTestId('config-done')).toBeDisabled();
+    await tray.getByPlaceholder('/users/:id').focus();
+    await tray.getByPlaceholder('/users/:id').blur();
     await expect(tray.getByTestId('field-error')).toHaveText('Required');
-    await tray.getByPlaceholder('/hook').fill('/e2e-hook');
+    await tray.getByPlaceholder('/users/:id').fill('/e2e-hook');
     await expect(tray.getByTestId('config-done')).toBeEnabled();
     await tray.getByTestId('config-done').click();
     await waitForSaved(page);
     expect((await flowFromServer(request)).nodes.h1.config.path).toBe('/e2e-hook');
 
     await page.locator('.react-flow__node[data-id="fn"]').dblclick();
-    const editor = page.getByTestId('node-config').locator('.cm-content');
+    const editor = page.getByTestId('node-config').getByRole('textbox', { name: 'On Message' });
     await expect(editor).toContainText('return input;');
     await editor.click();
     await page.keyboard.press('Control+a');
     await page.keyboard.type('msg.payload = 42; return msg;');
-    await page.getByTestId('config-tab-appearance').click();
     await page.getByLabel('Enabled').uncheck();
     await page.getByTestId('config-done').click();
     await waitForSaved(page);
@@ -293,11 +298,33 @@ test.describe('flow editor', () => {
     await page.locator('.react-flow__node[data-id="n2"]').dblclick();
     const tray = page.getByTestId('node-config');
     await expect(tray).toBeVisible();
-    await tray.getByPlaceholder('Optional display name').fill('Renamed');
+    await tray.locator('#node-name').fill('Renamed');
     await tray.getByRole('button', { name: 'Done' }).click();
     await waitForSaved(page);
     expect((await flowFromServer(request)).nodes.n2.name).toBe('Renamed');
     await expect(page.locator('.react-flow__node[data-id="n2"]')).toContainText('Renamed');
+  });
+
+  test('a credential is never sent to the editor and survives an edit', async ({ page, request }) => {
+    const broker = { id: 'b1', type: 'mqtt-broker', name: 'Broker', position: { x: 80, y: 300 }, config: { url: 'tcp://localhost:1883', username: 'user', password: 'hunter2' }, disabled: false };
+    await request.put(`/api/flows/${FLOW_ID}`, { data: { nodes: { ...demoNodes, b1: broker }, connections: demoConnections } });
+    expect((await flowFromServer(request)).nodes.b1.config.password).toBe('__PWRD__');
+
+    await page.goto(`/flow/${FLOW_ID}`);
+    await page.locator('.react-flow__node[data-id="b1"]').dblclick();
+    const tray = page.getByTestId('node-config');
+    const password = tray.getByPlaceholder('Stored - type to replace');
+    await expect(password).toHaveValue('');
+    await tray.locator('#node-name').fill('Local broker');
+    await tray.getByRole('button', { name: 'Done' }).click();
+    await waitForSaved(page);
+
+    const saved = await flowFromServer(request);
+    expect(saved.nodes.b1.name).toBe('Local broker');
+    expect(saved.nodes.b1.config.password).toBe('__PWRD__');
+    const exported = await (await request.get(`/api/flows/${FLOW_ID}/export`)).text();
+    expect(exported).not.toContain('hunter2');
+    expect(exported).not.toContain('__PWRD__');
   });
 
   test('a deploy error is shown, not swallowed', async ({ page, request }) => {
@@ -507,5 +534,110 @@ test.describe('flow editor', () => {
     expect(items.find((item) => item.id === 'n1')).toMatchObject({ type: 'inject', z: main!.id, payload: 'tick', payloadType: 'str', wires: [['n2']] });
     expect(items.find((item) => item.id === 'n2')).toMatchObject({ type: 'function', func: 'msg.count = 1;\nreturn msg;', wires: [['n3']] });
     expect(items.find((item) => item.id === 'n4')).toBeUndefined();
+  });
+  test('a Node-RED export imports with its encrypted flows_cred.json', async ({ page, request }) => {
+    const testdata = fileURLToPath(new URL('../../internal/nodered/testdata', import.meta.url));
+    await deleteOtherFlows(request);
+    await page.goto(`/flow/${FLOW_ID}`);
+    await page.getByRole('button', { name: 'Main menu' }).click();
+    await page.getByRole('menuitem', { name: 'Import…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Import flow' });
+    await dialog.getByLabel('Flow file').setInputFiles(path.join(testdata, 'nodered4-flows.json'));
+    await dialog.getByLabel('Credentials (flows_cred.json, optional)').setInputFiles(path.join(testdata, 'nodered4-flows_cred.json'));
+    await dialog.getByLabel('credentialSecret of the Node-RED installation').fill('go-red-test-secret');
+    await dialog.getByRole('button', { name: 'Import', exact: true }).click();
+    await expect(page.getByText('1 flow imported from Node-RED')).toBeVisible();
+    await expect(page.getByText(/Import finished with/)).toHaveCount(0);
+
+    const flows: { id: string; name: string }[] = await (await request.get('/api/flows')).json();
+    const imported = flows.find((f) => f.name === 'Credentials');
+    expect(imported).toBeTruthy();
+    const flow = await (await request.get(`/api/flows/${imported!.id}`)).json();
+    expect(flow.nodes.b0b0b0b0b0b0b0b0.config.username).toBe('mqtt-user');
+    expect(flow.nodes.b0b0b0b0b0b0b0b0.config.password).toBe('__PWRD__');
+    expect(flow.nodes.d2d2d2d2d2d2d2d2.config.authType).toBe('digest');
+    expect(flow.nodes.d2d2d2d2d2d2d2d2.config.password).toBe('__PWRD__');
+  });
+  test('a change rule set to a JSONata expression computes the value when the flow runs', async ({ page, request }) => {
+    await seedFlow(
+      request,
+      {
+        n1: { id: 'n1', type: 'inject', name: 'Numbers', position: { x: 80, y: 120 }, config: { payload: { payload: { a: 2, b: 3 } }, interval: 1000 }, disabled: false },
+        ch: {
+          id: 'ch',
+          type: 'change',
+          name: 'Sum',
+          position: { x: 320, y: 120 },
+          config: { rules: [{ action: 'set', target: { type: 'msg', path: 'payload' }, value: { type: 'str', value: 'x' } }] },
+          disabled: false,
+        },
+        d1: { id: 'd1', type: 'debug', name: 'Out', position: { x: 560, y: 120 }, config: {}, disabled: false },
+      },
+      [
+        { id: 'c1', sourceNode: 'n1', sourcePort: 'output', targetNode: 'ch', targetPort: 'input' },
+        { id: 'c2', sourceNode: 'ch', sourcePort: 'output', targetNode: 'd1', targetPort: 'input' },
+      ]
+    );
+    await page.goto(`/flow/${FLOW_ID}`);
+    await page.locator('.react-flow__node[data-id="ch"]').dblclick();
+    const tray = page.getByTestId('node-config');
+    const value = tray.getByTestId('typed-input-rules.0.value');
+    await value.getByLabel('Value type').selectOption('jsonata');
+    await value.locator('textarea').fill('payload.a * 10 + payload.b');
+    await tray.getByTestId('config-done').click();
+    await waitForSaved(page);
+    const rule = (await flowFromServer(request)).nodes.ch.config.rules[0];
+    expect(rule.value).toEqual({ type: 'jsonata', value: 'payload.a * 10 + payload.b' });
+
+    await deselectAll(page);
+    await page.getByTestId('deploy-button').click();
+    await expect(page.getByTestId('flow-status')).toHaveText('running');
+    await openDebugTab(page);
+    await expect(page.getByTestId('debug-message').first()).toContainText('23', { timeout: 10_000 });
+  });
+
+  test('a save on a version changed elsewhere asks, and loading the other version drops the local edit', async ({ page, request }) => {
+    await page.goto(`/flow/${FLOW_ID}`);
+    await expect(page.locator('.react-flow__node')).toHaveCount(3);
+
+    // Another client renames a node meanwhile.
+    const current = await flowFromServer(request);
+    const changed = await request.put(`/api/flows/${FLOW_ID}`, {
+      data: { nodes: { ...current.nodes, n3: { ...current.nodes.n3, name: 'Theirs' } }, baseRevision: current.revision },
+    });
+    expect(changed.ok()).toBeTruthy();
+
+    await dragNode(page, 'n2', 120, 60);
+    const dialog = page.getByTestId('conflict-dialog');
+    await expect(dialog).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId('conflict-reload').click();
+    await expect(dialog).toBeHidden();
+    await expect(page.locator('.react-flow__node[data-id="n3"]')).toContainText('Theirs');
+    expect(Math.round((await flowFromServer(request)).nodes.n2.position.x)).toBe(320);
+  });
+
+  test('the deploy menu restarts only modified nodes when asked', async ({ page, request }) => {
+    await page.goto(`/flow/${FLOW_ID}`);
+    await page.getByTestId('deploy-button').click();
+    await expect(page.getByTestId('flow-status')).toHaveText('running');
+
+    await page.getByTestId('deploy-options').click();
+    await page.getByTestId('deploy-mode-nodes').click();
+    await page.keyboard.press('Escape');
+    await page.locator('.react-flow__pane').click({ position: { x: 15, y: 15 } });
+
+    await page.locator('.react-flow__node[data-id="n3"]').dblclick();
+    const tray = page.getByTestId('node-config');
+    await tray.getByLabel('Name').fill('Renamed');
+    await tray.getByTestId('config-done').click();
+    await waitForSaved(page);
+    await deselectAll(page);
+    const deployed = page.waitForRequest((r) => r.url().includes(`/api/flows/${FLOW_ID}/deploy?mode=nodes`));
+    await page.getByTestId('deploy-button').click();
+    await deployed;
+    await expect(page.getByTestId('deploy-button')).toBeDisabled();
+    expect((await flowFromServer(request)).status).toBe('running');
+    await openDebugTab(page);
+    await expect(page.getByTestId('debug-message').first()).toBeVisible({ timeout: 10_000 });
   });
 });

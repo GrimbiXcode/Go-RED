@@ -11,15 +11,38 @@ go test ./internal/engine -run '^$' -bench . -benchtime 20000x -count 3
 
 ## Results
 
-Machine: 4 vCPU Intel Xeon @ 2.80 GHz, Linux amd64, Go 1.25, race detector
-off, `-benchtime 20000x -count 3` (2026-09-20, commit of Phase 6).
+Machine: 4 vCPU Intel Xeon @ 2.10 GHz, Linux amd64, Go 1.25, race detector
+off, `-benchtime 20000x -count 3` (2026-12-07, after parity phase 1: the
+rebuilt Function node).
 
 | Benchmark | Flow | Result (per input message) |
 |---|---|---|
-| `BenchmarkFunctionChain` | source → function (JavaScript, `msg.count++`) → sink | 87 000 – 93 000 msg/s, ≈ 11 µs |
-| `BenchmarkInjectFunctionDebug` | source → function → debug (debug sidebar ring buffer and events) | 78 000 – 82 000 msg/s, ≈ 12 µs |
-| `BenchmarkSwitchFanout` | source → switch with three matching rules → three sinks | 60 000 – 62 000 msg/s in, i.e. ≈ 180 000 deliveries/s |
-| `BenchmarkSplitJoin` | source → split (10 elements) → join → sink | 22 500 – 23 500 arrays/s, i.e. ≈ 230 000 part messages/s |
+| `BenchmarkFunctionChain` | source → function (JavaScript, `msg.count++`) → sink | 92 000 – 103 000 msg/s, ≈ 10 µs |
+| `BenchmarkInjectFunctionDebug` | source → function → debug (debug sidebar ring buffer and events) | 86 000 – 91 000 msg/s, ≈ 11 µs |
+| `BenchmarkSwitchFanout` | source → switch with three matching rules → three sinks | 91 000 – 113 000 msg/s in, i.e. ≈ 300 000 deliveries/s |
+| `BenchmarkSplitJoin` | source → split (10 elements) → join → sink | 25 000 – 27 000 arrays/s, i.e. ≈ 260 000 part messages/s |
+
+The same machine class varies by about ±10 % between runs (the switch
+benchmark, whose code did not change, spans 91 000 – 113 000 here and
+measured 101 000 – 104 000 in the phase 0 run). Run back to back on one
+machine, the phase 0 Function node did 100 000 – 105 000 msg/s in
+`BenchmarkFunctionChain`, the rebuilt one 92 000 – 103 000. The difference
+is what the new node does per message: it copies the message into native
+JavaScript objects and back (so the code may mutate it freely and arrays
+grow), registers an interrupt for cancellation and the timeout (the old node
+could not stop an endless loop), and checks the result for a promise. A
+first version that serialized runs through a channel instead of
+`x/sync/semaphore` measured 62 000 – 81 000 under the benchmark's 1 024
+concurrent executions.
+
+Phase 0 (2026-12-07, 4 vCPU Xeon @ 2.30 GHz, message-passing node API and
+precomputed wiring) measured 114 000 – 121 000, 111 000 – 123 000, 101 000 – 104 000 and
+24 000 – 28 700. The run before it (2026-09-20, 4 vCPU Xeon @ 2.80 GHz,
+path-based routing) measured 87 000 – 93 000, 78 000 – 82 000, 60 000 –
+62 000 and 22 500 – 23 500. Routing over precomputed wires instead of
+scanning every connection per message, and no longer copying a growing
+`path` per hop, account for most of that gain; the fan-out case gains most
+because each extra target is one queue operation.
 
 The JavaScript function node (goja) accounts for most of the cost wherever
 it appears; a flow of plain Go nodes moves several hundred thousand
@@ -27,14 +50,88 @@ messages per second per core. The old README claim of "> 100,000
 messages/second" is therefore true for simple Go-node flows and false for
 flows with a function node on one core; the table is what to quote.
 
+## Extensions
+
+Nodes in another process (`docs/EXTENSIONS.md`), small messages, source →
+extension node → sink (2026-12-21, 4 vCPU, `-count 3`):
+
+```bash
+go test ./internal/extension -run '^$' -bench . -benchtime 20000x -count 3
+```
+
+| Extension | Many messages in flight | One at a time |
+|---|---|---|
+| Go | 65 000 – 72 000 msg/s | 115 – 132 µs per message |
+| Node.js | 67 000 – 72 000 msg/s | 124 – 139 µs per message |
+
+## JSONata
+
+Seit Parity-Phase 4.1 ist `internal/jsonata` eine Go-Portierung der
+JSONata-Referenzimplementierung (npm `jsonata` 2.3.3); die Referenz selbst
+läuft nur noch in den Tests. Gemessen mit
+
+```bash
+go test ./internal/jsonata -run '^$' -bench . -benchtime 20000x -benchmem
+```
+
+auf 4 vCPU Intel Xeon @ 2,30 GHz, Go 1.25 (2026-12-16), je Auswertung gegen
+eine kleine Nachricht; zum Vergleich die Werte der goja-Lösung (Phase 4,
+gleicher Benchmark, Maschine wie oben):
+
+| Ausdruck | Go-Engine (Phase 4.1) | Allokationen | goja (Phase 4) |
+|---|---|---|---|
+| `payload.temp` (einfacher Pfad, direkt aufgelöst) | ≈ 18 ns | 0 | ≈ 18 ns |
+| `payload.temp * 2` | ≈ 0,8 µs | 13 | ≈ 140 µs |
+| `$sum(payload.items.price)` | ≈ 1,3 µs | 25 | ≈ 240 µs |
+| `$uppercase(payload.name) & "!"` | ≈ 1,1 µs | 23 | ≈ 210 µs |
+| `payload.items[price > 10].{"n": name}` | ≈ 2,9 µs | 58 | ≈ 610 µs |
+
+Das ist 170- bis 210-mal schneller: Ein Node, der je Nachricht einen
+JSONata-Ausdruck auswertet, zahlt dafür wenige Mikrosekunden, deutlich
+weniger als die Engine selbst je Zustellung (≈ 10 µs, siehe Results). Es gibt
+keinen Laufzeit-Pool und keine Startkosten mehr; `BenchmarkNewVM` (≈ 3 ms)
+misst jetzt das Laden der Referenz in goja für die Vergleichstests, nichts,
+was der Server tut. Ein Ausdruck wird einmal kompiliert (`Cached` hält bis
+zu 1024).
+
+Die alten Werte der goja-Lösung (2026-12-16) bleiben zum Vergleich stehen:
+Eine neue Laufzeit mit geladener Bibliothek brauchte ≈ 3 ms, deshalb teilten
+sich die Auswertungen einen Pool; die Tiefengrenze (Hooks bei jedem
+Auswertungsschritt) machte etwa ein Drittel der Zeiten in der Tabelle aus.
+Die Wahl der Referenz gegen die Go-Ports in Phase 4 fiel wegen der Abdeckung
+(von 38 Ausdrücken aus Node-RED-Flows wertete die Referenz 37 aus,
+`github.com/xiatechs/jsonata-go` 30, `github.com/blues/jsonata-go` 29). Die
+Portierung aus Phase 4.1 behält diese Abdeckung, besteht die offizielle
+Testsuite der Referenz, stimmt mit ihr bei zufällig erzeugten Ausdrücken
+überein und hat das Tempo der Ports.
+
+## History of data points
+
+`go test ./internal/timeline -run '^$' -bench .` (same kind of machine as
+above: 4 cores, 2.8 GHz), a point with a value every 10 s:
+
+| Benchmark | Result |
+|---|---|
+| record a value (`BenchmarkAdd`) | 22 to 30 ns, no allocation; the disk is written every 30 s by another goroutine |
+| 24 hours in 300 buckets | 9 to 14 ms |
+| 30 days in 300 buckets | 9 to 14 ms |
+
+Both queries read about 8640 rows, however often the point is written.
+Through the HTTP API of a running server 30 days took 12 to 15 ms. This has
+not been measured on a Raspberry Pi; run the same command there.
+
+A row takes about 47 bytes in the file (2.45 MB for 52 000 rows), so a number
+kept for a year comes to roughly 6 MB, one kept for 30 days to 1.2 MB.
+
 ## How the engine spends its time
 
-Per hop the engine does one queue send (a buffered channel per flow), one
-goroutine start bounded by the flow's execution slots, one message clone
-(payload map and metadata), one context with timeout, and the counters
-behind `/metrics` and `flow:metrics`. There is no engine-wide worker pool
-and no lock per message on the hot path; the message log behind
-`GET /api/messages` is off unless `-message-log` is set.
+Per delivery the engine does one queue send (a buffered channel per flow),
+one goroutine start bounded by the flow's execution slots, one context with
+timeout and the counters behind `/metrics` and `flow:metrics`. The targets of
+a send are precomputed at deploy; the first target gets the message itself,
+each further target a deep copy. Flows with a Catch or Complete node pay one
+extra deep copy per execution (the message as it arrived, for those nodes).
+There is no engine-wide worker pool and no lock per message on the hot path.
 
 The benchmarks are closed-loop: the producer keeps at most 256 messages
 outstanding, because the engine drops rather than blocks when a flow queue
@@ -48,8 +145,9 @@ queue and the concurrency cap (`-max-inflight`, or the flow's
 - `msg/s` is input messages per second through the whole flow, measured
   wall-clock from the first inject to the last arrival; `ns/op` is the
   same figure per message.
-- Nodes that wait (delay, http request, tcp request, exec) hold a goroutine
-  and an execution slot for the time they wait, so throughput on such flows
-  is bounded by `maxConcurrency / wait time`, not by the engine.
+- Nodes that wait inside `Receive` (http request, tcp request, exec) hold a
+  goroutine and an execution slot for the time they wait, so throughput on
+  such flows is bounded by `maxConcurrency / wait time`, not by the engine.
+  Delay defers its messages (`registry.Defer`) and holds no slot.
 - `go test -race` roughly halves every figure; CI runs the benchmarks for
   one iteration only, to catch breakage, not to measure.

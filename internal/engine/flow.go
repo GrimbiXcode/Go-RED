@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,12 +16,8 @@ const (
 	FlowStatusInactive FlowStatus = "inactive"
 	// FlowStatusActive means the flow is currently running.
 	FlowStatusActive FlowStatus = "active"
-	// FlowStatusError means the flow encountered an error.
+	// FlowStatusError means the last deploy of the flow failed.
 	FlowStatusError FlowStatus = "error"
-	// FlowStatusDeploying means the flow is being deployed.
-	FlowStatusDeploying FlowStatus = "deploying"
-	// FlowStatusUndeploying means the flow is being undeployed.
-	FlowStatusUndeploying FlowStatus = "undeploying"
 )
 
 // Node represents a node in a flow.
@@ -68,34 +65,14 @@ type NodeConnection struct {
 
 // FlowConfig contains configuration options for a flow.
 type FlowConfig struct {
-	// Timeout is the maximum time a message can spend in the flow before timing out.
-	Timeout time.Duration `json:"timeout"`
-
 	// MaxConcurrency bounds how many node executions of this flow run at the
 	// same time; 0 means the engine-wide default (EngineConfig.MaxInflightPerFlow).
 	MaxConcurrency int `json:"maxConcurrency"`
 
-	// RetryPolicy defines how to handle retries for failed messages.
-	RetryPolicy RetryPolicy `json:"retryPolicy"`
-
-	// Environment variables for the flow.
+	// Environment holds the flow's environment variables. Nodes read them
+	// through registry.NodeRuntime.Env, which falls back to the process
+	// environment.
 	Environment map[string]string `json:"environment"`
-}
-
-// RetryPolicy defines retry behavior for failed messages.
-type RetryPolicy struct {
-	// MaxRetries is the maximum number of retry attempts.
-	MaxRetries int `json:"maxRetries"`
-
-	// Backoff is the initial backoff duration between retries.
-	Backoff time.Duration `json:"backoff"`
-
-	// MaxBackoff is the maximum backoff duration between retries.
-	MaxBackoff time.Duration `json:"maxBackoff"`
-
-	// RetryOn defines which errors should trigger a retry.
-	// Empty list means retry on all errors.
-	RetryOn []string `json:"retryOn"`
 }
 
 // Flow represents a complete flow definition.
@@ -118,6 +95,10 @@ type Flow struct {
 	// Connections contains all connections between nodes.
 	Connections []NodeConnection `json:"connections"`
 
+	// Groups frames nodes on the canvas and gives them environment
+	// variables, keyed by group ID.
+	Groups map[string]*Group `json:"groups,omitempty"`
+
 	// Config contains flow-level configuration.
 	Config FlowConfig `json:"config"`
 
@@ -134,9 +115,6 @@ type Flow struct {
 	// never). UpdatedAt after DeployedAt means the definition has changes
 	// that are not running yet.
 	DeployedAt time.Time `json:"deployedAt,omitzero"`
-
-	// Version is the version of the flow schema.
-	Version string `json:"version"`
 }
 
 // NewFlow creates a new Flow with default values.
@@ -148,20 +126,11 @@ func NewFlow(id, name string) *Flow {
 		Nodes:       make(map[string]*Node),
 		Connections: []NodeConnection{},
 		Config: FlowConfig{
-			Timeout:        30 * time.Second,
-			MaxConcurrency: 0,
-			RetryPolicy: RetryPolicy{
-				MaxRetries: 3,
-				Backoff:    1 * time.Second,
-				MaxBackoff: 30 * time.Second,
-				RetryOn:    []string{},
-			},
 			Environment: make(map[string]string),
 		},
 		Status:    FlowStatusInactive,
 		CreatedAt: time.Now().UTC(),
 		UpdatedAt: time.Now().UTC(),
-		Version:   "1.0",
 	}
 }
 
@@ -243,39 +212,6 @@ func (f *Flow) RemoveConnection(connectionID string) error {
 	return errors.New("connection with ID " + connectionID + " not found")
 }
 
-// GetConnectionsForNode returns all connections where the given node is either source or target.
-func (f *Flow) GetConnectionsForNode(nodeID string) []NodeConnection {
-	var connections []NodeConnection
-	for _, conn := range f.Connections {
-		if conn.SourceNode == nodeID || conn.TargetNode == nodeID {
-			connections = append(connections, conn)
-		}
-	}
-	return connections
-}
-
-// GetSourceConnections returns all connections where the given node is the source.
-func (f *Flow) GetSourceConnections(nodeID string) []NodeConnection {
-	var connections []NodeConnection
-	for _, conn := range f.Connections {
-		if conn.SourceNode == nodeID {
-			connections = append(connections, conn)
-		}
-	}
-	return connections
-}
-
-// GetTargetConnections returns all connections where the given node is the target.
-func (f *Flow) GetTargetConnections(nodeID string) []NodeConnection {
-	var connections []NodeConnection
-	for _, conn := range f.Connections {
-		if conn.TargetNode == nodeID {
-			connections = append(connections, conn)
-		}
-	}
-	return connections
-}
-
 // Validate checks if the flow is valid.
 func (f *Flow) Validate() error {
 	// Check flow has at least one node
@@ -293,7 +229,7 @@ func (f *Flow) Validate() error {
 		}
 	}
 
-	return nil
+	return validateGroups(f.Groups, f.Nodes)
 }
 
 // Clone creates a deep copy of the flow.
@@ -303,42 +239,16 @@ func (f *Flow) Clone() *Flow {
 		Name:        f.Name,
 		Description: f.Description,
 		Order:       f.Order,
-		Nodes:       make(map[string]*Node),
-		Connections: make([]NodeConnection, len(f.Connections)),
+		Nodes:       cloneNodes(f.Nodes),
+		Connections: append(make([]NodeConnection, 0, len(f.Connections)), f.Connections...),
+		Groups:      cloneGroups(f.Groups),
 		Config:      f.Config,
 		Status:      f.Status,
 		CreatedAt:   f.CreatedAt,
 		UpdatedAt:   f.UpdatedAt,
 		DeployedAt:  f.DeployedAt,
-		Version:     f.Version,
 	}
 
-	// Clone nodes
-	for k, v := range f.Nodes {
-		clone.Nodes[k] = &Node{
-			ID:          v.ID,
-			Type:        v.Type,
-			Name:        v.Name,
-			Description: v.Description,
-			Config:      cloneMap(v.Config),
-			X:           v.X,
-			Y:           v.Y,
-			Disabled:    v.Disabled,
-		}
-	}
-
-	// Clone connections
-	for i, conn := range f.Connections {
-		clone.Connections[i] = NodeConnection{
-			ID:         conn.ID,
-			SourceNode: conn.SourceNode,
-			SourcePort: conn.SourcePort,
-			TargetNode: conn.TargetNode,
-			TargetPort: conn.TargetPort,
-		}
-	}
-
-	// Clone config
 	clone.Config.Environment = cloneStringMap(f.Config.Environment)
 
 	return clone
@@ -368,4 +278,11 @@ func cloneStringMap(m map[string]string) map[string]string {
 		clone[k] = v
 	}
 	return clone
+}
+
+// Revision identifies the current version of the definition for
+// optimistic concurrency (PUT /api/flows/{id} with baseRevision): it
+// changes with every edit (UpdatedAt, to the nanosecond).
+func (f *Flow) Revision() string {
+	return strconv.FormatInt(f.UpdatedAt.UnixNano(), 10)
 }

@@ -20,7 +20,8 @@ Two channels:
 All bodies and responses are JSON. Errors are `ErrorResponse {error}` with a
 readable message; the status code is `400` for a malformed body or an
 unsafe flow id, `404` for an unknown flow or node type, `409` when a flow
-with that id already exists or a flow that is not running is undeployed,
+with that id already exists, a flow that is not running is undeployed or an
+update was based on an older revision,
 `422` when a definition cannot run (the flow is left in status `error`),
 `500` for persistence failures (the message is generic, the details go to
 the server log).
@@ -32,19 +33,67 @@ the server log).
 | `GET /metrics` | – | Prometheus text format | see *Operations*; guarded by the token like the API |
 | `GET /api/flows` | – | `FlowSummary[]` | every known flow, running or not |
 | `POST /api/flows` | `FlowCreateRequest {id?, name, description?}` | `201 Flow` | `id` is optional; it must be a safe file name |
-| `POST /api/flows/import` | `Flow` (a Go-RED export) **or** a Node-RED `flows.json` array | `201 {status: "imported", format, flowId, originalId, name, flows: [{flowId, originalId, name}], warnings: string[], message}` | `format` is `go-red` or `node-red`; every imported flow gets a fresh id, `originalId` echoes the file's; a Node-RED array yields one flow per tab (`flows`, first one in `flowId`) and `warnings` lists what could not be mapped (see *Node-RED import and export*). Rate limited (`429`, see *Authentication and origins*) |
+| `POST /api/flows/import` | `Flow` (a Go-RED export) **or** a Node-RED `flows.json` array **or** `{flows: <flows.json array>, credentials?: <flows_cred.json>, credentialSecret?: string}` | `201 {status: "imported", format, flowId?, originalId?, name?, flows: [{flowId, originalId, name}], subflows: [{subflowId, originalId, name}], points?: {created, kept}, warnings: string[], message}` | `format` is `go-red` or `node-red`; every imported flow gets a fresh id, `originalId` echoes the file's; a Node-RED array yields one flow per tab (`flows`, first one in `flowId`) and `warnings` lists what could not be mapped (see *Node-RED import and export*). Data points in a Go-RED export are defined if they are missing (`points.created`); one that exists with another definition stays as it is (`points.kept`). Rate limited (`429`, see *Authentication and origins*) |
 | `GET /api/flows/{id}` | – | `Flow` | the **draft definition**, including `deployedAt` |
-| `PUT /api/flows/{id}` | `FlowUpdateRequest {name?, description?, nodes?, connections?, config?, order?}` | `Flow` | saves the draft only; a running instance is untouched until the next deploy. A body with only `order` moves the tab and does not count as an edit (`updatedAt` stays) |
+| `PUT /api/flows/{id}` | `FlowUpdateRequest {name?, description?, nodes?, connections?, groups?, config?, order?, baseRevision?}` | `Flow` | saves the draft only; a running instance is untouched until the next deploy. A body with only `order` moves the tab and does not count as an edit (`updatedAt` and `revision` stay). With `baseRevision` (the `revision` of the `Flow` the change was made on) an update of a flow changed since is refused with `409`; without it there is no check |
 | `DELETE /api/flows/{id}` | – | `{status: "deleted", flowId}` | stops the flow first |
-| `POST /api/flows/{id}/deploy` | – | `DeployResponse {flowId, status, updatedAt?, deployedAt?, message?}` | runs a snapshot of the draft; `422` with the reason when it cannot run; rate limited (`429`) |
+| `POST /api/flows/{id}/deploy[?mode=nodes]` | – | `DeployResponse {flowId, status, updatedAt?, deployedAt?, message?}` | runs a snapshot of the draft; `422` with the reason when it cannot run (or for an unknown `mode`); rate limited (`429`). `mode=nodes` restarts only the modified nodes of a running flow, see *Deploy modes* |
+| `POST /api/deploy` | `DeployRequest {mode}` | `DeployAllResponse {mode, results: DeployResponse[]}` | across flows, for the flows meant to run (status `running` or `error`): `full` restarts all of them, `flows` only those changed since their last deploy (and failed ones), `nodes` those with only their modified nodes. One result per flow; a failed one carries `message` and the flow's status; `400` for another mode; rate limited |
 | `POST /api/flows/{id}/undeploy` | – | `DeployResponse` | the definition stays, status becomes `draft` |
-| `GET /api/flows/{id}/export` | – | `Flow` as a download | `?format=node-red` returns the flow as a Node-RED `flows.json` array instead |
+| `GET /api/flows/{id}/export` | – | `Flow` plus `schemaVersion` `subflows` (every subflow it uses) and `points` (the definitions of the data points its nodes use) as a download | the import runs the flow-file migrations on it (an export without `schemaVersion` counts as version 1, a newer one is refused with `400`); `?format=node-red` returns the flow as a Node-RED `flows.json` array instead |
+| `GET /api/subflows` | – | `Subflow[]` | every subflow definition, sorted by name |
+| `POST /api/subflows` | `Subflow` (`id` optional) | `201 Subflow` | a body without nodes, inputs and outputs gets one input and one output; `409` if the id exists, `422` if it is invalid (no name, more than one input, a connection to a missing node or output, a group listing missing members, an instance of itself, directly or through other subflows) |
+| `GET /api/subflows/{id}` | – | `Subflow` | |
+| `PUT /api/subflows/{id}` | `Subflow` | `Subflow` | replaces the definition (the editor's working copy); validated like `POST`. Flows using the subflow, directly or nested, get a new `updatedAt` (they now differ from what runs); running flows keep the version they were deployed with |
+| `DELETE /api/subflows/{id}` | – | `{status: "deleted", subflowId}` | `409` while a flow or another subflow places it |
+| `GET /api/links` | – | `LinkTarget[]` (`flowId`, `flowName`, `nodeId`, `name?`) | the `link in` nodes at the top level of every flow (deployed or not), sorted by flow and node name; the editor's link pickers offer those of other flows as `flowId:nodeId` |
+| `GET /api/search?q=` | – | `SearchResponse` | nodes of every flow and subflow that match, see [Search](#search); at most 200 hits, `more` says that there are others |
+| `GET /api/config-nodes` | – | `ConfigNode[]` | the config nodes (category `config`) of every flow and subflow, with the IDs of the nodes that use them (`usedBy`) |
+| `GET /api/flows/{id}/deployed` | – | `DeployedFlow` | the definition a running flow was deployed with, to compare it with the draft. Secrets are masked, so `changedSecrets` lists per node the secret properties that differ; `changedSubflows` are subflows edited since. `409` when the flow does not run |
+| `GET /api/nodes/inject/schedule` | – | `ScheduleResponse` | the next five times an inject node fires. The query holds its schedule properties (`repeat`, `at`, `days`, `crontab`, `betweenEvery`, `betweenStart`, `betweenEnd`); times are RFC 3339 in the server's time zone. An invalid schedule answers `200` with `error` |
+| `GET /api/project` | – | `ProjectStatus` | branch, unsaved changes, branches, remote repository. See [Project](#project) |
+| `GET /api/project/versions?after=&head=&file=` | – | `ProjectVersion[]` | saved versions, newest first, 50 at a time; `after` is the hash to continue behind, `head` the version to start at (another branch), `file` (`flows/<id>.json`) leaves only those that changed it |
+| `POST /api/project/versions` | `{message, files?}` | `201` `ProjectVersion` | saves all flows, subflows, dashboards and point definitions, or only `files`; `409` when nothing changed |
+| `GET /api/project/versions/{hash}` | – | `ProjectContent` | the flows, subflows, dashboards and points of a version; `current` for the drafts in the same form |
+| `POST /api/project/restore` | `{version, kind, id}` | `204` | makes the draft of one `flow` or `subflow` what it was in a version; a `dashboard` is published at once |
+| `POST /api/project/branches` | `{name, from?}` | `201` `ProjectStatus` | creates a branch at a version and switches to it; without `from`, unsaved changes come along |
+| `DELETE /api/project/branches/{name}` | – | `ProjectStatus` | `409` `unmerged` if versions would get lost, unless `?force=1`; the remote keeps its branch |
+| `POST /api/project/switch` | `{name}` | `ProjectStatus` | `409` `unsaved` with changes that are in no version |
+| `POST /api/project/merge` | `ProjectMergeRequest` | `ProjectMergeResult` | `merge`, `revert`, `pick` or `reset`; see [Project](#project) |
+| `PUT /api/project/remote` | `{url, username?, token?}` | `ProjectStatus` | connects a Git server and fetches; changes nothing if that fails. Without `token` the stored one is kept for the same server |
+| `DELETE /api/project/remote` | – | `ProjectStatus` | disconnects it and forgets the token |
+| `POST /api/project/fetch` | – | `ProjectStatus` | gets the versions of the remote; changes no draft |
+| `POST /api/project/push` | – | `ProjectStatus` | sends the current branch; `409` `rejected` when the remote has newer versions |
+| `GET /api/library/{kind}` | – | `LibraryEntry[]` | see [Library](#library) |
+| `GET /api/library/{kind}/{path}` | – | `LibraryItem` | |
+| `PUT /api/library/{kind}/{path}` | `LibraryItem` | `204` | saves an entry, replacing one with the same path |
+| `DELETE /api/library/{kind}/{path}` | – | `204` | |
+| `GET /api/points` | – | `PointState[]` | see [Data points and dashboards](#data-points-and-dashboards) |
+| `POST /api/points` | `PointDefinition` | `201 PointState` | defines a point; `409` if it is defined already |
+| `GET /api/points/{path}` | – | `PointState` | the path contains slashes |
+| `PUT /api/points/{path}` | `PointDefinition` | `PointState` | defines a point or replaces its definition |
+| `DELETE /api/points/{path}` | – | `204` | removes definition and value |
+| `GET /api/dashboards` | – | `DashboardSummary[]` | |
+| `GET /api/point-history/{path}?hours=&buckets=` | – | `PointHistory` | see [History](#history) |
+| `GET /api/point-usage` | – | `PointUsage[]` | the nodes (drafts of flows and subflows) and dashboards that use each point |
+| `POST /api/dashboards` | `DashboardRequest` | `201 Dashboard` | the id comes from the name |
+| `GET /api/dashboards/{id}` | – | `Dashboard` | |
+| `PUT /api/dashboards/{id}` | `DashboardRequest` | `Dashboard` | publishes name and sections, see [Editing dashboards](#editing-dashboards) |
+| `DELETE /api/dashboards/{id}` | – | `204` | `400` for `home` |
+| `GET /api/dashboards/{id}/export` | – | `DashboardExport` | with the definitions of its points |
+| `POST /api/dashboards/import` | `DashboardExport` | `201 DashboardImport` | always a new dashboard. Rate limited |
+| `POST /api/dashboards/{id}/tiles` | `AddTileRequest` | `Dashboard` | a point the dashboard shows already gets no second tile |
+| `DELETE /api/dashboards/{id}/tiles/{tile}` | – | `204` | |
+| `GET /api/dashboards/{id}/history?point=&hours=&buckets=` | – | `PointHistory` | the same, only for a point the dashboard shows |
+| `GET /api/dashboards/{id}/commands?point=` | – | `LoggedCommand[]` | who operated the point, see [Commands](#commands) |
+| `GET /api/dashboards/{id}/image?point=` | – | the image | the picture a point holds, only for a point the dashboard shows; `GET /api/point-image/{path}` is the same for the editor. See [Tables and images](#tables-and-images) |
+| `POST /api/dashboards/{id}/answers` | `AnswerRequest` | `204` | answers a question of an `ask` node, see [Notices and questions](#notices-and-questions) |
+| `POST /api/dashboards/{id}/commands` | `CommandRequest` | `202 PointState` | operates a point the dashboard shows, see [Commands](#commands) |
+| `GET /api/dashboards/{id}/live` | – | WebSocket | see [Live values](#live-values) |
 | `GET /api/nodes` | – | `NodeMetadata[]` | palette and config schemas |
 | `GET /api/nodes/{type}` | – | `NodeMetadata` | |
-| `GET /api/messages?flowId=&limit=` | – | `Message[]` | the engine's message log, oldest first; for scripts and tests, the editor does not poll it. Empty unless the server runs with `-message-log N` (the log costs a lock per routed message) |
 
-`Flow.status` is one of `draft`, `running`, `error`, `deploying`,
-`undeploying`. `Flow.config.maxConcurrency` bounds how many node executions
+`Flow.status` is one of `draft`, `running`, `error`. `Flow.config.maxConcurrency` bounds how many node executions
 of the flow run at the same time; `0` (the default) means the server-wide
 `-max-inflight` value. `Flow.order` (also on `FlowSummary`) is the tab position;
 `GET /api/flows` is sorted by it (then by `createdAt`), a new flow gets
@@ -56,6 +105,300 @@ node instance (Markdown); a node with `disabled: true` stays in the
 definition but is neither started on deploy nor routed to, and cannot be
 injected into. A draft differs from what is running when
 `updatedAt > deployedAt`; the editor's Deploy button uses exactly that.
+
+`Flow.groups` (and `Subflow.groups`) maps group IDs to `Group {id, name?,
+nodes, style?, env?, x, y, w, h}`: `nodes` lists member node IDs and nested
+group IDs (a member belongs to at most one group), `style` is kept as
+Node-RED writes it, `env` is a list of `EnvVar {name, type?, value}` every
+member sees. Groups are checked on deploy.
+
+A `Subflow` is `{id, name, description?, category?, color?, icon?, nodes,
+connections, groups?, inputs, outputs, env?, createdAt, updatedAt}`.
+`inputs` (at most one) and `outputs` are `SubflowPort {x, y, label?}`.
+Inside a subflow, a connection from the pseudo node `$in` starts at the
+input, one to `$out` with `targetPort: "<k>"` ends at output `k`. A node of
+type `subflow:<id>` in a flow (or in another subflow) places an instance;
+its output ports are `"0"`, `"1"`, …, and its `config.env` (a list of
+`EnvVar`) overrides the subflow's `env` defaults. Deploying a flow runs a
+snapshot of every subflow it uses; nodes inside an instance get the IDs
+`<instance>/<inner>` in debug messages, node statuses and metrics.
+
+Environment variables a node reads (`env` typed values, `env.get` in a
+Function node) are looked up in this order: the built-ins `NR_NODE_ID`,
+`NR_NODE_NAME`, `NR_NODE_PATH`, `NR_GROUP_ID`, `NR_GROUP_NAME`,
+`NR_FLOW_ID`, `NR_FLOW_NAME`, `NR_SUBFLOW_ID`, `NR_SUBFLOW_NAME`,
+`NR_SUBFLOW_PATH`; the node's groups, innermost first; inside a subflow the
+instance's overrides and the subflow's defaults, then everything that
+applies to the instance node itself; the flow's `config.environment`; the
+process environment. An `EnvVar` of type `env` names a variable that is
+looked up one level further out.
+
+**Secrets.** Config properties whose schema widget is `credential` (the
+passwords of MQTT broker, HTTP proxy and HTTP request, whose `password` is
+also the bearer token, and the passphrase and inline private key `keyPem`
+of a TLS config) are secrets. User names and certificates are not. A
+secret with `multiline: true` in its schema (`keyPem`) is edited in a
+masked multi-line field. Every response that
+carries a flow (`GET /api/flows/{id}`, the `PUT` response, `flow:get`,
+`state:sync`) returns a secret that is set as the placeholder `"__PWRD__"`
+and an unset one as missing or `""`. A `PUT` that sends `"__PWRD__"` back
+keeps the stored value, any other string replaces it, `""` clears it.
+Exports (`/export`, also `?format=node-red`) contain no secrets at all; an
+imported placeholder counts as no value. On disk secrets live only in the
+encrypted `<dataDir>/credentials.json` (see *Operations*), never in flow
+files.
+
+Subflow definitions are treated the same way: `GET /api/subflows`, the
+subflow responses and `subflow:list` mask set secrets of the nodes inside,
+a `PUT /api/subflows/{id}` that sends the placeholder back keeps the value,
+exports carry the subflows without secrets, and on disk the secrets live in
+`credentials.json` under the key `subflow:<id>`, never in subflow files.
+
+### Search
+
+A node matches when every word of the query is found, ignoring case, in its
+ID, name, type, description or a config value. A hit in the config carries
+the `property` and an excerpt (`value`). Three prefixes narrow a word:
+`type:mqtt` looks at the type only, `is:disabled` finds disabled nodes and
+`uses:<id>` the nodes whose config refers to a node. Secrets are not
+searched.
+
+### Library
+
+The library keeps reusable pieces outside of flows, in
+`<dataDir>/library/<kind>/<path>.json`. Kinds are `flows` (nodes and the
+connections between them), `functions` and `templates` (a `text`). A path
+has up to six parts separated by `/`; each starts with a letter or digit
+and holds letters, digits, spaces and `. _ - ( )`. Secrets are removed from
+nodes when they are saved. This is Go-RED's own format; Node-RED's
+`/library` endpoints are not served.
+
+### Project
+
+`<dataDir>/project` is a Git repository with a worktree: one file per flow
+(`flows/<id>.json`), subflow (`subflows/<id>.json`) and dashboard
+(`dashboards/<id>.json`), and `points/definitions.json`. The first saved
+version creates it. A version holds the drafts, not what runs, without
+secrets and without what changes without an edit (status, times,
+revision). The author is the logged-in user, else `Go-RED`. Restoring
+replaces a draft, or creates the flow again if it was deleted; nodes that
+still exist keep their secrets, and the next deploy makes it run. A
+restored dashboard is visible at once; points it shows that are gone are
+defined again, existing ones do not change.
+
+The server needs no git installation. The git command line works on the
+same repository; commits made there show up as versions, and the drafts
+count as changed until they match. Other files (a README) are kept and
+merged as well; they are never overwritten when they were edited in the
+folder (`409` `localfile`).
+
+**Branches.** The drafts are the working copy. Switching, merging, reverting
+and resetting change the drafts and need every change to be in a version
+first. What runs stays as it is until the next deploy, except that a flow
+the target does not have is deleted and so stops. Secrets of nodes that
+disappear this way are parked in the credential store and come back with
+the node; points keep their history, paired devices their rights. The
+context of a deleted flow is gone. A version that cannot be used (a broken file, a subflow
+that contains itself) is refused with `422` and changes nothing.
+
+**Merging** (`internal/flowmerge`) compares content, not lines: nodes, single
+settings, wires, groups, sections, tiles, points. Only the same setting
+changed differently on both sides is a conflict; texts of several lines
+merge by lines, and where both changed the same lines, `hunks` has the parts
+to choose from; positions never conflict. `POST /api/project/merge` with
+open conflicts (or `preview`) changes nothing and lists them, with `before`
+and `after`; the same request with `resolutions` by conflict `key`
+(`ours`, `theirs`, `custom` with `value`) finishes it. `head` must be the
+current head, else `409` `moved`. `merge` moves the branch on without a
+merge version when it has nothing of its own; `revert` undoes a version,
+`pick` repeats it, `reset` makes a new version that equals an old one.
+
+**Remote.** One repository, `origin`, over `https` (`http` without a token, or to
+this machine). The token is in the encrypted credential store, is never
+returned and goes only to the server it was entered for. Errors have a
+`code` in `ErrorResponse`: `auth`, `notfound`, `unreachable`, `refused`
+(all `502`), `url`, `insecure`, `name`, `store` (`400`), `rejected`,
+`unsaved`, `moved`, `exists`, `unmerged`, `current`, `noremote`,
+`localfile` (`409`), `invalid` (`422`).
+
+### Data points and dashboards
+
+A **data point** is a named value on the server, for example
+`livingroom/temperature`. Flows write it with the `point` node; dashboards
+show it. Paths have up to six parts and 160 characters.
+
+- The definition (`PointDefinition`: name, kind, unit, decimals, texts for
+  true and false, limits, `range` (the scale of a number), `history` in days, `expectedEvery` in seconds, `control`) is in
+  `<dataDir>/points.json` and applies at once, without a deploy. A point
+  that a node writes without a definition exists too (`defined: false`).
+- The **value** is a number, a boolean, a text, a table or an image and lives in memory only.
+  After a restart it is `null` until a flow writes one.
+- `kind: "auto"` follows the values that arrive; text that is a number
+  counts as one. A value that does not fit the kind is an error of the node
+  (Catch nodes see it) and leaves the point as it was.
+- The server compares numbers with the limits: `level` is `normal`,
+  `warning` or `alarm`, `limit` and `limitHigh` say which limit was reached.
+- `active` is false when no running node writes the point (or, for a point
+  without feedback, takes its commands). `staleAfter` is
+  1.5 × `expectedEvery`; an older value is stale. 0 means never.
+
+A **dashboard** is one file `<dataDir>/dashboards/<id>.json`: sections of
+tiles, each showing one point as `small`, `wide` or `large`. `view` is `""`
+(the control, or else the value), `value` or `bar` (a number on its
+`range`); a view that does not fit is shown like `""`. `first` moves a tile
+to the top on a small screen. `home` always
+exists. The page is `/d/<id>`, a small bundle of its own. A damaged file
+goes to `quarantine/`, as with flows.
+
+Who may see or operate which dashboard is in [Rights for
+dashboards](#rights-for-dashboards).
+
+#### Tables and images
+
+A point of kind `table` takes an array of objects (at most 500 rows and
+128 KB as JSON; `auto` recognises one). `columns` of the definition (at most
+30, `key` and `label`) chooses and names what is shown; without it every
+property gets a column.
+
+A point of kind `image` takes a Buffer or a data URL with a PNG, JPEG, GIF,
+WebP or BMP of at most 8 MB. SVG and addresses of other servers are refused,
+so a page never loads something from elsewhere. `value` in `PointState` is
+only an ID that changes with the picture; the page then fetches it, one
+request at a time, so a fast camera skips pictures instead of piling them up.
+
+Neither has a history.
+
+#### Custom tiles
+
+A tile with `custom` (`name`, `html`, `points`) has no `point` of its own. Its
+HTML (at most 200 KB) runs in an iframe with `sandbox="allow-scripts"`, so in
+an origin of its own: no session, no storage, no access to the page. Its
+policy forbids the network, and `frame-src 'none'` in the header of `/d/...`
+keeps it from leading the frame to another address. It can only read, and
+only the points it lists (at most 30):
+
+- an element with `data-point="path"` shows the text of that point;
+- `gored.onChange(fn)` calls `fn` with all points now and after every change;
+  `gored.points[path]` has `path`, `name`, `value`, `text`, `unit`, `level`,
+  `condition` (`current`, `stale`, `stopped`, `empty`, `offline`) and
+  `updatedAt`;
+- the colours of the page are CSS variables (`--fg`, `--fg-muted`,
+  `--bg-panel`, `--bg-sunken`, `--line`, `--accent-text`, `--warn-text`,
+  `--alarm`).
+
+The frame grows with its content up to 1200 px. A policy does not cover
+every side channel of a browser (WebRTC, DNS), and a script can keep the
+processor busy: take custom tiles, also in an imported dashboard, only from
+people you trust with the values they show.
+
+#### History
+
+A point with `history` > 0 (at most 366 days, off by default) keeps its
+numbers or booleans in `<dataDir>/history.db`, a SQLite file; other values are
+not kept. Numbers are condensed as they arrive to minimum, maximum and mean of
+10 s (kept for two days) and of 5 min (kept for `history` days). Booleans are
+kept as changes, at most one a second and 100 000 per point. Rows are written
+every 30 s; a crash loses at most the last ones.
+
+`hours` (1 to 8784, default 24) is how far back the answer goes from now,
+`buckets` (1 to 2000, default 300) about how many values it has. Up to 48 h
+come from the 10 s rows. A value holds until the next one; `null` in `mean`,
+`min` and `max` means that nothing is known until the next time: the flow or
+the server did not run, or no value came for longer than `staleAfter`.
+A boolean has `spans` instead, and `onMs`, how long it was true.
+
+Turning `history` off stops recording, and what is there goes when it is too
+old. Deleting the point deletes its history. A damaged file goes to
+`quarantine/`.
+
+#### Command log
+
+`history.db` also keeps who operated a point: user or device, time, value and
+what became of it, for the last 100 commands of a point and at most 366 days.
+`GET /api/dashboards/{id}/commands?point=` answers the last 20, the newest
+first. A command that no flow took is not in it; `replaced` means that
+another command came before the device reported, and one that was pending when
+the server stopped is `unconfirmed`. Without a login `user` is missing.
+
+#### Editing dashboards
+
+A dashboard is edited in the page itself. The draft stays in that browser;
+`PUT /api/dashboards/{id}` publishes it as a whole, and every open page gets
+a new snapshot. `revision` is the one the draft started from: if somebody
+published meanwhile, the answer is `409` and nothing changes. The browser
+chooses the ids of sections and tiles (letters, digits, `-`, `_`, at most 64
+characters, unique in the dashboard). No flow and no deploy is involved.
+
+#### Commands
+
+A point with a `control` can be operated. The control says how: `switch`
+(point kind `boolean`), `slider` (`number`, with `min`, `max`, `step`),
+`select` (`text`, with `options`), `button` (any kind; the value is always
+`true`) or `form` (`fields`, at most 30: `text`, `number`, `boolean`, `select`,
+`date`). The flow gets the content of a form as an object; the command log and
+`command` only say `true`. `guard` makes the dashboard ask again (`confirm`) or want a long
+press (`hold`); the server cannot check that.
+
+`POST /api/dashboards/{id}/commands` hands the wanted value to every running
+`command` node with this path. The point keeps its value until a `point`
+node reports the new one: writing a point never causes a command, so there
+are no loops. `command` in `PointState` is the last command since the server
+started:
+
+| `status` | Meaning |
+|---|---|
+| `pending` | waits for the report, up to `timeout` seconds after `at` (default 5) |
+| `confirmed` | the point reported the wanted value (a slider allows half a step); for a button: the value changed |
+| `unconfirmed` | no such report in time; a late one still confirms |
+| `sent` | `noFeedback`: a flow took the command, and its value became the value of the point |
+
+Another value replaces a pending command. These are refused and never kept
+for later:
+
+| Status | When |
+|---|---|
+| `400` | the point has no control, or the value does not fit it |
+| `403` | the user may only read |
+| `404` | the dashboard does not show the point |
+| `409` | no running flow takes commands; the same command is still pending (a double tap, a second person); `issuedAt` is more than 10 s ago, so a request a browser held back while offline does not move a device later |
+
+#### Notices and questions
+
+A `notify` node shows a text on dashboards and an `ask` node a question. Both
+live in memory, end with the node that made them, and may be limited to one
+dashboard, one user, or both. A `Notice` has a `level` (`info`, `warning`,
+`alarm`), `text`, `title`, `at` and, if it ends by itself, `until`; warnings
+and alarms count in the headline of the page. A notice with the same
+`msg.topic` replaces the earlier one of its node, an empty text withdraws it.
+A node keeps 20 notices, the oldest gives way. Hiding a notice concerns one
+browser only and settles nothing.
+
+A question has `question` (`kind` `yesno`, `choice` with `options`, or `form`
+with `fields`). Only somebody who may operate the dashboard sees it. The
+first answer counts and leaves the node at its first output, with `msg.answer`
+(`user`, `time`); without one the message leaves at the second output when the
+time is up. A stopped flow withdraws its questions. A node can have 20 open
+ones.
+
+`POST /api/dashboards/{id}/answers` with `question` (the ID) and `value`
+answers `204`, `400` if the value does not fit, `403` without the right to
+operate, and `404` when the question is not open any more.
+
+#### Live values
+
+`GET /api/dashboards/{id}/live` is a WebSocket of its own (same
+authentication as `/ws`) that carries `LiveMessage`s from the server only:
+
+| `type` | Sent | Contents |
+|---|---|---|
+| `snapshot` | after connecting and when the dashboard changes | `dashboard` and all its `points` |
+| `notices` | when what this login sees of them changed | all `notices`; `snapshot` has them too |
+| `points` | when points changed, at most five times a second | the changed points, newest value only |
+| `alive` | every 10 s | nothing; a browser is not told when its network is gone |
+
+`serverTime` in every message lets the page work out ages without trusting
+its own clock. The page takes 25 s of silence for a lost connection and then
+shows no value as current.
 
 ## Authentication and origins
 
@@ -84,6 +427,107 @@ A missing or wrong token is `401` with `WWW-Authenticate: Bearer`. The
 editor stores the token in `localStorage` (`go-red.token`) after asking for
 it once, and sends it on every request and handshake.
 
+### Users
+
+`adminAuth` in the config file (YAML only) adds users, as Node-RED's
+setting of the same name does:
+
+```yaml
+adminAuth:
+  type: credentials          # the only type
+  sessionExpiryTime: 604800  # seconds a login lasts, default 7 days
+  users:
+    - username: admin
+      password: "$2a$08$..." # bcrypt; `go-red -hash-password` reads a password on stdin and prints one
+      permissions: "*"       # everything
+    - username: viewer
+      password: "$2a$08$..."
+      permissions: read      # GET requests and the WebSocket only
+    - username: family
+      password: "$2a$08$..."
+      permissions: [dashboard:home:operate, dashboard:garden]
+  default:
+    permissions: read        # optional: what requests without a login may do
+```
+
+Hashes from Node-RED's settings (`node-red admin hash-pw`, `$2a$`/`$2b$`)
+work unchanged. Permissions are `"*"`, `read` or [rights for
+dashboards](#rights-for-dashboards), or a list of them;
+Node-RED's finer scopes such as `flows.read` are refused at startup.
+
+| Endpoint | Request | Response |
+|---|---|---|
+| `GET /auth/login` | – | `{type: "credentials", prompts: [{id: "username", type: "text", label: "user.username"}, {id: "password", type: "password", label: "user.password"}]}`; `{}` without users |
+| `POST /auth/token` | form (`application/x-www-form-urlencoded`) or JSON: `client_id` (`node-red-editor` or `node-red-admin`), `grant_type: "password"`, `scope` (`*` default, or `read`), `username`, `password` | `200 {access_token, expires_in, token_type: "Bearer"}`; `403` for a wrong name or password, `400` for another client, grant or scope, `404` without users. Rate limited like import and deploy |
+| `POST /auth/revoke` | form or JSON `token` (default: the request's own bearer token) | `200 {}`; the token stops working |
+
+These three are public. The token is presented like the static one
+(header, WebSocket subprotocol, `access_token`). Its permission is the
+user's, narrowed to the requested scope. A request with `read` permission
+that is not `GET`, `HEAD` or `OPTIONS` is `403 permission denied`; a
+request without a token gets the `default` permission if one is set (a
+wrong or expired token is still `401`). `-auth-token` keeps working beside
+users, with full permission (Node-RED's `tokens` setting). Tokens are
+random 256-bit values; `<dataDir>/.sessions.json` (mode 0600) keeps only
+their SHA-256 hashes with user, permission and expiry, so a restart keeps
+the logins. At startup the sessions of users removed from the config, or
+whose permission shrank, end.
+
+The editor asks `GET /auth/login` after a `401`: with users it shows a
+user name and password form (and a link to enter the static token
+instead), without them the token field. The main menu names the signed-in
+user and signs out (`POST /auth/revoke`).
+
+### Rights for dashboards
+
+`dashboard:<id>` allows looking at a dashboard, `dashboard:<id>:operate` also
+operating it. `read` includes looking at every dashboard but not operating;
+`[read, dashboard:home:operate]` adds that for one. Without `read` nothing
+else is open: no flows, no editor, no context, no debug, no `/metrics`. A
+user without it reaches exactly
+
+- `GET /api/me`, and `GET /api/dashboards` with only the own dashboards;
+- `GET /api/dashboards/{id}`, `/live`, `/history`, `/image` and `/commands` of these;
+- `POST /api/dashboards/{id}/commands` and `/answers` where operating is allowed.
+
+Everything else is `403`, or `401` if the request has no login and the right
+comes from `default`. New endpoints are closed until they are added to
+`allowed` in `cmd/go-red/auth.go`; `access_test.go` calls every route.
+Points in these answers have no `source`, so names of flows and nodes stay
+unknown. The rights in the config file name an ID: a new dashboard with the
+ID of a deleted one is open to the same users.
+
+`GET /api/me` (`Access`) says who the request comes from (`user`, `device`,
+`anonymous`), whether the editor is open (`editor`) and changes are allowed
+(`edit`), and lists the dashboards with `operate`. Pages use it to hide what
+would be refused. The editor sends a user without `read` to the first own
+dashboard. A live socket checks its login every 10 s and closes when that
+ended or its rights changed.
+
+### Devices
+
+A screen without a keyboard, such as a tablet on the wall, is paired instead
+of logged in. It needs a server with logins (`-auth-token` or `adminAuth`);
+otherwise these endpoints are `404`.
+
+| Endpoint | Request | Response |
+|---|---|---|
+| `POST /auth/device` | – | `PairingStart`: `code` to show, `secret` to keep, both good for 10 min. Public; `429` when too many devices wait |
+| `POST /auth/device/token` | `PairingRequest` | `PairingResult`, `token` empty until the device is approved; `404` when the code ran out. Public; ask every `interval` seconds |
+| `GET /api/devices` | – | `Device[]` |
+| `POST /api/devices` | `DeviceRequest` | `201 Device`: approves the device that shows `code`. Needs `*`; `404` for a wrong code |
+| `PUT /api/devices/{id}` | `DeviceRequest` without `code` | `Device`: new name or rights, at once |
+| `DELETE /api/devices/{id}` | – | `204`: the device is out |
+
+A device only gets rights for dashboards, never `read` or `*`. Its token does
+not expire. `<dataDir>/.devices.json` (mode 0600, `schemaVersion` 1) keeps a
+SHA-256 hash of it; a damaged file is set aside as `.devices.json.damaged`
+and the devices have to be paired again. Commands carry the name of the
+device as user, which therefore must not be the name of a user in the config.
+Deleting a dashboard takes the rights for it from every device.
+
+### Rate limit
+
 Import and deploy are rate limited per client address: `-rate-limit N`
 requests per minute (default 60, burst of a quarter of that, `0` disables);
 over the limit the answer is `429` with `Retry-After: 1`.
@@ -106,44 +550,178 @@ over the limit the answer is `429` with `Retry-After: 1`.
 
 Server configuration comes from, in rising precedence, the defaults, a YAML
 file (`-config go-red.yaml` or `GORED_CONFIG`; keys `port`, `dataDir`,
-`webDir`, `maxInflight`, `maxMessages`, `messageLog`, `logLevel`,
-`authToken`, `allowedOrigins`, `rateLimit`, `backupKeep`, `backupInterval`;
-unknown keys are an error), `GORED_*` environment variables
+`webDir`, `maxInflight`, `maxMessages`, `logLevel`,
+`authToken`, `allowedOrigins`, `rateLimit`, `backupKeep`, `backupInterval`,
+`credentialSecret`, `contextStorage`, `contextFlushInterval`, `adminAuth`, `extensions` (`docs/EXTENSIONS.md`); unknown keys are an error), `GORED_*` environment variables
 (`GORED_PORT`, `GORED_DATA_DIR`, `GORED_WEB_DIR`, `GORED_MAX_INFLIGHT`,
-`GORED_MAX_MESSAGES`, `GORED_MESSAGE_LOG`, `GORED_LOG_LEVEL`,
+`GORED_MAX_MESSAGES`, `GORED_LOG_LEVEL`,
 `GORED_AUTH_TOKEN`, `GORED_ALLOWED_ORIGINS`, `GORED_RATE_LIMIT`,
-`GORED_BACKUP_KEEP`, `GORED_BACKUP_INTERVAL`) and the flags of the same
+`GORED_BACKUP_KEEP`, `GORED_BACKUP_INTERVAL`, `GORED_CREDENTIAL_SECRET`,
+`GORED_CONTEXT_STORAGE`,
+`GORED_CONTEXT_FLUSH_INTERVAL`) and the flags of the same
 names (`go-red -help`).
 
+Node secrets are kept in `<dataDir>/credentials.json` (mode 0600):
+`{version: 1, cipher: "aes-256-gcm", data}` where `data` is the base64 of a
+random nonce followed by the AES-256-GCM ciphertext of
+`{flowId: {nodeId: {property: value}}}`; the key is SHA-256 of
+`credentialSecret`. Without `credentialSecret` a random key is generated
+once into `<dataDir>/.credential-secret` (0600) and the server warns at
+startup. Setting `credentialSecret` later re-encrypts the file with it and
+removes the generated key; a `credentialSecret` that cannot decrypt the
+file stops the server instead of discarding the secrets. Flow files
+written before this store existed may hold secrets in the clear: loading
+moves them into `credentials.json` and rewrites the flow file without them
+(no backup of the old content is made). Backups and quarantined files are
+cleaned once, at the first start of a server that can: their secrets go
+into `credentials.json` where it holds none for that node yet, the files
+are rewritten in place (migrated to the current schema version first, so
+a property a migration made secret is found too), and
+`<dataDir>/.secrets-scrubbed` records the run with a number; a build that
+knows more secret properties raises it and cleans once more. A quarantined
+file that is not JSON, or that is newer than the build, is left as it is,
+with a warning.
+
+`contextStorage` maps store names to `{module: memory | localfilesystem,
+flushInterval}`; the entry `default` may instead name another store
+(`default: file`). Without it there is one memory store. As flag and
+variable it is written `default=memory,file=localfilesystem`. Context
+(node, flow, global) survives a redeploy; `localfilesystem` keeps it in
+`<dataDir>/context/<store>/global.json`, `flow/<flowID>.json` and
+`node/<flowID>/<nodeID>.json` (mode 0600; IDs outside `[A-Za-z0-9_-]` are
+written as `~` plus hex), written every flush interval, on undeploy and on
+shutdown. Every deploy of a flow removes, in every store, the context of
+nodes and subflow instances the flow no longer has, also what they left in
+files while the server was down (Node-RED's `context.clean`).
+
+`go-red -import-context <userDir>/context` copies the context of a
+Node-RED `localfilesystem` store (`global/global.json`,
+`<tab>/flow.json`, `<tab>/<node>.json`) into a `localfilesystem` store and
+exits. The flows must be imported first: tab IDs change on import, node
+IDs stay, so a node's context goes to the flow with that node and a tab's
+context to the flow with most of the tab's nodes (from the installation's
+`flows.json`). Keys present in both are overwritten; what finds no flow
+(also the nodes inside subflow instances) is listed as skipped.
+
 Flows are persisted one file per flow under `<dataDir>/flows/<id>.json`:
-the flow's JSON object plus a top-level `schemaVersion` (currently 2; files
-without it count as version 1 and are migrated on load). Before a file is
+the flow's JSON object plus a top-level `schemaVersion` (currently 6; files
+without it count as version 1 and are migrated on load). Version 6 moved
+the inline private key of a `tls-config` with `certType: "pem"` from the
+plain `key` to the secret `keyPem` (which loading then moves into
+`credentials.json`); in the modes `files` and `env`, `key` stays the path
+or variable name. Version 5 added
+`groups` to flows and the subflow files below; its migration changes
+nothing in older files. Version 4 gave
+the Function node numbered output ports (`"0"`, `"1"`, …, formerly one
+port `"output"`) and made `useMsg` default to `true`; the migration moves
+the wires and writes `useMsg: false` where it was missing. Before a file is
 overwritten a copy goes to `<dataDir>/backups/<id>.<UTC stamp>.json`, at
 most one per `-backup-interval` (default 10 min) and `-backup-keep` (default
 5) per flow; a file the server cannot parse at startup is moved to
 `<dataDir>/quarantine/` and logged, so one bad file never keeps the others
 from loading.
 
+Subflows are persisted the same way, one file per subflow under
+`<dataDir>/subflows/<id>.json` (the subflow's JSON object plus
+`schemaVersion`), with backups in `<dataDir>/backups/subflows/` and
+quarantined files in `<dataDir>/quarantine/subflows/`.
+
 ## Node-RED import and export
 
 `internal/nodered` converts between Node-RED's `flows.json` (a flat array of
 objects with `type`, `z`, `x`, `y`, `wires`) and Go-RED flows, in both
-directions. The import is detected by the body's first byte (`[`).
+directions. The import is detected by the body's first byte (`[`), or by
+an object whose `flows` is such an array.
+
+That object brings Node-RED's credentials along: `credentials` is the
+content of `flows_cred.json`, either in the clear (`credentialSecret:
+false` in Node-RED) or encrypted as `{"$": "<32 hex digits IV><base64>"}`
+(AES-256-CTR, key the SHA-256 of the secret). `credentialSecret` is the one
+from `settings.js`, or `_credentialSecret` from `.config.runtime.json` when
+Node-RED generated it. Each node's entry is mapped like the `credentials`
+of an export (table below), so secrets end up in the credential store.
+Without the secret, or with a wrong one, the flows are imported without
+secrets and the first warning says so. The editor's import dialog offers
+the file and the secret for a Node-RED export.
 
 | Node-RED | Go-RED |
 |---|---|
 | `tab` | one `Flow` per tab (`label` → name, `info` → description, `disabled` → every node disabled); nodes without a tab land in a flow called *Imported flow* |
 | node `x`, `y` (center) | `position` (top-left, `x - 70`, `y - 15`); the export adds the offset back |
-| `wires[i][j]` | a connection from output port `i` to the target's `input`; port `0` is `output`, a switch's ports are `"0"`, `"1"`, … |
+| `wires[i][j]` | a connection from output port `i` to the target's `input`; port `0` is `output`, a switch's and a function's ports are `"0"`, `"1"`, … |
 | `d: true` | `disabled: true` |
 | config nodes (`mqtt-broker`, `tls-config`, `websocket-listener`, `websocket-client`, `http proxy`, anything without `wires`) | copied into every flow whose nodes reference them (`broker`, `server`, `tls`, `proxy`); exported without `z` |
-| `subflow`, `subflow:*`, `group` | skipped, with a warning |
-| known types (inject, debug, function, switch, change, template, delay, trigger, exec, range, rbe, batch, split, join, link in/out, catch, status, complete, comment, sort, csv, html, json, xml, yaml, file, file in, watch, http in/request/response, mqtt in/out, tcp in/out/request, udp in/out, websocket in/out, junction) | properties are mapped field by field (`mapping.go`), e.g. `payload`/`payloadType` → typed `payload`, `func` → `code`, switch `rules[].t/v/vt` → `operator/value{type,value}`, split `property` → `property{type:"msg",path}` (default `payload`; each part is written back into that property and its path recorded in `msg.parts.property`, which join reads and writes, as in Node-RED's automatic mode); an unsupported switch operator stays in place so the ports keep lining up, with a warning |
-| unknown types | kept with their raw properties (minus `id`, `type`, `z`, `x`, `y`, `wires`) and reported in `warnings`; the flow cannot deploy until they are replaced |
+| `subflow` | a `Subflow` with a fresh id `sf-<uuid>` (`name`, `info` → description, `category`, `color`, `icon`, `env`, `outputLabels` → output labels); its nodes (`z` = the subflow id) become the subflow's nodes; `in[0].wires` become connections from `$in`, `out[k].wires` connections to `$out` port `k` (a wire from the subflow's own id is `$in` → `$out`). A second input and the status output are dropped with a warning |
+| `subflow:<id>` | an instance node of type `subflow:<new id>`; `env` → `config.env`; output ports `"0"`, `"1"`, … |
+| `group` | a `Group` of its tab or subflow (`nodes`, `style`, `env`, `x`, `y`, `w`, `h`); members on another tab are dropped with a warning |
+| `env` entries | `EnvVar {name, type, value}`; types other than `str`, `num`, `bool`, `json`, `env` (e.g. `cred`, `jsonata`) become `str` with a warning |
+| known types (inject, debug, function, switch, change, template, delay, trigger, exec, range, rbe, batch, split, join, link in/out/call, catch, status, complete, comment, sort, csv, html, json, xml, yaml, file, file in, watch, http in/request/response, mqtt in/out, tcp in/out/request, udp in/out, websocket in/out, junction) | properties are mapped field by field (`mapping.go`), e.g. `payload`/`payloadType` → typed `payload`; value types `str`, `num`, `bool`, `json`, `bin`, `re`, `date`, `jsonata`, `env`, `msg`, `flow`, `global` carry over; inject `props` → literal values in the `payload` message and the other types (`date`, `jsonata`, `bin`, `env`, `flow`, `global`) in `props` (export writes `props` plus the legacy `payload`/`payloadType`/`topic`), switch `propertyType` `jsonata`/`env` and the `jsonata_exp` operator, split `property` → a `msg` property (default `payload`; `msg.parts.property` tells join where the parts are), join `mode: reduce` with `reduceExp`/`reduceInit`/`reduceInitType`/`reduceRight`/`reduceFixup` (manual mode becomes automatic, with a warning), sort `seqKey`/`seqKeyType` (`msg` or `jsonata`; sorting an array inside a message is not supported, with a warning), inject `repeat`/`crontab`/`once`/`onceDelay` → `repeat` (`interval`, `time` for the *at a specific time* crontab `MM HH * * days`, `between` for `*/N H1-H2 * * days`, `cron` for anything else) with `interval`/`at`/`days`/`betweenEvery`/`betweenStart`/`betweenEnd`/`crontab`/`injectOnce`/`onceDelay` (export writes the same crontab shapes, weekday ranges expanded to lists), function `func`/`outputs`/`initialize`/`finalize`/`timeout` → `code`/`outputs`/`initialize`/`finalize`/`timeout` (`libs` is dropped with a warning), switch `rules[].t/v/vt` → `operator/value{type,value}`; an unsupported switch operator stays in place so the ports keep lining up, with a warning |
+| link targets (`link out` `links`, `link call` `links[0]`) | a target on the same tab stays a node ID; a target on another tab becomes `flowId:nodeId` with the new flow ID of that tab (Node-RED IDs are global, Go-RED's per flow); a target missing from the export is kept with a warning. `link out` `mode` (`link`/`return`), `link call` `linkType` (`static`/`dynamic`) and `timeout` (seconds, default 30) carry over; the export drops the flow part again |
+| `credentials` on a node (an export made with credentials) | `mqtt-broker` `user`/`password` and `http proxy` `username`/`password` → `username`/`password`, `http request` `user`/`password` → `user`/`password`, `tls-config` `passphrase` → `passphrase` (secrets go to the credential store); the files uploaded to a TLS config (`certdata`, `keydata`, `cadata`) become `certType: "pem"` with `cert`, the secret `keyPem` and `ca` (paths set beside them are dropped with a warning), and the export gives `certdata`/`cadata` back, never the key; other credentials are dropped with a warning. `http request` `authType` (`basic`, `digest`, `bearer`) carries over; without one a user means `basic`, as in older Node-RED. The export writes the user name back as `credentials.user` (`username` for `http proxy`), never a password |
+| unknown types | kept with their raw properties (minus `id`, `type`, `z`, `x`, `y`, `wires`, `credentials`) and reported in `warnings`. All outputs are kept (ports `output`, `"1"`, `"2"`, …), and so are the config nodes that any of their text properties names; one without `wires` carries `_configNode: true` in its config and is exported as a config node again. A type that an extension provides is not unknown: its credentials are taken over too, under the names its schema has. The flow deploys: a node of an unknown type is a placeholder with the status `unknown type: <type>` that drops its messages (one warning in the debug log; Complete nodes do not fire) |
 
 Warnings are de-duplicated with a count and returned by the import; the
 editor shows a preview (format, tabs, unsupported types) before importing
 and the warnings as a toast afterwards.
+
+The export (`?format=node-red`) starts with the definition, groups and
+nodes of every subflow the flow uses (also through other subflows), then
+the tab, its groups and nodes; members carry `g`. The Go-RED export carries
+the same subflows as `subflows: Subflow[]`. Either import creates every
+subflow of the file under a fresh id (importing the same file twice makes
+two copies) and answers with `subflows: [{subflowId, originalId, name}]`
+next to `flows`; a Node-RED file with only subflows is a valid import.
+
+## Node-RED admin API
+
+Next to `/api`, the server answers Node-RED's admin API at the root, so
+tools written for Node-RED (`node-red-admin`, deploy scripts, CI jobs) work
+against Go-RED. It sits behind the same middleware: origin policy, token or
+user login (`/flows`, `/flow/…`, `/nodes`, `/settings`, `/context/…` are
+protected; a `read` user may only `GET`), and `POST`/`PUT` of flows are
+rate limited like deploys. Errors are Node-RED's `{code, message}`.
+
+Flows travel as `flows.json` (converted by `internal/nodered`, see *Node-RED
+import and export*): Go-RED's flows are the tabs, in tab order; a flow that
+is not running is a tab with `disabled: true`, and a disabled tab that is
+posted is saved without running (its nodes keep their own `d`). Config
+nodes, which Go-RED copies into each flow that uses them, appear once. A
+stored secret is never sent: the node shows `credentials.has_<field>:
+true` (`has_password`, `has_keydata`, …), and a node posted without that
+credential keeps the stored value (send `""` to clear it). Tab and subflow
+IDs become flow IDs: today's 16-hex-digit IDs and Go-RED's own unchanged,
+older ones with a dot have it replaced by `-` (`1a2b3c4d.5e6f7` →
+`1a2b3c4d-5e6f7`), the same way every time, so posting the same file again
+updates the same flows; two IDs that collide that way are `400`.
+
+| Endpoint | Request | Response |
+|---|---|---|
+| `GET /flows` | header `Node-RED-API-Version: v1` (default) or `v2` | v1: the `flows.json` array; v2: `{flows, rev}`, `rev` a hash of the flows |
+| `POST /flows` | v1: a `flows.json` array; v2: `{flows, rev}` (an array is taken too). Header `Node-RED-Deployment-Type`: `full` (default) deploys every flow, `flows` only the flows that changed or do not run, `nodes` only the changed nodes of those (Go-RED's *modified nodes* deploy), `reload` restarts the running flows and ignores the body | v1 `204`, v2 `200 {rev}`. The body replaces the whole configuration: flows and subflows it does not hold are deleted. A `rev` other than the current one is `409 {code: "version_mismatch"}`. A flow that fails to deploy is saved anyway and answered with `400 {code: "deploy_failed"}` |
+| `GET /flow/{id}` | – | `{id, label, disabled, info, nodes, configs, subflows}`: the tab's nodes, the config nodes it uses (with `z` set to it) and the subflows it places; `global` gives `{id: "global", configs: [], subflows}` (all subflows; Go-RED has no global config nodes). A browser navigation (`Accept` with `text/html` and without `application/json`) gets the editor, whose route `/flow/{id}` this is too |
+| `POST /flow` | `{label, disabled?, info?, nodes, configs?, subflows?}` | `200 {id}`: a new flow (16 hex digits; an `id` in the body is ignored, as in Node-RED), deployed unless disabled |
+| `PUT /flow/{id}` | as `POST /flow` | `200 {id}`: the flow is replaced and redeployed (stopped if disabled); `404` for an unknown flow |
+| `DELETE /flow/{id}` | – | `204` |
+| `GET /nodes`, `GET /nodes/{module}`, `GET /nodes/{module}/{set}` | – | Node-RED's node sets, one per node type, in the module `go-red` (`{id: "go-red/inject", name, types: ["inject"], enabled: true, module, version, local: false, user: false}`), always as JSON |
+| `POST /nodes`, `PUT`/`DELETE /nodes/{module}…` | – | `400 {code: "not_supported"}`: the nodes are built in |
+| `GET /settings` | – | `{httpNodeRoot: "/", version, context: {default, stores}, flowEncryptionType: "user", user?: {username, permissions}}` |
+| `GET /context/global`, `GET /context/flow/{id}`, `GET /context/node/{id}` | `?store=` (optional) | every key of every store (or of `store`): `{<store>: {<key>: {msg, format}}}`; a `default` that only names another store is left out |
+| `GET /context/global/{key}`, `GET /context/flow/{id}/{key}`, `GET /context/node/{id}/{key}` | `?store=` (default: the default store) | `{msg, format}`, plus `store` when it is not the default; a missing key is `{msg: "(undefined)", format: "undefined"}` |
+| `DELETE /context/global/{key}`, `DELETE /context/flow/{id}/{key}`, `DELETE /context/node/{id}/{key}` | `?store=` | `204`; the key is gone for the running nodes too |
+
+Context values are shown as Node-RED's debug sidebar shows them: `msg` is
+always a string, `format` its type: `string[<length>]` (cut at 1000
+characters with `...`), `number`, `boolean`, `null`, `array[<length>]` and
+`Object` (as JSON), `buffer[<length>]` (hex). `{id}` of a flow is its ID
+(old-style IDs as above), of a node the ID of a node on a flow's top level;
+an unknown flow or node is `404`, an unknown store `400`. Only top-level
+keys are read or deleted (`a.b` is the key `a.b`).
+
+Writes through this API reach open editors like any other change. The
+flow's own settings (environment, concurrency) are Go-RED's and are kept
+when a flow is replaced. Not supported: Node-RED's editor HTML at `GET
+/nodes` (`Accept: text/html`), installing modules, `PUT /flow/global`, and
+a different `httpAdminRoot` (the API is always at the root).
 
 ## WebSocket
 
@@ -165,8 +743,9 @@ message, never silently dropped.
 | `unsubscribe` | `SubscribeRequest {flowId}` | none |
 | `flow:list` | – | `flow:list` |
 | `flow:get` | `{flowId}` | `flow:get` with a `Flow`, or `error` |
-| `state:sync` | – | `state:sync {flows: Flow[], nodeTypes: NodeMetadata[]}` |
-| `message:send` | `{flowId, nodeId, payload}` | injects `payload` at the node of a running flow; answers `message:send {status: "sent", flowId, nodeId}` or `error` |
+| `state:sync` | – | `state:sync {flows: Flow[], subflows: Subflow[], nodeTypes: NodeMetadata[]}` |
+| `subflow:list` | – | `subflow:list {subflows: Subflow[]}` |
+| `message:send` | `{flowId, nodeId, payload}` | hands `payload` (a message object) to the input of the node of a running flow, like a wire would; an inject node answers by sending its message. Answers `message:send {status: "sent", flowId, nodeId}` or `error` |
 | `ping` | – | `pong {message: "pong"}` |
 
 The editor subscribes to the flow it has open, unsubscribes from the previous
@@ -181,6 +760,7 @@ was away.
 | `flow:status` | `FlowStatusEvent {flowId, status, updatedAt?, deployedAt?, error?}` | after every REST mutation of the flow and every runtime change: deploy, undeploy, a deploy that failed (`status: "error"` with the reason in `error`), a flow that failed to restore at start-up |
 | `flow:list` | `{flows: FlowSummary[]}` | together with every `flow:status`, after create, import and delete |
 | `flow:delete` | `{flowId}` | after `DELETE /api/flows/{id}` |
+| `subflow:list` | `{subflows: Subflow[]}` | after every create, update and delete of a subflow, followed by `flow:list` |
 
 ### Server to subscribed clients
 
@@ -201,7 +781,7 @@ clears it or the flow is deleted. Undeploy therefore sends no per-node
 | `type` | `data` | When |
 |---|---|---|
 | `error` | `{error, message, ...context}` | `error` is a short stable code (`invalid payload`, `unknown message type`, `flow not found`, `failed to inject message`), `message` is readable, the context names what failed (`type`, `flowId`, `nodeId`) |
-| `pong`, `flow:get`, `flow:list`, `state:sync`, `message:send`, `flow:snapshot` | see above | answers to the client's own requests |
+| `pong`, `flow:get`, `flow:list`, `subflow:list`, `state:sync`, `message:send`, `flow:snapshot` | see above | answers to the client's own requests |
 
 `info` is reserved and not sent today.
 
@@ -209,12 +789,10 @@ clears it or the flow is deleted. Undeploy therefore sends no per-node
 
 `NodeStatus {fill?, shape?, text?, timestamp?}` follows Node-RED: `fill` is
 `red`, `green`, `yellow`, `blue` or `grey`; `shape` is `dot` or `ring`; an
-empty status hides the indicator. Nodes report through
-`NodeRuntime.ReportStatus(status, detail)`; the engine derives `fill` from
-the status word (`error`, `fail`, `disconnect`, `closed` → red;
-`connecting`, `waiting`, `pending`, `retry` → yellow; `connected`,
-`listening`, `ready`, `ok`, `running` → green; anything else → blue) and
-sets `text` to `status` plus `detail`. `http in` nodes share one listener
+empty status hides the indicator. Nodes set all three themselves through
+`NodeRuntime.Status(registry.Status{Fill, Shape, Text})`; the engine passes
+them through unchanged. A Status node in the same flow emits
+`msg.status = {fill, shape, text, source: {id, type}}` as Node-RED does. `http in` nodes share one listener
 (`GORED_HTTP_NODE_PORT`, default 1880). Reporting nodes today: `mqtt in`
 (`connecting`, then `connected <topic>`), `http in` (`listening <METHOD>
 <path> on <addr>`), `tcp in` (`listening <addr>`).
@@ -240,14 +818,42 @@ string → text), so older schemas keep working.
 |---|---|
 | `label`, `description`, `placeholder` | caption, help text under the field, input placeholder |
 | `group`, `order` | section heading and sort position |
-| `widget` | `text`, `textarea`, `number`, `boolean`, `select`, `typedInput`, `code`, `list`, `keyValue`, `credential`, `duration`, `json`, `stringList`, `nodeSelect` |
+| `widget` | `text`, `textarea`, `number`, `boolean`, `select`, `typedInput`, `code`, `list`, `keyValue`, `credential`, `duration`, `json`, `stringList`, `nodeSelect`, `time` (`HH:MM`), `weekdays` (checkboxes, stored as a cron list), `dashboard` (ID of a dashboard, empty for all), `point` (path of a data point, suggests the existing ones) |
 | `options` | labelled choices for `select` (`enum` is the unlabelled form) |
 | `language` | syntax of a `code` field: `javascript`, `json`, `mustache`, `text` |
-| `unit` | unit a `duration` value is stored in: `ms` or `s` (the widget converts) |
-| `typedInput` | `{types, default?}`; types are `msg`, `flow`, `global` (stored as `{type, path}`) and `str`, `num`, `bool`, `json`, `env` (stored as `{type, value}`) |
+| `unit` | unit a `duration` value is stored in: `ms`, `s` or `min` (the widget converts) |
+| `typedInput` | `{types, default?}`; types are `msg`, `flow`, `global` (stored as `{type, path}`) and `str`, `num`, `bool`, `json`, `bin`, `re`, `date`, `jsonata`, `env` (stored as `{type, value}`); the type `""` offers "nothing"; see *Typed values* below |
 | `items` | schema of one element of a `list` array |
 | `nodeTypes`, `multiple` | `nodeSelect` offers nodes of these types from the same flow; with `multiple` the value is an array of IDs |
+| `crossFlow` | `nodeSelect` also offers the `link in` nodes of other flows (`GET /api/links`), stored as `flowId:nodeId` |
 | `visibleWhen` | `{property, values}`: shown only while the other property's value, as a string, is one of `values` |
+
+### Typed values
+
+A typed value is `{type, value}` (a location is `{type, path}`; a value of
+type `msg`, `flow` or `global` may have `path` instead of `value`). What
+each type resolves to when the node runs:
+
+| Type | `value` | Result |
+|---|---|---|
+| `str` | text | the text |
+| `num` | a number | float |
+| `bool` | `true` / `false` | boolean |
+| `json` | JSON text | the decoded value |
+| `bin` | a JSON array of byte values or a JSON string | bytes |
+| `re` | a regular expression (Go RE2 syntax) | a compiled expression |
+| `date` | `""`, `iso` or `object` | the current time as milliseconds since 1970, an ISO 8601 string (UTC), or a date |
+| `jsonata` | a JSONata expression | the expression's result against the message, with `$flowContext(key[, store])`, `$globalContext(key[, store])`, `$env(name)` and `$clone(value)` bound |
+| `env` | a variable name | the variable (flow, group, subflow environment, then the process) |
+| `msg` | a property expression | the message property |
+| `flow`, `global` | a context key, optionally `#:(store)::key` | the context value |
+
+Property expressions follow Node-RED: dots separate keys, brackets hold an
+array index or a quoted key (`payload.items[0]["a b"]`). Writing creates
+missing objects and arrays on the way; a nested context key
+(`list[1]`) replaces the stored value with a changed copy. JSONata runs
+the reference implementation (`internal/jsonata`); a syntax error, an
+unparsable literal or a malformed property expression fails the deploy.
 
 `icon` is the kebab-case name of a Lucide icon (`"timer"`); the editor
 renders it from its own curated set and shows the category icon for
@@ -255,10 +861,12 @@ unknown names. Inline `<svg>` markup is accepted for third-party nodes and
 sanitized.
 
 Metadata-level fields: `outputsFrom {property, label?, min?}` makes the
-number of output ports follow an array property (one port per Switch
-rule; port IDs are the element indexes, `label` is a template such as
+number of output ports follow a config property: one port per element of
+an array (one per Switch rule, at least `min`) or as many as a number says
+(the Function node's `outputs`; `min` while it is missing). Port IDs are
+the indexes `"0"`, `"1"`, …; `label` is a template such as
 `{{operator}} {{value.value}}` in which a select property renders its
-option label), `color` overrides the category color on the canvas, `help`
+option label (a number property's ports are labelled 1, 2, …), `color` overrides the category color on the canvas, `help`
 is the node's documentation in Markdown and `defaultName` the canvas label
 of an unnamed node.
 
@@ -266,6 +874,43 @@ The editor validates on every keystroke and only enables *Done* while the
 config passes; the server keeps its own checks in each node's `SetConfig`
 and, for the shared rules, `registry.Schema.Validate`. A schema is checked
 for well-formedness by `registry.NodeMetadata.Check` in the node tests.
+
+## Deploy modes and revisions
+
+A deploy in mode `full` (the default) stops a running flow and starts every
+node anew. In mode `nodes` the flow keeps running and only nodes that
+changed since the last deploy are replaced: new and removed nodes, nodes
+whose type, name or config changed, and nodes whose config refers to such a
+node (a broker config node, for example), transitively. Moving a node or
+changing wires restarts nothing; wires are swapped in place. A replaced
+node stops taking messages (those on their way to it are dropped, as in a
+full deploy), its context ends, its event subscriptions are removed and it
+is closed; its node context stays, a removed node's is deleted. If a new
+node cannot be created nothing changes and the flow keeps running the
+previous version (`422`). A change that every node sees (the flow's name,
+environment or concurrency, its groups) and flows with subflow instances
+always deploy in full.
+
+Every `Flow` carries `revision`, which changes with every edit. The editor
+sends the revision its working copy is based on as `baseRevision`; a `409`
+means the flow was changed in another window or by another client. The
+editor then stops saving and asks whether to load the other version or to
+save its own over it (a save with the new `baseRevision`).
+
+## Links across flows
+
+A `link out` (mode `link`) or `link call` target is a node ID of the same
+flow or scope, or `flowId:nodeId` for a `link in` node at the top level of
+another running flow (flow IDs contain no `:`). A target in a flow that is
+not deployed drops the message (a `link call` fails at once). `link call`
+puts `{id, flow, event}` on the stack in `msg._linkSource`; a `link out` in
+mode `return` pops the last entry and the waiting `link call` sends the
+message on its output. Without a return within `timeout` seconds (default
+30, `0` waits forever) the call fails with an error a `catch` node handles;
+a later return is dropped. A dynamic `link call` takes `msg.target`, a
+`link in` ID or name, searched in its own scope first and then among the
+top-level `link in` nodes of every running flow; a name that matches
+several nodes is an error.
 
 ## Delivery guarantees
 

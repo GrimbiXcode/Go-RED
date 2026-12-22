@@ -1,11 +1,16 @@
 # Plan: Vollständige Node-Palette (Node-RED Core Parity)
 
+> **Historisch.** Dieser Plan ist umgesetzt (47 Node-Typen). Er bleibt als Begründung der
+> Scope-Schnitte einzelner Nodes stehen, auf die Code-Kommentare verweisen. Was für
+> Node-RED-Parität fehlt, steht in `docs/NODE_RED_PARITY_PLAN.md`; der aktuelle Stand der
+> Node-API in `docs/NODE_DEVELOPMENT.md`.
+
 ## Ziel
 
 Go-RED auf die vollständige **Core-Node-Palette** von Node-RED bringen, so wie sie in
 [`packages/node_modules/@node-red/nodes/core`](https://github.com/node-red/node-red/tree/main/packages/node_modules/%40node-red/nodes/core)
 des offiziellen `node-red/node-red`-Repos definiert ist. Dies ist ein **Plan-Dokument**
-(analog zu `docs/FRONTEND_NODE_RED_REDESIGN.md`) — es ändert keinen Code, sondern legt
+— es ändert keinen Code, sondern legt
 Inventar, Architektur-Lücken und Reihenfolge fest, aus denen einzelne PRs abgeleitet werden.
 
 Referenzstand: `node-red/node-red@main`, Verzeichnis `core/` mit 6 Unterordnern und 46

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { NodeEditTray } from '../components/NodeEditTray';
 import { useFlowStore } from '../store/flowStore';
+import { useNodeTypesStore } from '../store/nodeTypesStore';
 import type { NodeMetadata, Property } from '../types/generated';
 import type { Flow, FlowNode } from '../types/flow';
 
@@ -97,10 +98,9 @@ const flow: Flow = {
   },
   connections: [],
   status: 'draft',
-  config: { timeout: 30, maxConcurrency: 1, retryPolicy: { maxRetries: 0, backoff: 0, maxBackoff: 0, retryOn: [] }, environment: {} },
+  config: { maxConcurrency: 1, environment: {} },
   createdAt: '',
   updatedAt: '',
-  version: '1.0',
 };
 
 function renderTray(node: FlowNode) {
@@ -112,13 +112,14 @@ function renderTray(node: FlowNode) {
 
 describe('NodeEditTray', () => {
   beforeEach(() => {
-    useFlowStore.setState({ flow, nodeTypes: [switchType, httpInType, functionType] });
+    useFlowStore.setState({ flow });
+    useNodeTypesStore.setState({ nodeTypes: [switchType, httpInType, functionType] });
   });
 
   it('renders schema fields in order, with the name on top and rules editable in a list', () => {
     const { onSave } = renderTray(flow.nodes.sw);
     const tray = screen.getByTestId('node-config');
-    expect(within(tray).getByPlaceholderText('Optional display name')).toBeInTheDocument();
+    expect(within(tray).getByLabelText('Name')).toBeInTheDocument();
 
     const fields = within(tray).getAllByTestId(/^field-/).map((el) => el.getAttribute('data-testid'));
     expect(fields).toEqual(['field-property', 'field-rules', 'field-checkAll']);
@@ -127,6 +128,7 @@ describe('NodeEditTray', () => {
     // A new rule shows operator and value, but not the second value.
     fireEvent.click(screen.getByTestId('list-add-rules'));
     const item = screen.getByTestId('list-item-rules-0');
+    expect(within(item).getByText('Output 1')).toBeInTheDocument();
     expect(within(item).getByTestId('field-rules.0.operator')).toBeInTheDocument();
     expect(within(item).getByTestId('field-rules.0.value')).toBeInTheDocument();
     expect(within(item).queryByTestId('field-rules.0.value2')).not.toBeInTheDocument();
@@ -134,6 +136,7 @@ describe('NodeEditTray', () => {
     // The empty value is required, so Done is blocked with an inline error.
     const done = screen.getByTestId('config-done');
     expect(done).toBeDisabled();
+    fireEvent.blur(within(item).getByRole('textbox'));
     expect(within(item).getByTestId('field-error')).toHaveTextContent('Required');
 
     fireEvent.change(within(item).getByRole('textbox'), { target: { value: 'on' } });
@@ -159,6 +162,9 @@ describe('NodeEditTray', () => {
     const done = screen.getByTestId('config-done');
     expect(done).toBeDisabled();
     expect(screen.getByTestId('config-problems')).toHaveTextContent('1 problem');
+    // The asterisk says it; the error comes once the field is left empty.
+    expect(screen.queryByTestId('field-error')).not.toBeInTheDocument();
+    fireEvent.blur(screen.getByPlaceholderText('/hook'));
     expect(screen.getByTestId('field-error')).toHaveAttribute('data-field', 'path');
 
     fireEvent.change(screen.getByPlaceholderText('/hook'), { target: { value: '/e2e' } });
@@ -179,26 +185,112 @@ describe('NodeEditTray', () => {
     expect(onSave.mock.calls[0][0].config).toEqual({ method: 'POST', path: '/e2e', responseTimeoutMs: 5000, broker: 'b1' });
   });
 
-  it('edits code in CodeMirror and keeps description and enabled state on their tabs', () => {
+  it('converts a duration stored in minutes', () => {
+    const interval = prop({ type: 'number', default: 90, label: 'Interval', order: 1, widget: 'duration', unit: 'min' });
+    useNodeTypesStore.setState({ nodeTypes: [{ ...functionType, configSchema: { properties: { interval }, required: [] } }] });
+    const { onSave } = renderTray({ ...flow.nodes.fn, config: { interval: 90 } });
+    const duration = screen.getByTestId('duration-interval');
+    expect(within(duration).getByRole('spinbutton')).toHaveValue(90);
+    expect(within(duration).getByRole('combobox')).toHaveValue('min');
+    fireEvent.change(within(duration).getByRole('combobox'), { target: { value: 'h' } });
+    fireEvent.click(screen.getByTestId('config-done'));
+    expect(onSave.mock.calls[0][0].config).toEqual({ interval: 5400 });
+  });
+
+  it('edits code in CodeMirror and keeps notes and enabled state', () => {
     const { onSave } = renderTray(flow.nodes.fn);
     const editor = screen.getByTestId('code-editor');
     expect(editor).toHaveAttribute('data-language', 'javascript');
     expect(editor.querySelector('.cm-content')).toHaveTextContent('return input;');
 
-    fireEvent.click(screen.getByTestId('config-tab-description'));
-    fireEvent.change(screen.getByPlaceholderText('Notes about this node (Markdown)'), { target: { value: 'Doubles **everything**' } });
-    expect(screen.getByText('No help available for this node type.')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId('config-tab-appearance'));
+    fireEvent.click(screen.getByTestId('config-tab-help'));
+    fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'Doubles **everything**' } });
+    expect(screen.queryByTestId('node-type-help')).toBeNull();
     fireEvent.click(screen.getByLabelText('Enabled'));
 
     fireEvent.click(screen.getByTestId('config-done'));
     expect(onSave.mock.calls[0][0]).toMatchObject({ description: 'Doubles **everything**', disabled: true, config: { code: 'return input;', useMsg: false } });
   });
 
+  it('closes on Escape only while nothing was changed', () => {
+    const { onClose } = renderTray(flow.nodes.fn);
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'x' } });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: '' } });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('shows the node type help as Markdown', () => {
     renderTray(flow.nodes.sw);
-    fireEvent.click(screen.getByTestId('config-tab-description'));
+    fireEvent.click(screen.getByTestId('config-tab-help'));
     expect(screen.getByTestId('node-type-help').innerHTML).toContain('<strong>Routes messages</strong>');
+  });
+});
+
+describe('NodeEditTray credentials', () => {
+  const brokerType: NodeMetadata = {
+    id: 'mqtt-broker',
+    type: 'mqtt-broker',
+    name: 'MQTT Broker',
+    description: '',
+    category: 'config',
+    inputs: [],
+    outputs: [],
+    configSchema: {
+      properties: {
+        username: prop({ label: 'Username', order: 1, widget: 'text' }),
+        password: prop({ label: 'Password', order: 2, widget: 'credential' }),
+      },
+      required: [],
+    },
+    icon: '',
+    tags: [],
+  };
+  const broker: FlowNode = { id: 'b9', type: 'mqtt-broker', position: { x: 0, y: 0 }, config: { username: 'u', password: '__PWRD__' }, disabled: false };
+
+  beforeEach(() => {
+    useFlowStore.setState({ flow: { ...flow, nodes: { ...flow.nodes, b9: broker } } });
+    useNodeTypesStore.setState({ nodeTypes: [brokerType] });
+  });
+
+  it('shows a stored secret as stored, never as the marker, and sends the marker back unchanged', () => {
+    const { onSave } = renderTray(broker);
+    const input = within(screen.getByTestId('field-password')).getByPlaceholderText('Stored - type to replace');
+    expect(input).toHaveValue('');
+    fireEvent.click(screen.getByTestId('config-done'));
+    expect(onSave.mock.calls[0][0].config.password).toBe('__PWRD__');
+  });
+
+  it('replaces the secret when something is typed', () => {
+    const { onSave } = renderTray(broker);
+    const input = within(screen.getByTestId('field-password')).getByPlaceholderText('Stored - type to replace');
+    fireEvent.change(input, { target: { value: 'new-secret' } });
+    expect(input).toHaveValue('new-secret');
+    fireEvent.click(screen.getByTestId('config-done'));
+    expect(onSave.mock.calls[0][0].config.password).toBe('new-secret');
+  });
+
+  it('takes a multi-line secret such as a PEM key in a masked text area', () => {
+    const tlsType: NodeMetadata = {
+      ...brokerType,
+      id: 'tls-config',
+      type: 'tls-config',
+      configSchema: { properties: { keyPem: prop({ label: 'Private key', order: 1, widget: 'credential', multiline: true }) }, required: [] },
+    };
+    const tls: FlowNode = { id: 't9', type: 'tls-config', position: { x: 0, y: 0 }, config: { keyPem: '__PWRD__' }, disabled: false };
+    useFlowStore.setState({ flow: { ...flow, nodes: { ...flow.nodes, t9: tls } } });
+    useNodeTypesStore.setState({ nodeTypes: [tlsType] });
+    const { onSave } = renderTray(tls);
+    const area = within(screen.getByTestId('field-keyPem')).getByPlaceholderText('Stored - type to replace');
+    expect(area.tagName).toBe('TEXTAREA');
+    expect(area).toHaveAttribute('data-masked', 'true');
+    const key = '-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----';
+    fireEvent.change(area, { target: { value: key } });
+    fireEvent.click(screen.getByRole('button', { name: 'Show' }));
+    expect(area).not.toHaveAttribute('data-masked');
+    fireEvent.click(screen.getByTestId('config-done'));
+    expect(onSave.mock.calls[0][0].config.keyPem).toBe(key);
   });
 });

@@ -16,10 +16,14 @@
 // format most deployments don't use) - see docs/NODE_PALETTE_PLAN.md for
 // the documented scope cut. CertType "files"/"pem"/"env" cover the same
 // three ways Node-RED lets a cert/key/CA reach this node (a path on disk,
-// inline PEM text, or an env var holding PEM text).
+// inline PEM text, or an env var holding PEM text). Inline, the private key
+// is the secret property keyPem, so it lives in the credential store and
+// never in a flow file; the "key" property only holds a path or an env var
+// name.
 package tlsconfig
 
 import (
+	"bytes"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
@@ -41,11 +45,16 @@ type Node struct {
 	// environment variables holding PEM text). Default "files".
 	CertType string
 	Cert     string
-	Key      string
-	CA       string
+	// Key is the private key's path ("files") or env var name ("env").
+	Key string
+	// KeyPEM is the private key as PEM text ("pem"), a secret property.
+	KeyPEM string
+	CA     string
 	// ServerName overrides the TLS ServerName (SNI) sent to the peer;
 	// empty uses the connection's own target host.
 	ServerName string
+	// Passphrase decrypts an encrypted private key (a secret property).
+	Passphrase string
 	// VerifyServerCert, if false, sets InsecureSkipVerify - only for
 	// testing against a self-signed peer, never recommended in production.
 	VerifyServerCert bool
@@ -67,6 +76,13 @@ func (n *Node) TLSConfig() (*tls.Config, error) {
 		return nil, err
 	}
 
+	if n.Passphrase != "" {
+		if keyPEM, err = decryptKey(keyPEM, n.Passphrase); err != nil {
+			return nil, err
+		}
+	} else if bytes.Contains(keyPEM, []byte("ENCRYPTED")) {
+		return nil, fmt.Errorf("tls-config: the private key is encrypted; set the passphrase")
+	}
 	if len(certPEM) > 0 || len(keyPEM) > 0 {
 		cert, err := tls.X509KeyPair(certPEM, keyPEM)
 		if err != nil {
@@ -99,7 +115,7 @@ func (n *Node) loadMaterial() (certPEM, keyPEM, caPEM []byte, err error) {
 		}
 		return certPEM, keyPEM, caPEM, nil
 	case "pem":
-		return []byte(n.Cert), []byte(n.Key), []byte(n.CA), nil
+		return []byte(n.Cert), []byte(n.KeyPEM), []byte(n.CA), nil
 	case "env":
 		return []byte(os.Getenv(n.Cert)), []byte(os.Getenv(n.Key)), []byte(os.Getenv(n.CA)), nil
 	default:
@@ -118,13 +134,7 @@ func readIfSet(path string) ([]byte, error) {
 	return data, nil
 }
 
-// Execute exists only to satisfy registry.NodeExecutor - a config node has
-// no message inputs/outputs of its own and is never wired into a flow's
-// message path.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	return nil, fmt.Errorf("tls-config: config nodes have no message input")
-}
-
+// Validate checks the configuration; SetConfig calls it.
 func (n *Node) Validate() error {
 	switch n.CertType {
 	case "", "files", "pem", "env":
@@ -134,17 +144,9 @@ func (n *Node) Validate() error {
 	}
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"certType":         n.CertType,
-		"cert":             n.Cert,
-		"key":              n.Key,
-		"ca":               n.CA,
-		"servername":       n.ServerName,
-		"verifyServerCert": n.VerifyServerCert,
-	}
-}
-
+// SetConfig implements registry.Node. Config nodes have no ports and
+// implement nothing else; consumers reach them through
+// registry.NodeRuntime.GetNode.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.CertType = "files"
 	if ct, ok := config["certType"].(string); ok && ct != "" {
@@ -159,6 +161,8 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 	if v, ok := config["ca"].(string); ok {
 		n.CA = v
 	}
+	n.KeyPEM, _ = config["keyPem"].(string)
+	n.Passphrase, _ = config["passphrase"].(string)
 	if v, ok := config["servername"].(string); ok {
 		n.ServerName = v
 	}
@@ -170,71 +174,82 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("tls-config", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("tls-config", func() registry.Node {
 		return &Node{CertType: "files", VerifyServerCert: true}
 	}, registry.NodeMetadata{
 		ID:          "tls-config",
 		Type:        "tls-config",
 		Name:        "TLS Config",
-		Description: "Reusable TLS certificate/key/CA configuration, referenced by ID from http request/mqtt-broker/websocket-client",
+		Description: "Certificates and keys for TLS connections",
 		Category:    "config",
 		Inputs:      []registry.Port{},
 		Outputs:     []registry.Port{},
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
 				"certType": {
-					Type:        "string",
-					Description: "files (paths on disk), pem (literal PEM text), or env (env var names holding PEM text)",
-					Default:     "files",
-					Label:       "Source",
-					Order:       1,
-					Widget:      "select",
-					Options:     []registry.Option{{Value: "files", Label: "File paths"}, {Value: "pem", Label: "PEM text"}, {Value: "env", Label: "Environment variables"}},
+					Type:    "string",
+					Default: "files",
+					Label:   "Source",
+					Order:   1,
+					Widget:  "select",
+					Options: []registry.Option{{Value: "files", Label: "File paths"}, {Value: "pem", Label: "PEM text"}, {Value: "env", Label: "Environment variables"}},
 				},
 				"cert": {
-					Type:        "string",
-					Description: "Client certificate: path, PEM text, or env var name depending on certType",
-					Default:     "",
-					Label:       "Certificate",
-					Order:       2,
-					Widget:      "textarea",
+					Type:    "string",
+					Default: "",
+					Label:   "Client certificate",
+					Order:   2,
+					Widget:  "textarea",
 				},
 				"key": {
 					Type:        "string",
-					Description: "Client private key: path, PEM text, or env var name depending on certType",
 					Default:     "",
-					Label:       "Private key",
+					Label:       "Client private key",
 					Order:       3,
-					Widget:      "textarea",
+					Widget:      "text",
+					VisibleWhen: &registry.Condition{Property: "certType", Values: []string{"files", "env"}},
+				},
+				"keyPem": {
+					Type:        "string",
+					Default:     "",
+					Label:       "Client private key",
+					Order:       4,
+					Widget:      "credential",
+					Multiline:   true,
+					VisibleWhen: &registry.Condition{Property: "certType", Values: []string{"pem"}},
 				},
 				"ca": {
-					Type:        "string",
-					Description: "CA certificate: path, PEM text, or env var name depending on certType",
-					Default:     "",
-					Label:       "CA certificate",
-					Order:       4,
-					Widget:      "textarea",
+					Type:    "string",
+					Default: "",
+					Label:   "CA certificate",
+					Order:   5,
+					Widget:  "textarea",
+				},
+				"passphrase": {
+					Type:    "string",
+					Default: "",
+					Label:   "Passphrase",
+					Order:   6,
+					Widget:  "credential",
 				},
 				"servername": {
 					Type:        "string",
-					Description: "Override the TLS ServerName (SNI) sent to the peer",
 					Default:     "",
 					Label:       "Server name",
 					Placeholder: "as in the certificate",
-					Order:       5,
+					Order:       7,
 					Widget:      "text",
 				},
 				"verifyServerCert": {
-					Type:        "boolean",
-					Description: "Verify the peer's certificate (disable only for testing against a self-signed peer)",
-					Default:     true,
-					Label:       "Verify server certificate",
-					Order:       6,
-					Widget:      "boolean",
+					Type:    "boolean",
+					Default: true,
+					Label:   "Check the server's certificate",
+					Order:   8,
+					Widget:  "boolean",
 				},
 			},
 		},
-		Help: "**TLS material** for nodes that talk to servers over TLS (`http request`, `mqtt-broker`). Certificate, key and CA can be file paths, PEM text or environment variable names, depending on *Source*.",
+		Help: "**TLS material** for nodes that talk to servers over TLS (`http request`, `mqtt-broker`). Certificate, key and CA can be file paths, PEM text or environment variable names, depending on *Source*.\n\nThe passphrase opens an encrypted private key: PKCS#8 with PBES2/AES, or the older encrypted PEM form. A key given as PEM text is kept with the credentials, not in the flow file. *Server name* replaces the name sent to the server (SNI) and checked in the certificate. Turn the check of the certificate off only for tests.",
 		Icon: "lock",
 		Tags: []string{"config", "tls", "ssl", "certificate"},
 	})

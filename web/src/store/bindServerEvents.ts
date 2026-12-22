@@ -2,6 +2,9 @@ import { wsClient } from '../lib/wsClient';
 import { useFlowStore } from './flowStore';
 import { useRuntimeStore } from './runtimeStore';
 import { notify } from './notificationStore';
+import { useSubflowStore } from './subflowStore';
+import { deployLink } from './editorActions';
+import i18n from '../i18n';
 
 /**
  * Routes server-originated WebSocket events into the stores, keeps the
@@ -25,6 +28,11 @@ export function bindServerEvents(): () => void {
     wsClient.subscribe('flow:list', (data) => {
       if (data && Array.isArray(data.flows)) {
         useFlowStore.getState().applyFlowList(data.flows);
+      }
+    }),
+    wsClient.subscribe('subflow:list', (data) => {
+      if (data && Array.isArray(data.subflows)) {
+        useSubflowStore.getState().applySubflows(data.subflows);
       }
     }),
     wsClient.subscribe('flow:delete', (data) => {
@@ -56,6 +64,11 @@ export function bindServerEvents(): () => void {
     }),
     wsClient.subscribe('error', (data) => {
       const message = (data && (data.message || data.error)) || 'Server error';
+      // The running version of the flow does not have the node like this (engine.InjectMessage).
+      if (data?.error === 'failed to inject message' && /not deployed|not found|is disabled|has no input/.test(message)) {
+        notify('info', i18n.t('toast.nodeNotRunning'), undefined, deployLink());
+        return;
+      }
       notify('error', String(message));
     }),
   ];
@@ -84,6 +97,11 @@ export function bindServerEvents(): () => void {
   const unsubscribeConnection = wsClient.onStateChange((state) => {
     if (state.connected && !wasConnected && subscribedFlowId) {
       void wsClient.send('subscribe', { flowId: subscribedFlowId }).catch(() => undefined);
+    }
+    if (state.connected && !wasConnected) {
+      // A save that failed while the server was away is made up for.
+      const { saveState, flushSave } = useFlowStore.getState();
+      if (saveState === 'error') void flushSave();
     }
     wasConnected = state.connected;
   });

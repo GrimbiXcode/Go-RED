@@ -1,49 +1,25 @@
 # web/src/hooks
 
-Two hooks exist: `useWebSocket` and `useEditorShortcuts`. Application
+Three hooks exist: `useConnectionState`, `useEditorShortcuts` and `useEscape`. Application
 state does not live in hooks; it lives in the Zustand stores under
 `src/store/`. Hooks here only bind browser or connection concerns to React.
-`index.ts` re-exports both.
+There is no barrel file; import each hook from its module.
 
-## `useWebSocket.ts`
-
-```ts
-export function useWebSocket(): WebSocketHook;
-
-export interface WebSocketHook {
-  state: WebSocketState; // ConnectionState: { connected, connecting, error, attempts }
-  sendMessage: (type: WebSocketMessageType, data: any, options?: SendMessageOptions) => Promise<void>;
-  sendRawMessage: (message: WebSocketMessage, options?: SendMessageOptions) => Promise<void>;
-  subscribe: (type: WebSocketMessageType, callback: (data: any) => void) => () => void;
-  unsubscribe: (type: WebSocketMessageType, callback: (data: any) => void) => void;
-  reconnect: () => void;
-  close: () => void;
-}
-```
-
-- Takes no arguments. The URL comes from `getWebSocketUrl()` in
-  `utils/api.ts` (`ws(s)://<page host>/ws`).
-- A thin binding over the singleton `wsClient` (`src/lib/wsClient.ts`)
-  through `useSyncExternalStore`. Calling it in any number of components
-  never opens a second socket; its effect calls `wsClient.connect()`, which
-  is a no-op while the socket is open or opening.
-- All returned functions are stable across renders and safe as effect
-  dependencies. `subscribe` returns the unsubscribe function; return it from
-  the effect.
-- `sendMessage(type, data)` builds the `{ type, data, timestamp }` envelope.
-  The promise resolves once sent and rejects after `options.timeout`
-  (default 5 s) if the socket does not open, or immediately after `close()`.
-- Server events that feed stores are not subscribed here but in
-  `store/bindServerEvents.ts`. Components use this hook for the connection
-  state (`WebSocketStatus`) or for one-off sends; the inject button sends
-  `message:send` directly through `wsClient`.
-
-Typical use:
+## `useConnectionState.ts`
 
 ```ts
-const { state, subscribe } = useWebSocket();
-useEffect(() => subscribe('flow:status', (data) => { /* ... */ }), [subscribe]);
+export function useConnectionState(): ConnectionState; // { connected, connecting, error, attempts }
 ```
+
+- The state of the singleton `wsClient` (`src/lib/wsClient.ts`) through
+  `useSyncExternalStore(wsClient.onStateChange, wsClient.getState)`; the
+  component re-renders on every change, `attempts` included.
+- It neither opens nor closes the socket. `store/bindServerEvents.ts`
+  (mounted once by `App.tsx`) calls `wsClient.connect()` and routes every
+  server event into the stores; no component subscribes to WebSocket
+  messages itself.
+- Its one user is `components/WebSocketStatus.tsx`. One-off sends go
+  through `wsClient` directly (the inject button sends `message:send`).
 
 ## `useEditorShortcuts.ts`
 
@@ -72,7 +48,19 @@ handlers that are absent leave the browser default in place. Mounted once by
 
 Keys handled elsewhere: arrows (nudge), Ctrl/Cmd+A (select all), zoom and
 delete in `components/FlowCanvas.tsx`; `/` (focus search) in
-`components/NodePalette.tsx`; Escape in the dialogs and menus themselves.
+`components/NodePalette.tsx`; Escape in `useEscape` (dialogs and trays) and
+in the menus themselves.
+
+## `useEscape.ts`
+
+```ts
+export function useEscape(onEscape: () => void, active?: boolean): void;
+```
+
+Escape for dialogs and trays: only the newest open one gets it, and not
+while a menu is open or a widget used the key (`defaultPrevented`). Callers
+with changed fields ignore it, so Escape never throws input away; a handler
+that does nothing blocks it for everything underneath (`ConflictDialog`).
 
 ## Adding a hook
 
@@ -80,8 +68,8 @@ delete in `components/FlowCanvas.tsx`; `/` (focus search) in
   stores. Data and editing logic go into `src/store/` or `src/lib/` so they
   are testable without React and reachable from non-component code
   (`editorActions` is called from menus, shortcuts and the header alike).
-- Name it `useX.ts`, export it from `index.ts`, return stable callbacks
-  (`useCallback`/`useMemo`) and remove every listener in the effect cleanup.
+- Name it `useX.ts`, return stable callbacks (`useCallback`/`useMemo`) and
+  remove every listener in the effect cleanup.
 - Test the underlying logic as a plain module (the WebSocket client is
   tested in `test/wsClient.test.ts` without React); use `renderHook` from
   `@testing-library/react` only for React-specific behavior.
@@ -90,7 +78,6 @@ delete in `components/FlowCanvas.tsx`; `/` (focus search) in
 
 - `wsClient.subscribe('*', cb)` receives every message (the `*` member of
   `MessageType`); typed listeners run first.
-- Connection state changes are pushed through `onStateChange`; the hook's
-  `state` is the same object `wsClient.getState()` returns, so a component
-  that only needs `connected` should select it and not re-render on
-  `attempts`.
+- Connection state changes are pushed through `onStateChange`;
+  `useConnectionState` returns the same object `wsClient.getState()`
+  returns.

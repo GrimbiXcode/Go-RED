@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CopyPlus, Pencil, Plus, Trash2, X } from 'lucide-react';
 import type { FlowSummary } from '../types/api';
+import { isSummaryModified } from '../store/flowStore';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 
 export interface FlowTabsProps {
@@ -22,11 +23,6 @@ const statusDotClass: Record<string, string> = {
 
 function statusDot(status: string) {
   return statusDotClass[status] || 'bg-faint';
-}
-
-/** True when the draft differs from the running instance. */
-export function isModified(flow: FlowSummary): boolean {
-  return flow.status === 'running' && !!flow.deployedAt && flow.updatedAt > flow.deployedAt;
 }
 
 /**
@@ -147,7 +143,7 @@ export function FlowTabs({ flows, selectedFlowId, onSelectFlow, onCreateFlow, on
               ) : (
                 <span className="max-w-[10rem] truncate">{flow.name}</span>
               )}
-              {isModified(flow) && <span className="w-1.5 h-1.5 rounded-full bg-accent shrink-0" title={t('tabs.modified')} data-testid="tab-dirty" />}
+              {isSummaryModified(flow) && <span className="w-1.5 h-1.5 rounded-full bg-accent shrink-0" title={t('tabs.modified')} data-testid="tab-dirty" />}
               {isActive && !isRenaming && (
                 <span
                   role="button"

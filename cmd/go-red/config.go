@@ -13,6 +13,9 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
+	"github.com/GrimbiXcode/Go-RED/internal/extension"
 )
 
 // Config holds the server configuration. Values come from, in rising
@@ -32,9 +35,6 @@ type Config struct {
 	MaxInflight int `yaml:"maxInflight"`
 	// MaxMessages is the message queue size per flow.
 	MaxMessages int `yaml:"maxMessages"`
-	// MessageLog is how many routed messages are kept for GET /api/messages
-	// (0 disables the log).
-	MessageLog int `yaml:"messageLog"`
 	// LogLevel is debug, info, warn or error.
 	LogLevel string `yaml:"logLevel"`
 	// AuthToken, when set, is required as a bearer token on /api/*, /ws and
@@ -52,6 +52,102 @@ type Config struct {
 	// BackupInterval is the minimum age of the newest backup before a save
 	// makes another one.
 	BackupInterval time.Duration `yaml:"backupInterval"`
+	// ContextStorage configures the named context stores (Node-RED's
+	// contextStorage); empty means one memory store.
+	ContextStorage map[string]ContextStoreConfig `yaml:"contextStorage"`
+	// CredentialSecret encrypts credentials.json; empty means a generated
+	// key kept in the data directory (with a warning at startup).
+	CredentialSecret string `yaml:"credentialSecret"`
+	// ContextFlushInterval is how often localfilesystem context stores
+	// write changes, unless a store sets its own flushInterval.
+	ContextFlushInterval time.Duration `yaml:"contextFlushInterval"`
+	// AdminAuth configures users who log in to the editor and the admin
+	// API, as Node-RED's adminAuth setting does; only the config file sets
+	// it.
+	AdminAuth *AdminAuthConfig `yaml:"adminAuth"`
+	// Extensions are processes that provide more node types
+	// (docs/EXTENSIONS.md); only the config file sets them.
+	Extensions []extension.Config `yaml:"extensions"`
+
+	// ImportContext, set only on the command line, makes the server copy a
+	// Node-RED context directory into a context store and exit
+	// (importNodeREDContext). ImportContextFlows is that installation's
+	// flows.json, ImportContextStore the store to write to.
+	ImportContext      string `yaml:"-"`
+	ImportContextFlows string `yaml:"-"`
+	ImportContextStore string `yaml:"-"`
+	// HashPassword, set only on the command line, makes the server read a
+	// password from standard input, print its bcrypt hash for adminAuth and
+	// exit.
+	HashPassword bool `yaml:"-"`
+}
+
+// AdminAuthConfig is Node-RED's adminAuth setting in YAML:
+//
+//	adminAuth:
+//	  type: credentials
+//	  sessionExpiryTime: 604800   # seconds, default 7 days
+//	  users:
+//	    - username: admin
+//	      password: "$2a$08$..."  # bcrypt, see -hash-password
+//	      permissions: "*"        # or read, dashboard:<id>, dashboard:<id>:operate, or a list
+//	  default:
+//	    permissions: read         # what requests without a login may do
+type AdminAuthConfig struct {
+	Type              string            `yaml:"type"`
+	SessionExpiryTime int               `yaml:"sessionExpiryTime"`
+	Users             []AdminUserConfig `yaml:"users"`
+	Default           *struct {
+		Permissions any `yaml:"permissions"`
+	} `yaml:"default"`
+}
+
+// AdminUserConfig is one user of AdminAuthConfig.
+type AdminUserConfig struct {
+	Username    string `yaml:"username"`
+	Password    string `yaml:"password"`
+	Permissions any    `yaml:"permissions"`
+}
+
+// users checks the users and returns them, with the permission of
+// requests that carry no login.
+func (a *AdminAuthConfig) users() (*adminauth.Users, adminauth.Permission, error) {
+	if a.Type != "" && a.Type != "credentials" {
+		return nil, "", fmt.Errorf("adminAuth: type %q is not supported (only credentials)", a.Type)
+	}
+	if a.SessionExpiryTime < 0 {
+		return nil, "", errors.New("adminAuth: sessionExpiryTime must not be negative")
+	}
+	if len(a.Users) == 0 {
+		return nil, "", errors.New("adminAuth: no users")
+	}
+	list := make([]adminauth.User, 0, len(a.Users))
+	for _, u := range a.Users {
+		p, err := adminauth.ParsePermission(u.Permissions)
+		if err != nil {
+			return nil, "", fmt.Errorf("adminAuth: user %q: %w", u.Username, err)
+		}
+		list = append(list, adminauth.User{Username: u.Username, PasswordHash: u.Password, Permission: p})
+	}
+	users, err := adminauth.NewUsers(list)
+	if err != nil {
+		return nil, "", err
+	}
+	anonymous := adminauth.PermissionNone
+	if a.Default != nil {
+		if anonymous, err = adminauth.ParsePermission(a.Default.Permissions); err != nil {
+			return nil, "", fmt.Errorf("adminAuth: default: %w", err)
+		}
+	}
+	return users, anonymous, nil
+}
+
+// sessionExpiry is how long a login lasts.
+func (a *AdminAuthConfig) sessionExpiry() time.Duration {
+	if a.SessionExpiryTime == 0 {
+		return adminauth.DefaultExpiry
+	}
+	return time.Duration(a.SessionExpiryTime) * time.Second
 }
 
 // defaultConfig is the configuration without any file, env or flag.
@@ -61,11 +157,12 @@ func defaultConfig() Config {
 		DataDir:        "data",
 		MaxInflight:    1024,
 		MaxMessages:    1000,
-		MessageLog:     0,
 		LogLevel:       "info",
 		RateLimit:      60,
 		BackupKeep:     5,
 		BackupInterval: 10 * time.Minute,
+
+		ContextFlushInterval: 30 * time.Second,
 	}
 }
 
@@ -95,24 +192,37 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	// keeps what file and environment said.
 	fs := flag.NewFlagSet("go-red", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	fs.String("config", file, "YAML config file (keys: port, dataDir, webDir, maxInflight, maxMessages, messageLog, logLevel, authToken, allowedOrigins, rateLimit, backupKeep, backupInterval)")
+	fs.String("config", file, "YAML config file (keys: port, dataDir, webDir, maxInflight, maxMessages, logLevel, authToken, allowedOrigins, rateLimit, backupKeep, backupInterval, credentialSecret, contextStorage, contextFlushInterval, adminAuth, extensions)")
 	fs.IntVar(&cfg.Port, "port", cfg.Port, "Port to listen on")
 	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "Directory for flow data")
 	fs.StringVar(&cfg.WebUIDir, "web-dir", cfg.WebUIDir, "Serve the editor from this directory instead of the embedded build (development)")
 	fs.IntVar(&cfg.MaxInflight, "max-inflight", cfg.MaxInflight, "Maximum concurrent node executions per flow (a flow's maxConcurrency overrides it)")
 	fs.IntVar(&cfg.MaxMessages, "max-messages", cfg.MaxMessages, "Message queue size per flow")
-	fs.IntVar(&cfg.MessageLog, "message-log", cfg.MessageLog, "Number of routed messages to keep for GET /api/messages (0 disables)")
 	fs.StringVar(&cfg.LogLevel, "log-level", cfg.LogLevel, "Log level: debug, info, warn, error")
 	fs.StringVar(&cfg.AuthToken, "auth-token", cfg.AuthToken, "Bearer token required on /api/*, /ws and /metrics (empty: no authentication)")
 	origins := fs.String("allowed-origins", strings.Join(cfg.AllowedOrigins, ","), "Comma-separated browser origins allowed to use the API cross-site, or * (the editor's own origin is always allowed)")
 	fs.IntVar(&cfg.RateLimit, "rate-limit", cfg.RateLimit, "Import and deploy requests allowed per client and minute (0 disables)")
 	fs.IntVar(&cfg.BackupKeep, "backup-keep", cfg.BackupKeep, "Backups to keep per flow file (0 disables)")
 	fs.DurationVar(&cfg.BackupInterval, "backup-interval", cfg.BackupInterval, "Minimum time between two backups of the same flow")
+	fs.StringVar(&cfg.CredentialSecret, "credential-secret", cfg.CredentialSecret, "Key that encrypts node credentials in credentials.json (empty: a generated key kept in the data directory)")
+	contextStorage := fs.String("context-storage", formatContextStorage(cfg.ContextStorage), "Context stores as name=module pairs (memory, localfilesystem), e.g. default=memory,file=localfilesystem; default=<name> makes another store the default")
+	fs.DurationVar(&cfg.ContextFlushInterval, "context-flush-interval", cfg.ContextFlushInterval, "How often localfilesystem context stores write changes")
+	fs.StringVar(&cfg.ImportContext, "import-context", "", "Copy a Node-RED localfilesystem context directory (<userDir>/context) into a context store and exit; run it with the server stopped, after importing the flows")
+	fs.StringVar(&cfg.ImportContextFlows, "import-context-flows", "", "The Node-RED flows.json that -import-context matches flows by (default: flows.json next to the context directory)")
+	fs.StringVar(&cfg.ImportContextStore, "import-context-store", "", "The localfilesystem context store -import-context writes to (default: default)")
+	fs.BoolVar(&cfg.HashPassword, "hash-password", false, "Read a password from standard input, print its bcrypt hash for adminAuth in the config file and exit")
 	showVersion := fs.Bool("version", false, "Print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return cfg, false, err
 	}
 	cfg.AllowedOrigins = splitList(*origins)
+	if *contextStorage != formatContextStorage(cfg.ContextStorage) {
+		stores, err := parseContextStorage(*contextStorage)
+		if err != nil {
+			return cfg, false, err
+		}
+		cfg.ContextStorage = stores
+	}
 
 	if err := cfg.validate(); err != nil {
 		return cfg, false, err
@@ -171,6 +281,16 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 			return nil
 		}
 	}
+	setDuration := func(dst *time.Duration) func(string) error {
+		return func(v string) error {
+			d, err := time.ParseDuration(v)
+			if err != nil {
+				return err
+			}
+			*dst = d
+			return nil
+		}
+	}
 	vars := []struct {
 		key   string
 		apply func(string) error
@@ -180,20 +300,22 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 		{"GORED_WEB_DIR", setString(&cfg.WebUIDir)},
 		{"GORED_MAX_INFLIGHT", setInt(&cfg.MaxInflight)},
 		{"GORED_MAX_MESSAGES", setInt(&cfg.MaxMessages)},
-		{"GORED_MESSAGE_LOG", setInt(&cfg.MessageLog)},
 		{"GORED_LOG_LEVEL", setString(&cfg.LogLevel)},
 		{"GORED_AUTH_TOKEN", setString(&cfg.AuthToken)},
+		{"GORED_CREDENTIAL_SECRET", setString(&cfg.CredentialSecret)},
 		{"GORED_ALLOWED_ORIGINS", func(v string) error { cfg.AllowedOrigins = splitList(v); return nil }},
 		{"GORED_RATE_LIMIT", setInt(&cfg.RateLimit)},
 		{"GORED_BACKUP_KEEP", setInt(&cfg.BackupKeep)},
-		{"GORED_BACKUP_INTERVAL", func(v string) error {
-			d, err := time.ParseDuration(v)
+		{"GORED_BACKUP_INTERVAL", setDuration(&cfg.BackupInterval)},
+		{"GORED_CONTEXT_STORAGE", func(v string) error {
+			stores, err := parseContextStorage(v)
 			if err != nil {
 				return err
 			}
-			cfg.BackupInterval = d
+			cfg.ContextStorage = stores
 			return nil
 		}},
+		{"GORED_CONTEXT_FLUSH_INTERVAL", setDuration(&cfg.ContextFlushInterval)},
 	}
 	for _, v := range vars {
 		value := getenv(v.key)
@@ -223,22 +345,43 @@ func (c Config) validate() error {
 	if c.Port < 1 || c.Port > 65535 {
 		return fmt.Errorf("port must be between 1 and 65535, got %d", c.Port)
 	}
+	names := map[string]bool{}
+	for _, x := range c.Extensions {
+		if err := x.Check(); err != nil {
+			return err
+		}
+		if names[x.Name] {
+			return fmt.Errorf("two extensions are named %q", x.Name)
+		}
+		names[x.Name] = true
+	}
 	if c.MaxInflight < 1 {
 		return fmt.Errorf("max-inflight must be at least 1, got %d", c.MaxInflight)
 	}
 	if c.MaxMessages < 1 {
 		return fmt.Errorf("max-messages must be at least 1, got %d", c.MaxMessages)
 	}
-	if c.MessageLog < 0 || c.RateLimit < 0 || c.BackupKeep < 0 || c.BackupInterval < 0 {
-		return errors.New("message-log, rate-limit, backup-keep and backup-interval must not be negative")
+	if c.RateLimit < 0 || c.BackupKeep < 0 || c.BackupInterval < 0 {
+		return errors.New("rate-limit, backup-keep and backup-interval must not be negative")
 	}
 	switch strings.ToLower(c.LogLevel) {
 	case "debug", "info", "warn", "warning", "error":
 	default:
 		return fmt.Errorf("log-level must be debug, info, warn or error, got %q", c.LogLevel)
 	}
+	if c.ContextFlushInterval < 0 {
+		return errors.New("context-flush-interval must not be negative")
+	}
+	if err := validateContextStorage(c.ContextStorage); err != nil {
+		return err
+	}
 	if err := validateToken(c.AuthToken); err != nil {
 		return err
+	}
+	if c.AdminAuth != nil {
+		if _, _, err := c.AdminAuth.users(); err != nil {
+			return err
+		}
 	}
 	for _, origin := range c.AllowedOrigins {
 		if origin == "*" {

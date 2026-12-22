@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/stretchr/testify/assert"
@@ -45,41 +46,24 @@ type stallingBroker struct{ client *stallingClient }
 
 func (b *stallingBroker) Client() mqtt.Client                 { return b.client }
 func (b *stallingBroker) OnConnect(handler func(mqtt.Client)) { handler(b.client) }
-func (b *stallingBroker) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	return nil, nil
-}
-func (b *stallingBroker) Validate() error                               { return nil }
-func (b *stallingBroker) GetConfig() map[string]interface{}             { return nil }
-func (b *stallingBroker) SetConfig(config map[string]interface{}) error { return nil }
+func (b *stallingBroker) SetConfig(map[string]any) error      { return nil }
 
 // Cancelling the flow context must (1) unblock an OnConnect handler still
 // waiting for its SUBACK so Start returns promptly, (2) unsubscribe the
 // topic on the shared client, and (3) stop the message callback from
-// emitting anything that arrives afterwards.
+// sending anything that arrives afterwards.
 func TestNode_Start_CancelUnblocksSubscribeAndUnsubscribes(t *testing.T) {
 	sc := &stallingClient{}
 	broker := &stallingBroker{client: sc}
-	rt := registry.NewNodeRuntime("f1", "mqttin-1", "mqtt in", nil, nil, nil, nil, func(nodeID string) (registry.NodeExecutor, bool) {
-		if nodeID == "b1" {
-			return broker, true
-		}
-		return nil, false
-	})
+	rt := runtimeWith("b1", broker)
 	ctx, cancel := context.WithCancel(registry.WithRuntime(context.Background(), rt))
 	defer cancel()
 
 	n := &Node{Broker: "b1", Topic: "sensors/temp"}
 
-	var mu sync.Mutex
-	emitted := 0
+	rec := &nodetest.Recorder{}
 	done := make(chan error, 1)
-	go func() {
-		done <- n.Start(ctx, func(map[string]interface{}) {
-			mu.Lock()
-			emitted++
-			mu.Unlock()
-		})
-	}()
+	go func() { done <- n.Start(ctx, rec) }()
 
 	var handler mqtt.MessageHandler
 	require.Eventually(t, func() bool {
@@ -100,7 +84,5 @@ func TestNode_Start_CancelUnblocksSubscribeAndUnsubscribes(t *testing.T) {
 	sc.mu.Unlock()
 
 	handler(sc, fakeMessage{topic: "sensors/temp", payload: []byte("late")})
-	mu.Lock()
-	assert.Equal(t, 0, emitted, "nothing should be emitted after the flow context ended")
-	mu.Unlock()
+	assert.Zero(t, rec.Len(), "nothing should be sent after the flow context ended")
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/subtle"
 	"errors"
 	"net"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
 )
 
 // The security baseline (docs/NEXT_LEVEL_PLAN.md, Phase 6):
@@ -45,7 +48,7 @@ const (
 )
 
 // tokenFromRequest extracts the presented token: the Authorization bearer
-// header, or for the WebSocket handshake a "gored.token.<token>"
+// header, or for a WebSocket handshake a "gored.token.<token>"
 // subprotocol or the access_token query parameter.
 func tokenFromRequest(r *http.Request) string {
 	if auth := r.Header.Get("Authorization"); auth != "" {
@@ -55,7 +58,7 @@ func tokenFromRequest(r *http.Request) string {
 		}
 		return ""
 	}
-	if r.URL.Path != "/ws" {
+	if r.URL.Path != "/ws" && !isLivePath(r.URL.Path) {
 		return ""
 	}
 	for _, proto := range strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ",") {
@@ -66,35 +69,181 @@ func tokenFromRequest(r *http.Request) string {
 	return r.URL.Query().Get("access_token")
 }
 
-// isProtectedPath says which paths the token guards. Health and version
-// stay public for probes, and the editor itself is static content.
-func isProtectedPath(p string) bool {
-	switch {
-	case p == "/api/health", p == "/api/version":
-		return false
-	case strings.HasPrefix(p, "/api/"), p == "/ws", p == "/metrics":
+// isPublicPath lists the endpoints anyone may call: health and version
+// for probes, and the endpoints to log in or pair a device.
+func isPublicPath(p string) bool {
+	switch p {
+	case "/api/health", "/api/version", "/auth/login", "/auth/token", "/auth/revoke", "/auth/device", "/auth/device/token":
 		return true
 	}
 	return false
 }
 
-// requireAuth answers protected requests without the token with 401.
-func requireAuth(token string, next http.Handler) http.Handler {
+// isProtectedPath says which paths the token guards. Health and version
+// stay public for probes, and the editor itself is static content.
+func isProtectedPath(p string) bool {
+	switch {
+	case isPublicPath(p):
+		return false
+	case strings.HasPrefix(p, "/api/"), p == "/ws", p == "/metrics", isAdminAPIPath(p):
+		return true
+	}
+	return false
+}
+
+// isProtectedRequest is isProtectedPath for a request: a browser loading
+// the editor at /flow/:id (also an admin API path) gets the page, which is
+// static content.
+func isProtectedRequest(r *http.Request) bool {
+	if strings.HasPrefix(r.URL.Path, "/flow/") && wantsEditorPage(r) {
+		return false
+	}
+	return isProtectedPath(r.URL.Path)
+}
+
+// identity is who a request comes from and what it may do.
+type identity struct {
+	// Username is the logged-in user or, with Device set, the name of the
+	// device; empty for the static token and for requests without a login.
+	Username string
+	// Device is the ID of a paired device.
+	Device string
+	// Anonymous says that the request has no login.
+	Anonymous  bool
+	Permission adminauth.Permission
+}
+
+type identityKey struct{}
+
+// identityOf returns the identity the middleware attached to r.
+func identityOf(r *http.Request) (identity, bool) {
+	id, ok := r.Context().Value(identityKey{}).(identity)
+	return id, ok
+}
+
+// authenticator guards the protected paths. A request is let through with
+// the static token (-auth-token, full permission), with the token of a
+// user session (adminAuth), with the token of a paired device or, without
+// any token, with the anonymous permission (adminAuth default). What the
+// permission does not allow (allowed) is 403.
+type authenticator struct {
+	static    []byte
+	users     *adminauth.Users
+	sessions  *adminauth.Sessions
+	devices   *adminauth.Devices
+	anonymous adminauth.Permission
+}
+
+// newAuthenticator returns nil when neither a token nor users are set.
+func newAuthenticator(opts routerOptions) *authenticator {
+	if opts.AuthToken == "" && opts.Users == nil {
+		return nil
+	}
+	a := &authenticator{users: opts.Users, sessions: opts.Sessions, devices: opts.Devices, anonymous: opts.AnonymousPermission}
+	if opts.AuthToken != "" {
+		a.static = []byte(opts.AuthToken)
+	}
+	if a.users != nil && a.sessions == nil {
+		a.sessions, _ = adminauth.OpenSessions("", 0)
+	}
+	if a.devices == nil {
+		a.devices, _ = adminauth.OpenDevices("")
+	}
+	return a
+}
+
+// identify works out who r comes from; ok is false for a token that is
+// not valid, or no token where a login is needed.
+func (a *authenticator) identify(r *http.Request) (identity, bool) {
+	token := tokenFromRequest(r)
 	if token == "" {
+		if a.anonymous != adminauth.PermissionNone {
+			return identity{Permission: a.anonymous, Anonymous: true}, true
+		}
+		return identity{}, false
+	}
+	if a.static != nil && subtle.ConstantTimeCompare([]byte(token), a.static) == 1 {
+		return identity{Permission: adminauth.PermissionAll}, true
+	}
+	if a.sessions != nil {
+		if sess, ok := a.sessions.Lookup(token); ok {
+			return identity{Username: sess.Username, Permission: sess.Permission}, true
+		}
+	}
+	if d, ok := a.devices.Lookup(token); ok {
+		return identity{Username: d.Name, Device: d.ID, Permission: d.Permission}, true
+	}
+	return identity{}, false
+}
+
+// readOnlyMethod reports whether a request with this method changes nothing.
+func readOnlyMethod(method string) bool {
+	return method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
+}
+
+// allowed reports whether p allows r. Rights for single dashboards open only
+// what is listed here, so a new endpoint is closed to them until somebody
+// decides otherwise.
+func allowed(p adminauth.Permission, r *http.Request) bool {
+	reading := readOnlyMethod(r.Method)
+	if p.CanWrite() || reading && p.CanRead() {
+		return true
+	}
+	// IDs of dashboards need no escaping; without this check the path here
+	// and the one the router matches could differ.
+	if r.URL.RawPath != "" {
+		return false
+	}
+	switch r.URL.Path {
+	case "/api/me", "/api/dashboards": // lists only what p may see
+		return reading
+	}
+	rest, ok := strings.CutPrefix(r.URL.Path, "/api/dashboards/")
+	if !ok {
+		return false
+	}
+	id, part, _ := strings.Cut(rest, "/")
+	switch part {
+	case "":
+		return reading && rest == id && p.CanView(id)
+	case "live", "history", "image":
+		return reading && p.CanView(id)
+	case "answers":
+		return r.Method == http.MethodPost && p.CanOperate(id)
+	case "commands":
+		return reading && p.CanView(id) || r.Method == http.MethodPost && p.CanOperate(id)
+	}
+	return false
+}
+
+// middleware answers protected requests without a valid login with 401,
+// and what the login does not allow with 403.
+func (a *authenticator) middleware(next http.Handler) http.Handler {
+	if a == nil {
 		return next
 	}
-	expected := []byte(token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !isProtectedPath(r.URL.Path) {
+		if !isProtectedRequest(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if subtle.ConstantTimeCompare([]byte(tokenFromRequest(r)), expected) != 1 {
+		id, ok := a.identify(r)
+		if !ok {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="go-red"`)
 			writeError(w, http.StatusUnauthorized, "authentication required")
 			return
 		}
-		next.ServeHTTP(w, r)
+		if !allowed(id.Permission, r) {
+			if id.Anonymous && !id.Permission.CanRead() {
+				// Somebody who logs in may be allowed to.
+				w.Header().Set("WWW-Authenticate", `Bearer realm="go-red"`)
+				writeError(w, http.StatusUnauthorized, "authentication required")
+				return
+			}
+			writeError(w, http.StatusForbidden, "permission denied")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), identityKey{}, id)))
 	})
 }
 
@@ -138,8 +287,8 @@ func crossOrigin(r *http.Request) bool {
 // allowed one gets CORS headers and its preflight answered.
 func corsMiddleware(allowed []string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		public := r.URL.Path == "/api/health" || r.URL.Path == "/api/version"
-		if !crossOrigin(r) || (!isProtectedPath(r.URL.Path) && !public) {
+		public := isPublicPath(r.URL.Path)
+		if !crossOrigin(r) || (!isProtectedRequest(r) && !public) {
 			// Same-origin requests and the editor's own static files need
 			// no policy; the API (public endpoints included) does.
 			next.ServeHTTP(w, r)
@@ -153,7 +302,7 @@ func corsMiddleware(allowed []string, next http.Handler) http.Handler {
 		h.Set("Access-Control-Allow-Origin", r.Header.Get("Origin"))
 		h.Add("Vary", "Origin")
 		h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+		h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Node-RED-API-Version, Node-RED-Deployment-Type")
 		h.Set("Access-Control-Max-Age", "600")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)

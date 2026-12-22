@@ -48,7 +48,7 @@ const enableEnvVar = "GORED_ENABLE_EXEC"
 // maxOutputBytes caps how much of stdout/stderr is captured per run.
 const maxOutputBytes = 1 << 20 // 1 MiB
 
-// waitDelay bounds how long Execute waits for the command's output pipes to
+// waitDelay bounds how long Receive waits for the command's output pipes to
 // close after the process itself has been killed (exec.Cmd.WaitDelay).
 const waitDelay = 5 * time.Second
 
@@ -67,10 +67,30 @@ type Node struct {
 	TimeoutMs int64
 }
 
-// Execute runs Command with Args (+ msg.payload if AppendPayload), and
-// returns a copy of input with payload set to captured stdout, "stderr" set
-// to captured stderr, and "exitCode" set to the process's exit code.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
+// Receive implements registry.InputNode: it runs Command with Args (+
+// msg.payload if AppendPayload) and sends msg on port 0 with payload set to
+// captured stdout, "stderr" set to captured stderr, and "exitCode" set to
+// the process's exit code. Cancelling ctx kills the command.
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	output, err := n.run(ctx, msg)
+	if err != nil {
+		return err
+	}
+	out.Send(0, output)
+	return nil
+}
+
+// Start implements registry.Starter: it shows on the node when the server
+// does not allow it to run commands. The flow still starts.
+func (n *Node) Start(ctx context.Context, _ registry.Output) error {
+	if rt, ok := base.Runtime(ctx); ok && os.Getenv(enableEnvVar) == "" {
+		rt.Status(registry.Status{Fill: "red", Shape: "ring", Text: "disabled on the server"})
+	}
+	return nil
+}
+
+// run executes the command for msg and returns msg with the results.
+func (n *Node) run(parent context.Context, msg registry.Msg) (registry.Msg, error) {
 	if os.Getenv(enableEnvVar) == "" {
 		return nil, fmt.Errorf("exec: disabled - set %s=1 on the Go-RED process to allow the exec node to run commands", enableEnvVar)
 	}
@@ -80,7 +100,7 @@ func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[strin
 
 	args := append([]string(nil), n.Args...)
 	if n.AppendPayload {
-		extra, err := payloadArgs(input["payload"])
+		extra, err := payloadArgs(msg["payload"])
 		if err != nil {
 			return nil, fmt.Errorf("exec: %w", err)
 		}
@@ -90,10 +110,6 @@ func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[strin
 	timeout := time.Duration(n.TimeoutMs) * time.Millisecond
 	if timeout <= 0 {
 		timeout = 30 * time.Second
-	}
-	parent, ok := ctx.(context.Context)
-	if !ok {
-		parent = context.Background()
 	}
 	execCtx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
@@ -134,11 +150,13 @@ func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[strin
 		}
 	}
 
-	output := base.CloneMap(input)
-	output["payload"] = stdout.String()
-	output["stderr"] = stderr.String()
-	output["exitCode"] = float64(exitCode)
-	return output, nil
+	if msg == nil {
+		msg = registry.Msg{}
+	}
+	msg["payload"] = stdout.String()
+	msg["stderr"] = stderr.String()
+	msg["exitCode"] = float64(exitCode)
+	return msg, nil
 }
 
 // payloadArgs converts msg.payload into extra argv entries: a bare string
@@ -190,6 +208,7 @@ func (w *limitedBuffer) Write(p []byte) (int, error) {
 
 func (w *limitedBuffer) String() string { return w.buf.String() }
 
+// Validate checks the configuration.
 func (n *Node) Validate() error {
 	if n.Command == "" {
 		return fmt.Errorf("exec: command is required")
@@ -200,19 +219,7 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	args := make([]interface{}, len(n.Args))
-	for i, a := range n.Args {
-		args[i] = a
-	}
-	return map[string]interface{}{
-		"command":       n.Command,
-		"args":          args,
-		"appendPayload": n.AppendPayload,
-		"timeoutMs":     n.TimeoutMs,
-	}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	if c, ok := config["command"].(string); ok {
 		n.Command = c
@@ -237,13 +244,13 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("exec", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("exec", func() registry.Node {
 		return &Node{TimeoutMs: 30000}
 	}, registry.NodeMetadata{
 		ID:          "exec",
 		Type:        "exec",
 		Name:        "Exec",
-		Description: "Runs a fixed external command (argv-based, never via a shell) and returns stdout/stderr/exit code. Disabled unless GORED_ENABLE_EXEC is set on the server - see package docs for the full security rationale.",
+		Description: "Runs a system command. Needs GORED_ENABLE_EXEC on the server.",
 		Category:    "function",
 		Inputs: []registry.Port{
 			{ID: "input", Name: "Input", Description: "Message that triggers the command", Required: true},
@@ -255,7 +262,6 @@ func init() {
 			Properties: map[string]registry.Property{
 				"command": {
 					Type:        "string",
-					Description: "Executable name or path (never taken from the message)",
 					Default:     "",
 					Label:       "Command",
 					Placeholder: "/usr/bin/uptime",
@@ -263,35 +269,32 @@ func init() {
 					Widget:      "text",
 				},
 				"args": {
-					Type:        "array",
-					Description: "Fixed extra arguments, in order",
-					Default:     []interface{}{},
-					Label:       "Arguments",
-					Order:       2,
-					Widget:      "stringList",
+					Type:    "array",
+					Default: []interface{}{},
+					Label:   "Arguments",
+					Order:   2,
+					Widget:  "stringList",
 				},
 				"appendPayload": {
-					Type:        "boolean",
-					Description: "Append msg.payload (string or array of strings) as trailing arguments",
-					Default:     false,
-					Label:       "Append msg.payload as extra argument",
-					Order:       3,
-					Widget:      "boolean",
+					Type:    "boolean",
+					Default: false,
+					Label:   "Append msg.payload as extra argument",
+					Order:   3,
+					Widget:  "boolean",
 				},
 				"timeoutMs": {
-					Type:        "number",
-					Description: "Maximum run time in milliseconds",
-					Default:     float64(30000),
-					Min:         base.FloatPtr(0),
-					Label:       "Timeout",
-					Order:       4,
-					Widget:      "duration",
-					Unit:        "ms",
+					Type:    "number",
+					Default: float64(30000),
+					Min:     base.FloatPtr(0),
+					Label:   "Timeout",
+					Order:   4,
+					Widget:  "duration",
+					Unit:    "ms",
 				},
 			},
 			Required: []string{"command"},
 		},
-		Help: "**Runs a system command** and emits its output: `msg.payload` is stdout, `msg.stderr` and `msg.rc` carry stderr and the exit code.",
+		Help: "**Runs a system command** and emits its output: `msg.payload` is stdout, `msg.stderr` and `msg.exitCode` carry stderr and the exit code.\n\nThe command is never taken from the message and runs without a shell; every argument is passed as it is. *Append msg.payload* takes a string or an array of strings. The node only runs when the environment variable `GORED_ENABLE_EXEC` is set on the server.",
 		Icon: "terminal",
 		Tags: []string{"function", "exec", "command", "shell"},
 	})

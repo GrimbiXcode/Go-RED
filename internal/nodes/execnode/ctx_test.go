@@ -3,6 +3,7 @@ package execnode
 import (
 	"context"
 	"errors"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"testing"
 	"time"
 
@@ -14,7 +15,7 @@ import (
 // timeout) must kill the running command and surface as an error wrapping
 // context.Canceled - not as a "successful" run with exit code -1, and not
 // as this node's own TimeoutMs message.
-func TestNode_Execute_CancelledContext_KillsCommand(t *testing.T) {
+func TestNode_Receive_CancelledContext_KillsCommand(t *testing.T) {
 	t.Setenv(enableEnvVar, "1")
 	n := &Node{Command: "sleep", Args: []string{"5"}, TimeoutMs: 10000}
 
@@ -25,11 +26,11 @@ func TestNode_Execute_CancelledContext_KillsCommand(t *testing.T) {
 	}()
 
 	start := time.Now()
-	out, err := n.Execute(ctx, map[string]interface{}{})
+	rec, err := nodetest.Run(ctx, n, map[string]interface{}{})
 	elapsed := time.Since(start)
 
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, context.Canceled), "error should wrap context.Canceled, got: %v", err)
-	assert.Nil(t, out)
+	assert.Equal(t, 0, rec.Len(), "nothing is sent for a cancelled run")
 	assert.Less(t, elapsed, 2*time.Second, "the command should be killed on cancel, not run to completion")
 }

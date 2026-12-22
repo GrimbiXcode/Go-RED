@@ -20,7 +20,10 @@ import (
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/cmd/go-red/websocket"
+	"github.com/GrimbiXcode/Go-RED/internal/dashboard"
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
+	"github.com/GrimbiXcode/Go-RED/internal/notices"
+	"github.com/GrimbiXcode/Go-RED/internal/points"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
@@ -77,6 +80,9 @@ func (g *generator) resolveType(t reflect.Type) string {
 	case reflect.Ptr:
 		return g.resolveType(t.Elem())
 	case reflect.Slice, reflect.Array:
+		if t.Elem().Kind() == reflect.Ptr {
+			return "(" + g.resolveType(t.Elem()) + " | null)[]"
+		}
 		return g.resolveType(t.Elem()) + "[]"
 	case reflect.Map:
 		return "Record<string, " + g.resolveType(t.Elem()) + ">"
@@ -161,8 +167,6 @@ func flowStatusValues() []string {
 		string(dto.FlowStatusDraft),
 		string(dto.FlowStatusRunning),
 		string(dto.FlowStatusError),
-		string(dto.FlowStatusDeploying),
-		string(dto.FlowStatusUndeploying),
 	}
 }
 
@@ -179,14 +183,60 @@ func main() {
 	g.registerEnum(reflect.TypeOf(dto.FlowStatus("")), "FlowStatus", flowStatusValues())
 
 	// Entry points; ensureStruct recursively pulls in every nested type
-	// (Position, NodeStatus, Node, Connection, RetryPolicy, FlowConfig, Port,
+	// (Position, NodeStatus, Node, Connection, FlowConfig, Port,
 	// Property, Schema, ...) so they don't need to be listed individually.
+	g.registerEnum(reflect.TypeOf(points.Kind("")), "PointKind", points.Kinds)
+	g.registerEnum(reflect.TypeOf(points.Level("")), "PointLevel", points.Levels)
+	g.registerEnum(reflect.TypeOf(notices.Level("")), "NoticeLevel", notices.Levels)
+	g.registerEnum(reflect.TypeOf(registry.FormFieldKind("")), "FormFieldKind", registry.FormFieldKinds)
+	g.registerEnum(reflect.TypeOf(registry.QuestionKind("")), "QuestionKind", registry.QuestionKinds)
+	g.registerEnum(reflect.TypeOf(points.ControlKind("")), "ControlKind", points.ControlKinds)
+	g.registerEnum(reflect.TypeOf(points.Guard("")), "ControlGuard", points.Guards)
+	g.registerEnum(reflect.TypeOf(points.CommandStatus("")), "CommandStatus", points.CommandStatuses)
+	g.registerEnum(reflect.TypeOf(dashboard.View("")), "TileView", dashboard.Views)
+	g.registerEnum(reflect.TypeOf(dashboard.Size("")), "TileSize", dashboard.Sizes)
+	g.registerEnum(reflect.TypeOf(dto.LiveMessageType("")), "LiveMessageType", dto.LiveMessageTypes)
 	g.ensureStruct(reflect.TypeOf(dto.Flow{}))
 	g.ensureStruct(reflect.TypeOf(dto.FlowSummary{}))
 	g.ensureStruct(reflect.TypeOf(dto.FlowCreateRequest{}))
 	g.ensureStruct(reflect.TypeOf(dto.FlowUpdateRequest{}))
-	g.ensureStruct(reflect.TypeOf(dto.Message{}))
+	g.ensureStruct(reflect.TypeOf(dto.Subflow{}))
+	g.ensureStruct(reflect.TypeOf(dto.LinkTarget{}))
+	g.ensureStruct(reflect.TypeOf(dto.SearchResponse{}))
+	g.ensureStruct(reflect.TypeOf(dto.ConfigNode{}))
+	g.ensureStruct(reflect.TypeOf(dto.DeployedFlow{}))
+	g.ensureStruct(reflect.TypeOf(dto.ScheduleResponse{}))
+	g.ensureStruct(reflect.TypeOf(dto.LibraryEntry{}))
+	g.ensureStruct(reflect.TypeOf(dto.LibraryItem{}))
+	g.ensureStruct(reflect.TypeOf(dto.ProjectVersion{}))
+	g.ensureStruct(reflect.TypeOf(dto.ProjectContent{}))
+	g.ensureStruct(reflect.TypeOf(dto.ProjectStatus{}))
+	g.ensureStruct(reflect.TypeOf(dto.ProjectRemoteRequest{}))
+	g.ensureStruct(reflect.TypeOf(dto.ProjectBranchRequest{}))
+	g.ensureStruct(reflect.TypeOf(dto.ProjectMergeRequest{}))
+	g.ensureStruct(reflect.TypeOf(dto.ProjectMergeResult{}))
+	g.ensureStruct(reflect.TypeOf(dto.SaveVersionRequest{}))
+	g.ensureStruct(reflect.TypeOf(dto.RestoreRequest{}))
+	g.ensureStruct(reflect.TypeOf(dto.LiveMessage{}))
+	g.ensureStruct(reflect.TypeOf(dto.DashboardSummary{}))
+	g.ensureStruct(reflect.TypeOf(dto.AddTileRequest{}))
+	g.ensureStruct(reflect.TypeOf(dto.CommandRequest{}))
+	g.ensureStruct(reflect.TypeOf(dto.DashboardRequest{}))
+	g.ensureStruct(reflect.TypeOf(dto.DashboardExport{}))
+	g.ensureStruct(reflect.TypeOf(dto.DashboardImport{}))
+	g.ensureStruct(reflect.TypeOf(dto.PointUsage{}))
+	g.ensureStruct(reflect.TypeOf(dto.AnswerRequest{}))
+	g.ensureStruct(reflect.TypeOf(dto.PointHistory{}))
+	g.ensureStruct(reflect.TypeOf(dto.LoggedCommand{}))
+	g.ensureStruct(reflect.TypeOf(dto.Access{}))
+	g.ensureStruct(reflect.TypeOf(dto.Device{}))
+	g.ensureStruct(reflect.TypeOf(dto.DeviceRequest{}))
+	g.ensureStruct(reflect.TypeOf(dto.PairingStart{}))
+	g.ensureStruct(reflect.TypeOf(dto.PairingRequest{}))
+	g.ensureStruct(reflect.TypeOf(dto.PairingResult{}))
 	g.ensureStruct(reflect.TypeOf(dto.DeployResponse{}))
+	g.ensureStruct(reflect.TypeOf(dto.DeployRequest{}))
+	g.ensureStruct(reflect.TypeOf(dto.DeployAllResponse{}))
 	g.ensureStruct(reflect.TypeOf(dto.ErrorResponse{}))
 	g.ensureStruct(reflect.TypeOf(dto.FlowStatusEvent{}))
 	g.ensureStruct(reflect.TypeOf(dto.NodeStatusEvent{}))

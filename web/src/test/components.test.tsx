@@ -2,7 +2,8 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { Header } from '../components/Header';
 import { FlowTabs } from '../components/FlowTabs';
-import { NodePalette } from '../components/NodePalette';
+import { NodePalette, filterNodeTypes } from '../components/NodePalette';
+import { useEditorStore } from '../store/editorStore';
 import { StatusBar } from '../components/StatusBar';
 import type { NodeMetadata } from '../types/node';
 import type { FlowSummary } from '../types/api';
@@ -92,6 +93,17 @@ describe('FlowTabs', () => {
     fireEvent.click(deleteButtons[0]);
     expect(onDeleteFlow).toHaveBeenCalledWith('b');
   });
+
+  it('marks running flows whose draft changed since the deploy', () => {
+    const withChanges: FlowSummary[] = [
+      { id: 'a', name: 'Alpha', status: 'running', nodeCount: 1, createdAt: '', updatedAt: '2026-01-01T00:00:10Z', deployedAt: '2026-01-01T00:00:05Z' },
+      { id: 'b', name: 'Beta', status: 'running', nodeCount: 1, createdAt: '', updatedAt: '2026-01-01T00:00:05Z', deployedAt: '2026-01-01T00:00:05Z' },
+      { id: 'c', name: 'Gamma', status: 'draft', nodeCount: 1, createdAt: '', updatedAt: '2026-01-01T00:00:10Z', deployedAt: '2026-01-01T00:00:05Z' },
+    ];
+    render(<FlowTabs flows={withChanges} selectedFlowId="a" onSelectFlow={noop} onCreateFlow={noop} onDeleteFlow={noop} />);
+    expect(screen.getAllByTestId('tab-dirty')).toHaveLength(1);
+    expect(screen.getByTestId('flow-tab-a')).toContainElement(screen.getByTestId('tab-dirty'));
+  });
 });
 
 describe('NodePalette', () => {
@@ -147,6 +159,22 @@ describe('NodePalette', () => {
     expect(screen.getByText('No nodes match your search')).toBeInTheDocument();
   });
 
+  it('asks the canvas for a node on a click or Enter', () => {
+    useEditorStore.setState({ pendingAdd: null });
+    render(<NodePalette nodeTypes={nodeTypes} loading={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Debug' }));
+    expect(useEditorStore.getState().pendingAdd).toBe('debug');
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Inject' }), { key: 'Enter' });
+    expect(useEditorStore.getState().pendingAdd).toBe('inject');
+    useEditorStore.setState({ pendingAdd: null });
+  });
+
+  it('ranks a match in the name before one in the description', () => {
+    const named = (type: string, name: string, description = '') => ({ ...nodeTypes[0], id: type, type, name, description, tags: [] });
+    const types = [named('tls-config', 'TLS Config', 'for mqtt'), named('mqtt-broker', 'MQTT Broker'), named('mqtt in', 'MQTT in'), named('mqtt', 'mqtt')];
+    expect(filterNodeTypes(types, 'mqtt').map((n) => n.type)).toEqual(['mqtt', 'mqtt-broker', 'mqtt in', 'tls-config']);
+  });
+
   it('puts the node type into the drag payload', () => {
     render(<NodePalette nodeTypes={nodeTypes} loading={false} />);
     const setData = vi.fn();
@@ -163,10 +191,9 @@ describe('StatusBar', () => {
     nodes: { a: { id: 'a', type: 'inject', position: { x: 0, y: 0 }, config: {}, disabled: false } },
     connections: [],
     status: 'draft' as const,
-    config: { timeout: 30, maxConcurrency: 1, retryPolicy: { maxRetries: 0, backoff: 0, maxBackoff: 0, retryOn: [] }, environment: {} },
+    config: { maxConcurrency: 1, environment: {} },
     createdAt: '',
     updatedAt: '',
-    version: '1.0',
   };
 
   it('shows the autosave state and the node counts', () => {

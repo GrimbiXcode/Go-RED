@@ -15,11 +15,9 @@ package dto
 type FlowStatus string
 
 const (
-	FlowStatusDraft       FlowStatus = "draft"
-	FlowStatusRunning     FlowStatus = "running"
-	FlowStatusError       FlowStatus = "error"
-	FlowStatusDeploying   FlowStatus = "deploying"
-	FlowStatusUndeploying FlowStatus = "undeploying"
+	FlowStatusDraft   FlowStatus = "draft"
+	FlowStatusRunning FlowStatus = "running"
+	FlowStatusError   FlowStatus = "error"
 )
 
 // Position is a node's location on the flow editor canvas.
@@ -64,24 +62,14 @@ type Connection struct {
 	TargetPort string `json:"targetPort,omitempty"`
 }
 
-// RetryPolicy is the wire representation of a flow's retry behavior.
-// Backoff/MaxBackoff are whole seconds (not the nanosecond time.Duration
-// used internally by internal/engine).
-type RetryPolicy struct {
-	MaxRetries int      `json:"maxRetries"`
-	Backoff    int      `json:"backoff"`
-	MaxBackoff int      `json:"maxBackoff"`
-	RetryOn    []string `json:"retryOn"`
-}
-
 // FlowConfig is the wire representation of a flow's configuration.
-// Timeout is whole seconds (not the nanosecond time.Duration used
-// internally by internal/engine).
 type FlowConfig struct {
-	Timeout        int               `json:"timeout"`
-	MaxConcurrency int               `json:"maxConcurrency"`
-	RetryPolicy    RetryPolicy       `json:"retryPolicy"`
-	Environment    map[string]string `json:"environment"`
+	// MaxConcurrency bounds the flow's concurrent node executions; 0 means
+	// the server default.
+	MaxConcurrency int `json:"maxConcurrency"`
+	// Environment holds the flow's environment variables (env typed
+	// values and NodeRuntime.Env read them before the process environment).
+	Environment map[string]string `json:"environment"`
 }
 
 // Flow is the canonical wire representation of a flow, used by every
@@ -94,12 +82,16 @@ type Flow struct {
 	Order       int             `json:"order,omitempty"`
 	Nodes       map[string]Node `json:"nodes"`
 	Connections []Connection    `json:"connections"`
-	Status      FlowStatus      `json:"status"`
-	Config      FlowConfig      `json:"config"`
-	CreatedAt   string          `json:"createdAt"`
-	UpdatedAt   string          `json:"updatedAt"`
-	DeployedAt  string          `json:"deployedAt,omitempty"`
-	Version     string          `json:"version"`
+	// Groups frame nodes on the canvas and give their members variables.
+	Groups     map[string]Group `json:"groups,omitempty"`
+	Status     FlowStatus       `json:"status"`
+	Config     FlowConfig       `json:"config"`
+	CreatedAt  string           `json:"createdAt"`
+	UpdatedAt  string           `json:"updatedAt"`
+	DeployedAt string           `json:"deployedAt,omitempty"`
+	// Revision changes with every edit; send it back as baseRevision to
+	// have PUT /api/flows/{id} refuse an update of a version changed since.
+	Revision string `json:"revision,omitempty"`
 }
 
 // FlowSummary is the canonical wire representation of a flow listing entry,
@@ -134,7 +126,12 @@ type FlowUpdateRequest struct {
 	Order       *int            `json:"order,omitempty"`
 	Nodes       map[string]Node `json:"nodes,omitempty"`
 	Connections []Connection    `json:"connections,omitempty"`
-	Config      *FlowConfig     `json:"config,omitempty"`
+	// Groups replaces the flow's groups when present; {} removes them all.
+	Groups map[string]Group `json:"groups,omitempty"`
+	Config *FlowConfig      `json:"config,omitempty"`
+	// BaseRevision is the revision the change was made on; when present
+	// and not the current one, the update is refused with 409.
+	BaseRevision *string `json:"baseRevision,omitempty"`
 }
 
 // DeployResponse is the response body of POST /api/flows/{id}/deploy and
@@ -147,7 +144,31 @@ type DeployResponse struct {
 	Message    string     `json:"message,omitempty"`
 }
 
+// DeployRequest is the body of POST /api/deploy. Mode is "full" (restart
+// every flow that is meant to run), "flows" (only those changed since
+// their last deploy) or "nodes" (those flows, restarting only their
+// modified nodes).
+type DeployRequest struct {
+	Mode string `json:"mode"`
+}
+
+// DeployAllResponse is the response of POST /api/deploy: one entry per
+// flow deployed, a failed one with status "error" and a message.
+type DeployAllResponse struct {
+	Mode    string           `json:"mode"`
+	Results []DeployResponse `json:"results"`
+}
+
 // ErrorResponse is the JSON body every REST error carries.
 type ErrorResponse struct {
 	Error string `json:"error"`
+	// Code names errors the editor explains in its own words.
+	Code string `json:"code,omitempty"`
+}
+
+// OnlyOrder reports whether the request moves the tab and changes nothing
+// else.
+func (r FlowUpdateRequest) OnlyOrder() bool {
+	return r.Order != nil && r.Name == nil && r.Description == nil && r.Nodes == nil &&
+		r.Connections == nil && r.Groups == nil && r.Config == nil
 }

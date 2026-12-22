@@ -1,12 +1,139 @@
 package nodered
 
 import (
+	"encoding/json"
+	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/GrimbiXcode/Go-RED/internal/engine"
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
 // Everything Node-RED puts on a node besides its configuration.
-var structuralKeys = map[string]bool{"id": true, "type": true, "z": true, "g": true, "name": true, "x": true, "y": true, "wires": true, "d": true, "info": true, "l": true}
+var structuralKeys = map[string]bool{"id": true, "type": true, "z": true, "g": true, "name": true, "x": true, "y": true, "wires": true, "d": true, "info": true, "l": true, "credentials": true}
+
+// credentialFields maps the credentials Node-RED keeps apart (flows_cred.json,
+// or a "credentials" object in an export made with them) to Go-RED config
+// properties, per node type. The password ones are secret properties
+// (registry.WidgetCredential) and end up in the encrypted credential store.
+var credentialFields = map[string]map[string]string{
+	"mqtt-broker":  {"user": "username", "password": "password"},
+	"http proxy":   {"username": "username", "password": "password"},
+	"http request": {"user": "user", "password": "password"},
+	"e-mail":       {"userid": "userid", "password": "password"},
+	"e-mail in":    {"userid": "userid", "password": "password"},
+	// Files uploaded in Node-RED's editor arrive as certdata/keydata/cadata;
+	// Go-RED keeps them inline (certType "pem"), the key as a secret.
+	"tls-config": {"passphrase": "passphrase", "certdata": "cert", "keydata": "keyPem", "cadata": "ca"},
+}
+
+// sameProperties are built-in types whose config properties have Node-RED's
+// names: importing and exporting them only converts the value types, as the
+// node's schema says.
+var sameProperties = map[string]bool{
+	"sqlitedb": true, "sqlite": true, "feedparse": true, "e-mail": true, "e-mail in": true,
+	"serial-port": true, "serial in": true, "serial out": true, "serial request": true,
+}
+
+// importSame copies the properties of a sameProperties type.
+func importSame(typ string, raw Raw, c map[string]interface{}, w *warnings) {
+	properties, _ := extensionProperties(typ)
+	for name, property := range properties {
+		value, ok := raw[name]
+		if !ok || property.Widget == registry.WidgetCredential {
+			continue
+		}
+		switch property.Type {
+		case "number":
+			if str(value) != "" {
+				c[name] = num(value)
+			}
+		case "boolean":
+			c[name] = boolean(value)
+		default:
+			c[name] = str(value)
+		}
+	}
+	switch typ {
+	case "sqlitedb":
+		if boolean(raw["ext"]) {
+			w.add("sqlitedb: loading SQLite extensions is not supported")
+		}
+	case "serial-port":
+		for _, pin := range []string{"cts", "dsr"} {
+			if v := str(raw[pin]); v != "" && v != "none" {
+				w.add("serial-port: %s is an input of the port and cannot be set", strings.ToUpper(pin))
+			}
+		}
+	case "e-mail":
+		c["to"] = str(raw["name"])
+	case "e-mail in":
+		c["checkOn"] = "interval"
+		if num(raw["inputs"]) > 0 {
+			c["checkOn"] = "input"
+		}
+	}
+}
+
+// exportSame is the reverse of importSame. Numbers become text, as
+// Node-RED's editor stores them.
+func exportSame(typ string, c map[string]interface{}, out Raw) {
+	properties, _ := extensionProperties(typ)
+	for name, property := range properties {
+		value, ok := c[name]
+		if !ok || property.Widget == registry.WidgetCredential {
+			continue
+		}
+		if property.Type == "number" {
+			value = str(num(value))
+		}
+		out[name] = value
+	}
+	if user := str(c["userid"]); user != "" {
+		delete(out, "userid")
+		out["credentials"] = map[string]interface{}{"userid": user}
+	}
+	switch typ {
+	case "e-mail":
+		out["name"] = str(c["to"])
+		delete(out, "to")
+	case "e-mail in":
+		out["inputs"] = 0.0
+		if c["checkOn"] == "input" {
+			out["inputs"] = 1.0
+		}
+		delete(out, "checkOn")
+	}
+}
+
+// extensionProperties returns the config properties of a type that
+// convertConfig has no mapping for but that is registered: an extension
+// provides it, with Node-RED's own property names.
+func extensionProperties(typ string) (map[string]registry.Property, bool) {
+	meta, err := registry.GetGlobalRegistry().GetMetadata(typ)
+	return meta.ConfigSchema.Properties, err == nil
+}
+
+// importCredentials copies the known credentials of a node into c and warns
+// about the rest.
+func importCredentials(typ string, raw Raw, c map[string]interface{}, w *warnings) {
+	creds, _ := raw["credentials"].(map[string]interface{})
+	if len(creds) == 0 {
+		return
+	}
+	fields := credentialFields[typ]
+	for k, v := range creds {
+		if isCredentialMarker(k) {
+			continue // has_password: stored, value not given
+		}
+		if target, ok := fields[k]; ok {
+			c[target] = str(v)
+			continue
+		}
+		w.add("%s: credential %q is not supported and was not imported", typ, k)
+	}
+}
 
 var unitMs = map[string]float64{
 	"milliseconds": 1, "ms": 1, "seconds": 1000, "s": 1000, "second": 1000, "minutes": 60000, "min": 60000, "minute": 60000,
@@ -20,30 +147,22 @@ var msUnit = map[string]float64{"second": 1000, "minute": 60000, "hour": 3600000
 // properties are kept so nothing is lost.
 func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bool) {
 	c := map[string]interface{}{}
+	if _, instance := engine.SubflowID(typ); instance {
+		// A subflow instance carries only its property overrides.
+		if env := convertEnv(raw["env"], w); len(env) > 0 {
+			c["env"] = envConfig(env)
+		}
+		return c, true
+	}
+	if sameProperties[typ] {
+		importSame(typ, raw, c, w)
+		importCredentials(typ, raw, c, w)
+		return c, true
+	}
 	switch typ {
 	case "inject":
-		payload, ptype := str(raw["payload"]), str(raw["payloadType"])
-		msg := map[string]interface{}{}
-		switch ptype {
-		case "date":
-			w.add("inject: payload type \"timestamp\" is not supported; the payload was left empty")
-			msg["payload"] = ""
-		case "num":
-			msg["payload"] = num(payload)
-		case "bool":
-			msg["payload"] = payload == "true"
-		case "json":
-			msg["payload"] = payload
-		default:
-			msg["payload"] = payload
-		}
-		if topic := str(raw["topic"]); topic != "" {
-			c["topic"] = topic
-		}
-		c["payload"] = msg
-		if repeat := num(raw["repeat"]); repeat > 0 {
-			c["interval"] = repeat * 1000
-		}
+		importInjectProps(raw, c, w)
+		importInjectSchedule(raw, c)
 		c["injectOnce"] = boolean(raw["once"])
 	case "debug":
 		complete := str(raw["complete"])
@@ -63,11 +182,23 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 	case "function":
 		c["code"] = str(raw["func"])
 		c["useMsg"] = true
-		if outputs := num(raw["outputs"]); outputs > 1 {
-			w.add("function: multiple outputs are not supported; only the first output is wired")
+		c["outputs"] = 1.0
+		if outputs, ok := raw["outputs"]; ok {
+			c["outputs"] = num(outputs)
+		}
+		c["initialize"] = str(raw["initialize"])
+		c["finalize"] = str(raw["finalize"])
+		c["timeout"] = num(raw["timeout"])
+		if libs, _ := raw["libs"].([]interface{}); len(libs) > 0 {
+			w.add("function: external modules (libs) are not supported; code using them fails until they are removed")
 		}
 	case "switch":
-		c["property"] = ref(propertyType(str(raw["propertyType"]), w, "switch"), str(raw["property"]))
+		switch pt := str(raw["propertyType"]); pt {
+		case "jsonata", "env":
+			c["property"] = typed(pt, str(raw["property"]))
+		default:
+			c["property"] = ref(propertyType(pt, w, "switch"), str(raw["property"]))
+		}
 		c["checkAll"] = str(raw["checkall"]) != "false"
 		var rules []interface{}
 		items, _ := raw["rules"].([]interface{})
@@ -109,6 +240,12 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 				converted["from"] = str(rule["from"])
 				converted["to"] = str(rule["to"])
 				converted["fromRegex"] = str(rule["fromt"]) == "re"
+				if ft := str(rule["fromt"]); ft != "" && ft != "str" && ft != "re" {
+					w.add("change: searching for a %s value is not supported; %q is searched as text", ft, str(rule["from"]))
+				}
+				if tt := str(rule["tot"]); tt != "" && tt != "str" {
+					w.add("change: replacing with a %s value is not supported; %q is used as text", tt, str(rule["to"]))
+				}
 			case "move":
 				converted["moveTo"] = ref(propertyType(str(rule["tot"]), w, "change"), str(rule["to"]))
 			case "delete":
@@ -194,9 +331,25 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		if str(raw["spltType"]) == "str" || str(raw["spltType"]) == "" {
 			c["separator"] = strings.NewReplacer(`\n`, "\n", `\t`, "\t").Replace(str(raw["splt"]))
 		}
-	case "join", "junction", "link in", "xml", "yaml":
+	case "join":
+		importJoin(raw, c, w)
+	case "junction", "link in", "xml", "yaml":
 	case "link out":
 		c["links"] = toInterfaces(stringList(raw["links"]))
+		c["mode"] = "link"
+		if str(raw["mode"]) == "return" {
+			c["mode"] = "return"
+		}
+	case "link call":
+		c["linkType"] = firstNonEmpty(str(raw["linkType"]), "static")
+		c["links"] = ""
+		if links := stringList(raw["links"]); len(links) > 0 {
+			c["links"] = links[0]
+		}
+		c["timeout"] = 30.0
+		if t := str(raw["timeout"]); t != "" {
+			c["timeout"] = num(t)
+		}
 	case "catch", "status", "complete":
 		if scope, ok := raw["scope"].([]interface{}); ok {
 			c["scope"] = toInterfaces(stringList(scope))
@@ -206,7 +359,14 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 	case "comment":
 		c["text"] = str(raw["info"])
 	case "sort":
-		c["property"] = ref("msg", firstNonEmpty(str(raw["target"]), "payload"))
+		if tt := str(raw["targetType"]); tt == "msg" {
+			w.add("sort: sorting an array inside a message is not supported; the node sorts message sequences (from split) by msg.payload")
+			c["property"] = ref("msg", "payload")
+		} else if str(raw["seqKeyType"]) == "jsonata" {
+			c["property"] = typed("jsonata", str(raw["seqKey"]))
+		} else {
+			c["property"] = ref("msg", firstNonEmpty(str(raw["seqKey"]), "payload"))
+		}
 		c["descending"] = str(raw["order"]) == "descending"
 	case "csv":
 		c["delimiter"] = firstNonEmpty(str(raw["sep"]), ",")
@@ -264,6 +424,17 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		}
 		if proxy := str(raw["proxy"]); proxy != "" {
 			c["proxy"] = proxy
+		}
+		// Node-RED flows from before authType had basic whenever a user
+		// was set.
+		c["authType"] = "none"
+		switch auth := str(raw["authType"]); auth {
+		case "basic", "digest", "bearer":
+			c["authType"] = auth
+		case "":
+			if creds, _ := raw["credentials"].(map[string]interface{}); str(creds["user"]) != "" {
+				c["authType"] = "basic"
+			}
 		}
 		headers := map[string]interface{}{}
 		if list, ok := raw["headers"].([]interface{}); ok {
@@ -333,6 +504,16 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		c["cert"] = str(raw["cert"])
 		c["key"] = str(raw["key"])
 		c["ca"] = str(raw["ca"])
+		if creds, _ := raw["credentials"].(map[string]interface{}); str(creds["certdata"]) != "" || str(creds["keydata"]) != "" || str(creds["cadata"]) != "" {
+			// Uploaded files win over paths, as in Node-RED; Go-RED has one
+			// source for all three, so the paths go.
+			if str(raw["cert"]) != "" || str(raw["key"]) != "" || str(raw["ca"]) != "" {
+				w.add("tls-config: uploaded certificates and file paths are mixed; only the uploaded ones were imported")
+			}
+			c["certType"] = "pem"
+			c["cert"], c["ca"] = "", ""
+			delete(c, "key")
+		}
 		c["servername"] = str(raw["servername"])
 		c["verifyServerCert"] = str(raw["verifyservercert"]) != "false"
 	case "http proxy":
@@ -344,36 +525,34 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 				c[k] = v
 			}
 		}
+		if props, ok := extensionProperties(typ); ok {
+			creds, _ := raw["credentials"].(map[string]interface{})
+			for k, v := range creds {
+				if _, defined := props[k]; defined && !isCredentialMarker(k) {
+					c[k] = v
+				}
+			}
+			return c, false
+		}
+		importCredentials(typ, raw, c, w)
 		return c, false
 	}
+	importCredentials(typ, raw, c, w)
 	return c, true
 }
 
 // exportConfig maps a Go-RED config back to Node-RED properties.
 func exportConfig(typ string, c map[string]interface{}) Raw {
 	out := Raw{}
+	if sameProperties[typ] {
+		exportSame(typ, c, out)
+		return out
+	}
 	switch typ {
 	case "inject":
-		msg, _ := c["payload"].(map[string]interface{})
-		payload := msg["payload"]
-		switch v := payload.(type) {
-		case float64:
-			out["payload"], out["payloadType"] = str(v), "num"
-		case bool:
-			out["payload"], out["payloadType"] = strconv.FormatBool(v), "bool"
-		case nil:
-			out["payload"], out["payloadType"] = "", "str"
-		default:
-			out["payload"], out["payloadType"] = str(v), "str"
-		}
-		out["topic"] = str(c["topic"])
-		if interval := num(c["interval"]); interval > 0 {
-			out["repeat"] = str(interval / 1000)
-		} else {
-			out["repeat"] = ""
-		}
+		exportInjectProps(c, out)
+		exportInjectSchedule(c, out)
 		out["once"] = boolean(c["injectOnce"])
-		out["crontab"] = ""
 	case "debug":
 		if str(c["output"]) == "full" {
 			out["complete"] = "true"
@@ -389,9 +568,19 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		}
 	case "function":
 		out["func"] = str(c["code"])
-		out["outputs"] = 1
+		out["outputs"] = 1.0
+		if n, ok := c["outputs"].(float64); ok {
+			out["outputs"] = n
+		}
+		out["initialize"] = str(c["initialize"])
+		out["finalize"] = str(c["finalize"])
+		out["timeout"] = num(c["timeout"])
+		out["libs"] = []interface{}{}
 	case "switch":
 		pt, path := refOf(c["property"])
+		if pt == "jsonata" || pt == "env" {
+			_, path = typedOf(c["property"])
+		}
 		out["property"], out["propertyType"] = path, pt
 		out["checkall"] = strconv.FormatBool(c["checkAll"] != false)
 		var rules []interface{}
@@ -497,8 +686,16 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 			out["property"] = path
 		}
 	case "link out":
-		out["links"] = toInterfaces(stringList(c["links"]))
-		out["mode"] = "link"
+		out["links"] = toInterfaces(exportLinks(c["links"]))
+		out["mode"] = firstNonEmpty(str(c["mode"]), "link")
+	case "link call":
+		out["links"] = toInterfaces(exportLinks(c["links"]))
+		out["linkType"] = firstNonEmpty(str(c["linkType"]), "static")
+		timeout := 30.0
+		if t, ok := c["timeout"]; ok {
+			timeout = num(t)
+		}
+		out["timeout"] = strconv.FormatFloat(timeout, 'f', -1, 64)
 	case "catch", "status", "complete":
 		scope := stringList(c["scope"])
 		if len(scope) == 0 {
@@ -508,9 +705,27 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		}
 	case "comment":
 		out["info"] = str(c["text"])
+	case "join":
+		if str(c["mode"]) == "reduce" {
+			out["mode"] = "reduce"
+			out["reduceExp"] = str(c["reduceExp"])
+			vt, v := typedOf(c["reduceInit"])
+			out["reduceInit"], out["reduceInitType"] = v, firstNonEmpty(vt, "num")
+			out["reduceRight"] = boolean(c["reduceRight"])
+			out["reduceFixup"] = str(c["reduceFixup"])
+		} else {
+			out["mode"] = "auto"
+		}
+		out["build"] = "object"
+		out["property"], out["propertyType"] = "payload", "msg"
 	case "sort":
-		_, path := refOf(c["property"])
-		out["target"], out["targetType"] = path, "msg"
+		out["target"], out["targetType"] = "", "seq"
+		if pt, path := refOf(c["property"]); pt == "jsonata" {
+			_, expr := typedOf(c["property"])
+			out["seqKey"], out["seqKeyType"] = expr, "jsonata"
+		} else {
+			out["seqKey"], out["seqKeyType"] = path, "msg"
+		}
 		if boolean(c["descending"]) {
 			out["order"] = "descending"
 		} else {
@@ -571,6 +786,14 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 			headers = []interface{}{}
 		}
 		out["headers"] = headers
+		if auth := str(c["authType"]); auth != "" && auth != "none" {
+			out["authType"] = auth
+		} else {
+			out["authType"] = ""
+		}
+		if user := str(c["user"]); user != "" {
+			out["credentials"] = map[string]interface{}{"user": user}
+		}
 	case "http response":
 		out["statusCode"] = str(num(c["statusCode"]))
 	case "mqtt in":
@@ -591,6 +814,11 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		out["cleansession"] = c["cleanSession"] != false
 		out["usetls"] = boolean(c["useTLS"])
 		out["protocolVersion"] = "4"
+		if user := str(c["username"]); user != "" {
+			// Node-RED keeps the user name with the credentials; the
+			// password is never exported.
+			out["credentials"] = map[string]interface{}{"user": user}
+		}
 	case "tcp in":
 		if c["server"] == false {
 			out["server"] = "client"
@@ -628,17 +856,36 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 	case "websocket-client":
 		out["path"] = str(c["url"])
 	case "tls-config":
-		out["cert"] = str(c["cert"])
-		out["key"] = str(c["key"])
-		out["ca"] = str(c["ca"])
+		if c["certType"] == "pem" {
+			// Node-RED keeps inline material as uploaded files; the key is
+			// a secret and never part of an export.
+			creds := map[string]interface{}{}
+			if cert := str(c["cert"]); cert != "" {
+				creds["certdata"] = cert
+			}
+			if ca := str(c["ca"]); ca != "" {
+				creds["cadata"] = ca
+			}
+			out["cert"], out["key"], out["ca"] = "", "", ""
+			if len(creds) > 0 {
+				out["credentials"] = creds
+			}
+		} else {
+			out["cert"] = str(c["cert"])
+			out["key"] = str(c["key"])
+			out["ca"] = str(c["ca"])
+		}
 		out["servername"] = str(c["servername"])
 		out["verifyservercert"] = c["verifyServerCert"] != false
 	case "http proxy":
 		out["url"] = str(c["url"])
 		out["noproxy"] = toInterfaces(stringList(c["noProxy"]))
+		if user := str(c["username"]); user != "" {
+			out["credentials"] = map[string]interface{}{"username": user}
+		}
 	default:
 		for k, v := range c {
-			if !structuralKeys[k] {
+			if !structuralKeys[k] && k != unknownConfigKey {
 				out[k] = v
 			}
 		}
@@ -649,6 +896,150 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 var switchOperators = map[string]bool{
 	"eq": true, "neq": true, "lt": true, "lte": true, "gt": true, "gte": true, "btwn": true, "cont": true, "regex": true,
 	"true": true, "false": true, "null": true, "nnull": true, "empty": true, "nempty": true, "else": true,
+	"jsonata_exp": true,
+}
+
+// importJoin maps the join node: automatic mode and reduce mode carry
+// over; manual mode (assemble by count, timeout or msg.complete) is not
+// supported and becomes automatic with a warning.
+func importJoin(raw Raw, c map[string]interface{}, w *warnings) {
+	switch mode := str(raw["mode"]); mode {
+	case "reduce":
+		c["mode"] = "reduce"
+		c["reduceExp"] = str(raw["reduceExp"])
+		c["reduceInit"] = typed(valueType(firstNonEmpty(str(raw["reduceInitType"]), "num"), w), str(raw["reduceInit"]))
+		c["reduceRight"] = boolean(raw["reduceRight"])
+		c["reduceFixup"] = str(raw["reduceFixup"])
+	case "", "auto":
+		c["mode"] = "auto"
+	default:
+		w.add("join: mode %q is not supported; automatic mode (reassembling split sequences) was used", mode)
+		c["mode"] = "auto"
+	}
+}
+
+// importInjectProps maps Node-RED's inject properties ({p, v, vt}; the
+// payload and topic entries keep their values in the legacy payload,
+// payloadType and topic fields) to the configured message (literal values)
+// and typed props (timestamps, expressions, context, env, buffers).
+// Flows older than the props list only have the legacy fields.
+func importInjectProps(raw Raw, c map[string]interface{}, w *warnings) {
+	msg := map[string]interface{}{}
+	var props []interface{}
+	items, hasProps := raw["props"].([]interface{})
+	if !hasProps {
+		items = []interface{}{
+			map[string]interface{}{"p": "payload"},
+			map[string]interface{}{"p": "topic", "vt": "str"},
+		}
+	}
+	for _, item := range items {
+		m, _ := item.(map[string]interface{})
+		p := str(m["p"])
+		v, vt := str(m["v"]), str(m["vt"])
+		switch p {
+		case "":
+			continue
+		case "payload":
+			if _, own := m["v"]; !own {
+				v, vt = str(raw["payload"]), str(raw["payloadType"])
+			}
+		case "topic":
+			if _, own := m["v"]; !own {
+				v, vt = str(raw["topic"]), "str"
+			}
+			if vt == "" || vt == "str" {
+				if v != "" {
+					c["topic"] = v
+				}
+				continue
+			}
+		}
+		switch vt {
+		case "", "str":
+			msg[p] = v
+		case "num":
+			msg[p] = num(v)
+		case "bool":
+			msg[p] = v == "true"
+		case "json":
+			var decoded interface{}
+			if err := json.Unmarshal([]byte(v), &decoded); err == nil {
+				msg[p] = decoded
+				break
+			}
+			w.add("inject: property %q is not valid JSON; it was kept as text", p)
+			msg[p] = v
+		case "date", "jsonata", "bin", "env", "flow", "global":
+			props = append(props, map[string]interface{}{"property": p, "value": typed(vt, v)})
+		default:
+			w.add("inject: property %q has type %q, which is not supported; the value is used as text", p, vt)
+			msg[p] = v
+		}
+	}
+	c["payload"] = msg
+	if props != nil {
+		c["props"] = props
+	}
+}
+
+// exportInjectProps writes the configured message and props as Node-RED
+// inject properties, with the payload and topic also in the legacy fields
+// older Node-RED versions read.
+func exportInjectProps(c map[string]interface{}, out Raw) {
+	msg, _ := c["payload"].(map[string]interface{})
+	var props []interface{}
+	add := func(p, v, vt string) {
+		entry := map[string]interface{}{"p": p}
+		if p == "payload" {
+			out["payload"], out["payloadType"] = v, vt
+		} else if p == "topic" && vt == "str" {
+			out["topic"] = v
+		} else {
+			entry["v"], entry["vt"] = v, vt
+		}
+		if p == "topic" && vt == "str" {
+			entry["vt"] = "str"
+		}
+		props = append(props, entry)
+	}
+	keys := make([]string, 0, len(msg))
+	for k := range msg {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		switch v := msg[k].(type) {
+		case string:
+			add(k, v, "str")
+		case float64:
+			add(k, strconv.FormatFloat(v, 'f', -1, 64), "num")
+		case bool:
+			add(k, strconv.FormatBool(v), "bool")
+		default:
+			b, _ := json.Marshal(v)
+			add(k, string(b), "json")
+		}
+	}
+	items, _ := c["props"].([]interface{})
+	for _, item := range items {
+		m, _ := item.(map[string]interface{})
+		vt, v := typedOf(m["value"])
+		add(str(m["property"]), v, vt)
+	}
+	if topic := str(c["topic"]); topic != "" {
+		add("topic", topic, "str")
+	}
+	if _, ok := out["payload"]; !ok {
+		out["payload"], out["payloadType"] = "", "str"
+	}
+	if _, ok := out["topic"]; !ok {
+		out["topic"] = ""
+	}
+	if props == nil {
+		props = []interface{}{}
+	}
+	out["props"] = props
 }
 
 func propertyType(pt string, w *warnings, node string) string {
@@ -667,7 +1058,7 @@ func valueType(vt string, w *warnings) string {
 	switch vt {
 	case "", "str":
 		return "str"
-	case "num", "bool", "json", "env", "msg", "flow", "global":
+	case "num", "bool", "json", "env", "msg", "flow", "global", "jsonata", "date", "bin", "re":
 		return vt
 	default:
 		w.add("value type %q is not supported; the value is used as a string", vt)

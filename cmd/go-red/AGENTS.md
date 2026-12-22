@@ -1,6 +1,6 @@
 # cmd/go-red
 
-The HTTP server: flow engine, node registry, file state manager, REST API,
+The HTTP server: flow engine, node registry, flow store, REST API,
 WebSocket hub and the built editor in one binary. The wire contract (every
 route, payload and WebSocket message) is in `docs/PROTOCOL.md`.
 
@@ -8,12 +8,24 @@ route, payload and WebSocket message) is in `docs/PROTOCOL.md`.
 
 | File | Holds |
 |---|---|
-| `main.go` | `main` (config → logging → registry → state manager → engine → hub → `http.Server`; SIGINT/SIGTERM shutdown with a 30 s deadline), `newRouter`, the REST handlers, `webHandler`/`spaHandler`/`editorNotBuiltHandler`, `sanitizeString`, `writeJSON`/`writeError`/`writeEngineError`/`statusForError`, `decodeJSON` |
+| `main.go` | `main` (config → logging → registry → flow store (`openFlowStore`: flow files plus the encrypted credential store) → context stores → engine → hub → `http.Server`; SIGINT/SIGTERM shutdown with a 30 s deadline), `newRouter`, the REST handlers, `webHandler`/`spaHandler`/`editorNotBuiltHandler`, `sanitizeString`, `writeJSON`/`writeError`/`writeEngineError`/`statusForError`, `decodeJSON` |
 | `config.go` | `Config`, `defaultConfig`, `loadConfig`, `applyEnv`, `loadConfigFile`, `validate` |
-| `auth.go` | `validateToken`, `tokenFromRequest`, `isProtectedPath`, `requireAuth`, `originAllowed`, `corsMiddleware`, `rateLimiter` |
+| `contextimport.go` | `importNodeREDContext` (`-import-context`: a Node-RED context directory into a `localfilesystem` store, flows matched by node IDs, then exit), `fileStoreName` |
+| `contextstorage.go` | `ContextStoreConfig` (YAML object or alias string), `parseContextStorage`/`formatContextStorage` (flag and env form), `validateContextStorage`, `openContextStores` (builds the engine's `ContextStores`) |
+| `auth.go` | `validateToken`, `tokenFromRequest`, `isPublicPath`/`isProtectedPath`, `authenticator` (static token, user sessions, anonymous permission; `allowed` decides what a permission opens, `middleware` answers 401/403 and puts an `identity` into the request context, `identityOf`), `originAllowed`, `corsMiddleware`, `rateLimiter` |
+| `contextapi.go` | Node-RED's `/context` routes: `encodeContextValue` (`{msg, format}` as Node-RED's `util.encodeObject`), reads and deletes through `engine.OpenContext`; without a key every store of `DistinctContextStores` |
+| `adminapi.go` | Node-RED's admin API: `GET`/`POST /flows` (v1 array or v2 `{flows, rev}`, `Node-RED-Deployment-Type`), `GET`/`POST`/`PUT`/`DELETE /flow/{id}`, `GET /nodes…`, `GET /settings`; `nodeREDConfig` (all flows as `flows.json`, `has_<field>` markers), `adminImport` (IDs via `nodered.AdminID`), `applyResult` (replace or add, stored secrets kept by `keepSecrets`), `adminDeploy`; `wantsEditorPage` sends browser navigations to `/flow/{id}` to the editor; `adminMu` serializes the writes |
+| `login.go` | `GET /auth/login`, `POST /auth/token`, `POST /auth/revoke` (Node-RED's login endpoints), `openAdminAuth` (users and `.sessions.json` from `adminAuth`), `hashPasswordFromStdin` (`-hash-password`) |
+| `devices.go` | `GET /api/me`, `/api/devices`, pairing (`/auth/device…`), `permissionOf`, `sameLogin` (a live socket ends with its login) |
+| `access_test.go` | calls every route (`buildRouter` returns them) as a dashboard user; a new route is closed unless `allowed` in `auth.go` opens it |
+| `pointhistory.go` | history of a point, for any point or only what a dashboard shows |
+| `project.go`, `projectgit.go`, `projectmerge.go`, `projectapply.go` | versions; branches, remote and error codes; merge, revert, pick, reset and what conflicts are about; writing a version into the drafts (all or nothing, secrets parked) |
+| `dashboardedit.go` | create, publish, delete, export and import dashboards; `GET /api/point-usage`; points in flow exports |
+| `dashboards.go` | REST for data points and dashboards, `handleCommand` (operates a point), `handleLive` (`GET /api/dashboards/{id}/live`): one writer goroutine per socket that takes the newest values at most five times a second |
 | `ops.go` | `handleVersion` (`GET /api/version`), `handleMetrics` (`GET /metrics`, Prometheus text format written by hand) |
 | `websocket/hub.go` | `Hub`, `Client`, `WebSocketMessage`, the `MessageType` constants and `AllMessageTypes`, read/write pumps, per-client subscriptions |
 | `websocket/integration.go` | `WebSocketHandler`: forwards engine events to clients, answers client queries, `FlowChanged`/`FlowDeleted` |
+| `credentials_test.go` | secrets masked in responses, absent from exports and from every file, kept across a restart |
 | `main_test.go`, `config_test.go`, `security_test.go`, `ops_test.go`, `websocket/hub_test.go` | tests, see below |
 
 Node packages are registered by the blank imports in `main.go`; a new node
@@ -38,21 +50,42 @@ DELETE /api/flows/{id}
 POST   /api/flows/{id}/deploy     rate limited → dto.DeployResponse
 POST   /api/flows/{id}/undeploy   → dto.DeployResponse
 GET    /api/flows/{id}/export     ?format=node-red for a Node-RED export
+GET    /api/subflows              []dto.Subflow                (subflows.go)
+POST   /api/subflows              dto.Subflow → 201 dto.Subflow
+GET    /api/subflows/{id}         dto.Subflow
+PUT    /api/subflows/{id}         dto.Subflow (full replace) → dto.Subflow
+DELETE /api/subflows/{id}         409 while placed anywhere
 GET    /api/nodes                 []registry.NodeMetadata
 GET    /api/nodes/{type}
-GET    /api/messages              ?flowId=&limit= (empty unless -message-log > 0)
+GET    /flows                     Node-RED admin API (adminapi.go): flows.json, v1/v2
+POST   /flows                     rate limited; replaces everything, deploys
+GET    /flow/{id}                 one flow; browser navigation → the editor
+POST   /flow                      rate limited; adds a flow
+PUT    /flow/{id}                 rate limited; replaces a flow
+DELETE /flow/{id}
+GET    /nodes[/{module}[/{set}]]  node sets; POST/PUT/DELETE → 400 not_supported
+GET    /settings
+GET    /context/global[/{key}]    Node-RED context (contextapi.go), ?store=
+GET    /context/{flow|node}/{id}[/{key}]
+DELETE /context/global/{key}, /context/{flow|node}/{id}/{key}  → 204
+GET    /auth/login                public; login prompts or {}
+POST   /auth/token                public, rate limited; user name + password → access token
+POST   /auth/revoke               public; ends a token
 GET    /ws                        only when a WebSocketHandler was passed
 /                                 the editor (SPA fallback)
 ```
 
 The REST API is the only write path. After a successful create, update,
 delete or import the handler calls `Notifier.FlowChanged`/`FlowDeleted`
+(subflow changes: `Notifier.SubflowsChanged`, which broadcasts
+`subflow:list` and `flow:list`)
 (the `WebSocketHandler`, or `noopNotifier` when the router is built without
 one). Deploy and undeploy do not notify; their result reaches clients as the
 engine's `flow:status` event.
 
 Wire types live in `internal/dto` (`ToWire`, `ToWireSummary`,
-`FlowUpdateRequest.ApplyTo`, `PopulateFromWire`); handlers never expose
+`FlowUpdateRequest.ApplyTo`, `PopulateFromWire`, `SubflowToWire`,
+`SubflowFromWire`, `GroupsToWire`/`GroupsFromWire`); handlers never expose
 `engine.Flow` directly. `go generate ./internal/dto/...` turns those types
 plus `AllMessageTypes` into `web/src/types/generated.ts`.
 
@@ -88,9 +121,13 @@ levels, malformed tokens (`^[A-Za-z0-9._~-]{16,}$`) and origins that are not
 `scheme://host[:port]`. `-version` prints `main.version` (set with
 `-ldflags "-X main.version=..."`) and exits.
 
-Keys: port, dataDir, webDir, maxInflight, maxMessages, messageLog, logLevel,
-authToken, allowedOrigins, rateLimit, backupKeep, backupInterval (table in
-the root README). A new setting touches `Config`, `defaultConfig`,
+Keys: port, dataDir, webDir, maxInflight, maxMessages, logLevel,
+authToken, allowedOrigins, rateLimit, backupKeep, backupInterval,
+credentialSecret, contextStorage, contextFlushInterval, adminAuth, extensions (table in
+the root README; `adminAuth` is file only, checked by
+`AdminAuthConfig.users`). `-import-context`, `-import-context-flows` and
+`-import-context-store` are flags only (`yaml:"-"`): they turn the run
+into a one-off context import that exits; so does `-hash-password`. A new setting touches `Config`, `defaultConfig`,
 `applyEnv`, the flag list, `validate`, `config_test.go` and that table.
 
 ## The editor
@@ -160,7 +197,7 @@ constant because `cmd/gentypes` enumerates it by reflection):
 ## Tests
 
 - `newTestServer(t)` / `newTestServerWith(t, routerOptions{...})`
-  (`main_test.go`): a started engine with an in-memory `StateManager` and
+  (`main_test.go`): a started engine with an in-memory `FlowStore` and
   the real `newRouter` without a WebSocket handler, so tests hit exactly the
   routes `main` wires. An empty `WebDir` becomes a temp dir. Use
   `newTestServerWith` for auth, origin and rate-limit cases.

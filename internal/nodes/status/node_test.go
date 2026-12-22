@@ -1,94 +1,74 @@
 package status
 
 import (
-	"context"
-	"sync"
 	"testing"
-	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestNode_ConfigRoundTrip(t *testing.T) {
+func TestNode_SetConfig(t *testing.T) {
 	n := &Node{}
 	require.NoError(t, n.SetConfig(map[string]interface{}{"scope": []interface{}{"a"}}))
 	assert.Equal(t, []string{"a"}, n.Scope)
-	assert.Equal(t, map[string]interface{}{"scope": []interface{}{"a"}}, n.GetConfig())
 }
 
-func TestNode_Execute(t *testing.T) {
-	n := &Node{}
-	input := map[string]interface{}{"payload": 1}
-	output, err := n.Execute(nil, input)
-	require.NoError(t, err)
-	assert.Equal(t, input, output)
+func TestNode_InScope(t *testing.T) {
+	assert.True(t, (&Node{}).inScope("anything"), "empty scope matches every node")
+	n := &Node{Scope: []string{"a"}}
+	assert.True(t, n.inScope("a"))
+	assert.False(t, n.inScope("b"))
 }
 
-func TestNode_Start(t *testing.T) {
-	t.Run("emits a message for an in-scope status change", func(t *testing.T) {
-		n := &Node{}
-		bus := registry.NewEventBus()
-		rt := registry.NewNodeRuntime("flow-1", "status-1", "status", nil, nil, bus, nil, nil)
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		rtCtx := registry.WithRuntime(ctx, rt)
+func start(t *testing.T, n *Node) (*registry.EventBus, *nodetest.Recorder) {
+	bus := registry.NewEventBus()
+	rec := &nodetest.Recorder{}
+	rt := registry.NewNodeRuntime(registry.RuntimeOptions{FlowID: "flow-1", NodeID: "status-1", NodeType: "status", Events: bus})
+	nodetest.Start(t, n, rt, rec)
+	return bus, rec
+}
 
-		var mu sync.Mutex
-		var got map[string]interface{}
-		done := make(chan struct{})
-		go func() {
-			_ = n.Start(rtCtx, func(payload map[string]interface{}) {
-				mu.Lock()
-				got = payload
-				mu.Unlock()
-				close(done)
-			})
-		}()
-
-		time.Sleep(20 * time.Millisecond)
-		bus.PublishStatus(registry.NodeStatusEvent{
-			NodeID:   "mqtt-1",
-			NodeType: "mqtt in",
-			Status:   "connected",
-			Detail:   "broker.local:1883",
-		})
-
-		select {
-		case <-done:
-		case <-time.After(time.Second):
-			t.Fatal("emit was never called")
-		}
-
-		mu.Lock()
-		defer mu.Unlock()
-		st, ok := got["status"].(map[string]interface{})
-		require.True(t, ok)
-		assert.Equal(t, "connected", st["value"])
-		assert.Equal(t, "broker.local:1883", st["text"])
-		source, ok := got["source"].(map[string]interface{})
-		require.True(t, ok)
-		assert.Equal(t, "mqtt-1", source["id"])
+func TestNode_SendsNodeRedShapedStatus(t *testing.T) {
+	bus, rec := start(t, &Node{})
+	bus.PublishStatus(registry.NodeStatusEvent{
+		NodeID:   "mqtt-1",
+		NodeType: "mqtt in",
+		Status:   registry.Status{Fill: "green", Shape: "dot", Text: "connected broker.local:1883"},
 	})
 
-	t.Run("does not emit for an out-of-scope status change", func(t *testing.T) {
-		n := &Node{Scope: []string{"only-this-one"}}
-		bus := registry.NewEventBus()
-		rt := registry.NewNodeRuntime("flow-1", "status-1", "status", nil, nil, bus, nil, nil)
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		rtCtx := registry.WithRuntime(ctx, rt)
+	require.Equal(t, 1, rec.Len())
+	assert.Equal(t, registry.Msg{
+		"status": map[string]any{
+			"fill":  "green",
+			"shape": "dot",
+			"text":  "connected broker.local:1883",
+			"source": map[string]any{
+				"id":   "mqtt-1",
+				"type": "mqtt in",
+			},
+		},
+	}, rec.Last())
+}
 
-		called := false
-		go func() {
-			_ = n.Start(rtCtx, func(payload map[string]interface{}) { called = true })
-		}()
+func TestNode_ClearedStatus(t *testing.T) {
+	bus, rec := start(t, &Node{})
+	bus.PublishStatus(registry.NodeStatusEvent{NodeID: "n", NodeType: "t"})
+	require.Equal(t, 1, rec.Len())
+	st := rec.Last()["status"].(map[string]any)
+	assert.Equal(t, "", st["fill"])
+	assert.Equal(t, "", st["text"])
+}
 
-		time.Sleep(20 * time.Millisecond)
-		bus.PublishStatus(registry.NodeStatusEvent{NodeID: "someone-else", Status: "ok"})
-		time.Sleep(20 * time.Millisecond)
+func TestNode_IgnoresOutOfScopeAndOwnStatus(t *testing.T) {
+	bus, rec := start(t, &Node{Scope: []string{"only-this-one"}})
+	bus.PublishStatus(registry.NodeStatusEvent{NodeID: "someone-else", Status: registry.Status{Fill: "green", Text: "ok"}})
+	bus.PublishStatus(registry.NodeStatusEvent{NodeID: "status-1", Status: registry.Status{Text: "own"}})
+	assert.Zero(t, rec.Len())
+}
 
-		assert.False(t, called)
-	})
+func TestNode_StartWithoutRuntimeReturnsOnCancel(t *testing.T) {
+	stop := nodetest.Start(t, &Node{}, nil, &nodetest.Recorder{})
+	stop()
 }

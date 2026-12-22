@@ -23,7 +23,7 @@ flowchart LR
         WebUI["internal/webui<br/>embedded editor build"]
         Engine["internal/engine<br/>flows, dispatch, events"]
         Registry["internal/registry<br/>node types, schemas, NodeRuntime"]
-        Nodes["internal/nodes/*<br/>47 built-in nodes, shared base helpers"]
+        Nodes["internal/nodes/*<br/>61 built-in nodes, shared base helpers"]
         NodeRED["internal/nodered<br/>flows.json import/export"]
         State["internal/state<br/>flow files, backups, quarantine"]
     end
@@ -48,47 +48,57 @@ read-only queries (`docs/PROTOCOL.md`).
 1. **Flow Engine** (`internal/engine`) - flow lifecycle, message routing, runtime events
 2. **Node Registry** (`internal/registry`) - node types, their schemas and the `NodeRuntime` nodes talk to
 3. **Nodes** (`internal/nodes/*`, shared helpers in `internal/nodes/base`) - the built-in node implementations
-4. **State Manager** (`internal/state`) - persists flows (versioned files, backups, quarantine)
-5. **HTTP layer** (`cmd/go-red`) - REST, WebSocket hub, configuration, security, metrics
+4. **Persistence** (`internal/state`) - the data directory layout, the flow store (versioned files, backups, quarantine), the encrypted credential store and the `localfilesystem` context store
+5. **Data points and dashboards** (`internal/points`, `internal/dashboard`) - named values that flows write, and the pages that show them
+6. **HTTP layer** (`cmd/go-red`) - REST, WebSocket hub, configuration, security, metrics
 
 ---
 
 ## Data Flow
 
-Every deployed flow has its own message queue and one dispatcher goroutine:
+Every deployed flow is a runtime (`internal/engine/runtime.go`) with its own
+node instances, wiring, message queue and one dispatcher goroutine:
 
-1. A message enters the queue: injected by the editor (`InjectMessage`),
-   emitted by a source node (`EmittingNode.Start`, e.g. inject, tcp in) or
-   produced by a node execution.
-2. The dispatcher takes it off the queue, finds the nodes wired to the port
-   it left through, and runs each target in a goroutine of its own. The
-   number of executions running at once is bounded per flow (a semaphore
-   sized by the flow's `maxConcurrency`, default `-max-inflight`); when
-   every slot is busy the dispatcher waits, the queue fills, and further
-   producers drop their messages (counted in `gored_messages_dropped_total`)
-   rather than block.
-3. Each execution gets a context with the node timeout, derived from the
-   flow's context, so undeploy cancels it; a message never inherits the
-   context of the node that produced it.
-4. A node's output is queued again, until nothing is wired to it.
+1. Deploy builds the runtime from a snapshot of the definition: one instance
+   per enabled node (`SetConfig`), and per instance and output port the list
+   of instances its wires lead to. Routing never looks at the definition
+   again; cross-flow targets will plug into the one ID lookup (`deliver`).
+   Subflow instances are expanded here (`plan`, `scope.go`): see
+   "Subflows and scopes" below.
+2. A node sends with `out.Send(port, msg)` (`registry.Output`), from
+   `Receive`, from `Start` (sources such as inject, tcp in) or later from a
+   timer or callback. Send puts one delivery per wired target on the queue:
+   the first target gets the message, every further target a deep copy, so
+   concurrently running nodes never share mutable values. The editor's
+   inject button (`InjectMessage`) and Link Out (`NodeRuntime.Deliver`) hand
+   a message to a node's input the same way.
+3. The dispatcher takes deliveries off the queue and runs each `Receive` in
+   a goroutine of its own. The number running at once is bounded per flow
+   (a semaphore sized by the flow's `maxConcurrency`, default
+   `-max-inflight`); when every slot is busy the dispatcher waits, the queue
+   fills, and further sends drop their messages (counted in
+   `gored_messages_dropped_total`) rather than block.
+4. Each `Receive` gets a context with the execution timeout, derived from
+   the flow's context, so undeploy cancels it. Returning reports the message
+   as handled or failed (Complete and Catch nodes); a node that finishes
+   later uses `registry.Defer` and holds no slot meanwhile.
 
 ```mermaid
 flowchart LR
     Inject["InjectMessage<br/>(editor, REST/WS)"] --> Q
-    Emit["EmittingNode.Start<br/>(inject, tcp in, http in, ...)"] --> Q
-    Out["node output"] --> Q
+    Emit["Starter.Start<br/>(inject, tcp in, http in, ...)"] --> Q
+    Out["out.Send(port, msg)<br/>one delivery per wire"] --> Q
     Q[["flow queue<br/>-max-messages"]] --> D["dispatcher<br/>(one goroutine per flow)"]
-    D -- "targets wired to the<br/>port the message left on" --> S{{"execution slots<br/>maxConcurrency"}}
-    S --> E1["goroutine: node.Execute(ctx)"]
-    S --> E2["goroutine: node.Execute(ctx)"]
+    D --> S{{"execution slots<br/>maxConcurrency"}}
+    S --> E1["goroutine: node.Receive(ctx, msg, out)"]
+    S --> E2["goroutine: node.Receive(ctx, msg, out)"]
     E1 --> Out
     E2 --> Out
     Q -. "full: drop + count" .-> X["gored_messages_dropped_total"]
 ```
 
 There is no engine-wide worker pool and no lock per message on the hot
-path: the message log behind `GET /api/messages` is a fixed ring that is
-off unless `-message-log` is set. Undeploy (and redeploy, which is
+path. Undeploy (and redeploy, which is
 stop-then-start) cancels the flow context, waits for the dispatcher, the
 source nodes and the executions in flight, then closes node resources. All
 network and timing nodes honor cancellation (dial with context, deadlines
@@ -96,9 +106,48 @@ from the context, `ctx.Done()` in every wait), so a stop never leaves a
 goroutine, timer or connection behind; `go test -race` and goroutine-leak
 tests keep it that way.
 
+A deploy of modified nodes (`partial.go`) keeps the flow's queue,
+dispatcher, scope and unchanged instances and swaps the rest in place: the
+instance map and each instance's wires are atomic pointers that senders
+read without a lock; a replaced instance is retired (no new executions,
+its own context cancelled, Start and running executions awaited, event
+subscriptions removed, Close) before the new wiring is stored and the new
+instances start. Anything outside the nodes themselves (environment,
+groups, concurrency, subflow scopes) changing means a full redeploy.
+
+### Subflows and scopes
+
+Subflows (`engine.Subflow`) are global definitions; a node of type
+`subflow:<id>` places one. Deploy copies every subflow a flow uses
+(transitively) into its snapshot, so editing a subflow changes nothing
+that runs until the flows using it are deployed again (they are marked as
+changed). `plan` expands each instance into its inner nodes, with full IDs
+`<instance>/<inner>` (nested: `a/b/c`). The instance itself, its input
+and each of its outputs become virtual nodes that are collapsed before the
+wiring is built, so a message goes straight from one real node to the
+next at no extra cost.
+
+Every instance opens a scope below the scope it sits in (the flow is the
+root scope). A scope has its own event bus (Catch, Status and Complete see
+only their scope; nodes see local IDs), its own flow context, and an
+environment: the instance's property overrides over the subflow's
+defaults, then the environment of the instance in its parent scope. A
+node's lookup is NR_* built-ins (`NR_NODE_ID`, `NR_FLOW_NAME`,
+`NR_SUBFLOW_PATH`, ...), then its groups' variables (innermost first), then
+its scope, ending in the flow's environment and the process. An error no
+Catch node in a subflow handles is passed to the parent scope as an error
+of the instance node. `Deliver` resolves IDs within the scope, `GetNode`
+in the scope and then outwards, so config nodes of the flow work inside
+subflows. A target `flowId:nodeId` reaches a top-level `link in` of another
+running flow: the engine publishes the running flows in an atomic table on
+every deploy and undeploy, which nodes read without the engine lock (a
+deploy holding the lock waits for running nodes, so taking it there would
+deadlock). `link call` keeps its waiting calls in a process-wide table
+keyed by the event ID on the message, see `docs/PROTOCOL.md`.
+
 ### Flow lifecycle
 
-A flow definition (what the editor edits and the state manager persists)
+A flow definition (what the editor edits and the flow store persists)
 and a running instance (a snapshot taken at deploy time) are separate
 objects; editing never touches what runs until the next deploy.
 
@@ -164,6 +213,27 @@ of small functions on load; the previous version of a file is kept in
 `backups/` (rate limited and pruned) and files that cannot be parsed are
 moved to `quarantine/` at startup.
 
+**Credentials.** Secret properties (schema widget `credential`) stay in the
+engine's definitions for deploy, but leave the engine only masked
+(`"__PWRD__"`) or not at all (exports). `state.CredentialFlowStore`, the
+engine's flow store, moves them out of every flow it saves into the
+AES-256-GCM encrypted `credentials.json` and back in on load; flow files
+that still hold secrets in the clear are cleaned on load, backups and
+quarantined files once at startup (`state.ScrubSecrets`).
+
+**Context.** Node, flow and global context live in named context stores
+(`EngineConfig.ContextStores`, configured like Node-RED's `contextStorage`):
+`memory` (`registry.MemoryStorage`) or `localfilesystem`
+(`state.FileContextStorage`, JSON files under `context/<store>/`, written in
+the background every `flushInterval` and on undeploy and shutdown). A store
+hands out the same context per scope instance, so context survives a
+redeploy; deleting a flow, or removing a node and redeploying, deletes it:
+each deploy calls `ContextStorage.Clean` with the node IDs of the new
+definition, and `localfilesystem` looks at its files too, so context of
+nodes removed while the server was down goes as well.
+Nodes pick a store per access: `flow.get(key, "file")` in the Function node,
+`#:(file)::key` in typed values (Change, Switch, ...).
+
 ---
 
 ## Frontend Architecture (Web UI)
@@ -174,9 +244,11 @@ context for application state.
 
 | Store | Holds | Notes |
 |---|---|---|
-| `flowStore` | flow list, node types, the open flow's **working copy**, undo/redo history, autosave state | the only place that edits a flow |
+| `flowStore` | flow list, the open flow's **working copy**, undo/redo history, save versions, deploy | the only place that edits a flow; each edit applies a pure function from `lib/flowDocument.ts`, autosave is `store/autosave.ts` |
+| `nodeTypesStore` | the node type catalogue (`GET /api/nodes`) | read-only |
 | `editorStore` | selection, open config tray, sidebar tab, dialogs | UI-only, never persisted |
 | `runtimeStore` | node status, per-node counters and the debug feed the server pushes for the subscribed flow | server-owned, read-only for the UI; filled by `flow:snapshot` and runtime events (`store/bindServerEvents.ts`) |
+| `contextStore`, `libraryStore`, `projectStore` | context values, library entries, saved versions | loaded when their panel or dialog opens; their writes go through REST |
 | `notificationStore` | toasts | raised from stores and components alike |
 
 ### One write path
@@ -191,7 +263,13 @@ the definition. Consequently:
 
 - nothing is ever lost to a reload: the draft is what the server holds;
 - the Deploy button lights up when the draft differs from what is running
-  (`updatedAt > deployedAt`, or a local edit since the last deploy);
+  (`updatedAt > deployedAt`, or a local edit since the last deploy); its
+  menu deploys every modified flow, restarts every running flow and
+  chooses whether a running flow restarts every node or only the modified
+  ones (remembered in the browser);
+- each save sends the flow's `revision`; when another window changed the
+  flow meanwhile the server answers `409` and a dialog offers to load that
+  version or to save over it (`ConflictDialog`);
 - the WebSocket carries no mutations. It is an event and query channel:
   `flow:status`, `flow:list` and `flow:delete` go to every client after REST
   mutations and runtime changes; the client `subscribe`s to the open flow,
@@ -212,7 +290,7 @@ late client needs to catch up: the last 200 debug entries per flow, the
 latest status per node and the counters since deploy; the WebSocket handler
 turns that into the `flow:snapshot` answer to `subscribe` and forwards live
 events only to subscribed clients. Nodes report status through
-`NodeRuntime.ReportStatus` (Node-RED style `fill/shape/text`) and the Debug
+`NodeRuntime.Status` (Node-RED style `fill/shape/text`) and the Debug
 node writes to the sidebar through `NodeRuntime.Debug` instead of stderr;
 node execution errors become error entries in the same feed. In the UI the
 canvas shows the status under the node, the Info tab shows status and
@@ -221,7 +299,7 @@ filter and clear.
 
 ```mermaid
 sequenceDiagram
-    participant N as Node (Execute)
+    participant N as Node (Receive/Start)
     participant E as Engine (events.go)
     participant H as WebSocket hub
     participant C as Editor (runtimeStore)
@@ -229,7 +307,7 @@ sequenceDiagram
     C->>H: subscribe {flowId}
     H->>E: GetDebugLog, GetNodeStatuses, GetMetrics
     H-->>C: flow:snapshot (history, statuses, counters)
-    N->>E: NodeRuntime.ReportStatus / Debug / error
+    N->>E: NodeRuntime.Status / Debug / Warn / Error
     E->>E: remember (ring buffer, latest status, counters)
     E-)H: event (non-blocking queue, own dispatcher goroutine)
     H-->>C: node:status / debug:message
@@ -264,7 +342,8 @@ implementation:
   with Shift by one grid step.
 - **Context menus** (`components/ContextMenu.tsx`) on nodes, selections,
   wires and the empty canvas; a double-click on the canvas opens
-  **Quick-Add** (`components/QuickAdd.tsx`, search and Enter); dropping a
+  **Quick-Add** (`components/QuickAdd.tsx`, search and Enter); a click on a
+  palette entry adds the node in the middle of the visible canvas; dropping a
   palette entry or an unconnected node onto a wire splices it in
   (`insertNodeOnEdge`, `spliceNodeIntoEdge`).
 - **Shortcuts** (`hooks/useEditorShortcuts.ts`): `Ctrl+Z/Y`, `Ctrl+S`
@@ -275,6 +354,71 @@ implementation:
   dragging reorders (persisted as `Flow.order`, see `docs/PROTOCOL.md`),
   the context menu duplicates or deletes, and a dot marks flows that
   changed since their last deploy.
+
+### Search, comparison, library and versions
+
+- **Search and config nodes** ask the server (`GET /api/search`,
+  `GET /api/config-nodes`), because the editor holds only the open flow.
+- **Comparison** (`lib/flowDiff.ts`) works on two flow documents. The same
+  view shows the draft against the deployed snapshot, against the server's
+  version in a save conflict, and one saved version against another.
+- **Library** (`internal/state/library.go`) keeps flow parts, function code
+  and templates as files in the data directory.
+- **Project** (`internal/history`, `internal/flowmerge`,
+  `cmd/go-red/project*.go`): versions are commits in `<dataDir>/project`,
+  made with go-git. `history` knows Git and nothing of flows; `flowmerge`
+  merges two versions of a file by content and knows neither Git nor the
+  engine. The drafts in the engine are the working copy: switching and
+  merging compute the files, `applyProject` writes them through the engine
+  and puts everything back when one is refused, and only then the branch
+  moves. See `docs/PROTOCOL.md`, "Project".
+
+### Data points and dashboards
+
+Flows and dashboards meet only in data points (`internal/points`). A `point`
+node writes through `NodeRuntime.WritePoint`; the engine knows just the
+interface `registry.PointSink`. Writing takes the lock of that one point and
+marks it in the subscriptions that watch it, so a slow browser never holds
+up a flow: the goroutine of its socket (`cmd/go-red/dashboards.go`) takes the
+newest values when it is ready. While the node runs it is attached to the
+point (`AttachPoint`), which is how a dashboard knows that a source stopped.
+
+Commands go the other way: `Manager.Operate` hands the wanted value to the
+`command` nodes that listen (`NodeRuntime.ListenPoint`) and marks it as
+pending; the next matching write confirms it, a timer ends the wait. Wanted
+and actual value are separate all the way to the browser, so no page claims
+a state the device has not reported.
+
+The dashboard page (`web/src/dashboard/`) is a second Vite entry
+(`dashboard.html`, served for `/d/...`) without the editor's code. "Show on
+dashboard" (`showOnDashboard` in `store/editorActions.ts`) creates point,
+node, wire and tile, and deploys the new node only if the flow ran without
+open changes.
+
+`internal/timeline` keeps the history of points that ask for one. A point
+hands its value to a `Series`, which only touches memory; one goroutine
+writes to SQLite in batches, so no flow waits for the disk. A mark says when
+the last writer went, which is how a chart knows a gap. The chart
+(`web/src/dashboard/Chart.tsx`, uPlot) is a chunk that the first chart loads.
+
+`internal/notices` holds what `notify` and `ask` nodes put on the pages
+(`NodeRuntime.Notify`, `Ask`; the engine knows only `registry.NoticeSink`).
+`Ask` returns at once and calls back with the answer or when the time is up;
+meanwhile the `ask` node keeps its message open with `registry.Defer`. Pictures of points do not travel through the socket:
+it carries an ID, and the page fetches the picture when it is ready for one.
+Custom tiles run in a sandboxed iframe (`web/src/dashboard/sandbox.ts`); the
+page passes them the points they list and takes nothing back but a height.
+
+Rights are one string per login (`adminauth.Permission`); `allowed` in
+`cmd/go-red/auth.go` is the only place that decides, and closes everything it
+does not list to dashboard users. The same database keeps the log of commands
+(`timeline.Store.Log`), written in the same batches as the history.
+
+Dashboards are edited in that page (a chunk of its own, loaded on demand).
+The draft lives in the browser with undo and stays there when editing is
+closed; publishing replaces the dashboard
+as a whole under a revision check (`Store.Publish`), and `Watch` sends the
+result to every open page.
 
 ### Import and export
 

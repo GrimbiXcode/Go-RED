@@ -1,65 +1,65 @@
 import { create } from 'zustand';
-import type { Flow, FlowNode, NodeConnection, FlowStatus } from '../types/flow';
+import i18n from '../i18n';
+import type { Flow, FlowNode, NodeConnection } from '../types/flow';
 import type { FlowSummary } from '../types/api';
-import type { NodeMetadata } from '../types/node';
+import type { DeployResponse, FlowStatusEvent, Subflow } from '../types/generated';
 import * as api from '../utils/api';
+import type { DeployMode, ImportCredentials, ImportResult } from '../utils/api';
+import { errorMessage } from '../utils/errors';
+import { generateId } from '../utils/id';
+import * as ops from '../lib/flowDocument';
+import type { FlowDocument, GroupPatch, NodeMove, NodePatch, UpdateNodeOptions } from '../lib/flowDocument';
 import {
-  type FlowDocument,
-  type History,
-  canRedo,
-  canUndo,
-  emptyHistory,
-  pushHistory,
-  redoHistory,
-  undoHistory,
-} from './history';
+  IN_NODE,
+  SUBFLOW_IN_TYPE,
+  SUBFLOW_OUT_TYPE,
+  SUBFLOW_TYPE_PREFIX,
+  flowToSubflow,
+  isPseudoNode,
+  outNodeId,
+  outputCount,
+  planSubflowFromSelection,
+  replaceWithInstance,
+  subflowToFlow,
+} from '../lib/subflows';
+import { useSubflowStore } from './subflowStore';
+import { createAutosave } from './autosave';
+import { type History, canRedo, canUndo, emptyHistory, pushHistory, redoHistory, undoHistory } from './history';
 
 /**
- * The flow document store.
+ * The flow store: the flow list, the open flow as an undoable working copy,
+ * and deploy.
  *
  * There is exactly one write path: every edit changes the working copy in
  * this store (undoable), and the working copy is saved to the server with a
- * debounced PUT of the whole flow. The server keeps that as the flow's
- * draft definition; the running instance only changes on Deploy. So
- * "dirty" means "the draft differs from what is running", never "unsaved".
+ * debounced PUT of the whole flow (`autosave.ts`). The server keeps that as
+ * the flow's draft definition; the running instance only changes on Deploy.
+ * So "dirty" means "the draft differs from what is running", never
+ * "unsaved". The edits themselves are the pure functions in
+ * `lib/flowDocument.ts`; node types live in `nodeTypesStore.ts`.
+ *
+ * The open document can also be a subflow (`selectSubflow`): then `flow`
+ * is its flow-shaped working copy (`lib/subflows.ts`, with input and output
+ * pseudo nodes), `subflow` holds the definition's other fields, saves go
+ * to `PUT /api/subflows/{id}` and there is nothing to deploy.
  */
 
 export type SaveState = 'idle' | 'pending' | 'saving' | 'error';
 
-export const AUTOSAVE_DELAY_MS = 600;
+export { AUTOSAVE_DELAY_MS } from './autosave';
 
-export interface FlowStatusEvent {
-  flowId: string;
-  status: FlowStatus;
-  updatedAt?: string;
-  deployedAt?: string;
-}
-
-export interface NodeMove {
-  id: string;
-  position: { x: number; y: number };
-}
-
-export type NodePatch = Partial<Pick<FlowNode, 'name' | 'config' | 'disabled' | 'description'>>;
-
-/** Side effects an edit may carry: connections that no longer have a port. */
-export interface UpdateNodeOptions {
-  removeConnections?: string[];
-}
-
-interface FlowState {
+export interface FlowState {
   flows: FlowSummary[];
   flowsLoading: boolean;
   flowsError: string | null;
-
-  nodeTypes: NodeMetadata[];
-  nodeTypesLoading: boolean;
-  nodeTypesError: string | null;
 
   selectedFlowId: string | null;
   flow: Flow | null;
   flowLoading: boolean;
   flowError: string | null;
+
+  /** The open subflow's definition (name, env, ...) while a subflow is open; null for a flow. */
+  subflow: Subflow | null;
 
   history: History;
   saveState: SaveState;
@@ -70,35 +70,62 @@ interface FlowState {
   savedVersion: number;
   /** editVersion at the time of the last deploy in this session. */
   deployedVersion: number;
+  /** The server refused a save because someone else changed the flow; saving stops until resolveConflict. */
+  conflict: boolean;
+  /** Whether deploys restart every node of a running flow or only the modified ones (remembered in the browser). */
+  deployMode: DeployMode;
 
   loadFlows: () => Promise<void>;
-  loadNodeTypes: () => Promise<void>;
   selectFlow: (flowId: string | null) => Promise<void>;
+  /** Opens a subflow for editing in place of a flow. */
+  selectSubflow: (subflowId: string) => Promise<void>;
+  /** Changes the open subflow's name, description, category, color, icon or env (not undoable, autosaved). */
+  updateSubflowMeta: (patch: Partial<Pick<Subflow, 'name' | 'description' | 'category' | 'color' | 'icon' | 'env'>>) => void;
+  /** Gives the open subflow an input or none, and `outputs` outputs (undoable). */
+  setSubflowPorts: (hasInput: boolean, outputs: number) => void;
+  /** Moves the selected nodes into a new subflow and puts an instance in their place; returns the subflow. */
+  createSubflowFromSelection: (ids: string[], name: string) => Promise<Subflow | null>;
+  groupSelection: (ids: string[], name?: string) => string | null;
+  ungroup: (groupId: string) => void;
+  moveGroup: (groupId: string, dx: number, dy: number) => void;
+  updateGroup: (groupId: string, patch: GroupPatch) => void;
   createFlow: (name: string, description?: string) => Promise<Flow>;
   deleteFlow: (flowId: string) => Promise<void>;
+  /** Imports a Go-RED or Node-RED file and refreshes the flow list. */
+  importFlow: (file: File, credentials?: ImportCredentials) => Promise<ImportResult>;
   renameFlow: (name: string, description?: string) => void;
-  flushSave: (options?: { keepalive?: boolean }) => Promise<void>;
-  deploy: () => Promise<void>;
-  undeploy: () => Promise<void>;
-
-  addNode: (type: string, position: { x: number; y: number }, name?: string) => string | null;
-  removeNodes: (ids: string[]) => void;
-  moveNodes: (moves: NodeMove[]) => void;
-  updateNode: (id: string, patch: NodePatch, options?: UpdateNodeOptions) => void;
-  /** Adds several nodes (with their ids) and the connections between them in one undo step. */
-  addNodes: (nodes: FlowNode[], connections: NodeConnection[]) => string[];
-  /** Moves nodes by a delta (arrow keys). */
-  nudgeNodes: (ids: string[], dx: number, dy: number) => void;
-  /** Adds a node of `type` in the middle of a connection, rewiring both ends. */
-  insertNodeOnEdge: (type: string, connectionId: string, position: { x: number; y: number }) => string | null;
-  /** Rewires a connection through an existing, unconnected node. */
-  spliceNodeIntoEdge: (nodeId: string, connectionId: string) => void;
   /** Renames any flow, open or not. */
   renameFlowById: (flowId: string, name: string) => Promise<void>;
   /** Creates a copy of a flow (nodes, connections, config) next to it. */
   duplicateFlow: (flowId: string) => Promise<Flow>;
   /** Persists a new tab order. */
   reorderFlows: (orderedIds: string[]) => Promise<void>;
+  flushSave: (options?: { keepalive?: boolean }) => Promise<void>;
+  /** Deploys the open flow; `mode` overrides the chosen deploy mode. */
+  deploy: (mode?: DeployMode) => Promise<void>;
+  /** Deploys the open flow (when it can be deployed) and every other running flow changed since its deploy; returns how many were deployed. */
+  deployAll: () => Promise<number>;
+  /** Restarts every running flow in full (and retries failed ones); returns how many were deployed. */
+  restartAll: () => Promise<number>;
+  setDeployMode: (mode: DeployMode) => void;
+  /** Ends a save conflict: reload the server's version (dropping local changes) or save the local one over it. */
+  resolveConflict: (choice: 'reload' | 'overwrite') => Promise<void>;
+  /** Loads the open flow or subflow again after the server changed it (a restored version). */
+  reloadDocument: () => Promise<void>;
+  undeploy: () => Promise<void>;
+
+  addNode: (type: string, position: { x: number; y: number }, name?: string) => string | null;
+  /** Adds several nodes (with their ids) and the connections between them in one undo step. */
+  addNodes: (nodes: FlowNode[], connections: NodeConnection[]) => string[];
+  removeNodes: (ids: string[]) => void;
+  moveNodes: (moves: NodeMove[]) => void;
+  /** Moves nodes by a delta (arrow keys). */
+  nudgeNodes: (ids: string[], dx: number, dy: number) => void;
+  updateNode: (id: string, patch: NodePatch, options?: UpdateNodeOptions) => void;
+  /** Adds a node of `type` in the middle of a connection, rewiring both ends. */
+  insertNodeOnEdge: (type: string, connectionId: string, position: { x: number; y: number }) => string | null;
+  /** Rewires a connection through an existing, unconnected node. */
+  spliceNodeIntoEdge: (nodeId: string, connectionId: string) => void;
   addConnection: (connection: Omit<NodeConnection, 'id'>) => void;
   removeConnections: (ids: string[]) => void;
   undo: () => void;
@@ -109,26 +136,17 @@ interface FlowState {
   applyFlowDeleted: (flowId: string) => void;
 }
 
-let saveTimer: ReturnType<typeof setTimeout> | null = null;
-let saveInFlight: Promise<void> | null = null;
-
-function clearSaveTimer() {
-  if (saveTimer) {
-    clearTimeout(saveTimer);
-    saveTimer = null;
-  }
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-export function generateId(): string {
-  return Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-}
-
 function documentOf(flow: Flow): FlowDocument {
-  return { nodes: flow.nodes, connections: flow.connections };
+  const doc: FlowDocument = { nodes: flow.nodes, connections: flow.connections };
+  if (flow.groups && Object.keys(flow.groups).length > 0) doc.groups = flow.groups;
+  return doc;
+}
+
+/** The flow with a document's nodes, connections and groups. */
+function withDocument(flow: Flow, doc: FlowDocument): Flow {
+  const next: Flow = { ...flow, nodes: doc.nodes, connections: doc.connections, groups: doc.groups };
+  if (!doc.groups) delete next.groups;
+  return next;
 }
 
 function summaryFromFlow(flow: Flow): FlowSummary {
@@ -153,15 +171,6 @@ function replaceSummary(flows: FlowSummary[], summary: FlowSummary): FlowSummary
   return next;
 }
 
-function isSameConnection(a: Omit<NodeConnection, 'id'>, b: NodeConnection): boolean {
-  return (
-    a.sourceNode === b.sourceNode &&
-    a.targetNode === b.targetNode &&
-    (a.sourcePort || 'output') === (b.sourcePort || 'output') &&
-    (a.targetPort || 'input') === (b.targetPort || 'input')
-  );
-}
-
 const initialDocumentState = {
   history: emptyHistory(),
   saveState: 'idle' as SaveState,
@@ -169,56 +178,79 @@ const initialDocumentState = {
   editVersion: 0,
   savedVersion: 0,
   deployedVersion: 0,
+  conflict: false,
 };
+
+const DEPLOY_MODE_KEY = 'go-red.deployMode';
+
+function storedDeployMode(): DeployMode {
+  try {
+    return globalThis.localStorage?.getItem(DEPLOY_MODE_KEY) === 'nodes' ? 'nodes' : 'full';
+  } catch {
+    return 'full';
+  }
+}
+
+const initialState = {
+  flows: [] as FlowSummary[],
+  flowsLoading: false,
+  flowsError: null,
+  selectedFlowId: null,
+  flow: null,
+  flowLoading: false,
+  flowError: null,
+  subflow: null as Subflow | null,
+  deployMode: 'full' as DeployMode,
+  ...initialDocumentState,
+};
+
+const closedFlowState = { selectedFlowId: null, flow: null, flowLoading: false, flowError: null, subflow: null, ...initialDocumentState };
+
+/** The subflow selectSubflow is loading, so a slower earlier load does not win. */
+let loadingSubflow: string | null = null;
+
+const autosave = createAutosave(() => {
+  void useFlowStore.getState().flushSave();
+});
 
 export const useFlowStore = create<FlowState>((set, get) => {
   /** Applies an undoable document change and schedules an autosave. */
-  const commit = (mutate: (current: FlowDocument) => FlowDocument | null) => {
+  const commit = (mutate: (current: FlowDocument) => FlowDocument | null): boolean => {
     const { flow, history } = get();
-    if (!flow) return;
+    if (!flow) return false;
     const current = documentOf(flow);
     const next = mutate(current);
-    if (!next) return;
+    if (!next) return false;
     set((state) => ({
-      flow: state.flow ? { ...state.flow, nodes: next.nodes, connections: next.connections } : state.flow,
+      flow: state.flow ? withDocument(state.flow, next) : state.flow,
       history: pushHistory(history, current),
       editVersion: state.editVersion + 1,
       saveState: 'pending',
     }));
-    scheduleSave();
+    autosave.schedule();
+    return true;
   };
 
   /** Applies a document from the undo/redo stack (not itself recorded). */
   const restore = (document: FlowDocument, history: History) => {
     set((state) => ({
-      flow: state.flow ? { ...state.flow, nodes: document.nodes, connections: document.connections } : state.flow,
+      flow: state.flow ? withDocument(state.flow, document) : state.flow,
       history,
       editVersion: state.editVersion + 1,
       saveState: 'pending',
     }));
-    scheduleSave();
+    autosave.schedule();
   };
 
-  const scheduleSave = () => {
-    clearSaveTimer();
-    saveTimer = setTimeout(() => {
-      saveTimer = null;
-      void get().flushSave();
-    }, AUTOSAVE_DELAY_MS);
+  /** Applies the results of a deploy across flows; returns how many flows run now. */
+  const applyDeployResults = (results: DeployResponse[]): number => {
+    for (const result of results) get().applyFlowStatus(result);
+    return results.filter((result) => result.status === 'running' && !result.message).length;
   };
 
   return {
-    flows: [],
-    flowsLoading: false,
-    flowsError: null,
-    nodeTypes: [],
-    nodeTypesLoading: false,
-    nodeTypesError: null,
-    selectedFlowId: null,
-    flow: null,
-    flowLoading: false,
-    flowError: null,
-    ...initialDocumentState,
+    ...initialState,
+    deployMode: storedDeployMode(),
 
     loadFlows: async () => {
       set({ flowsLoading: true, flowsError: null });
@@ -230,24 +262,15 @@ export const useFlowStore = create<FlowState>((set, get) => {
       }
     },
 
-    loadNodeTypes: async () => {
-      set({ nodeTypesLoading: true, nodeTypesError: null });
-      try {
-        const nodeTypes = await api.getNodes();
-        set({ nodeTypes, nodeTypesLoading: false });
-      } catch (error) {
-        set({ nodeTypesLoading: false, nodeTypesError: errorMessage(error) });
-      }
-    },
-
     selectFlow: async (flowId) => {
       if (flowId === get().selectedFlowId && (get().flow || get().flowLoading)) return;
       await get().flushSave();
       if (flowId === null) {
-        set({ selectedFlowId: null, flow: null, flowLoading: false, flowError: null, ...initialDocumentState });
+        set(closedFlowState);
         return;
       }
-      set({ selectedFlowId: flowId, flowLoading: true, flowError: null, flow: null, ...initialDocumentState });
+      loadingSubflow = null;
+      set({ selectedFlowId: flowId, flowLoading: true, flowError: null, flow: null, subflow: null, ...initialDocumentState });
       try {
         const flow = await api.fetchFlow(flowId);
         if (get().selectedFlowId !== flowId) return;
@@ -258,6 +281,101 @@ export const useFlowStore = create<FlowState>((set, get) => {
       }
     },
 
+    selectSubflow: async (subflowId) => {
+      if (get().subflow?.id === subflowId && get().flow) return;
+      await get().flushSave();
+      loadingSubflow = subflowId;
+      set({ ...closedFlowState, flowLoading: true });
+      try {
+        const subflow = await api.fetchSubflow(subflowId);
+        if (loadingSubflow !== subflowId || get().selectedFlowId !== null) return;
+        set({ subflow, flow: subflowToFlow(subflow), flowLoading: false });
+      } catch (error) {
+        if (loadingSubflow !== subflowId || get().selectedFlowId !== null) return;
+        set({ flowLoading: false, flowError: errorMessage(error) });
+      }
+    },
+
+    updateSubflowMeta: (patch) => {
+      const { subflow, flow } = get();
+      if (!subflow || !flow) return;
+      const next = { ...subflow, ...patch };
+      if (patch.name !== undefined) next.name = patch.name.trim() || subflow.name;
+      if (JSON.stringify(next) === JSON.stringify(subflow)) return;
+      set((state) => ({
+        subflow: next,
+        flow: state.flow ? { ...state.flow, name: next.name, description: next.description || '' } : state.flow,
+        editVersion: state.editVersion + 1,
+        saveState: 'pending',
+      }));
+      autosave.schedule();
+    },
+
+    setSubflowPorts: (hasInput, outputs) => {
+      if (!get().subflow) return;
+      commit((doc) => {
+        const nodes = { ...doc.nodes };
+        let connections = doc.connections;
+        let changed = false;
+        const ids = Object.values(doc.nodes).filter((n) => !isPseudoNode(n.id));
+        const right = Math.max(400, ...ids.map((n) => n.position.x + 220));
+        if (hasInput && !nodes[IN_NODE]) {
+          nodes[IN_NODE] = ops.createNode(IN_NODE, SUBFLOW_IN_TYPE, { x: 20, y: 40 });
+          changed = true;
+        } else if (!hasInput && nodes[IN_NODE]) {
+          delete nodes[IN_NODE];
+          connections = connections.filter((c) => c.sourceNode !== IN_NODE);
+          changed = true;
+        }
+        const current = outputCount(doc.nodes);
+        for (let k = current; k < outputs; k++) {
+          nodes[outNodeId(k)] = ops.createNode(outNodeId(k), SUBFLOW_OUT_TYPE, { x: right, y: 40 + k * 60 }, String(k + 1));
+          changed = true;
+        }
+        for (let k = outputs; k < current; k++) {
+          const id = outNodeId(k);
+          delete nodes[id];
+          connections = connections.filter((c) => c.targetNode !== id);
+          changed = true;
+        }
+        return changed ? { ...doc, nodes, connections } : null;
+      });
+    },
+
+    createSubflowFromSelection: async (ids, name) => {
+      const { flow } = get();
+      if (!flow) return null;
+      const plan = planSubflowFromSelection(flow, ids);
+      if (!plan) return null;
+      const created = await useSubflowStore.getState().createSubflow({
+        name,
+        nodes: plan.nodes,
+        connections: plan.connections,
+        inputs: plan.inputs,
+        outputs: plan.outputs,
+      });
+      const instance = ops.createNode(generateId(), `${SUBFLOW_TYPE_PREFIX}${created.id}`, plan.position);
+      commit((doc) => replaceWithInstance(doc, plan, instance, generateId));
+      return created;
+    },
+
+    groupSelection: (ids, name) => {
+      const id = generateId();
+      return commit((doc) => ops.groupItems(doc, ids, id, name || '')) ? id : null;
+    },
+
+    ungroup: (groupId) => {
+      commit((doc) => ops.ungroup(doc, groupId));
+    },
+
+    moveGroup: (groupId, dx, dy) => {
+      commit((doc) => ops.moveGroup(doc, groupId, dx, dy));
+    },
+
+    updateGroup: (groupId, patch) => {
+      commit((doc) => ops.updateGroup(doc, groupId, patch));
+    },
+
     createFlow: async (name, description) => {
       const flow = await api.createFlow({ name, description });
       set((state) => ({ flows: replaceSummary(state.flows, summaryFromFlow(flow)) }));
@@ -266,10 +384,17 @@ export const useFlowStore = create<FlowState>((set, get) => {
 
     deleteFlow: async (flowId) => {
       if (get().selectedFlowId === flowId) {
-        clearSaveTimer();
+        autosave.cancel();
       }
       await api.deleteFlow(flowId);
       get().applyFlowDeleted(flowId);
+    },
+
+    importFlow: async (file, credentials) => {
+      const result = credentials ? await api.importFlow(file, credentials) : await api.importFlow(file);
+      await get().loadFlows();
+      if (result.subflows.length > 0) await useSubflowStore.getState().loadSubflows();
+      return result;
     },
 
     renameFlow: (name, description) => {
@@ -284,15 +409,46 @@ export const useFlowStore = create<FlowState>((set, get) => {
         editVersion: state.editVersion + 1,
         saveState: 'pending',
       }));
-      scheduleSave();
+      autosave.schedule();
+    },
+
+    renameFlowById: async (flowId, name) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      if (get().flow?.id === flowId) {
+        get().renameFlow(trimmed);
+        return;
+      }
+      const saved = await api.updateFlow(flowId, { name: trimmed });
+      set((state) => ({ flows: replaceSummary(state.flows, summaryFromFlow(saved)) }));
+    },
+
+    duplicateFlow: async (flowId) => {
+      if (get().flow?.id === flowId) await get().flushSave();
+      const source = await api.fetchFlow(flowId);
+      const created = await api.createFlow({ name: i18n.t('tabs.copyName', { name: source.name }), description: source.description });
+      const copy = await api.updateFlow(created.id, { nodes: source.nodes, connections: source.connections, groups: source.groups || {}, config: source.config });
+      set((state) => ({ flows: replaceSummary(state.flows, summaryFromFlow(copy)) }));
+      return copy;
+    },
+
+    reorderFlows: async (orderedIds) => {
+      const current = get().flows;
+      const rank = new Map(orderedIds.map((id, index) => [id, index]));
+      const next = [...current].sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9)).map((flow, index) => ({ ...flow, order: index + 1 }));
+      set({ flows: next });
+      await Promise.all(
+        next.filter((flow) => current.find((f) => f.id === flow.id)?.order !== flow.order).map((flow) => api.updateFlow(flow.id, { order: flow.order }))
+      );
     },
 
     flushSave: async (options = {}) => {
-      clearSaveTimer();
-      if (saveInFlight) {
-        await saveInFlight;
-      }
-      const { flow, editVersion, savedVersion } = get();
+      autosave.cancel();
+      // Of several callers waiting together only one saves; the others wait for that save, too.
+      do await autosave.idle();
+      while (autosave.isSaving());
+      const { flow, editVersion, savedVersion, subflow } = get();
+      if (get().conflict) return;
       if (!flow || editVersion === savedVersion) {
         if (get().saveState === 'pending') set({ saveState: 'idle' });
         return;
@@ -300,61 +456,82 @@ export const useFlowStore = create<FlowState>((set, get) => {
       const version = editVersion;
       const flowId = flow.id;
       set({ saveState: 'saving' });
-      saveInFlight = (async () => {
-        try {
-          const saved = await api.updateFlow(
-            flowId,
-            {
-              name: flow.name,
-              description: flow.description,
-              nodes: flow.nodes,
-              connections: flow.connections,
-              config: flow.config,
-            },
-            { keepalive: options.keepalive }
-          );
-          set((state) => {
-            if (!state.flow || state.flow.id !== flowId) return state;
-            const stillDirty = state.editVersion !== version;
-            const nextFlow = {
-              ...state.flow,
-              status: saved.status,
-              updatedAt: saved.updatedAt,
-              deployedAt: saved.deployedAt,
-            };
-            return {
-              flow: nextFlow,
-              flows: replaceSummary(state.flows, summaryFromFlow(nextFlow)),
-              savedVersion: version,
-              saveState: stillDirty ? 'pending' : 'idle',
-              saveError: null,
-            };
-          });
-        } catch (error) {
-          set({ saveState: 'error', saveError: errorMessage(error) });
-          throw error;
-        } finally {
-          saveInFlight = null;
-        }
-      })();
       try {
-        await saveInFlight;
+        await autosave.run(async () => {
+          if (subflow) {
+            try {
+              const saved = await api.updateSubflow(flowId, flowToSubflow(flow, subflow), { keepalive: options.keepalive });
+              useSubflowStore.getState().applySubflow(saved);
+              set((state) => {
+                if (!state.subflow || state.subflow.id !== flowId) return state;
+                const stillDirty = state.editVersion !== version;
+                return {
+                  subflow: { ...state.subflow, updatedAt: saved.updatedAt },
+                  savedVersion: version,
+                  saveState: stillDirty ? 'pending' : 'idle',
+                  saveError: null,
+                };
+              });
+            } catch (error) {
+              set({ saveState: 'error', saveError: errorMessage(error) });
+              throw error;
+            }
+            return;
+          }
+          try {
+            const saved = await api.updateFlow(
+              flowId,
+              {
+                name: flow.name,
+                description: flow.description,
+                nodes: flow.nodes,
+                connections: flow.connections,
+                groups: flow.groups || {},
+                config: flow.config,
+                baseRevision: flow.revision,
+              },
+              { keepalive: options.keepalive }
+            );
+            set((state) => {
+              if (!state.flow || state.flow.id !== flowId) return state;
+              const stillDirty = state.editVersion !== version;
+              const nextFlow = {
+                ...state.flow,
+                status: saved.status,
+                updatedAt: saved.updatedAt,
+                deployedAt: saved.deployedAt,
+                revision: saved.revision,
+              };
+              return {
+                flow: nextFlow,
+                flows: replaceSummary(state.flows, summaryFromFlow(nextFlow)),
+                savedVersion: version,
+                saveState: stillDirty ? 'pending' : 'idle',
+                saveError: null,
+              };
+            });
+          } catch (error) {
+            const conflict = (error as { status?: unknown } | null)?.status === 409; // api.ApiError
+            set({ saveState: 'error', saveError: conflict ? i18n.t('conflict.title') : errorMessage(error), conflict });
+            throw error;
+          }
+        });
       } catch {
         return;
       }
       if (get().flow?.id === flowId && get().editVersion !== version) {
-        scheduleSave();
+        autosave.schedule();
       }
     },
 
-    deploy: async () => {
+    deploy: async (mode) => {
       const flowId = get().selectedFlowId;
-      if (!flowId) throw new Error('No flow selected');
+      if (!flowId || get().subflow) throw new Error('No flow selected');
       await get().flushSave();
       if (get().saveState === 'error') {
         throw new Error(get().saveError || 'Saving the flow failed');
       }
-      const response = await api.deployFlow(flowId);
+      const response = await api.deployFlow(flowId, mode ?? get().deployMode);
       set((state) => {
         const flow =
           state.flow && state.flow.id === flowId
@@ -373,6 +550,76 @@ export const useFlowStore = create<FlowState>((set, get) => {
       });
     },
 
+    deployAll: async () => {
+      let count = 0;
+      const inSubflow = !!get().subflow;
+      if (selectCanDeploy(get())) {
+        await get().deploy();
+        count++;
+      } else if (inSubflow) {
+        await get().flushSave();
+        if (get().saveState === 'error') throw new Error(get().saveError || 'Saving the subflow failed');
+      }
+      // The save of a subflow just now may have changed flows the list does not show as changed yet.
+      if (inSubflow || selectModifiedOtherFlows(get()).length > 0) {
+        const response = await api.deployAllFlows(get().deployMode === 'nodes' ? 'nodes' : 'flows');
+        count += applyDeployResults(response.results.filter((result) => result.flowId !== get().selectedFlowId));
+      }
+      return count;
+    },
+
+    restartAll: async () => {
+      await get().flushSave();
+      if (get().saveState === 'error') {
+        throw new Error(get().saveError || 'Saving the flow failed');
+      }
+      const response = await api.deployAllFlows('full');
+      if (response.results.some((result) => result.flowId === get().selectedFlowId)) {
+        set({ deployedVersion: get().editVersion });
+      }
+      return applyDeployResults(response.results);
+    },
+
+    setDeployMode: (mode) => {
+      try {
+        globalThis.localStorage?.setItem(DEPLOY_MODE_KEY, mode);
+      } catch {
+        // Not remembered; the choice still holds for this page.
+      }
+      set({ deployMode: mode });
+    },
+
+    resolveConflict: async (choice) => {
+      const { flow, subflow } = get();
+      if (!flow || subflow || !get().conflict) return;
+      const current = await api.fetchFlow(flow.id);
+      if (get().flow?.id !== flow.id) return;
+      if (choice === 'reload') {
+        set({ flow: current, ...initialDocumentState });
+        return;
+      }
+      // Overwrite: the local document, now based on the server's revision.
+      set((state) => ({
+        flow: state.flow ? { ...state.flow, revision: current.revision } : state.flow,
+        conflict: false,
+        saveState: 'pending',
+        saveError: null,
+      }));
+      await get().flushSave();
+    },
+
+    reloadDocument: async () => {
+      const { flow, subflow } = get();
+      if (!flow) return;
+      if (subflow) {
+        const current = await api.fetchSubflow(subflow.id);
+        if (get().subflow?.id === current.id) set({ subflow: current, flow: subflowToFlow(current), ...initialDocumentState });
+        return;
+      }
+      const current = await api.fetchFlow(flow.id);
+      if (get().flow?.id === current.id) set({ flow: current, ...initialDocumentState });
+    },
+
     undeploy: async () => {
       const flowId = get().selectedFlowId;
       if (!flowId) throw new Error('No flow selected');
@@ -387,183 +634,51 @@ export const useFlowStore = create<FlowState>((set, get) => {
 
     addNode: (type, position, name) => {
       const id = generateId();
-      let added = false;
-      commit((doc) => {
-        added = true;
-        const node: FlowNode = {
-          id,
-          type,
-          name: name || '',
-          position,
-          config: {},
-          disabled: false,
-        };
-        return { nodes: { ...doc.nodes, [id]: node }, connections: doc.connections };
-      });
-      return added ? id : null;
-    },
-
-    removeNodes: (ids) => {
-      if (ids.length === 0) return;
-      commit((doc) => {
-        const remove = new Set(ids.filter((id) => id in doc.nodes));
-        if (remove.size === 0) return null;
-        const nodes: Record<string, FlowNode> = {};
-        for (const [id, node] of Object.entries(doc.nodes)) {
-          if (!remove.has(id)) nodes[id] = node;
-        }
-        const connections = doc.connections.filter((c) => !remove.has(c.sourceNode) && !remove.has(c.targetNode));
-        return { nodes, connections };
-      });
-    },
-
-    moveNodes: (moves) => {
-      if (moves.length === 0) return;
-      commit((doc) => {
-        let changed = false;
-        const nodes = { ...doc.nodes };
-        for (const move of moves) {
-          const node = nodes[move.id];
-          if (!node) continue;
-          if (node.position && node.position.x === move.position.x && node.position.y === move.position.y) continue;
-          nodes[move.id] = { ...node, position: { x: move.position.x, y: move.position.y } };
-          changed = true;
-        }
-        return changed ? { nodes, connections: doc.connections } : null;
-      });
-    },
-
-    updateNode: (id, patch, options) => {
-      commit((doc) => {
-        const node = doc.nodes[id];
-        if (!node) return null;
-        const next: FlowNode = { ...node, ...patch };
-        if (!next.description) delete next.description;
-        const remove = new Set(options?.removeConnections || []);
-        const connections = remove.size > 0 ? doc.connections.filter((c) => !remove.has(c.id)) : doc.connections;
-        if (
-          next.name === node.name &&
-          next.disabled === node.disabled &&
-          (next.description || '') === (node.description || '') &&
-          JSON.stringify(next.config) === JSON.stringify(node.config) &&
-          connections === doc.connections
-        ) {
-          return null;
-        }
-        return { nodes: { ...doc.nodes, [id]: next }, connections };
-      });
+      return commit((doc) => ops.addNode(doc, ops.createNode(id, type, position, name || ''))) ? id : null;
     },
 
     addNodes: (incoming, connections) => {
-      if (incoming.length === 0) return [];
-      const ids: string[] = [];
+      let ids: string[] = [];
       commit((doc) => {
-        const nodes = { ...doc.nodes };
-        for (const node of incoming) {
-          if (node.id in nodes) continue;
-          nodes[node.id] = node;
-          ids.push(node.id);
-        }
-        if (ids.length === 0) return null;
-        const added = connections.filter((c) => c.sourceNode in nodes && c.targetNode in nodes && !doc.connections.some((e) => isSameConnection(c, e)));
-        return { nodes, connections: [...doc.connections, ...added] };
+        const result = ops.addNodes(doc, incoming, connections);
+        if (!result) return null;
+        ids = result.ids;
+        return result.doc;
       });
       return ids;
     },
 
+    removeNodes: (ids) => {
+      commit((doc) => ops.removeNodes(doc, ids, isPseudoNode));
+    },
+
+    moveNodes: (moves) => {
+      commit((doc) => ops.moveNodes(doc, moves));
+    },
+
     nudgeNodes: (ids, dx, dy) => {
-      const { flow } = get();
-      if (!flow || (dx === 0 && dy === 0)) return;
-      const moves = ids
-        .filter((id) => id in flow.nodes)
-        .map((id) => ({ id, position: { x: flow.nodes[id].position.x + dx, y: flow.nodes[id].position.y + dy } }));
-      get().moveNodes(moves);
+      commit((doc) => ops.nudgeNodes(doc, ids, dx, dy));
+    },
+
+    updateNode: (id, patch, options) => {
+      commit((doc) => ops.updateNode(doc, id, patch, options));
     },
 
     insertNodeOnEdge: (type, connectionId, position) => {
       const id = generateId();
-      let inserted = false;
-      commit((doc) => {
-        const edge = doc.connections.find((c) => c.id === connectionId);
-        if (!edge) return null;
-        inserted = true;
-        const node: FlowNode = { id, type, name: '', position, config: {}, disabled: false };
-        const connections = doc.connections.filter((c) => c.id !== connectionId);
-        connections.push(
-          { id: generateId(), sourceNode: edge.sourceNode, sourcePort: edge.sourcePort, targetNode: id, targetPort: 'input' },
-          { id: generateId(), sourceNode: id, sourcePort: 'output', targetNode: edge.targetNode, targetPort: edge.targetPort }
-        );
-        return { nodes: { ...doc.nodes, [id]: node }, connections };
-      });
-      return inserted ? id : null;
+      return commit((doc) => ops.insertNodeOnEdge(doc, ops.createNode(id, type, position), connectionId)) ? id : null;
     },
 
     spliceNodeIntoEdge: (nodeId, connectionId) => {
-      commit((doc) => {
-        const edge = doc.connections.find((c) => c.id === connectionId);
-        if (!edge || !(nodeId in doc.nodes) || edge.sourceNode === nodeId || edge.targetNode === nodeId) return null;
-        if (doc.connections.some((c) => c.sourceNode === nodeId || c.targetNode === nodeId)) return null;
-        const connections = doc.connections.filter((c) => c.id !== connectionId);
-        connections.push(
-          { id: generateId(), sourceNode: edge.sourceNode, sourcePort: edge.sourcePort, targetNode: nodeId, targetPort: 'input' },
-          { id: generateId(), sourceNode: nodeId, sourcePort: 'output', targetNode: edge.targetNode, targetPort: edge.targetPort }
-        );
-        return { nodes: doc.nodes, connections };
-      });
-    },
-
-    renameFlowById: async (flowId, name) => {
-      const trimmed = name.trim();
-      if (!trimmed) return;
-      if (get().flow?.id === flowId) {
-        get().renameFlow(trimmed);
-        return;
-      }
-      const saved = await api.updateFlow(flowId, { name: trimmed });
-      set((state) => ({ flows: replaceSummary(state.flows, summaryFromFlow(saved)) }));
-    },
-
-    duplicateFlow: async (flowId) => {
-      if (get().flow?.id === flowId) await get().flushSave();
-      const source = await api.fetchFlow(flowId);
-      const created = await api.createFlow({ name: `${source.name} (copy)`, description: source.description });
-      const copy = await api.updateFlow(created.id, { nodes: source.nodes, connections: source.connections, config: source.config });
-      set((state) => ({ flows: replaceSummary(state.flows, summaryFromFlow(copy)) }));
-      return copy;
-    },
-
-    reorderFlows: async (orderedIds) => {
-      const current = get().flows;
-      const rank = new Map(orderedIds.map((id, index) => [id, index]));
-      const next = [...current].sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9)).map((flow, index) => ({ ...flow, order: index + 1 }));
-      set({ flows: next });
-      await Promise.all(
-        next.filter((flow) => current.find((f) => f.id === flow.id)?.order !== flow.order).map((flow) => api.updateFlow(flow.id, { order: flow.order }))
-      );
+      commit((doc) => ops.spliceNodeIntoEdge(doc, nodeId, connectionId));
     },
 
     addConnection: (connection) => {
-      commit((doc) => {
-        if (!doc.nodes[connection.sourceNode] || !doc.nodes[connection.targetNode]) return null;
-        if (doc.connections.some((existing) => isSameConnection(connection, existing))) return null;
-        const next: NodeConnection = {
-          id: generateId(),
-          sourceNode: connection.sourceNode,
-          sourcePort: connection.sourcePort || 'output',
-          targetNode: connection.targetNode,
-          targetPort: connection.targetPort || 'input',
-        };
-        return { nodes: doc.nodes, connections: [...doc.connections, next] };
-      });
+      commit((doc) => ops.addConnection(doc, connection));
     },
 
     removeConnections: (ids) => {
-      if (ids.length === 0) return;
-      commit((doc) => {
-        const remove = new Set(ids);
-        const connections = doc.connections.filter((c) => !remove.has(c.id));
-        return connections.length === doc.connections.length ? null : { nodes: doc.nodes, connections };
-      });
+      commit((doc) => ops.removeConnections(doc, ids));
     },
 
     undo: () => {
@@ -609,9 +724,7 @@ export const useFlowStore = create<FlowState>((set, get) => {
     applyFlowDeleted: (flowId) =>
       set((state) => ({
         flows: state.flows.filter((f) => f.id !== flowId),
-        ...(state.selectedFlowId === flowId
-          ? { selectedFlowId: null, flow: null, flowLoading: false, flowError: null, ...initialDocumentState }
-          : {}),
+        ...(state.selectedFlowId === flowId ? closedFlowState : {}),
       })),
   };
 });
@@ -621,36 +734,45 @@ export const useFlowStore = create<FlowState>((set, get) => {
 export const selectCanUndo = (state: FlowState) => canUndo(state.history);
 export const selectCanRedo = (state: FlowState) => canRedo(state.history);
 
-/** True when the draft differs from what is (or was last) deployed. */
+/** True when the draft was saved after the last deploy. */
+function updatedSinceDeploy(flow: Pick<FlowSummary, 'updatedAt' | 'deployedAt'>): boolean {
+  return !!flow.deployedAt && Date.parse(flow.updatedAt) > Date.parse(flow.deployedAt);
+}
+
+/**
+ * True when a listed flow is running and its draft changed since it was
+ * deployed: the tab's dirty dot and the "deploy all" candidates.
+ */
+export function isSummaryModified(flow: Pick<FlowSummary, 'status' | 'updatedAt' | 'deployedAt'>): boolean {
+  return flow.status === 'running' && updatedSinceDeploy(flow);
+}
+
+/**
+ * The modified running flows other than the open one. Returns a new array;
+ * components should wrap it in `useMemo` over `flows` and `selectedFlowId`
+ * rather than subscribe to it directly.
+ */
+export function selectModifiedOtherFlows(state: Pick<FlowState, 'flows' | 'selectedFlowId'>): FlowSummary[] {
+  return state.flows.filter((f) => f.id !== state.selectedFlowId && isSummaryModified(f));
+}
+
+/** True when the open flow's draft differs from what is (or was last) deployed. */
 export function hasUndeployedChanges(state: Pick<FlowState, 'flow' | 'editVersion' | 'deployedVersion' | 'savedVersion' | 'saveState'>): boolean {
   const { flow } = state;
   if (!flow) return false;
   if (state.editVersion !== state.deployedVersion) return true;
   if (state.saveState === 'error') return true;
   if (!flow.deployedAt) return true;
-  return Date.parse(flow.updatedAt) > Date.parse(flow.deployedAt);
+  return updatedSinceDeploy(flow);
 }
 
 export const selectCanDeploy = (state: FlowState) =>
-  !!state.flow && (state.flow.status !== 'running' || hasUndeployedChanges(state));
+  !!state.flow && !state.subflow && (state.flow.status !== 'running' || hasUndeployedChanges(state));
 
-export const selectCanUndeploy = (state: FlowState) => !!state.flow && state.flow.status === 'running';
+export const selectCanUndeploy = (state: FlowState) => !!state.flow && !state.subflow && state.flow.status === 'running';
 
-/** Test helper: clears pending autosave timers and in-flight bookkeeping. */
+/** Test helper: clears pending autosave timers, in-flight bookkeeping and state. */
 export function __resetFlowStoreForTests(): void {
-  clearSaveTimer();
-  saveInFlight = null;
-  useFlowStore.setState({
-    flows: [],
-    flowsLoading: false,
-    flowsError: null,
-    nodeTypes: [],
-    nodeTypesLoading: false,
-    nodeTypesError: null,
-    selectedFlowId: null,
-    flow: null,
-    flowLoading: false,
-    flowError: null,
-    ...initialDocumentState,
-  });
+  autosave.reset();
+  useFlowStore.setState(initialState);
 }

@@ -10,6 +10,7 @@
 package rbe
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"reflect"
@@ -36,30 +37,30 @@ type Node struct {
 	lastValue map[string]interface{}
 }
 
-// ExecuteMulti sends a copy of input on the "output" port only if it passes
-// the configured filter; otherwise it sends on no port.
-func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[string]map[string]interface{}, error) {
-	_, propResolver := base.Resolvers(ctx, input)
+// Receive implements registry.InputNode: it sends msg on port 0 only if it
+// passes the configured filter; otherwise it sends nothing.
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	_, propResolver := base.Resolvers(ctx, msg)
 	val, exists := n.Property.Get(propResolver)
 	if !exists {
-		return map[string]map[string]interface{}{}, nil
+		return nil
 	}
 
 	topic := ""
 	if n.SeparateTopics {
-		if t, ok := input["topic"].(string); ok {
+		if t, ok := msg["topic"].(string); ok {
 			topic = t
 		}
 	}
 
 	pass, err := n.evaluate(topic, val)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if !pass {
-		return map[string]map[string]interface{}{}, nil
+	if pass {
+		out.Send(0, msg)
 	}
-	return map[string]map[string]interface{}{"output": base.CloneMap(input)}, nil
+	return nil
 }
 
 // evaluate compares val against the last value seen for topic, updating
@@ -92,17 +93,7 @@ func (n *Node) evaluate(topic string, val interface{}) (bool, error) {
 	return pass, nil
 }
 
-// Execute exists only to satisfy registry.NodeExecutor (embedded in
-// registry.MultiOutputExecutor) - the engine always calls ExecuteMulti for
-// a node implementing it, never this.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	outputs, err := n.ExecuteMulti(ctx, input)
-	if err != nil {
-		return nil, err
-	}
-	return outputs["output"], nil
-}
-
+// Validate checks the configuration.
 func (n *Node) Validate() error {
 	switch n.Mode {
 	case "", "rbe", "deadband":
@@ -112,15 +103,7 @@ func (n *Node) Validate() error {
 	}
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"mode":           n.Mode,
-		"gap":            n.Gap,
-		"property":       base.PropertyRefToConfig(n.Property),
-		"separateTopics": n.SeparateTopics,
-	}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Mode = "rbe"
 	if m, ok := config["mode"].(string); ok && m != "" {
@@ -138,7 +121,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("rbe", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("rbe", func() registry.Node {
 		return &Node{
 			Mode:     "rbe",
 			Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"},
@@ -147,7 +130,7 @@ func init() {
 		ID:          "rbe",
 		Type:        "rbe",
 		Name:        "Filter",
-		Description: "Blocks messages unless a property has changed (rbe) or changed by at least a numeric gap (deadband)",
+		Description: "Passes a message only when a value changed",
 		Category:    "function",
 		Inputs: []registry.Port{
 			{ID: "input", Name: "Input", Description: "Message to filter", Required: true},
@@ -158,44 +141,40 @@ func init() {
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
 				"property": {
-					Type:        "object",
-					Description: `Property to compare, e.g. {"type":"msg","path":"payload"}`,
-					Default:     map[string]interface{}{"type": "msg", "path": "payload"},
-					Label:       "Property",
-					Order:       1,
-					Widget:      "typedInput",
-					TypedInput:  &registry.TypedInputOptions{Types: registry.PropertyRefTypes, Default: "msg"},
+					Type:       "object",
+					Default:    map[string]interface{}{"type": "msg", "path": "payload"},
+					Label:      "Property",
+					Order:      1,
+					Widget:     "typedInput",
+					TypedInput: &registry.TypedInputOptions{Types: registry.PropertyRefTypes, Default: "msg"},
 				},
 				"mode": {
-					Type:        "string",
-					Description: "rbe (any change) or deadband (numeric change >= gap)",
-					Default:     "rbe",
-					Label:       "Mode",
-					Order:       2,
-					Widget:      "select",
-					Options:     []registry.Option{{Value: "rbe", Label: "Block unless the value changes"}, {Value: "deadband", Label: "Block unless the change exceeds a gap"}},
+					Type:    "string",
+					Default: "rbe",
+					Label:   "Mode",
+					Order:   2,
+					Widget:  "select",
+					Options: []registry.Option{{Value: "rbe", Label: "Block unless the value changes"}, {Value: "deadband", Label: "Block unless it changes by a minimum"}},
 				},
 				"gap": {
 					Type:        "number",
-					Description: "Minimum change required in deadband mode",
 					Default:     float64(0),
 					Min:         base.FloatPtr(0),
-					Label:       "Gap",
+					Label:       "Minimum change",
 					Order:       3,
 					Widget:      "number",
 					VisibleWhen: &registry.Condition{Property: "mode", Values: []string{"deadband"}},
 				},
 				"separateTopics": {
-					Type:        "boolean",
-					Description: "Track a separate last value per msg.topic",
-					Default:     false,
-					Label:       "Track each topic separately",
-					Order:       4,
-					Widget:      "boolean",
+					Type:    "boolean",
+					Default: false,
+					Label:   "Track each topic separately",
+					Order:   4,
+					Widget:  "boolean",
 				},
 			},
 		},
-		Help: "**Report by exception:** passes a message only when the watched value changed since the last one (or changed by more than a gap).",
+		Help: "**Report by exception:** passes a message only when the watched value changed since the last one (or changed by a minimum).\n\nA change by exactly the minimum passes. *Track each topic separately* compares with the last value of the same `msg.topic`.",
 		Icon: "filter",
 		Tags: []string{"function", "filter", "rbe", "deadband"},
 	})

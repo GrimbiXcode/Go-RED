@@ -23,7 +23,11 @@ func echoServer(t *testing.T) (*httptest.Server, *sync.Mutex, *[][]byte) {
 	var received [][]byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := testUpgrader.Upgrade(w, r, nil)
-		require.NoError(t, err)
+		if err != nil {
+			// A client that closes during the handshake (a test that only
+			// configures the node and closes it) is not a failure.
+			return
+		}
 		defer conn.Close()
 		for {
 			msgType, data, err := conn.ReadMessage()
@@ -95,9 +99,4 @@ func TestNode_Close_StopsReconnectLoop(t *testing.T) {
 	require.NoError(t, n.Close())
 	// A second Close should be a safe no-op.
 	require.NoError(t, n.Close())
-}
-
-func TestNode_Execute_NotSupported(t *testing.T) {
-	_, err := (&Node{}).Execute(nil, map[string]interface{}{})
-	assert.Error(t, err)
 }

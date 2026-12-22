@@ -24,8 +24,9 @@ Loaded before every file:
 - A `ResizeObserver` stub (xyflow measures nodes with it; jsdom has none).
 - `Range.prototype.getClientRects`/`getBoundingClientRect` stubs for
   CodeMirror.
-- A `MockWebSocket` on `globalThis.WebSocket`: opens asynchronously, echoes
-  `send()` back through `onmessage`, `close()` fires `onclose`.
+- A `MockWebSocket` on `globalThis.WebSocket`: starts `CONNECTING` and
+  opens on the next microtask (deterministic, unaffected by fake timers),
+  echoes `send()` back through `onmessage`, `close()` fires `onclose`.
   `wsClient.test.ts` installs its own, more controllable double.
 - A `globalThis.fetch` mock resolving `{ success: true, data: {} }`. Store
   tests do not rely on it; they mock `utils/api` instead.
@@ -34,19 +35,23 @@ Loaded before every file:
 
 | File | Covers |
 |---|---|
-| `flowStore.test.ts` | document editing, undo/redo, one autosave per burst of edits, deploy flushing the save, failed saves, switching flows, server events |
+| `flowStore.test.ts` | document editing through the store, undo/redo, one autosave per burst of edits, deploy flushing the save, failed saves, switching flows, server events, `isSummaryModified`/`selectModifiedOtherFlows`, `deployAll`, `importFlow` refreshing the list, `nodeTypesStore` loading |
+| `flowDocument.test.ts` | the pure edit operations of `lib/flowDocument.ts`, without a store: no-op detection (`null`), inputs left untouched, connection rules, insert and splice on wires |
+| `autosave.test.ts` | `store/autosave.ts`: debounce of a burst, cancel/reset, `idle()` waiting for a save in flight that succeeds or fails |
 | `editing.test.ts` | `lib/clipboard`, `lib/layout`, `store/editorActions` (copy/paste/duplicate, align, distribute, auto-layout, enable/disable), inserting and splicing nodes on wires, nudging, flow duplicate and tab reorder |
 | `runtimeStore.test.ts` | snapshot, node status, debug ring buffer, metrics, forgetting a flow |
 | `wsClient.test.ts` | `WebSocketClient`: single socket, queue and flush, typed and wildcard listeners, exponential reconnect, `close()` |
 | `schema.test.ts` | `schema/properties`, `schema/validate`, `schema/ports`, `utils/markdown` |
 | `tokens.test.ts` | design tokens: contrast of text/background pairs, category colors in sync between `styles/tailwind.css` and `utils/nodeCategories.ts` |
-| `types.test.ts` | shapes of the generated wire types (`Flow`, `FlowNode`, `NodeConnection`, `FlowStatus`, `FlowConfig`, `NodeStatus`) |
-| `utils.test.tsx` | `generateId`, `sleep`, `getWebSocketUrl` |
-| `components.test.tsx` | `Header`, `FlowTabs`, `NodePalette`, `StatusBar` |
+| `utils.test.tsx` | `utils/id.generateId` (UUIDs, `getRandomValues` fallback), `utils/errors.errorMessage`, `getWebSocketUrl` |
+| `injectNode.test.tsx` | The inject button: running, stopped, offline, in a subflow |
+| `components.test.tsx` | `Header`, `FlowTabs` (including the dirty dot), `NodePalette`, `StatusBar` |
 | `editTray.test.tsx` | `NodeEditTray` with switch, http-in and function schemas: widgets, visibility, validation, dynamic ports |
 | `debugPanel.test.tsx` | `formatPayload`, `filterDebug`, `DebugPanel` rendering from `runtimeStore` |
 | `flowCanvas.test.tsx` | `flowNodeToCanvasNode`, `connectionToEdge`, `mergeCanvasNodes` |
-| `auth.test.tsx` | token storage, headers and subprotocols; `TokenPrompt` |
+| `dashboard.test.tsx` | the dashboard page: conditions, connection (silence, reconnect), tiles, headline |
+| `showOnDashboard.test.tsx` | the quick action and `PointSettings` in the tray |
+| `auth.test.tsx` | token storage, headers and subprotocols; `TokenPrompt` with a token and with user name and password (wrong password, switch, sign out) |
 
 ## Patterns
 
@@ -63,16 +68,21 @@ beforeEach(() => {
 });
 ```
 
+Every file that calls `vi.useFakeTimers()` restores real timers in an
+`afterEach(() => vi.useRealTimers())`.
+
 Then call actions on `useFlowStore.getState()`, advance the fake clock past
 `AUTOSAVE_DELAY_MS` (`vi.advanceTimersByTimeAsync`) and assert on
-`vi.mocked(api.updateFlow).mock.calls`. Other stores are reset with
-`setState`: `useEditorStore.setState({ selectedNodeIds: [] })`,
+`vi.mocked(api.updateFlow).mock.calls`. Pure modules (`lib/flowDocument`,
+`lib/layout`, `lib/clipboard`, `store/autosave`, `store/history`) are tested
+directly, with an injected id generator where ids matter. Other stores are
+reset with `setState`: `useNodeTypesStore.setState({ nodeTypes: [], loading: false, error: null })`, `useEditorStore.setState({ selectedNodeIds: [] })`,
 `useRuntimeStore.setState({ nodeStatus: {}, metrics: {}, debug: {}, subscribed: {} })`,
 `useAuthStore.setState({ required: false })`.
 
 Component tests render with `@testing-library/react`, seed the stores with
-`setState` (`useFlowStore.setState({ flow, nodeTypes })`) instead of mocking
-hooks, and query by role, visible text or `data-testid`. Prefer `getByRole`
+`setState` (`useFlowStore.setState({ flow })`,
+`useNodeTypesStore.setState({ nodeTypes })`) instead of mocking hooks, and query by role, visible text or `data-testid`. Prefer `getByRole`
 for buttons, tabs and menus; use `data-testid` where no accessible role
 exists (status chips, panels, fields inside the tray).
 
@@ -87,9 +97,14 @@ what a user or another module can observe.
 
 `playwright.config.ts` builds `../cmd/go-red` to `../bin/go-red-e2e` and
 starts it on port 8081 (`GO_RED_E2E_PORT`) with a temporary data directory
-(`GO_RED_E2E_DATA`). The server serves the editor embedded in that binary,
-so run `npm run build` first or use `npm run e2e:full`. Chromium only, one
-worker, traces kept on failure. `editor.spec.ts` seeds a flow through the
+(`GO_RED_E2E_DATA`). The server serves the editor embedded in that binary
+from `../internal/webui/dist` at compile time, so run `npm run build` first
+or use `npm run e2e:full`. Playwright needs its own Chromium build for the
+installed `@playwright/test` version (`npx playwright install chromium`). Chromium only, one
+worker, traces kept on failure. A second server with users
+(`e2e/fixtures/users.yaml`, password `e2e-password`) runs on the next port
+for `auth.spec.ts`: login, wrong password, sign out, a viewer's 403.
+`editor.spec.ts` seeds a flow through the
 REST API (`seedFlow`) and covers: SPA fallback on reload; autosave, deploy,
 stop, redeploy and reload; live node status and errors; dynamic output
 ports and pruned wires; tray validation and the code editor; tray edits
@@ -106,7 +121,7 @@ keep them stable:
 `node-status-detail`, `node-messages`, `node-settings`, `node-help`,
 `node-type-help`, `node-type-chip`, `node-description`, `node-disabled`,
 `node-shell`, `port-label`, `node-select-<id>`, `flow-canvas`,
-`canvas-empty`, `empty-flows`, `context-menu`, `context-<item>`,
+`canvas-empty`, `canvas-add`, `toast-link`, `toast-action`, `empty-flows`, `context-menu`, `context-<item>`,
 `quick-add`, `quick-add-<type>`, `node-palette`, `palette-node-<type>`,
 `node-config`, `config-tab-<tab>`, `config-done`, `config-problems`,
 `field-<id>`, `field-error`, `list-<id>`, `list-add-<id>`,
@@ -115,7 +130,11 @@ keep them stable:
 `debug-live` (with `data-live`), `debug-message`, `debug-summary`,
 `debug-pause`, `debug-paused`, `json-node`, `import-preview`,
 `import-unsupported`, `shortcut-help`, `token-prompt`, `token-input`,
-`ws-status`.
+`login-username`, `login-password`, `login-error`, `login-switch`,
+`ws-status`,
+`project-status`, `project-dialog`, `project-branch`, `project-sync`,
+`project-merge`, `project-merge-done`, `conflict`, `conflict-ours`,
+`conflict-theirs`, `project-stops`, `project-leave`, `version`, `version-item`.
 
 The suite also selects by role and English label (`getByRole('button',
 { name: 'Stop' })`, `getByRole('tab', ...)`, `getByRole('menuitem', ...)`,
