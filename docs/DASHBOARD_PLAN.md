@@ -1,6 +1,6 @@
 # Go-RED: Plan für das Dashboard
 
-Stand: 2026-12-22, Basis `63180e2`. **Status: D0 freigegeben, D1 bis D6 fertig.**
+Stand: 2026-12-22, Basis `63180e2`. **Status: D0 freigegeben, D1 bis D6 fertig, D7 entfällt.**
 Alles unter „Konzept“ beschreibt Absichten; was gebaut ist, steht bei den Phasen und in
 `docs/PROTOCOL.md`.
 
@@ -359,7 +359,9 @@ Entscheidungen:
 
 Danach: mehrere Punkte in einem Diagramm, Zustandsband für Texte.
 
-### D7 — Übernahme aus Node-RED (optional)
+### D7 — Übernahme aus Node-RED (entfällt)
+**Entscheidung (2026-12-22):** wird nicht gebaut, kein Bedarf. Dashboard-Nodes aus Node-RED bleiben
+beim Import als unbekannte Nodes erhalten. Die ursprüngliche Idee:
 - `ui_*` und `ui-*` beim Import in Punkte und Kacheln übersetzen, soweit eindeutig; der Rest
   bleibt wie heute als unbekannter Node erhalten, mit Bericht. Aussehen wird nicht übernommen.
 
