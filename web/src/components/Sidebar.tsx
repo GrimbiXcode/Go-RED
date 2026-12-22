@@ -5,7 +5,7 @@ import { outputPortsFor } from '../schema/ports';
 import { humanize, resolveProperties } from '../schema/properties';
 import { NodeIcon } from './CategoryIcon';
 import type { NodeMetadata } from '../types/node';
-import { getCategoryColor } from '../utils/nodeCategories';
+import { nodeTypeStyle } from '../utils/nodeCategories';
 import { useFlowStore } from '../store/flowStore';
 import { useNodeTypesStore } from '../store/nodeTypesStore';
 import { useEditorStore } from '../store/editorStore';
@@ -86,8 +86,8 @@ function NodeDetails({ flow, node }: { flow: Flow; node: FlowNode }) {
         <Field label={t('sidebar.type')}>
           <div className="flex items-center gap-2">
             <span
-              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-2xs font-medium text-white"
-              style={{ background: metadata?.color || getCategoryColor(metadata?.category || 'custom').fill }}
+              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-2xs font-medium"
+              style={nodeTypeStyle(metadata?.category || 'custom', metadata?.color)}
               data-testid="node-type-chip"
             >
               <NodeIcon icon={metadata?.icon} category={metadata?.category || 'custom'} className="w-3 h-3" />
@@ -118,11 +118,6 @@ function NodeDetails({ flow, node }: { flow: Flow; node: FlowNode }) {
             </Value>
           </Field>
         )}
-        <Field label={t('sidebar.position')}>
-          <Value>
-            X: {(node.position?.x ?? 0).toFixed(0)}, Y: {(node.position?.y ?? 0).toFixed(0)}
-          </Value>
-        </Field>
 
         {node.config && Object.keys(node.config).length > 0 && (
           <Field label={t('sidebar.configuration')}>
@@ -186,6 +181,8 @@ function NodeDetails({ flow, node }: { flow: Flow; node: FlowNode }) {
 function FlowDetails({ flow }: { flow: Flow }) {
   const { t } = useTranslation();
   const renameFlow = useFlowStore((state) => state.renameFlow);
+  // A subflow has no state of its own: it runs inside the flows that place it.
+  const isSubflow = useFlowStore((state) => !!state.subflow);
   const [name, setName] = useState(flow.name);
   const [description, setDescription] = useState(flow.description);
 
@@ -209,7 +206,7 @@ function FlowDetails({ flow }: { flow: Flow }) {
 
   return (
     <div className="p-4 h-full flex flex-col" data-testid="flow-details">
-      <h3 className="font-semibold text-fg mb-4">{t('sidebar.flowProperties')}</h3>
+      <h3 className="font-semibold text-fg mb-4">{t(isSubflow ? 'subflow.editing' : 'sidebar.flowProperties')}</h3>
 
       <div className="space-y-4 flex-1 overflow-y-auto">
         <Field label={t('sidebar.name')}>
@@ -231,31 +228,19 @@ function FlowDetails({ flow }: { flow: Flow }) {
             className="w-full px-2 py-1.5 text-sm border border-line rounded focus:outline-none focus:ring-2 focus:ring-accent"
             rows={2}
             value={description}
-            placeholder={t('sidebar.descriptionPlaceholder')}
             onChange={(event) => setDescription(event.target.value)}
             onBlur={commit}
             aria-label={t('sidebar.description')}
           />
         </Field>
 
-        <Field label={t('sidebar.status')}>
-          <div className={`text-sm p-2 rounded text-center font-medium ${statusClass}`} data-testid="flow-status">
-            {t(`flowStatus.${flow.status}`)}
-          </div>
-        </Field>
-
-        <Field label={t('sidebar.statistics')}>
-          <div className="grid grid-cols-2 gap-2">
-            <div className="bg-surface p-2 rounded">
-              <div className="text-xs text-muted">{t('sidebar.nodes')}</div>
-              <div className="text-lg font-semibold text-fg">{Object.keys(flow.nodes || {}).length}</div>
+        {!isSubflow && (
+          <Field label={t('sidebar.status')}>
+            <div className={`text-sm p-2 rounded text-center font-medium ${statusClass}`} data-testid="flow-status">
+              {t(`flowStatus.${flow.status}`)}
             </div>
-            <div className="bg-surface p-2 rounded">
-              <div className="text-xs text-muted">{t('sidebar.connections')}</div>
-              <div className="text-lg font-semibold text-fg">{(flow.connections || []).length}</div>
-            </div>
-          </div>
-        </Field>
+          </Field>
+        )}
 
         <Field label={t('sidebar.id')}>
           <Value mono>{flow.id}</Value>
@@ -268,9 +253,11 @@ function FlowDetails({ flow }: { flow: Flow }) {
           <div className="text-xs text-muted">
             {t('sidebar.updated')}: {formatDate(flow.updatedAt)}
           </div>
-          <div className="text-xs text-muted">
-            {t('sidebar.deployed')}: {formatDate(flow.deployedAt, t('sidebar.never'))}
-          </div>
+          {!isSubflow && (
+            <div className="text-xs text-muted">
+              {t('sidebar.deployed')}: {formatDate(flow.deployedAt, t('sidebar.never'))}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -279,17 +266,10 @@ function FlowDetails({ flow }: { flow: Flow }) {
 
 /** Info tab: the selected node, or the flow itself when nothing is selected. */
 export function Sidebar() {
-  const { t } = useTranslation();
   const flow = useFlowStore((state) => state.flow);
   const selectedNodeIds = useEditorStore((state) => state.selectedNodeIds);
 
-  if (!flow) {
-    return (
-      <div className="p-4">
-        <div className="text-sm text-muted">{t('sidebar.selectFlow')}</div>
-      </div>
-    );
-  }
+  if (!flow) return null;
 
   const selectedNode = selectedNodeIds.length === 1 ? flow.nodes[selectedNodeIds[0]] : undefined;
   if (selectedNode) {

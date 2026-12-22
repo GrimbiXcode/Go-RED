@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { getWebSocketUrl } from '../utils/api';
+import { fetchFlows, getWebSocketUrl } from '../utils/api';
 import { errorMessage } from '../utils/errors';
 import { generateId } from '../utils/id';
 
@@ -29,6 +29,13 @@ describe('errorMessage', () => {
     expect(errorMessage(new Error('boom'))).toBe('boom');
     expect(errorMessage('plain')).toBe('plain');
     expect(errorMessage(42)).toBe('42');
+  });
+
+  it('says that the server cannot be reached, whatever the browser calls it', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+    const error = await fetchFlows().catch((reason) => reason);
+    vi.unstubAllGlobals();
+    expect(errorMessage(error)).toBe('The server cannot be reached');
   });
 });
 

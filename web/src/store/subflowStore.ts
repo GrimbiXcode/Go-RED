@@ -19,6 +19,8 @@ interface SubflowState {
   /** Creates a subflow (an empty one with one input and output unless `body` says otherwise). */
   createSubflow: (body: Partial<Subflow> & { name: string }) => Promise<Subflow>;
   deleteSubflow: (id: string) => Promise<void>;
+  /** The names of the flows and subflows that place a subflow; while there are any, the server keeps it. */
+  usersOf: (id: string) => Promise<string[]>;
   applySubflows: (subflows: Subflow[]) => void;
   applySubflow: (subflow: Subflow) => void;
 }
@@ -49,6 +51,13 @@ export const useSubflowStore = create<SubflowState>((set) => ({
   deleteSubflow: async (id) => {
     await api.deleteSubflow(id);
     set((state) => ({ subflows: state.subflows.filter((s) => s.id !== id) }));
+  },
+
+  usersOf: async (id) => {
+    const type = `subflow:${id}`;
+    const { hits } = await api.searchNodes(`type:${type}`);
+    const users = hits.filter((hit) => hit.type === type).map((hit) => [`${hit.container.kind}/${hit.container.id}`, hit.container.name] as const);
+    return [...new Map(users).values()];
   },
 
   applySubflows: (subflows) => set({ subflows: [...subflows].sort(byName) }),

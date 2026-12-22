@@ -10,6 +10,7 @@ import type {
 import type { AddTileRequest, ConfigNode, Dashboard, DashboardSummary, DeployAllResponse, DeployedFlow, Device, DeviceRequest, LibraryEntry, LibraryItem, LinkTarget, PointDefinition, PointState, PointUsage, ProjectContent, ProjectVersion, RestoreRequest, SaveVersionRequest, ScheduleResponse, SearchResponse, Subflow } from '../types/generated';
 
 import { authHeaders, authRequired } from '../lib/auth';
+import { OfflineError } from './errors';
 
 const API_BASE_URL = (import.meta as any).env?.VITE_API_BASE_URL || '/api';
 /** The context endpoints are Node-RED's admin API, at the root. */
@@ -50,7 +51,9 @@ async function apiRequest<T, U = undefined>(
   if (data) {
     options.body = JSON.stringify(data);
   }
-  const response = await fetch(url, options);
+  const response = await fetch(url, options).catch(() => {
+    throw new OfflineError(); // fetch only rejects without an answer; each browser words that differently
+  });
   if (response.status === 401) {
     authRequired();
   }

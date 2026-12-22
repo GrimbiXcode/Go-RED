@@ -99,7 +99,7 @@ export function ContextPanel() {
       {node ? (
         <Section key={node.id} path={`/node/${encodeURIComponent(node.id)}`} title={t('contextPanel.node', { name: node.name || node.type })} />
       ) : (
-        <div className="px-3 py-2 text-xs text-faint border-b border-line">{subflow ? t('contextPanel.subflow') : t('contextPanel.selectNode')}</div>
+        subflow && <div className="px-3 py-2 text-xs text-faint border-b border-line">{t('contextPanel.subflow')}</div>
       )}
       {flow && !subflow && <Section key={flow.id} path={`/flow/${encodeURIComponent(flow.id)}`} title={t('contextPanel.flow', { name: flow.name })} />}
       <Section path="/global" title={t('contextPanel.global')} />

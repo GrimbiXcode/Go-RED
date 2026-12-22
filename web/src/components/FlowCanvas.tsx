@@ -55,6 +55,7 @@ import { useFlowStore } from '../store/flowStore';
 import { useNodeTypesStore } from '../store/nodeTypesStore';
 import { useEditorStore } from '../store/editorStore';
 import { useRuntimeStore } from '../store/runtimeStore';
+import { useSubflowStore } from '../store/subflowStore';
 import {
   alignSelection,
   autoLayoutFlow,
@@ -71,7 +72,7 @@ import {
   toggleSelectionDisabled,
 } from '../store/editorActions';
 import { hasClipboard } from '../lib/clipboard';
-import { GRID } from '../lib/layout';
+import { freePosition, GRID } from '../lib/layout';
 import { NodeComponent } from './NodeComponent';
 import { InjectNode } from './InjectNode';
 import { DebugNode } from './DebugNode';
@@ -79,7 +80,7 @@ import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import { QuickAdd } from './QuickAdd';
 import type { CanvasNode } from './canvasTypes';
 import { GroupNode, groupCanvasId, isGroupCanvasId, type GroupCanvasNode } from './GroupNode';
-import { isPseudoNode, subflowIdOf } from '../lib/subflows';
+import { isPseudoNode, placeableTypes, subflowIdOf } from '../lib/subflows';
 import { isMissingType, missingNodeType, outputPortsFor } from '../schema/ports';
 import { getCategoryColor } from '../utils/nodeCategories';
 
@@ -354,6 +355,19 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
     requestAnimationFrame(() => void fitView({ nodes: [...wanted].map((id) => ({ id })), maxZoom: 1, padding: 0.4, duration: 200 }));
   }, [pendingReveal, flow, nodes, nodesInitialized, setNodes, clearReveal, openConfig, fitView]);
 
+  // A click in the palette adds a node in the middle of what is visible.
+  const pendingAdd = useEditorStore((state) => state.pendingAdd);
+  const clearAdd = useEditorStore((state) => state.clearAdd);
+  const requestSelection = useEditorStore((state) => state.requestSelection);
+  useEffect(() => {
+    const box = wrapper.current?.getBoundingClientRect();
+    if (!pendingAdd || !flow || !box) return;
+    clearAdd();
+    const middle = screenToFlowPosition({ x: box.left + box.width / 2, y: box.top + box.height / 2 });
+    const id = addNode(pendingAdd, freePosition(Object.values(flow.nodes || {}).map((node) => node.position), middle));
+    if (id) requestSelection([id]);
+  }, [pendingAdd, flow, clearAdd, screenToFlowPosition, addNode, requestSelection]);
+
   const selectAll = useCallback(() => {
     setNodes((current) => current.map((node) => ({ ...node, selected: true })));
   }, [setNodes]);
@@ -572,12 +586,26 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
     setQuickAdd({ x: event.clientX, y: event.clientY });
   }, []);
 
-  const inSubflow = useFlowStore((state) => !!state.subflow);
+  const openSubflowId = useFlowStore((state) => state.subflow?.id ?? null);
+  const inSubflow = openSubflowId !== null;
+  const flowLoading = useFlowStore((state) => state.flowLoading);
+  const subflows = useSubflowStore((state) => state.subflows);
+  const quickAddTypes = useMemo(() => placeableTypes(nodeTypes, subflows, openSubflowId), [nodeTypes, subflows, openSubflowId]);
+  const ariaLabels = useMemo(
+    () => ({
+      'controls.zoomIn.ariaLabel': t('canvas.zoomIn'),
+      'controls.zoomOut.ariaLabel': t('canvas.zoomOut'),
+      'controls.fitView.ariaLabel': t('context.fitView'),
+      'minimap.ariaLabel': t('canvas.minimap'),
+    }),
+    [t]
+  );
   const menuItems = useMemo((): ContextMenuItem[] => {
     if (!menu || !flow) return [];
     if (menu.kind === 'edge') {
+      const source = flow.nodes[flow.connections.find((c) => c.id === menu.id)?.sourceNode ?? ''];
       return [
-        ...(inSubflow ? [] : [{ id: 'show-on-dashboard', label: t('context.showOnDashboard'), icon: <Gauge />, onSelect: () => void showOnDashboard({ connectionId: menu.id! }) }]),
+        ...(inSubflow || !source || !canShowOnDashboard(source) ? [] : [{ id: 'show-on-dashboard', label: t('context.showOnDashboard'), icon: <Gauge />, onSelect: () => void showOnDashboard({ connectionId: menu.id! }) }]),
         { id: 'delete-wire', label: t('context.deleteWire'), icon: <Unlink />, danger: true, onSelect: () => removeConnections([menu.id!]) },
       ];
     }
@@ -592,11 +620,11 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
       const at = { x: menu.x, y: menu.y };
       return [
         { id: 'add', label: t('context.addNode'), icon: <Plus />, onSelect: () => setQuickAdd(at) },
-        { id: 'paste', label: t('context.paste'), icon: <ClipboardPaste />, shortcut: 'Ctrl+V', disabled: !hasClipboard(), onSelect: () => pasteClipboard(menu.flowPosition) },
+        { id: 'paste', label: t('context.paste'), icon: <ClipboardPaste />, shortcut: `${t('keys.ctrl')}+V`, disabled: !hasClipboard(), onSelect: () => pasteClipboard(menu.flowPosition) },
         { id: 'sep1', label: '', separator: true },
-        { id: 'select-all', label: t('context.selectAll'), icon: <SquareDashedMousePointer />, shortcut: 'Ctrl+A', onSelect: selectAll },
+        { id: 'select-all', label: t('context.selectAll'), icon: <SquareDashedMousePointer />, shortcut: `${t('keys.ctrl')}+A`, onSelect: selectAll },
         { id: 'auto-layout', label: t('context.autoLayout'), icon: <LayoutGrid />, onSelect: () => autoLayoutFlow(nodeTypes) },
-        { id: 'fit', label: t('context.fitView'), icon: <Maximize />, onSelect: () => void fitView({ padding: 0.3 }) },
+        { id: 'fit', label: t('context.fitView'), icon: <Maximize />, onSelect: () => void fitView({ padding: 0.3, maxZoom: 1 }) },
       ];
     }
     const ids = (selectedNodeIds.length > 0 ? selectedNodeIds : menu.id ? [menu.id] : []).filter((id) => !isPseudoNode(id));
@@ -611,8 +639,8 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
       items.push({ id: 'show-on-dashboard', label: t('context.showOnDashboard'), icon: <Gauge />, onSelect: () => void showOnDashboard({ nodeId: single.id }) });
     }
     items.push(
-      { id: 'duplicate', label: t('context.duplicate'), icon: <CopyPlus />, shortcut: 'Ctrl+D', onSelect: () => duplicateSelection() },
-      { id: 'copy', label: t('context.copy'), icon: <Copy />, shortcut: 'Ctrl+C', onSelect: () => copySelection() },
+      { id: 'duplicate', label: t('context.duplicate'), icon: <CopyPlus />, shortcut: `${t('keys.ctrl')}+D`, onSelect: () => duplicateSelection() },
+      { id: 'copy', label: t('context.copy'), icon: <Copy />, shortcut: `${t('keys.ctrl')}+C`, onSelect: () => copySelection() },
       { id: 'toggle', label: allDisabled ? t('context.enable') : t('context.disable'), icon: <Power />, onSelect: toggleSelectionDisabled },
       { id: 'sep-group', label: '', separator: true },
       { id: 'group', label: t('context.group'), icon: <GroupIcon />, onSelect: () => groupSelectedNodes() },
@@ -636,14 +664,14 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
         { id: 'distribute-v', label: t('context.distributeV'), icon: <AlignVerticalDistributeCenter />, onSelect: () => distributeSelection('vertical') }
       );
     }
-    items.push({ id: 'sep-delete', label: '', separator: true }, { id: 'delete', label: t('context.delete'), icon: <Trash2 />, shortcut: 'Del', danger: true, onSelect: deleteSelection });
+    items.push({ id: 'sep-delete', label: '', separator: true }, { id: 'delete', label: t('context.delete'), icon: <Trash2 />, shortcut: t('keys.del'), danger: true, onSelect: deleteSelection });
     return items;
   }, [menu, flow, selectedNodeIds, t, removeConnections, selectAll, nodeTypes, fitView, openConfig, openGroup, ungroup, onEditSubflow, inSubflow]);
 
   if (!flow) {
     return (
       <div className="flex h-full w-full items-center justify-center bg-canvas">
-        <div className="text-muted">{t('canvas.selectFlow')}</div>
+        <div className="text-muted">{t(flowLoading ? 'canvas.loading' : 'canvas.selectFlow')}</div>
       </div>
     );
   }
@@ -661,9 +689,17 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
     >
       {isEmpty && (
         <div className="pointer-events-none absolute inset-0 z-[4] flex items-center justify-center" data-testid="canvas-empty">
-          <div className="rounded-lg border border-dashed border-line-strong bg-panel/70 px-6 py-4 text-center text-sm text-muted backdrop-blur-sm">
-            {t('canvas.emptyHint')}
-          </div>
+          <button
+            className="pointer-events-auto flex items-center gap-2 rounded-lg border border-dashed border-line-strong bg-panel/70 px-6 py-4 text-sm text-muted hover:text-fg hover:bg-panel backdrop-blur-sm"
+            onClick={(event) => {
+              const box = event.currentTarget.getBoundingClientRect();
+              setQuickAdd({ x: box.left, y: box.top });
+            }}
+            data-testid="canvas-add"
+          >
+            <Plus className="w-4 h-4" aria-hidden="true" />
+            {t('quickAdd.title')}
+          </button>
         </div>
       )}
       <ReactFlow<AnyCanvasNode, Edge>
@@ -686,7 +722,8 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
         deleteKeyCode={['Backspace', 'Delete']}
         nodeTypes={nodeTypeComponents}
         fitView
-        fitViewOptions={{ padding: 0.5 }}
+        fitViewOptions={{ padding: 0.5, maxZoom: 1 }}
+        ariaLabelConfig={ariaLabels}
         minZoom={0.1}
         maxZoom={4}
         snapToGrid
@@ -701,7 +738,7 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
         proOptions={{ hideAttribution: true }}
       >
         <Background color="var(--grid-dot)" gap={GRID} size={1.5} />
-        <Controls position="bottom-left" showInteractive={false} />
+        <Controls position="bottom-left" showInteractive={false} fitViewOptions={{ padding: 0.3, maxZoom: 1 }} />
         <MiniMap
           position="bottom-right"
           pannable
@@ -721,7 +758,7 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
         <QuickAdd
           x={quickAdd.x}
           y={quickAdd.y}
-          nodeTypes={nodeTypes}
+          nodeTypes={quickAddTypes}
           onPick={(type) => {
             addNode(type, screenToFlowPosition(quickAdd));
             setQuickAdd(null);

@@ -34,6 +34,8 @@ interface EditorState {
   showVersions: boolean;
   /** Survives resetForFlow, because it is set before the flow opens. */
   pendingReveal: RevealRequest | null;
+  /** Node type the canvas should add in the middle of what is visible (a click in the palette). */
+  pendingAdd: string | null;
   /** Nodes the canvas should select on its next render (after a paste). */
   pendingSelection: string[] | null;
 
@@ -56,6 +58,8 @@ interface EditorState {
   setShowVersions: (show: boolean) => void;
   requestReveal: (request: RevealRequest) => void;
   clearReveal: () => void;
+  requestAdd: (type: string) => void;
+  clearAdd: () => void;
   requestSelection: (ids: string[]) => void;
   clearPendingSelection: () => void;
   /** Forget UI state that belongs to a flow when another flow is opened. */
@@ -79,6 +83,7 @@ export const useEditorStore = create<EditorState>((set) => ({
   showLibrary: false,
   showVersions: false,
   pendingReveal: null,
+  pendingAdd: null,
   pendingSelection: null,
 
   setSelection: (ids) =>
@@ -100,7 +105,9 @@ export const useEditorStore = create<EditorState>((set) => ({
   setShowVersions: (show) => set({ showVersions: show }),
   requestReveal: (request) => set({ pendingReveal: request }),
   clearReveal: () => set({ pendingReveal: null }),
+  requestAdd: (type) => set({ pendingAdd: type }),
+  clearAdd: () => set({ pendingAdd: null }),
   requestSelection: (ids) => set({ pendingSelection: ids, selectedNodeIds: ids }),
   clearPendingSelection: () => set({ pendingSelection: null }),
-  resetForFlow: () => set({ selectedNodeIds: [], configNodeId: null, configGroupId: null, showSubflowProperties: false, pendingSelection: null }),
+  resetForFlow: () => set({ selectedNodeIds: [], configNodeId: null, configGroupId: null, showSubflowProperties: false, pendingAdd: null, pendingSelection: null }),
 }));

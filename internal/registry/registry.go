@@ -2,8 +2,11 @@
 package registry
 
 import (
+	"cmp"
 	"errors"
 	"log/slog"
+	"slices"
+	"strings"
 	"sync"
 )
 
@@ -163,7 +166,7 @@ func (r *NodeRegistry) GetMetadata(nodeType string) (NodeMetadata, error) {
 }
 
 // GetAllNodes returns the metadata of every registered type (GET /api/nodes),
-// in no particular order.
+// sorted by name so that the palette keeps its order.
 func (r *NodeRegistry) GetAllNodes() []NodeMetadata {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -171,6 +174,9 @@ func (r *NodeRegistry) GetAllNodes() []NodeMetadata {
 	for _, t := range r.types {
 		nodes = append(nodes, t.Metadata)
 	}
+	slices.SortFunc(nodes, func(a, b NodeMetadata) int {
+		return cmp.Or(cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.Type, b.Type))
+	})
 	return nodes
 }
 

@@ -66,7 +66,7 @@ describe('show on dashboard', () => {
     expect(useFlowStore.getState().flow!.connections).toContainEqual(expect.objectContaining({ sourceNode: 'temp', sourcePort: 'output', targetNode: pointNode()!.id }));
     expect(api.addTile).toHaveBeenCalledWith('home', { point: 'my-house/temp-2', section: 'My House' });
     expect(api.deployFlow).toHaveBeenCalledWith('f1', 'nodes');
-    expect(toast()).toMatchObject({ type: 'success', link: { href: '/d/home' } });
+    expect(toast()).toMatchObject({ type: 'success', links: [{ href: '/d/home' }] });
   });
 
   it('uses the output of the wire', async () => {
@@ -79,7 +79,11 @@ describe('show on dashboard', () => {
     await showOnDashboard({ nodeId: 'temp' });
     expect(pointNode()).toBeDefined();
     expect(api.deployFlow).not.toHaveBeenCalled();
-    expect(toast().message).toMatch(/Deploy the flow/);
+    // The toast offers the deploy instead of asking for it.
+    const [deploy, open] = toast().links;
+    expect(open.href).toBe('/d/home');
+    deploy.onClick?.();
+    await waitFor(() => expect(api.deployFlow).toHaveBeenCalledTimes(1));
   });
 
   it('gives a second call the same point', async () => {
@@ -113,7 +117,7 @@ describe('show on dashboard', () => {
     expect(canShowOnDashboard(node('cmd', { type: 'command' }))).toBe(false);
     openFlow({ nodes: { cmd: node('cmd', { type: 'command' }) } });
     expect(await showOnDashboard({ nodeId: 'cmd' })).toBeNull();
-    expect(toast().message).toMatch(/no data point yet/);
+    expect(api.addTile).toHaveBeenCalledTimes(2);
   });
 
   it('is only offered where there is a value', () => {

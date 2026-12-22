@@ -6,6 +6,8 @@ export interface WebSocketStatusProps {
    * header; 'dot-light' is the same for light backgrounds (the bottom
    * status bar). */
   variant?: 'dot' | 'dot-light';
+  /** Shows nothing while everything is fine. */
+  onlyProblems?: boolean;
 }
 
 const dotColorsOnDark = {
@@ -22,10 +24,11 @@ const dotColorsOnLight = {
   unknown: 'bg-faint',
 };
 
-export function WebSocketStatus({ variant = 'dot-light' }: WebSocketStatusProps) {
+export function WebSocketStatus({ variant = 'dot-light', onlyProblems }: WebSocketStatusProps) {
   const { t } = useTranslation();
   const { connected, connecting, error } = useConnectionState();
 
+  if (onlyProblems && connected) return null;
   const key = connected ? 'connected' : connecting ? 'connecting' : error ? 'disconnected' : 'unknown';
   const dotKey = key === 'disconnected' ? 'error' : key;
   const label = t(`status.${key}`);

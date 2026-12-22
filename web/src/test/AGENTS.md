@@ -44,6 +44,7 @@ Loaded before every file:
 | `schema.test.ts` | `schema/properties`, `schema/validate`, `schema/ports`, `utils/markdown` |
 | `tokens.test.ts` | design tokens: contrast of text/background pairs, category colors in sync between `styles/tailwind.css` and `utils/nodeCategories.ts` |
 | `utils.test.tsx` | `utils/id.generateId` (UUIDs, `getRandomValues` fallback), `utils/errors.errorMessage`, `getWebSocketUrl` |
+| `injectNode.test.tsx` | The inject button: running, stopped, offline, in a subflow |
 | `components.test.tsx` | `Header`, `FlowTabs` (including the dirty dot), `NodePalette`, `StatusBar` |
 | `editTray.test.tsx` | `NodeEditTray` with switch, http-in and function schemas: widgets, visibility, validation, dynamic ports |
 | `debugPanel.test.tsx` | `formatPayload`, `filterDebug`, `DebugPanel` rendering from `runtimeStore` |
@@ -120,7 +121,7 @@ keep them stable:
 `node-status-detail`, `node-messages`, `node-settings`, `node-help`,
 `node-type-help`, `node-type-chip`, `node-description`, `node-disabled`,
 `node-shell`, `port-label`, `node-select-<id>`, `flow-canvas`,
-`canvas-empty`, `empty-flows`, `context-menu`, `context-<item>`,
+`canvas-empty`, `canvas-add`, `toast-link`, `toast-action`, `empty-flows`, `context-menu`, `context-<item>`,
 `quick-add`, `quick-add-<type>`, `node-palette`, `palette-node-<type>`,
 `node-config`, `config-tab-<tab>`, `config-done`, `config-problems`,
 `field-<id>`, `field-error`, `list-<id>`, `list-add-<id>`,

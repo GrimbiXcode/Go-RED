@@ -18,6 +18,26 @@ export function snap(value: number, grid = GRID): number {
   return Math.round(value / grid) * grid;
 }
 
+/**
+ * The place nearest to `at` (a node's center) where a new node covers no
+ * other: `at` itself, else beside or below the nodes there.
+ */
+export function freePosition(taken: { x: number; y: number }[], at: { x: number; y: number }): { x: number; y: number } {
+  const start = { x: snap(at.x - NODE_WIDTH / 2), y: snap(at.y - NODE_HEIGHT / 2) };
+  const stepX = NODE_WIDTH + 2 * GRID;
+  const stepY = NODE_HEIGHT + GRID + 4;
+  for (let ring = 0; ring < 20; ring++) {
+    for (let row = 0; row <= ring; row++) {
+      const column = ring - row;
+      for (const [x, y] of [[column, row], [-column, row], [column, -row], [-column, -row]]) {
+        const spot = { x: start.x + x * stepX, y: start.y + y * stepY };
+        if (!taken.some((n) => Math.abs(n.x - spot.x) < stepX && Math.abs(n.y - spot.y) < stepY)) return spot;
+      }
+    }
+  }
+  return start;
+}
+
 /** Positions that line the given nodes up on one edge or center line. */
 export function alignNodes(nodes: FlowNode[], mode: AlignMode): Placement[] {
   if (nodes.length < 2) return [];

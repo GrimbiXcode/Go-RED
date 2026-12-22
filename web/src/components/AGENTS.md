@@ -10,8 +10,8 @@ path. Components export only named symbols (no default exports).
 
 | Component | Role |
 |---|---|
-| `FlowEditor.tsx` | The page. Reads `:flowId` or `:subflowId`, selects the flow or subflow (with a subflow open: `SubflowBar` above the canvas, no deploy or export, back returns to the last flow), wires the palette's subflow actions (new, edit, delete with confirm), composes `Header`, `FlowTabs`, `NodePalette`, `FlowCanvas` (inside `ReactFlowProvider`), `SidebarTabs` with `Sidebar` and `DebugPanel`, `NodeEditTray`, `StatusBar`, `ExportModal`, `ImportModal`, `ShortcutHelp`, `NoFlowsState`; mounts `useEditorShortcuts`; on tray save prunes wires to removed output ports (`schema/ports`). |
-| `Header.tsx` | Top bar: deploy, deploy all, stop, undo/redo, export/import and the main menu (language, theme, shortcuts). Props-driven (`HeaderProps`); `GoRedMark` is the logo. `FlowEditor` passes `modifiedFlows` (count of `selectModifiedOtherFlows`) and wires deploy all to `flowStore.deployAll`. |
+| `FlowEditor.tsx` | The page. Reads `:flowId` or `:subflowId`, selects the flow or subflow (with a subflow open: `SubflowBar` above the canvas, the deploy button deploys all modified flows, no export, back returns to the last flow), wires the palette's subflow actions (new, edit, delete with confirm; a subflow still in use is not deleted and the toast names its users), composes `Header`, `FlowTabs`, `NodePalette`, `FlowCanvas` (inside `ReactFlowProvider`), `SidebarTabs` with `Sidebar` and `DebugPanel`, `NodeEditTray`, `StatusBar`, `ExportModal`, `ImportModal`, `ShortcutHelp`, `NoFlowsState`; mounts `useEditorShortcuts`; on tray save prunes wires to removed output ports (`schema/ports`). |
+| `Header.tsx` | Top bar: deploy, deploy all, stop, undo/redo, export/import and the main menu (Escape closes it); shows the connection only while there is none. Props-driven (`HeaderProps`); `GoRedMark` is the logo. `FlowEditor` passes `modifiedFlows` (count of `selectModifiedOtherFlows`) and wires deploy all to `flowStore.deployAll`. |
 | `FlowTabs.tsx` | Flow tabs: click selects, double-click renames inline, drag reorders (`reorderFlows`), right-click menu (rename, duplicate, delete); the store's `isSummaryModified(flow)` drives the dirty dot. |
 | `StatusBar.tsx` | Bottom bar: `WebSocketStatus`, save state (`save-state` with `data-state`), node and connection counts. |
 | `SidebarTabs.tsx` | Right-hand icon strip plus panel; clicking the active tab collapses the panel. Exports `InfoTabIcon`, `DebugTabIcon`. |
@@ -21,7 +21,7 @@ path. Components export only named symbols (no default exports).
 | `ConfigNodesPanel.tsx` | The Config nodes tab: every config node with its usage; opens it, searches its users, deletes unused ones of the open flow. |
 | `PointsPanel.tsx` | The Data points tab: every data point with its value (read every 3 s while the tab is open) and the nodes and dashboards that use it; edits the settings in a tray, deletes after a question. |
 | `EmptyStates.tsx` | `NoFlowsState` (create or import) and the empty-flow illustration. |
-| `ToastNotification.tsx` | `ToastHost` renders `notificationStore` toasts. |
+| `ToastNotification.tsx` | `ToastHost` renders `notificationStore` toasts at the bottom center, with their links (`toast-link`) and actions (`toast-action`). |
 | `TokenPrompt.tsx` | Dialog shown while `useAuthStore.required`: user name and password when `GET /auth/login` offers credentials, else the static token (a link switches); stores the token and reloads. The dashboard page adds pairing (`pairing`). |
 | `WebSocketStatus.tsx` | Connection dot or label from `useConnectionState()`. |
 
@@ -35,18 +35,18 @@ path. Components export only named symbols (no default exports).
 | `NodeShell.tsx` | Visual shell of a node: category color through `--node-color`, icon well, label, optional control, Node-RED style status line; geometry lives in the `.gr-node*` CSS rules. |
 | `NodeHandles.tsx` | Input and output handles from `outputs`, evenly spaced, labels for multi-output nodes (`port-label`). |
 | `NodeComponent.tsx` | Generic node: `NodeShell` plus `NodeHandles`. |
-| `InjectNode.tsx` | Inject node whose icon well is the trigger button (sends `message:send` through `wsClient`). |
+| `InjectNode.tsx` | Inject node whose icon well is the trigger button (sends `message:send` through `wsClient`); off in a subflow, a toast when the flow is stopped or the server unreachable. |
 | `DebugNode.tsx` | Debug node rendering; no interactive control. |
 | `CategoryIcon.tsx` | `CategoryIcon` and `NodeIcon` (icon by name from `icons.ts`, category fallback). |
 | `icons.ts` | The Lucide icon vocabulary a node type can name in `NodeMetadata.icon`; only listed icons ship. |
 | `ContextMenu.tsx` | Positioned menu (`context-menu`, items `context-<id>`). |
-| `QuickAdd.tsx` | Search popover on canvas double-click (`quick-add`, `quick-add-<type>`). |
+| `QuickAdd.tsx` | Search popover on canvas double-click or from the button of an empty canvas; offers `placeableTypes` (`quick-add`, `quick-add-<type>`). |
 
 ## Palette, tray, dialogs
 
 | Component | Role |
 |---|---|
-| `NodePalette.tsx` | Left palette grouped by category, search (`/` focuses it), collapsed categories remembered in `localStorage`; `filterNodeTypes`; items are `palette-node-<type>` and draggable. Hides `isHiddenType` types and, while a subflow is open, its own instance type; with `subflowActions` it shows "new subflow" (`palette-new-subflow`) and per subflow edit (also double-click) and delete (`palette-edit-<id>`, `palette-delete-<id>`). |
+| `NodePalette.tsx` | Left palette grouped by category, search (`/` focuses it), collapsed categories remembered in `localStorage`; `filterNodeTypes`; items are `palette-node-<type>`; a click or Enter adds the node to the visible canvas (`editorStore.requestAdd`), dragging places it. Shows `placeableTypes` (no pseudo nodes, no subflow that would contain the open one); with `subflowActions` it shows "new subflow" (`palette-new-subflow`) and per subflow edit and delete (`palette-edit-<id>`, `palette-delete-<id>`). |
 | `SubflowBar.tsx` | Bar above the canvas while a subflow is open: back, name, input checkbox, outputs -/+ (`subflow-*` test ids), properties toggle. |
 | `SubflowPropertiesTray.tsx`, `GroupEditTray.tsx` | Trays for a subflow's description, category, color and env defaults, and a group's name and env (Done applies; group tray can ungroup). Both use `SideTray.tsx` (shell) and `EnvFields.tsx` (env list through the schema `list` widget). |
 | `NodeEditTray.tsx` | Slide-in tray for `editorStore.configNodeId` with tabs `properties`, `description`, `appearance`; renders `PropertyFields` from `configSchema`, validates on every change (`validateConfig`), Done (`config-done`) only while valid; `onSave(patch: NodePatch)` (`NodePatch` from `lib/flowDocument`). For a subflow instance `onEditSubflow` adds a link to the definition; the env overrides come from the instance type's schema. |
@@ -61,7 +61,7 @@ path. Components export only named symbols (no default exports).
 | `PointSettings.tsx` | Settings of the data point a `point` node writes or a `command` node listens to; the tray saves them on Done, without a deploy. |
 | `PointControlSettings.tsx` | How the point is operated (switch, button, slider, selection); sets the kind the control needs and suggests a control for a `command` node. |
 | `SchedulePreview.tsx` | Next times of an inject node in the tray; a schedule the server refuses blocks Done. |
-| `ShortcutHelp.tsx` | Keyboard reference opened with `?` (`shortcut-help`). |
+| `ShortcutHelp.tsx` | Keyboard reference opened with `?` or from the main menu (`shortcut-help`). |
 | `JsonTree.tsx` | Collapsible JSON view used by debug entries. |
 
 ## `config/` (edit-tray widgets)

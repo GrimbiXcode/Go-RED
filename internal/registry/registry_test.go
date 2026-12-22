@@ -45,6 +45,18 @@ func TestRegisterFactory(t *testing.T) {
 	assert.Len(t, r.GetAllNodes(), 1)
 }
 
+func TestGetAllNodesSortsByName(t *testing.T) {
+	r := NewNodeRegistry()
+	for typ, name := range map[string]string{"z": "alpha", "a": "Gamma", "m": "beta", "b": "beta"} {
+		require.NoError(t, r.RegisterFactory(typ, newConfigNode, NodeMetadata{Type: typ, Name: name}))
+	}
+	var types []string
+	for _, meta := range r.GetAllNodes() {
+		types = append(types, meta.Type)
+	}
+	assert.Equal(t, []string{"z", "b", "m", "a"}, types)
+}
+
 func TestInitializeNode(t *testing.T) {
 	r := NewNodeRegistry()
 	require.NoError(t, r.RegisterFactory("a", newConfigNode, NodeMetadata{Type: "a"}))

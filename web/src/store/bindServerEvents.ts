@@ -3,6 +3,8 @@ import { useFlowStore } from './flowStore';
 import { useRuntimeStore } from './runtimeStore';
 import { notify } from './notificationStore';
 import { useSubflowStore } from './subflowStore';
+import { deployLink } from './editorActions';
+import i18n from '../i18n';
 
 /**
  * Routes server-originated WebSocket events into the stores, keeps the
@@ -62,6 +64,11 @@ export function bindServerEvents(): () => void {
     }),
     wsClient.subscribe('error', (data) => {
       const message = (data && (data.message || data.error)) || 'Server error';
+      // The running version of the flow does not have the node like this (engine.InjectMessage).
+      if (data?.error === 'failed to inject message' && /not deployed|not found|is disabled|has no input/.test(message)) {
+        notify('info', i18n.t('toast.nodeNotRunning'), undefined, deployLink());
+        return;
+      }
       notify('error', String(message));
     }),
   ];

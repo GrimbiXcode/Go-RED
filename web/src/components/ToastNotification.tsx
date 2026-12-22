@@ -26,6 +26,8 @@ function ToastIcon({ type }: { type: ToastType }) {
   }
 }
 
+const linkClass = 'text-xs font-medium text-accent-text hover:underline shrink-0';
+
 function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: string) => void }) {
   const { t } = useTranslation();
 
@@ -39,16 +41,30 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: string)
   return (
     <div
       role={toast.type === 'error' ? 'alert' : 'status'}
-      className={`w-80 bg-panel rounded-md shadow-float border border-line border-l-4 ${style.border} px-3 py-2 flex items-start gap-2 animate-slide-in-right`}
+      className={`w-80 bg-panel rounded-md shadow-float border border-line border-l-4 ${style.border} px-3 py-2 flex items-start gap-2 animate-fade-in`}
     >
       <span className={`mt-0.5 ${style.icon}`}>
         <ToastIcon type={toast.type} />
       </span>
       <span className="text-xs text-fg flex-1">{toast.message}</span>
-      {toast.link && (
-        <a href={toast.link.href} target="_blank" rel="noopener" className="text-xs font-medium text-accent-text hover:underline shrink-0" data-testid="toast-link" onClick={() => onDismiss(toast.id)}>
-          {toast.link.label}
-        </a>
+      {toast.links.map((link) =>
+        link.href ? (
+          <a key={link.label} href={link.href} target="_blank" rel="noopener" className={linkClass} data-testid="toast-link" onClick={() => onDismiss(toast.id)}>
+            {link.label}
+          </a>
+        ) : (
+          <button
+            key={link.label}
+            className={linkClass}
+            data-testid="toast-action"
+            onClick={() => {
+              onDismiss(toast.id);
+              link.onClick?.();
+            }}
+          >
+            {link.label}
+          </button>
+        )
       )}
       <button
         className="text-faint hover:text-muted shrink-0"
@@ -67,9 +83,9 @@ export function ToastHost() {
   const dismiss = useNotificationStore((state) => state.dismiss);
 
   return (
-    // Bottom-right (above the status bar), not top-right: the header's
-    // menu also opens top-right and a toast there would cover it.
-    <div className="fixed bottom-8 right-4 z-50 flex flex-col-reverse gap-2 items-end">
+    // Bottom center (above the status bar): the header's menus open
+    // top-right, the sidebar and the trays keep their buttons bottom-right.
+    <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50 flex flex-col-reverse gap-2">
       {toasts.map((toast) => (
         <ToastItem key={toast.id} toast={toast} onDismiss={dismiss} />
       ))}

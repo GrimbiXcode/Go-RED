@@ -8,6 +8,7 @@ import {
   envFromConfig,
   flowToSubflow,
   isHiddenType,
+  placeableTypes,
   mergeNodeTypes,
   outNodeId,
   planSubflowFromSelection,
@@ -183,6 +184,17 @@ describe('groups', () => {
   });
 });
 
+describe('placeableTypes', () => {
+  it('leaves out pseudo nodes and every subflow that would contain itself', () => {
+    const placing = (id: string, inner?: string) =>
+      makeSubflow({ id, nodes: inner ? { x: { id: 'x', type: `subflow:${inner}`, name: '', position: { x: 0, y: 0 }, config: {}, disabled: false } } : {} });
+    const subflows = [placing('outer', 'middle'), placing('middle', 'open'), placing('open'), placing('free')];
+    const types = mergeNodeTypes([], subflows);
+    expect(placeableTypes(types, subflows, 'open').map((type) => type.type)).toEqual(['subflow:free']);
+    expect(placeableTypes(types, subflows, null)).toHaveLength(4);
+  });
+});
+
 describe('NodePalette subflows', () => {
   it('hides pseudo types and offers new, edit and delete for subflows', () => {
     const onCreate = vi.fn();
@@ -194,10 +206,9 @@ describe('NodePalette subflows', () => {
 
     fireEvent.click(screen.getByTestId('palette-new-subflow'));
     fireEvent.click(screen.getByTestId('palette-edit-sf1'));
-    fireEvent.doubleClick(screen.getByTestId('palette-node-subflow:sf1'));
     fireEvent.click(screen.getByTestId('palette-delete-sf1'));
     expect(onCreate).toHaveBeenCalledTimes(1);
-    expect(onEdit).toHaveBeenCalledTimes(2);
+    expect(onEdit).toHaveBeenCalledTimes(1);
     expect(onEdit).toHaveBeenCalledWith('sf1');
     expect(onDelete).toHaveBeenCalledWith('sf1');
   });

@@ -82,7 +82,6 @@ export function SubflowBar({ subflow, flow, onBack }: SubflowBarProps) {
         <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
         {t('subflow.properties')}
       </button>
-      <span className="text-2xs text-faint hidden xl:inline">{t('subflow.noDeploy')}</span>
     </div>
   );
 }

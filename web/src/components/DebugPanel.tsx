@@ -221,9 +221,7 @@ export function DebugPanel({ flowId }: DebugPanelProps) {
       )}
 
       <div className="flex-1 p-2 overflow-y-auto bg-surface" ref={listRef} onScroll={onScroll}>
-        {!flowId ? (
-          <div className="text-center py-4 text-xs text-muted">{t('sidebar.selectFlow')}</div>
-        ) : visible.length === 0 ? (
+        {!flowId ? null : visible.length === 0 ? (
           <div className="text-center py-4 text-xs text-muted">{source.length === 0 ? t('debug.empty') : t('debug.noMatch')}</div>
         ) : (
           <div className="space-y-1.5">
