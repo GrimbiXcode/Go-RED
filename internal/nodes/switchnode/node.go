@@ -65,14 +65,19 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 	}
 
 	var matched []int
+	unmatched := true // no rule since the last "else" matched, as in Node-RED
 	for i, rule := range n.Rules {
 		ok, err := evaluateRule(rule, testVal, testExists, valueResolver)
 		if err != nil {
 			return fmt.Errorf("switch: rule %d: %w", i, err)
 		}
+		if rule.Operator == "else" {
+			ok, unmatched = unmatched, true
+		}
 		if !ok {
 			continue
 		}
+		unmatched = false
 		matched = append(matched, i)
 		if !n.CheckAll {
 			break

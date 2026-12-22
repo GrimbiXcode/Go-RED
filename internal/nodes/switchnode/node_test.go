@@ -209,3 +209,21 @@ func TestNode_MultipleMatchesGetSeparateCopies(t *testing.T) {
 	outputs["0"]["payload"].(map[string]any)["n"] = 0.0
 	assert.Equal(t, 5.0, outputs["1"]["payload"].(map[string]any)["n"], "ports must not share nested values")
 }
+
+func TestNode_Receive_OtherwiseOnlyWithoutAnEarlierMatch(t *testing.T) {
+	n := &Node{}
+	require.NoError(t, n.SetConfig(map[string]any{"rules": []any{
+		map[string]any{"operator": "gt", "value": map[string]any{"type": "num", "value": "25"}},
+		map[string]any{"operator": "else"},
+		map[string]any{"operator": "lt", "value": map[string]any{"type": "num", "value": "0"}},
+	}}))
+	for value, want := range map[float64][]int{26: {0}, 24: {1}, -1: {1, 2}} {
+		rec, err := nodetest.Run(context.Background(), n, registry.Msg{"payload": value})
+		require.NoError(t, err)
+		var ports []int
+		for _, sent := range rec.All() {
+			ports = append(ports, sent.Port)
+		}
+		assert.Equal(t, want, ports, "payload %v", value)
+	}
+}
