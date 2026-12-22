@@ -39,6 +39,7 @@ const PAIRS: [string, string][] = [
   ['accent-fg', 'accent-strong'],
   ['accent-text', 'bg-panel'],
   ['accent-text', 'accent-soft'],
+  ['alarm-fg', 'alarm'],
   ['danger-fg', 'danger'],
   ['danger-text', 'bg-panel'],
   ['danger-text', 'danger-soft'],

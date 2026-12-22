@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
 	"github.com/stretchr/testify/assert"
@@ -28,199 +29,137 @@ func TestNode_Validate(t *testing.T) {
 	assert.NoError(t, (&Node{Mode: "array"}).Validate())
 }
 
-// collectSubmits wraps a NodeRuntime whose SubmitToNode calls are recorded,
-// used to verify parts 2..N of a split are dispatched via SubmitToNode.
-func collectSubmits() (context.Context, *[]map[string]interface{}) {
-	var submitted []map[string]interface{}
-	rt := registry.NewNodeRuntime("f1", "split-1", "split", nil, nil, nil, func(nodeID string, payload map[string]interface{}) {
-		submitted = append(submitted, payload)
-	}, nil)
-	return registry.WithRuntime(context.Background(), rt), &submitted
-}
+var payload = typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}
 
-func TestNode_ExecuteMulti_ArrayMode(t *testing.T) {
-	n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}, Mode: "array"}
-	ctx, submitted := collectSubmits()
-
-	outputs, err := n.ExecuteMulti(ctx, map[string]interface{}{"payload": []interface{}{"a", "b", "c"}})
-	require.NoError(t, err)
-
-	require.Contains(t, outputs, "output")
-	first := outputs["output"]
-	assert.Equal(t, "a", first["payload"])
-	firstParts := first["parts"].(map[string]interface{})
-	assert.Equal(t, float64(0), firstParts["index"])
-	assert.Equal(t, float64(3), firstParts["count"])
-	assert.Equal(t, "array", firstParts["type"])
-
-	require.Len(t, *submitted, 2)
-	assert.Equal(t, "b", (*submitted)[0]["payload"])
-	assert.Equal(t, "c", (*submitted)[1]["payload"])
-	secondParts := (*submitted)[0]["parts"].(map[string]interface{})
-	assert.Equal(t, float64(1), secondParts["index"])
-	assert.Equal(t, firstParts["id"], secondParts["id"], "all parts share the same group id")
-}
-
-func TestNode_ExecuteMulti_StringMode(t *testing.T) {
-	n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}, Mode: "string", Separator: ","}
-	ctx, submitted := collectSubmits()
-
-	outputs, err := n.ExecuteMulti(ctx, map[string]interface{}{"payload": "a,b,c"})
-	require.NoError(t, err)
-	assert.Equal(t, "a", outputs["output"]["payload"])
-	require.Len(t, *submitted, 2)
-	assert.Equal(t, "b", (*submitted)[0]["payload"])
-	assert.Equal(t, "c", (*submitted)[1]["payload"])
-	parts := outputs["output"]["parts"].(map[string]interface{})
-	assert.Equal(t, ",", parts["ch"])
-}
-
-func TestNode_ExecuteMulti_StringMode_DefaultSeparator(t *testing.T) {
-	n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}, Mode: "string"}
-	ctx, submitted := collectSubmits()
-
-	outputs, err := n.ExecuteMulti(ctx, map[string]interface{}{"payload": "a\nb"})
-	require.NoError(t, err)
-	assert.Equal(t, "a", outputs["output"]["payload"])
-	require.Len(t, *submitted, 1)
-	assert.Equal(t, "b", (*submitted)[0]["payload"])
-}
-
-func TestNode_ExecuteMulti_ObjectMode(t *testing.T) {
-	n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}, Mode: "object"}
-	ctx, submitted := collectSubmits()
-
-	outputs, err := n.ExecuteMulti(ctx, map[string]interface{}{"payload": map[string]interface{}{"a": 1, "b": 2}})
-	require.NoError(t, err)
-
-	all := append([]map[string]interface{}{outputs["output"]}, *submitted...)
-	require.Len(t, all, 2)
-	assert.Equal(t, "a", all[0]["topic"])
-	assert.Equal(t, 1, all[0]["payload"])
-	assert.Equal(t, "b", all[1]["topic"])
-	assert.Equal(t, 2, all[1]["payload"])
-	parts0 := all[0]["parts"].(map[string]interface{})
-	assert.Equal(t, "a", parts0["key"])
-}
-
-func TestNode_ExecuteMulti_AutoDetectMode(t *testing.T) {
-	n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}}
-	ctx, _ := collectSubmits()
-
-	outputs, err := n.ExecuteMulti(ctx, map[string]interface{}{"payload": []interface{}{"x"}})
-	require.NoError(t, err)
-	parts := outputs["output"]["parts"].(map[string]interface{})
-	assert.Equal(t, "array", parts["type"])
-}
-
-func TestNode_ExecuteMulti_AutoDetectFailsForUnsupportedType(t *testing.T) {
-	n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}}
-	_, err := n.ExecuteMulti(context.Background(), map[string]interface{}{"payload": float64(1)})
-	assert.Error(t, err)
-}
-
-func TestNode_ExecuteMulti_EmptyArraySendsNothing(t *testing.T) {
-	n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}, Mode: "array"}
-	outputs, err := n.ExecuteMulti(context.Background(), map[string]interface{}{"payload": []interface{}{}})
-	require.NoError(t, err)
-	assert.Empty(t, outputs)
-}
-
-func TestNode_ExecuteMulti_MissingPropertyErrors(t *testing.T) {
-	n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}, Mode: "array"}
-	_, err := n.ExecuteMulti(context.Background(), map[string]interface{}{})
-	assert.Error(t, err)
-}
-
-func TestNode_ExecuteMulti_TypeMismatchErrors(t *testing.T) {
-	n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}, Mode: "array"}
-	_, err := n.ExecuteMulti(context.Background(), map[string]interface{}{"payload": "not an array"})
-	assert.Error(t, err)
-}
-
-func TestNode_ExecuteMulti_NoRuntimeStillReturnsFirstPart(t *testing.T) {
-	n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}, Mode: "array"}
-	outputs, err := n.ExecuteMulti(context.Background(), map[string]interface{}{"payload": []interface{}{"only-first-without-runtime", "b"}})
-	require.NoError(t, err)
-	assert.Equal(t, "only-first-without-runtime", outputs["output"]["payload"])
-}
-
-func TestNode_Execute_DelegatesToExecuteMulti(t *testing.T) {
-	n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}, Mode: "array"}
-	output, err := n.Execute(context.Background(), map[string]interface{}{"payload": []interface{}{"a"}})
-	require.NoError(t, err)
-	assert.Equal(t, "a", output["payload"])
-}
-
-func TestNode_ExecuteMulti_DefaultPropertyRecordsPayloadInParts(t *testing.T) {
-	n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}}
-	ctx, _ := collectSubmits()
-
-	outputs, err := n.ExecuteMulti(ctx, map[string]interface{}{"payload": []interface{}{"a", "b"}})
-	require.NoError(t, err)
-	assert.Equal(t, "a", outputs["output"]["payload"])
-	assert.Equal(t, "payload", outputs["output"]["parts"].(map[string]interface{})["property"])
-}
-
-func TestNode_ExecuteMulti_NestedPropertyWritesPartsIntoThatProperty(t *testing.T) {
-	n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload.items"}}
-	ctx, submitted := collectSubmits()
-	input := map[string]interface{}{
-		"payload": map[string]interface{}{"items": []interface{}{1, 2, 3}, "name": "batch"},
-		"topic":   "t",
+// run splits msg and returns every message sent, all of which must be on
+// port 0.
+func run(t *testing.T, n *Node, msg registry.Msg) ([]registry.Msg, error) {
+	t.Helper()
+	rec, err := nodetest.Run(context.Background(), n, msg)
+	for _, s := range rec.All() {
+		require.Equal(t, 0, s.Port)
 	}
+	return rec.Port(0), err
+}
 
-	outputs, err := n.ExecuteMulti(ctx, input)
+func parts(m registry.Msg) map[string]any { return m["parts"].(map[string]any) }
+
+func TestNode_ArrayMode(t *testing.T) {
+	out, err := run(t, &Node{Property: payload, Mode: "array"}, registry.Msg{"payload": []any{"a", "b", "c"}, "topic": "t"})
 	require.NoError(t, err)
-
-	all := append([]map[string]interface{}{outputs["output"]}, *submitted...)
-	require.Len(t, all, 3)
-	for i, msg := range all {
-		assert.Equal(t, map[string]interface{}{"items": i + 1, "name": "batch"}, msg["payload"], "part %d", i)
-		assert.Equal(t, "t", msg["topic"])
-		assert.Equal(t, "payload.items", msg["parts"].(map[string]interface{})["property"])
+	require.Len(t, out, 3)
+	for i, want := range []string{"a", "b", "c"} {
+		assert.Equal(t, want, out[i]["payload"])
+		assert.Equal(t, "t", out[i]["topic"])
+		assert.Equal(t, float64(i), parts(out[i])["index"])
+		assert.Equal(t, float64(3), parts(out[i])["count"])
+		assert.Equal(t, "array", parts(out[i])["type"])
+		assert.Equal(t, parts(out[0])["id"], parts(out[i])["id"], "all parts share the group id")
 	}
-	assert.Equal(t, []interface{}{1, 2, 3}, input["payload"].(map[string]interface{})["items"], "the input message is not modified")
 }
 
-func TestNode_ExecuteMulti_OtherTopLevelPropertyLeavesPayloadAlone(t *testing.T) {
-	n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "lines"}, Mode: "string", Separator: ","}
-	ctx, submitted := collectSubmits()
-
-	outputs, err := n.ExecuteMulti(ctx, map[string]interface{}{"lines": "x,y", "payload": "keep"})
+func TestNode_StringMode(t *testing.T) {
+	out, err := run(t, &Node{Property: payload, Mode: "string", Separator: ","}, registry.Msg{"payload": "a,b,c"})
 	require.NoError(t, err)
-	assert.Equal(t, "x", outputs["output"]["lines"])
-	assert.Equal(t, "keep", outputs["output"]["payload"])
-	require.Len(t, *submitted, 1)
-	assert.Equal(t, "y", (*submitted)[0]["lines"])
-	assert.Equal(t, "lines", (*submitted)[0]["parts"].(map[string]interface{})["property"])
+	require.Len(t, out, 3)
+	assert.Equal(t, "c", out[2]["payload"])
+	assert.Equal(t, ",", parts(out[0])["ch"])
+
+	out, err = run(t, &Node{Property: payload, Mode: "string"}, registry.Msg{"payload": "a\nb"})
+	require.NoError(t, err)
+	require.Len(t, out, 2, "newline is the default separator")
+	assert.Equal(t, "b", out[1]["payload"])
 }
 
-func TestNode_ExecuteMulti_ObjectModeWritesIntoProperty(t *testing.T) {
-	n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "data"}}
-	ctx, submitted := collectSubmits()
-
-	outputs, err := n.ExecuteMulti(ctx, map[string]interface{}{"data": map[string]interface{}{"a": 1, "b": 2}})
+func TestNode_ObjectMode(t *testing.T) {
+	out, err := run(t, &Node{Property: payload, Mode: "object"}, registry.Msg{"payload": map[string]any{"a": 1, "b": 2}})
 	require.NoError(t, err)
-	assert.Equal(t, 1, outputs["output"]["data"])
-	require.Len(t, *submitted, 1)
-	assert.Equal(t, 2, (*submitted)[0]["data"])
-	assert.Equal(t, "b", (*submitted)[0]["parts"].(map[string]interface{})["key"])
+	require.Len(t, out, 2)
+	assert.Equal(t, "a", out[0]["topic"])
+	assert.Equal(t, 1, out[0]["payload"])
+	assert.Equal(t, "b", out[1]["topic"])
+	assert.Equal(t, "a", parts(out[0])["key"])
 }
 
-func TestNode_ExecuteMulti_ContextPropertyWritesToPayload(t *testing.T) {
-	flow := registry.NewContextStore()
-	flow.Set("list", []interface{}{"a", "b"})
-	var submitted []map[string]interface{}
-	rt := registry.NewNodeRuntime("f1", "split-1", "split", flow, nil, nil, func(nodeID string, payload map[string]interface{}) {
-		submitted = append(submitted, payload)
-	}, nil)
-	n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeFlow, Path: "list"}}
-
-	outputs, err := n.ExecuteMulti(registry.WithRuntime(context.Background(), rt), map[string]interface{}{})
+func TestNode_AutoDetectMode(t *testing.T) {
+	out, err := run(t, &Node{Property: payload}, registry.Msg{"payload": []any{"x"}})
 	require.NoError(t, err)
-	assert.Equal(t, "a", outputs["output"]["payload"])
-	assert.Equal(t, "payload", outputs["output"]["parts"].(map[string]interface{})["property"])
-	require.Len(t, submitted, 1)
-	assert.Equal(t, "b", submitted[0]["payload"])
+	require.Len(t, out, 1)
+	assert.Equal(t, "array", parts(out[0])["type"])
+
+	_, err = run(t, &Node{Property: payload}, registry.Msg{"payload": 1.0})
+	assert.Error(t, err, "a number cannot be split")
+}
+
+func TestNode_EdgeCases(t *testing.T) {
+	out, err := run(t, &Node{Property: payload, Mode: "array"}, registry.Msg{"payload": []any{}})
+	require.NoError(t, err)
+	assert.Empty(t, out, "an empty array sends nothing")
+
+	_, err = run(t, &Node{Property: payload, Mode: "array"}, registry.Msg{})
+	assert.Error(t, err, "missing property")
+
+	_, err = run(t, &Node{Property: payload, Mode: "array"}, registry.Msg{"payload": "not an array"})
+	assert.Error(t, err, "type mismatch")
+}
+
+func TestNode_PartsDoNotShareNestedValues(t *testing.T) {
+	out, err := run(t, &Node{Property: payload, Mode: "array"}, registry.Msg{"payload": []any{1.0, 2.0}, "meta": map[string]any{"k": "v"}})
+	require.NoError(t, err)
+	out[0]["meta"].(map[string]any)["k"] = "changed"
+	assert.Equal(t, "v", out[1]["meta"].(map[string]any)["k"])
+}
+
+func TestNode_StringMode_EscapedSeparator(t *testing.T) {
+	for _, separator := range []string{`\n`, "\n", ""} {
+		out, err := run(t, &Node{Property: payload, Separator: separator}, registry.Msg{"payload": "a\nb"})
+		require.NoError(t, err)
+		require.Len(t, out, 2, "separator %q", separator)
+		assert.Equal(t, "b", out[1]["payload"])
+	}
+}
+
+func TestNode_WritesElementsBackIntoTheProperty(t *testing.T) {
+	ref := func(path string) typedvalue.PropertyRef {
+		return typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: path}
+	}
+	t.Run("nested", func(t *testing.T) {
+		sent, err := run(t, &Node{Property: ref("payload.items")}, registry.Msg{
+			"payload": map[string]any{"items": []any{1, 2, 3}, "name": "batch"}, "topic": "t"})
+		require.NoError(t, err)
+		require.Len(t, sent, 3)
+		for i, msg := range sent {
+			assert.Equal(t, map[string]any{"items": i + 1, "name": "batch"}, msg["payload"], "part %d", i)
+			assert.Equal(t, "t", msg["topic"])
+			assert.Equal(t, "payload.items", parts(msg)["property"])
+		}
+	})
+	t.Run("another top-level property leaves the payload alone", func(t *testing.T) {
+		sent, err := run(t, &Node{Property: ref("lines"), Separator: ","}, registry.Msg{"lines": "x,y", "payload": "keep"})
+		require.NoError(t, err)
+		require.Len(t, sent, 2)
+		assert.Equal(t, "y", sent[1]["lines"])
+		assert.Equal(t, "keep", sent[1]["payload"])
+	})
+	t.Run("object", func(t *testing.T) {
+		sent, err := run(t, &Node{Property: ref("data")}, registry.Msg{"data": map[string]any{"a": 1, "b": 2}})
+		require.NoError(t, err)
+		require.Len(t, sent, 2)
+		assert.Equal(t, 2, sent[1]["data"])
+		assert.Equal(t, "b", parts(sent[1])["key"])
+	})
+	t.Run("a context property goes to the payload", func(t *testing.T) {
+		flow := registry.NewMemoryContext()
+		flow.Set("list", []any{"a", "b"})
+		rec := &nodetest.Recorder{}
+		ctx := nodetest.Context(nodetest.Runtime(rec, registry.RuntimeOptions{FlowContext: flow}))
+		n := &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeFlow, Path: "list"}}
+		require.NoError(t, n.Receive(ctx, registry.Msg{}, rec))
+		sent := rec.Port(0)
+		require.Len(t, sent, 2)
+		assert.Equal(t, "b", sent[1]["payload"])
+		assert.Equal(t, "payload", parts(sent[1])["property"])
+		list, _ := flow.Get("list")
+		assert.Equal(t, []any{"a", "b"}, list)
+	})
 }

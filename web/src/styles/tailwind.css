@@ -44,6 +44,8 @@
   --warn: #d97706;
   --warn-soft: #fef3c7;
   --warn-text: #92400e;
+  --alarm: #c42b59;
+  --alarm-fg: #ffffff;
   --ok: #2e8157;
   --ok-soft: #e6f4ec;
   --ok-text: #276749;
@@ -128,6 +130,8 @@
   --warn: #f59e0b;
   --warn-soft: #3b2a08;
   --warn-text: #fbbf24;
+  --alarm: #c42b59;
+  --alarm-fg: #ffffff;
   --ok: #34d399;
   --ok-soft: #0f2f22;
   --ok-text: #6ee7b7;
@@ -204,6 +208,10 @@
   .gr-node--disabled {
     opacity: 0.55;
     background-image: repeating-linear-gradient(135deg, transparent 0 6px, rgba(0, 0, 0, 0.22) 6px 9px);
+  }
+  .gr-node--missing:not(.gr-node--selected) {
+    outline: 2px dashed var(--danger);
+    outline-offset: 1px;
   }
   .gr-node__well {
     width: var(--gr-node-well);

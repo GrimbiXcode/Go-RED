@@ -7,6 +7,9 @@ import { NodeHandles } from './NodeHandles';
 import { wsClient } from '../lib/wsClient';
 import { useRuntimeStore, selectNodeStatus } from '../store/runtimeStore';
 import { notify } from '../store/notificationStore';
+import { useFlowStore } from '../store/flowStore';
+import { deployLink } from '../store/editorActions';
+import { errorMessage } from '../utils/errors';
 import type { CanvasNode } from './canvasTypes';
 
 /** Inject node: the icon well is the trigger button, like Node-RED's inject tab. */
@@ -17,12 +20,24 @@ export function InjectNode({ id, data, selected }: NodeProps<CanvasNode>) {
   const [lastInjectionTime, setLastInjectionTime] = useState<string | null>(null);
 
   const category = metadata?.category || 'input';
+  // A subflow runs inside the flows that place it, not where it is edited.
+  const inSubflow = useFlowStore((state) => !!state.subflow);
   const status = useRuntimeStore(selectNodeStatus(flowId, id));
 
   const handleInject = useCallback(
     async (event: MouseEvent) => {
       event.stopPropagation();
       if (isInjecting || !flowId) return;
+      // Not queued for later: nobody expects the message when the server is back.
+      if (!wsClient.getState().connected) {
+        notify('error', t('toast.offline'));
+        return;
+      }
+      const { flow } = useFlowStore.getState();
+      if (flow?.id === flowId && flow.status !== 'running') {
+        notify('info', t('header.flowNotRunning'), undefined, deployLink());
+        return;
+      }
 
       setIsInjecting(true);
       try {
@@ -30,15 +45,15 @@ export function InjectNode({ id, data, selected }: NodeProps<CanvasNode>) {
         await wsClient.send('message:send', { flowId, nodeId: id, payload });
         setLastInjectionTime(new Date().toLocaleTimeString());
       } catch (error) {
-        notify('error', error instanceof Error ? error.message : String(error));
+        notify('error', errorMessage(error));
       } finally {
         setTimeout(() => setIsInjecting(false), 400);
       }
     },
-    [isInjecting, node.config, id, flowId]
+    [isInjecting, node.config, id, flowId, t]
   );
 
-  const title = isInjecting ? t('canvas.injecting') : lastInjectionTime ? t('canvas.lastInject', { time: lastInjectionTime }) : t('canvas.inject');
+  const title = inSubflow ? t('contextPanel.subflow') : lastInjectionTime ? t('canvas.lastInject', { time: lastInjectionTime }) : t('canvas.inject');
 
   return (
     <NodeShell
@@ -50,11 +65,10 @@ export function InjectNode({ id, data, selected }: NodeProps<CanvasNode>) {
       status={status}
       color={metadata?.color}
       title={metadata?.description || `Inject Node: ${metadata?.name || node.type}`}
-      wellAction={{ onClick: (event) => void handleInject(event), label: t('canvas.inject'), title, disabled: isInjecting || node.disabled }}
+      wellAction={{ onClick: (event) => void handleInject(event), label: t('canvas.inject'), title, disabled: isInjecting || node.disabled || inSubflow }}
     >
       <NodeHandles inputPorts={metadata?.inputs || []} outputPorts={outputs} />
     </NodeShell>
   );
 }
 
-export default InjectNode;

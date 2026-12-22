@@ -104,6 +104,11 @@ export function readableTextColor(hex: string): string {
   return contrastRatio('#ffffff', hex) >= contrastRatio('#1d2433', hex) ? '#ffffff' : '#1d2433';
 }
 
+/** Fill and readable text color of a node type, as inline style for its icon and chip. */
+export function nodeTypeStyle(category: string, color?: string): { background: string; color: string } {
+  return { background: color || getCategoryColor(category).fill, color: color ? readableTextColor(color) : '#ffffff' };
+}
+
 /** Sorts categories by CATEGORY_ORDER, unknown categories alphabetically before 'custom'. */
 export function sortCategories(categories: string[]): string[] {
   const known = new Set<string>(CATEGORY_ORDER);

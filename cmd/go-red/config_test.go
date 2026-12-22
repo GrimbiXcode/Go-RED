@@ -92,3 +92,83 @@ func TestDefaultConfigIsValid(t *testing.T) {
 	assert.Equal(t, defaultConfig(), cfg)
 	assert.NoError(t, cfg.validate())
 }
+
+func TestLoadConfigContextStorage(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "go-red.yaml")
+	require.NoError(t, os.WriteFile(file, []byte(`
+contextStorage:
+  default: file
+  memoryOnly:
+    module: memory
+  file:
+    module: localfilesystem
+    flushInterval: 5s
+contextFlushInterval: 1m
+`), 0o644))
+	cfg, _, err := loadConfig([]string{"-config", file}, envOf(nil))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]ContextStoreConfig{
+		"default":    {Alias: "file"},
+		"memoryOnly": {Module: "memory"},
+		"file":       {Module: "localfilesystem", FlushInterval: 5 * time.Second},
+	}, cfg.ContextStorage)
+	assert.Equal(t, time.Minute, cfg.ContextFlushInterval)
+
+	cfg, _, err = loadConfig([]string{"-config", file, "-context-storage", "default=localfilesystem"}, envOf(nil))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]ContextStoreConfig{"default": {Module: "localfilesystem"}}, cfg.ContextStorage, "the flag replaces the file's stores")
+
+	cfg, _, err = loadConfig(nil, envOf(map[string]string{"GORED_CONTEXT_STORAGE": "default=memory, disk=localfilesystem", "GORED_CONTEXT_FLUSH_INTERVAL": "2s"}))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]ContextStoreConfig{"default": {Module: "memory"}, "disk": {Module: "localfilesystem"}}, cfg.ContextStorage)
+	assert.Equal(t, 2*time.Second, cfg.ContextFlushInterval)
+
+	for _, bad := range []string{"default=redis", "a=memory,b=memory", "file=default", "default=nope", "x y=memory", "novalue"} {
+		_, _, err := loadConfig([]string{"-context-storage", bad}, envOf(nil))
+		assert.Error(t, err, bad)
+	}
+}
+
+func TestOpenContextStores(t *testing.T) {
+	cfg := defaultConfig()
+	cfg.DataDir = t.TempDir()
+	stores, def, err := openContextStores(cfg)
+	require.NoError(t, err)
+	assert.Nil(t, stores, "no configuration: the engine's single memory store")
+	assert.Empty(t, def)
+
+	cfg.ContextStorage = map[string]ContextStoreConfig{"default": {Alias: "file"}, "file": {Module: "localfilesystem"}, "mem": {Module: "memory"}}
+	stores, def, err = openContextStores(cfg)
+	require.NoError(t, err)
+	assert.Equal(t, "default", def)
+	assert.Same(t, stores["file"], stores["default"])
+	assert.DirExists(t, filepath.Join(cfg.DataDir, "context", "file"))
+	for _, s := range stores {
+		require.NoError(t, s.Close())
+	}
+
+	cfg.ContextStorage = map[string]ContextStoreConfig{"disk": {Module: "localfilesystem"}}
+	stores, def, err = openContextStores(cfg)
+	require.NoError(t, err)
+	assert.Equal(t, "disk", def, "a single store is the default")
+	require.NoError(t, stores["disk"].Close())
+}
+
+func TestExtensionsFromConfigFile(t *testing.T) {
+	load := func(yaml string) (Config, error) {
+		file := filepath.Join(t.TempDir(), "c.yaml")
+		require.NoError(t, os.WriteFile(file, []byte(yaml), 0o600))
+		cfg, _, err := loadConfig([]string{"-config", file}, func(string) string { return "" })
+		return cfg, err
+	}
+	cfg, err := load("extensions:\n  - name: a\n    command: [node, a.js]\n    env: {X: \"1\"}\n")
+	require.NoError(t, err)
+	require.Len(t, cfg.Extensions, 1)
+	assert.Equal(t, []string{"node", "a.js"}, cfg.Extensions[0].Command)
+	assert.Equal(t, "1", cfg.Extensions[0].Env["X"])
+
+	_, err = load("extensions:\n  - name: a\n")
+	assert.ErrorContains(t, err, "no command")
+	_, err = load("extensions:\n  - {name: a, command: [x]}\n  - {name: a, command: [y]}\n")
+	assert.ErrorContains(t, err, "two extensions")
+}

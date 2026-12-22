@@ -9,13 +9,16 @@
 // parts.index corrected to match the new order (so a Join downstream still
 // works). Like Join, there is no timeout to flush an incomplete group.
 //
-// Since one completed group becomes N re-ordered output messages on the
-// same port - the same fan-out shape internal/nodes/split has - only the
-// first is returned as ExecuteMulti's normal result; the rest go through
-// registry.NodeRuntime.SubmitToNode(rt.NodeID, ...).
+// The sort key is a message property or a JSONata expression evaluated
+// against each message (Node-RED's "sort sequence by expression"), for
+// instance `payload.price * payload.count`.
+//
+// One completed group becomes N re-ordered output messages, each sent on
+// port 0 in order - the same fan-out shape internal/nodes/split has.
 package sortnode
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"sync"
@@ -34,24 +37,26 @@ type group struct {
 type Node struct {
 	// Property is compared across messages to order them; default
 	// msg.payload.
-	Property   typedvalue.PropertyRef
+	Property typedvalue.PropertyRef
+	// Expr, when set, is the jsonata value computing each message's key
+	// instead of Property.
+	Expr       *typedvalue.Value
 	Descending bool
 
 	mu     sync.Mutex
 	groups map[string]*group
 }
 
-// ExecuteMulti buffers input into its msg.parts group; once complete, all N
-// messages are re-emitted in sorted order (first via the normal return,
-// the rest via SubmitToNode).
-func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[string]map[string]interface{}, error) {
+// Receive buffers input into its msg.parts group; once the group is
+// complete, all N messages are sent on port 0 in sorted order.
+func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Output) error {
 	info, ok := input["parts"].(map[string]interface{})
 	if !ok {
-		return nil, fmt.Errorf("sort: message has no \"parts\" metadata (msg.parts) - not part of a Split sequence")
+		return fmt.Errorf("sort: message has no \"parts\" metadata (msg.parts) - not part of a Split sequence")
 	}
 	id, _ := info["id"].(string)
 	if id == "" {
-		return nil, fmt.Errorf("sort: parts.id is required")
+		return fmt.Errorf("sort: parts.id is required")
 	}
 	index, _ := base.ToInt(info["index"])
 	count, _ := base.ToInt(info["count"])
@@ -65,7 +70,7 @@ func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[
 		g = &group{count: count, items: make(map[int]map[string]interface{})}
 		n.groups[id] = g
 	}
-	g.items[index] = base.CloneMap(input)
+	g.items[index] = input
 
 	var ordered []map[string]interface{}
 	if g.count > 0 && len(g.items) >= g.count {
@@ -78,43 +83,52 @@ func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[
 	n.mu.Unlock()
 
 	if ordered == nil {
-		return map[string]map[string]interface{}{}, nil
+		return nil
 	}
 
-	flowCtx, globalCtx := contexts(ctx)
-	n.sortMessages(ordered, flowCtx, globalCtx)
+	if err := n.sortMessages(ctx, ordered); err != nil {
+		return err
+	}
 	for i, msg := range ordered {
 		updatePartsIndex(msg, i)
+		out.Send(0, msg)
 	}
-
-	if rt, ok := base.Runtime(ctx); ok {
-		for _, msg := range ordered[1:] {
-			rt.SubmitToNode(rt.NodeID, msg)
-		}
-	}
-	return map[string]map[string]interface{}{"output": ordered[0]}, nil
+	return nil
 }
 
-func (n *Node) sortMessages(msgs []map[string]interface{}, flowCtx, globalCtx *registry.ContextStore) {
-	valueOf := func(msg map[string]interface{}) interface{} {
-		r := typedvalue.PropertyResolver{Message: msg}
-		if flowCtx != nil {
-			r.FlowContext = flowCtx
-		}
-		if globalCtx != nil {
-			r.GlobalContext = globalCtx
-		}
-		v, _ := n.Property.Get(r)
-		return v
+// sortMessages orders msgs by their keys, each computed once (a JSONata
+// key is expensive).
+func (n *Node) sortMessages(ctx context.Context, msgs []map[string]interface{}) error {
+	type item struct {
+		msg map[string]interface{}
+		key interface{}
 	}
-
-	sort.SliceStable(msgs, func(i, j int) bool {
-		less := compare(valueOf(msgs[i]), valueOf(msgs[j])) < 0
-		if n.Descending {
-			return !less
+	items := make([]item, len(msgs))
+	for i, msg := range msgs {
+		values, props := base.Resolvers(ctx, msg)
+		var key interface{}
+		if n.Expr != nil {
+			v, err := n.Expr.Resolve(values)
+			if err != nil {
+				return fmt.Errorf("sort: key of message %d: %w", i, err)
+			}
+			key = v
+		} else {
+			key, _ = n.Property.Get(props)
 		}
-		return less
+		items[i] = item{msg: msg, key: key}
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		c := compare(items[i].key, items[j].key)
+		if n.Descending {
+			return c > 0
+		}
+		return c < 0
 	})
+	for i := range items {
+		msgs[i] = items[i].msg
+	}
+	return nil
 }
 
 // updatePartsIndex returns msg with a freshly-copied "parts" map (not a
@@ -160,51 +174,48 @@ func compare(a, b interface{}) int {
 	}
 }
 
-func contexts(ctx interface{}) (*registry.ContextStore, *registry.ContextStore) {
-	rt, ok := base.Runtime(ctx)
-	if !ok {
-		return nil, nil
-	}
-	return rt.FlowContext, rt.GlobalContext
-}
-
-// Execute exists only to satisfy registry.NodeExecutor (embedded in
-// registry.MultiOutputExecutor) - the engine always calls ExecuteMulti for
-// a node implementing it, never this.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	outputs, err := n.ExecuteMulti(ctx, input)
-	if err != nil {
-		return nil, err
-	}
-	return outputs["output"], nil
-}
-
-func (n *Node) Validate() error { return nil }
-
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"property":   base.PropertyRefToConfig(n.Property),
-		"descending": n.Descending,
-	}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Property = base.ParsePropertyRef(config["property"], typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"})
+	n.Expr = nil
+	if n.Property.Type == typedvalue.TypeJSONata {
+		v := base.ParseValue(config["property"])
+		if v.Value == "" {
+			v.Value = n.Property.Path
+		}
+		n.Expr = &v
+	}
 	if d, ok := config["descending"].(bool); ok {
 		n.Descending = d
 	}
 	return n.Validate()
 }
 
+// Validate checks the sort key.
+func (n *Node) Validate() error {
+	if n.Expr != nil {
+		if err := n.Expr.Validate(); err != nil {
+			return fmt.Errorf("sort: key: %w", err)
+		}
+		return nil
+	}
+	if n.Property.Type == typedvalue.TypeMsg {
+		if _, err := typedvalue.ParsePath(n.Property.Path); err != nil {
+			return fmt.Errorf("sort: key: %w", err)
+		}
+	}
+	return nil
+}
+
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("sort", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("sort", func() registry.Node {
 		return &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}}
 	}, registry.NodeMetadata{
 		ID:          "sort",
 		Type:        "sort",
 		Name:        "Sort",
-		Description: "Buffers a full msg.parts sequence (from a Split node) and re-emits it ordered by a property",
+		Description: "Sorts the messages of a Split node",
 		Category:    "flow-control",
 		Inputs: []registry.Port{
 			{ID: "input", Name: "Input", Description: "One message per part", Required: true},
@@ -215,25 +226,23 @@ func init() {
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
 				"property": {
-					Type:        "object",
-					Description: `Property to sort by, e.g. {"type":"msg","path":"payload"}`,
-					Default:     map[string]interface{}{"type": "msg", "path": "payload"},
-					Label:       "Property",
-					Order:       1,
-					Widget:      "typedInput",
-					TypedInput:  &registry.TypedInputOptions{Types: registry.PropertyRefTypes, Default: "msg"},
+					Type:       "object",
+					Default:    map[string]interface{}{"type": "msg", "path": "payload"},
+					Label:      "Property",
+					Order:      1,
+					Widget:     "typedInput",
+					TypedInput: &registry.TypedInputOptions{Types: []string{registry.TypedMsg, registry.TypedFlow, registry.TypedGlobal, registry.TypedJSONata}, Default: "msg"},
 				},
 				"descending": {
-					Type:        "boolean",
-					Description: "Sort largest/last first",
-					Default:     false,
-					Label:       "Descending",
-					Order:       2,
-					Widget:      "boolean",
+					Type:    "boolean",
+					Default: false,
+					Label:   "Descending",
+					Order:   2,
+					Widget:  "boolean",
 				},
 			},
 		},
-		Help: "**Sorts an array** at the chosen property (numbers numerically, everything else as strings).",
+		Help: "**Sorts a message sequence** (from a `split` node) by the chosen property or by a JSONata expression over each message, numbers numerically and everything else as strings.",
 		Icon: "arrow-down-a-z",
 		Tags: []string{"flow-control", "sort", "sequence"},
 	})

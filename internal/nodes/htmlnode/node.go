@@ -13,18 +13,21 @@
 //   - the descendant combinator (whitespace), e.g. "div.card p"
 //
 // Not supported: child (>), sibling (+, ~) combinators, attribute
-// selectors ([href]), pseudo-classes (:nth-child, :first-child, ...), or
-// comma-separated selector lists.
+// selectors ([href]), pseudo-classes (:nth-child, :first-child, ...), * or
+// comma-separated selector lists; they are an error of the message.
 package htmlnode
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
-	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"golang.org/x/net/html"
 )
+
+// unsupported are the characters of selectors that would silently match nothing.
+const unsupported = ">+~[]:,*"
 
 // Node holds an HTML node's configuration.
 type Node struct {
@@ -37,18 +40,22 @@ type Node struct {
 	Attr string
 }
 
-// Execute parses input["payload"] as HTML and extracts every element
-// matching Selector. A single match is written as a bare value; multiple
-// matches (or zero) are written as an array.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	payload, ok := input["payload"].(string)
+// Receive parses msg.payload as HTML and extracts every element matching
+// Selector. A single match is written as a bare value; multiple matches (or
+// zero) are written as an array.
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	payload, ok := msg["payload"].(string)
 	if !ok {
-		return nil, fmt.Errorf("html: payload must be a string, got %T", input["payload"])
+		return fmt.Errorf("html: payload must be a string, got %T", msg["payload"])
+	}
+
+	if i := strings.IndexAny(n.Selector, unsupported); i >= 0 {
+		return fmt.Errorf("html: %q is not supported in the selector %q, only tag, .class, #id and descendants", n.Selector[i:i+1], n.Selector)
 	}
 
 	doc, err := html.Parse(strings.NewReader(payload))
 	if err != nil {
-		return nil, fmt.Errorf("html: %w", err)
+		return fmt.Errorf("html: %w", err)
 	}
 
 	matches := selectAll(doc, parseSelector(n.Selector))
@@ -65,13 +72,13 @@ func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[strin
 		}
 	}
 
-	output := base.CloneMap(input)
 	if len(results) == 1 {
-		output["payload"] = results[0]
+		msg["payload"] = results[0]
 	} else {
-		output["payload"] = results
+		msg["payload"] = results
 	}
-	return output, nil
+	out.Send(0, msg)
+	return nil
 }
 
 // simpleSelector is one whitespace-separated part of Selector: an optional
@@ -221,6 +228,7 @@ func renderHTML(n *html.Node) string {
 	return b.String()
 }
 
+// Validate checks Ret.
 func (n *Node) Validate() error {
 	switch n.Ret {
 	case "", "html", "text", "attr":
@@ -230,15 +238,8 @@ func (n *Node) Validate() error {
 	}
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"selector": n.Selector,
-		"ret":      n.Ret,
-		"attr":     n.Attr,
-	}
-}
-
-func (n *Node) SetConfig(config map[string]interface{}) error {
+// SetConfig implements registry.Node; it returns Validate's error.
+func (n *Node) SetConfig(config map[string]any) error {
 	if s, ok := config["selector"].(string); ok {
 		n.Selector = s
 	}
@@ -254,13 +255,13 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("html", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("html", func() registry.Node {
 		return &Node{Ret: "html"}
 	}, registry.NodeMetadata{
 		ID:          "html",
 		Type:        "html",
 		Name:        "HTML",
-		Description: "Extracts content from an HTML string using a CSS selector (tag/.class/#id and descendant combinator only - see package docs)",
+		Description: "Extracts elements from HTML with a CSS selector",
 		Category:    "parser",
 		Inputs: []registry.Port{
 			{ID: "input", Name: "Input", Description: "Message with an HTML string payload", Required: true},
@@ -272,25 +273,23 @@ func init() {
 			Properties: map[string]registry.Property{
 				"selector": {
 					Type:        "string",
-					Description: "CSS selector subset: tag, .class, #id, descendant combinator",
 					Default:     "",
 					Label:       "CSS selector",
-					Placeholder: "div.content > p",
 					Order:       1,
 					Widget:      "text",
+					Placeholder: "div.content p",
+					Description: "Only tag, .class, #id and descendants (space)",
 				},
 				"ret": {
-					Type:        "string",
-					Description: "html (outer markup), text (text content), or attr (an attribute value)",
-					Default:     "html",
-					Label:       "Return",
-					Order:       2,
-					Widget:      "select",
-					Options:     []registry.Option{{Value: "html", Label: "HTML"}, {Value: "text", Label: "Text"}, {Value: "attr", Label: "Attribute value"}},
+					Type:    "string",
+					Default: "html",
+					Label:   "Return",
+					Order:   2,
+					Widget:  "select",
+					Options: []registry.Option{{Value: "html", Label: "HTML"}, {Value: "text", Label: "Text"}, {Value: "attr", Label: "Attribute value"}},
 				},
 				"attr": {
 					Type:        "string",
-					Description: "Attribute name to extract when ret is \"attr\"",
 					Default:     "",
 					Label:       "Attribute",
 					Placeholder: "href",
@@ -300,7 +299,7 @@ func init() {
 				},
 			},
 		},
-		Help: "**Extracts elements from HTML** in `msg.payload` with a CSS selector and returns their HTML, text or an attribute.",
+		Help: "**Extracts elements from HTML** in `msg.payload` with a CSS selector and returns their HTML, text or an attribute.\n\nThe selector may name tags, `.class` and `#id`, with a space for \"somewhere inside\": `div.content p`. Anything else (`>`, `+`, `~`, `[...]`, `:...`, `*`, lists with commas) is an error.",
 		Icon: "code-xml",
 		Tags: []string{"parser", "html", "selector"},
 	})

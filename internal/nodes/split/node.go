@@ -2,30 +2,21 @@
 //
 // Split breaks a single message's property (an array, an object, or a
 // string) into one message per element and, like Node-RED, writes each
-// element back into that same property: splitting msg.payload.items sets
-// msg.payload.items to the element (the default is msg.payload). A flow or
-// global property is read from the context and its elements go to
-// msg.payload, since a context key is not part of the message. Each part
-// carries Node-RED-style msg.parts grouping metadata - {id, index, count,
-// type, property, ...}, where property is the msg path the parts were
-// written to, so Join can reassemble into it - as a
+// element back into that property. The elements of a flow or global property
+// go to msg.payload. Each part carries Node-RED-style msg.parts grouping
+// metadata - {id, index, count, type, property, ...}, property being the
+// path the element was written to - as a
 // regular "parts" key on each output message, the same way msg.topic or
 // msg.payload are just keys of the same map[string]interface{}. There is
 // no dedicated engine-level representation for this (see
 // docs/NODE_PALETTE_PLAN.md, Phase 4): a Join node downstream reads the
 // same "parts" key back out.
 //
-// Since one input message becomes N output messages all on the *same*
-// output port - a different fan-out shape than registry.MultiOutputExecutor
-// was designed for (at most one message per port) - only the first part is
-// returned as ExecuteMulti's normal result; the rest are delivered via
-// registry.NodeRuntime.SubmitToNode(rt.NodeID, ...), which re-enters this
-// node's own outgoing wires exactly as if each had been ExecuteMulti's
-// result (the same technique internal/nodes/trigger uses for its delayed
-// second send).
+// Each part is sent as its own message on the single output port.
 package split
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -47,67 +38,87 @@ type Node struct {
 	Separator string
 }
 
-// ExecuteMulti splits Property and returns the first resulting message on
-// the "output" port, dispatching any remaining ones via SubmitToNode.
-func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[string]map[string]interface{}, error) {
+// Receive splits Property and sends one message per part.
+func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Output) error {
 	_, propResolver := base.Resolvers(ctx, input)
 	val, exists := n.Property.Get(propResolver)
 	if !exists {
-		return nil, fmt.Errorf("split: property not found")
+		return fmt.Errorf("split: property not found")
 	}
 
 	mode := n.Mode
 	if mode == "" {
 		mode = detectMode(val)
 		if mode == "" {
-			return nil, fmt.Errorf("split: cannot auto-detect a split mode for %T; configure Mode explicitly", val)
+			return fmt.Errorf("split: cannot auto-detect a split mode for %T; configure Mode explicitly", val)
 		}
 	}
 
-	target := n.targetPath()
-	var parts []map[string]interface{}
+	var parts []part
 	switch mode {
 	case "array":
 		arr, ok := val.([]interface{})
 		if !ok {
-			return nil, fmt.Errorf("split: property is not an array, got %T", val)
+			return fmt.Errorf("split: property is not an array, got %T", val)
 		}
-		parts = n.splitArray(arr, input, target)
+		parts = splitArray(arr)
 	case "string":
 		str, ok := val.(string)
 		if !ok {
-			return nil, fmt.Errorf("split: property is not a string, got %T", val)
+			return fmt.Errorf("split: property is not a string, got %T", val)
 		}
-		parts = n.splitString(str, input, target)
+		parts = n.splitString(str)
 	case "object":
 		obj, ok := val.(map[string]interface{})
 		if !ok {
-			return nil, fmt.Errorf("split: property is not an object, got %T", val)
+			return fmt.Errorf("split: property is not an object, got %T", val)
 		}
-		parts = n.splitObject(obj, input, target)
+		parts = splitObject(obj)
 	default:
-		return nil, fmt.Errorf("split: unsupported mode %q", mode)
+		return fmt.Errorf("split: unsupported mode %q", mode)
 	}
 
-	if len(parts) == 0 {
-		return map[string]map[string]interface{}{}, nil
+	// The property is overwritten in every part, so it is not copied into
+	// each of them.
+	target := n.target()
+	if err := target.Set(typedvalue.PropertyResolver{Message: input}, nil); err != nil {
+		return fmt.Errorf("split: %w", err)
 	}
-
-	if rt, ok := base.Runtime(ctx); ok {
-		for _, p := range parts[1:] {
-			rt.SubmitToNode(rt.NodeID, p)
+	groupID := uuid.New().String()
+	for i, p := range parts {
+		msg := registry.CloneMsg(input)
+		if err := target.Set(typedvalue.PropertyResolver{Message: msg}, p.value); err != nil {
+			return fmt.Errorf("split: %w", err)
 		}
+		info := map[string]interface{}{
+			"id": groupID, "index": float64(i), "count": float64(len(parts)), "type": mode, "property": target.Path,
+		}
+		switch mode {
+		case "string":
+			info["ch"] = n.separator()
+		case "object":
+			info["key"] = p.key
+			msg["topic"] = p.key
+		}
+		msg["parts"] = info
+		out.Send(0, msg)
 	}
-	return map[string]map[string]interface{}{"output": parts[0]}, nil
+	return nil
 }
 
-// targetPath is the msg path each part's element is written to: the
-// configured property when it is a msg property, msg.payload otherwise.
-func (n *Node) targetPath() string {
+// part is one element of the split value; key is set in "object" mode.
+type part struct {
+	key   string
+	value interface{}
+}
+
+// target is the msg property each element is written to: Property itself, or
+// msg.payload when Property is in a context store.
+func (n *Node) target() typedvalue.PropertyRef {
 	if n.Property.Type == typedvalue.TypeMsg && n.Property.Path != "" {
-		return n.Property.Path
+		return n.Property
 	}
-	return "payload"
+	return typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}
 }
 
 func detectMode(val interface{}) string {
@@ -123,69 +134,39 @@ func detectMode(val interface{}) string {
 	}
 }
 
-func (n *Node) splitArray(arr []interface{}, input map[string]interface{}, target string) []map[string]interface{} {
-	groupID := uuid.New().String()
-	result := make([]map[string]interface{}, len(arr))
+func splitArray(arr []interface{}) []part {
+	parts := make([]part, len(arr))
 	for i, item := range arr {
-		msg := base.CloneMap(input)
-		base.SetMsgPathCopy(msg, target, item)
-		msg["parts"] = map[string]interface{}{
-			"id": groupID, "index": float64(i), "count": float64(len(arr)), "type": "array", "property": target,
-		}
-		result[i] = msg
+		parts[i].value = item
 	}
-	return result
+	return parts
 }
 
-func (n *Node) splitString(s string, input map[string]interface{}, target string) []map[string]interface{} {
-	sep := n.Separator
-	if sep == "" {
-		sep = "\n"
+// separator is the configured separator, a line break by default.
+func (n *Node) separator() string {
+	if sep := base.Unescape(n.Separator); sep != "" {
+		return sep
 	}
-	pieces := strings.Split(s, sep)
-	groupID := uuid.New().String()
-	result := make([]map[string]interface{}, len(pieces))
+	return "\n"
+}
+
+func (n *Node) splitString(s string) []part {
+	pieces := strings.Split(s, n.separator())
+	parts := make([]part, len(pieces))
 	for i, p := range pieces {
-		msg := base.CloneMap(input)
-		base.SetMsgPathCopy(msg, target, p)
-		msg["parts"] = map[string]interface{}{
-			"id": groupID, "index": float64(i), "count": float64(len(pieces)), "type": "string", "ch": sep, "property": target,
-		}
-		result[i] = msg
+		parts[i].value = p
 	}
-	return result
+	return parts
 }
 
-func (n *Node) splitObject(obj map[string]interface{}, input map[string]interface{}, target string) []map[string]interface{} {
-	keys := make([]string, 0, len(obj))
-	for k := range obj {
-		keys = append(keys, k)
+func splitObject(obj map[string]interface{}) []part {
+	parts := make([]part, 0, len(obj))
+	for k, v := range obj {
+		parts = append(parts, part{key: k, value: v})
 	}
-	sort.Strings(keys) // deterministic order (map iteration order is not)
-
-	groupID := uuid.New().String()
-	result := make([]map[string]interface{}, len(keys))
-	for i, k := range keys {
-		msg := base.CloneMap(input)
-		base.SetMsgPathCopy(msg, target, obj[k])
-		msg["topic"] = k
-		msg["parts"] = map[string]interface{}{
-			"id": groupID, "index": float64(i), "count": float64(len(keys)), "type": "object", "key": k, "property": target,
-		}
-		result[i] = msg
-	}
-	return result
-}
-
-// Execute exists only to satisfy registry.NodeExecutor (embedded in
-// registry.MultiOutputExecutor) - the engine always calls ExecuteMulti for
-// a node implementing it, never this.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	outputs, err := n.ExecuteMulti(ctx, input)
-	if err != nil {
-		return nil, err
-	}
-	return outputs["output"], nil
+	// Deterministic order (map iteration order is not).
+	sort.Slice(parts, func(i, j int) bool { return parts[i].key < parts[j].key })
+	return parts
 }
 
 func (n *Node) Validate() error {
@@ -197,14 +178,7 @@ func (n *Node) Validate() error {
 	}
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"property":  base.PropertyRefToConfig(n.Property),
-		"mode":      n.Mode,
-		"separator": n.Separator,
-	}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Property = base.ParsePropertyRef(config["property"], typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"})
 	if m, ok := config["mode"].(string); ok {
@@ -218,13 +192,13 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("split", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("split", func() registry.Node {
 		return &Node{Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}}
 	}, registry.NodeMetadata{
 		ID:          "split",
 		Type:        "split",
 		Name:        "Split",
-		Description: "Splits an array, object, or string property into one message per element, with msg.parts grouping metadata for Join/Sort",
+		Description: "Splits an array, object or text into one message per element",
 		Category:    "flow-control",
 		Inputs: []registry.Port{
 			{ID: "input", Name: "Input", Description: "Message to split", Required: true},
@@ -235,26 +209,23 @@ func init() {
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
 				"property": {
-					Type:        "object",
-					Description: `Property to split, e.g. {"type":"msg","path":"payload"}; each part is written back into this msg property (flow and global properties write to msg.payload)`,
-					Default:     map[string]interface{}{"type": "msg", "path": "payload"},
-					Label:       "Property",
-					Order:       1,
-					Widget:      "typedInput",
-					TypedInput:  &registry.TypedInputOptions{Types: registry.PropertyRefTypes, Default: "msg"},
+					Type:       "object",
+					Default:    map[string]interface{}{"type": "msg", "path": "payload"},
+					Label:      "Property",
+					Order:      1,
+					Widget:     "typedInput",
+					TypedInput: &registry.TypedInputOptions{Types: registry.PropertyRefTypes, Default: "msg"},
 				},
 				"mode": {
-					Type:        "string",
-					Description: "array, string, or object; empty auto-detects from the property's type",
-					Default:     "",
-					Label:       "Mode",
-					Order:       2,
-					Widget:      "select",
-					Options:     []registry.Option{{Value: "", Label: "By payload type"}, {Value: "array", Label: "Array"}, {Value: "string", Label: "String"}, {Value: "object", Label: "Object"}},
+					Type:    "string",
+					Default: "",
+					Label:   "Mode",
+					Order:   2,
+					Widget:  "select",
+					Options: []registry.Option{{Value: "", Label: "By payload type"}, {Value: "array", Label: "Array"}, {Value: "string", Label: "String"}, {Value: "object", Label: "Object"}},
 				},
 				"separator": {
 					Type:        "string",
-					Description: "Separator for string mode",
 					Default:     "\n",
 					Label:       "Separator",
 					Placeholder: "\\n",
@@ -264,7 +235,7 @@ func init() {
 				},
 			},
 		},
-		Help: "**Splits a message property** (`msg.payload` by default) **into a sequence** of messages: one per array element, per line or separator of a string, or per key of an object. Each message carries the element in the same property, and `msg.parts` (with `parts.property`) so a `join` node can reassemble them.",
+		Help: "**Splits a property into a sequence** of messages: one per array element, per line or separator of a string, or per key of an object. Each message carries its element in the same property (`msg.payload` for flow and global values) and `msg.parts`, so a `join` node can reassemble them.\n\n*Separator* understands `\\n`, `\\r` and `\\t`.",
 		Icon: "scissors",
 		Tags: []string{"flow-control", "split", "sequence"},
 	})

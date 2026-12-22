@@ -11,6 +11,7 @@
 package template
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -38,30 +39,33 @@ type Node struct {
 	OutputFormat string
 }
 
-// Execute renders Template and writes the result to Field in a copy of
-// input.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	output := base.CloneMap(input)
+// Receive implements registry.InputNode: it renders Template, writes the
+// result to Field in msg and sends msg on port 0.
+func (n *Node) Receive(_ context.Context, msg registry.Msg, out registry.Output) error {
+	if msg == nil {
+		msg = registry.Msg{}
+	}
 
 	rendered := n.Template
 	if n.Syntax != "plain" {
-		rendered = render(n.Template, input)
+		rendered = render(n.Template, msg)
 	}
 
 	var result interface{} = rendered
 	if n.OutputFormat == "json" {
 		var parsed interface{}
 		if err := json.Unmarshal([]byte(rendered), &parsed); err != nil {
-			return nil, fmt.Errorf("template: rendered output is not valid JSON: %w", err)
+			return fmt.Errorf("template: rendered output is not valid JSON: %w", err)
 		}
 		result = parsed
 	}
 
 	target := typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: n.Field}
-	if err := target.Set(typedvalue.PropertyResolver{Message: output}, result); err != nil {
-		return nil, fmt.Errorf("template: %w", err)
+	if err := target.Set(typedvalue.PropertyResolver{Message: msg}, result); err != nil {
+		return fmt.Errorf("template: %w", err)
 	}
-	return output, nil
+	out.Send(0, msg)
+	return nil
 }
 
 // render replaces every {{path}} in tmpl with the string form of msg's
@@ -74,6 +78,7 @@ func render(tmpl string, msg map[string]interface{}) string {
 	})
 }
 
+// Validate checks the configuration.
 func (n *Node) Validate() error {
 	switch n.Syntax {
 	case "", "mustache", "plain":
@@ -88,15 +93,7 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"field":    n.Field,
-		"template": n.Template,
-		"syntax":   n.Syntax,
-		"output":   n.OutputFormat,
-	}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Field = "payload"
 	if f, ok := config["field"].(string); ok && f != "" {
@@ -118,7 +115,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("template", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("template", func() registry.Node {
 		return &Node{Field: "payload", Syntax: "mustache", OutputFormat: "str"}
 	}, registry.NodeMetadata{
 		ID:          "template",
@@ -136,7 +133,6 @@ func init() {
 			Properties: map[string]registry.Property{
 				"field": {
 					Type:        "string",
-					Description: "Message property to write the result to",
 					Default:     "payload",
 					Label:       "Set property",
 					Placeholder: "payload",
@@ -144,31 +140,29 @@ func init() {
 					Widget:      "text",
 				},
 				"syntax": {
-					Type:        "string",
-					Description: "mustache (render placeholders) or plain (literal text)",
-					Default:     "mustache",
-					Label:       "Syntax",
-					Order:       2,
-					Widget:      "select",
-					Options:     []registry.Option{{Value: "mustache", Label: "Mustache"}, {Value: "plain", Label: "Plain text"}},
+					Type:    "string",
+					Default: "mustache",
+					Label:   "Syntax",
+					Order:   2,
+					Widget:  "select",
+					Options: []registry.Option{{Value: "mustache", Label: "Mustache"}, {Value: "plain", Label: "Plain text"}},
 				},
 				"template": {
 					Type:        "string",
-					Description: "Template text, e.g. \"hello {{payload.name}}\"",
 					Default:     "",
 					Label:       "Template",
 					Order:       3,
 					Widget:      "code",
 					Language:    "mustache",
+					Placeholder: "Hello {{payload.name}}",
 				},
 				"output": {
-					Type:        "string",
-					Description: "str (leave as text) or json (parse the rendered text as JSON)",
-					Default:     "str",
-					Label:       "Output",
-					Order:       4,
-					Widget:      "select",
-					Options:     []registry.Option{{Value: "str", Label: "Plain text"}, {Value: "json", Label: "Parsed JSON"}},
+					Type:    "string",
+					Default: "str",
+					Label:   "Output",
+					Order:   4,
+					Widget:  "select",
+					Options: []registry.Option{{Value: "str", Label: "Plain text"}, {Value: "json", Label: "Parsed JSON"}},
 				},
 			},
 		},

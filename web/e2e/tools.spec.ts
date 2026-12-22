@@ -1,0 +1,151 @@
+import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
+
+/** Search, config nodes, context, schedule preview, changes and library against the real server. */
+
+const node = (id: string, type: string, name: string, config: object, x = 100, y = 100) => ({ id, type, name, position: { x, y }, config, disabled: false });
+
+async function seed(request: APIRequestContext, id: string, name: string, nodes: ReturnType<typeof node>[]) {
+  await request.delete(`/api/flows/${id}`).catch(() => undefined);
+  expect((await request.post('/api/flows', { data: { id, name } })).ok()).toBeTruthy();
+  const saved = await request.put(`/api/flows/${id}`, { data: { nodes: Object.fromEntries(nodes.map((n) => [n.id, n])) } });
+  expect(saved.ok()).toBeTruthy();
+}
+
+const tab = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();
+const canvasNode = (page: Page, id: string) => page.locator(`.react-flow__node[data-id="${id}"]`);
+
+test.describe('editor tools', () => {
+  test.beforeEach(async ({ request }) => {
+    await seed(request, 'tools-a', 'Tools A', [
+      node('ta-inject', 'inject', 'Morning', { repeat: 'none' }),
+      node('ta-fn', 'function', 'Counter', { code: "global.set('toolsCount', 5); return msg;" }, 400),
+    ]);
+    await seed(request, 'tools-b', 'Tools B', [
+      node('tb-far', 'function', 'Far away', { code: 'return needleInTheHaystack;' }, 9000, 7000),
+      node('tb-tls', 'tls-config', 'Idle certs', {}, 100, 300),
+    ]);
+  });
+  test.afterEach(async ({ request }) => {
+    for (const id of ['tools-a', 'tools-b']) await request.delete(`/api/flows/${id}`);
+  });
+
+  test('search opens the other flow with the node in view', async ({ page }) => {
+    await page.goto('/flow/tools-a');
+    await expect(canvasNode(page, 'ta-fn')).toBeVisible();
+    await page.keyboard.press('Control+Shift+F');
+    await page.getByTestId('search-input').fill('needleinthe');
+    await page.getByTestId('search-hit').click();
+    await expect(page).toHaveURL(/\/flow\/tools-b$/);
+    await expect(canvasNode(page, 'tb-far')).toBeInViewport();
+    await expect(canvasNode(page, 'tb-far')).toHaveClass(/selected/);
+  });
+
+  test('config nodes open in their flow and unused ones can be deleted', async ({ page, request }) => {
+    await page.goto('/flow/tools-a');
+    await tab(page, 'Config nodes');
+    await page.getByTestId('config-node').getByText('Idle certs').click();
+    await expect(page).toHaveURL(/\/flow\/tools-b$/);
+    await expect(page.getByTestId('node-config')).toBeVisible();
+    await page.getByTestId('node-config').getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('button', { name: 'Delete Idle certs' }).click();
+    await expect(page.getByTestId('config-node').getByText('Idle certs')).toBeHidden();
+    const saved = await (await request.get('/api/flows/tools-b')).json();
+    expect(Object.keys(saved.nodes)).toEqual(['tb-far']);
+  });
+
+  test('the inject tray previews a schedule and refuses a bad cron expression', async ({ page }) => {
+    await page.goto('/flow/tools-a');
+    await canvasNode(page, 'ta-inject').getByText('Morning').dblclick();
+    await page.locator('#repeat').selectOption('time');
+    await page.locator('#at').fill('07:30');
+    await expect(page.getByTestId('schedule-preview').locator('li')).toHaveCount(5);
+    await page.locator('#repeat').selectOption('cron');
+    await page.locator('#crontab').fill('99 * * * *');
+    await expect(page.getByTestId('schedule-error')).toBeVisible();
+    await expect(page.getByTestId('config-done')).toBeDisabled();
+  });
+
+  test('the context tab shows and deletes values, changes list what a deploy would do', async ({ page, request }) => {
+    await request.put('/api/flows/tools-a', {
+      data: {
+        nodes: {
+          'ta-inject': node('ta-inject', 'inject', 'Morning', { injectOnce: true }),
+          'ta-fn': node('ta-fn', 'function', 'Counter', { code: "global.set('toolsCount', 5); return msg;" }, 400),
+        },
+        connections: [{ id: 'w', sourceNode: 'ta-inject', sourcePort: 'output', targetNode: 'ta-fn', targetPort: 'input' }],
+      },
+    });
+    expect((await request.post('/api/flows/tools-a/deploy')).ok()).toBeTruthy();
+    await expect.poll(async () => (await (await request.get('/context/global/toolsCount')).json()).msg).toBe('5');
+
+    await page.goto('/flow/tools-a');
+    await tab(page, 'Context');
+    const entry = page.getByTestId('context-global').getByTestId('context-entry').filter({ hasText: 'toolsCount' });
+    await expect(entry).toContainText('5');
+    page.on('dialog', (dialog) => void dialog.accept());
+    await entry.hover();
+    await entry.getByRole('button').click();
+    await expect(entry).toBeHidden();
+
+    await canvasNode(page, 'ta-fn').getByText('Counter').dblclick();
+    await page.locator('#node-name').fill('Renamed');
+    await page.getByTestId('config-done').click();
+    await page.getByTestId('deploy-options').click();
+    await page.getByRole('menuitem', { name: 'Show changes…' }).click();
+    const rows = page.getByTestId('diff-node');
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText('Counter → Renamed');
+    await page.getByTestId('changes-dialog').getByRole('button', { name: 'Deploy' }).click();
+    await expect(page.getByTestId('changes-dialog')).toBeHidden();
+  });
+
+  test('a node saved to the library can be inserted into another flow', async ({ page }) => {
+    page.on('dialog', (dialog) => void dialog.accept(dialog.type() === 'prompt' ? 'e2e/counter' : undefined));
+    await page.goto('/flow/tools-a');
+    await canvasNode(page, 'ta-fn').click({ button: 'right' });
+    await page.getByTestId('context-save-library').click();
+    await expect(page.getByText('Saved "e2e/counter" to the library')).toBeVisible();
+
+    await page.getByRole('tab', { name: 'Tools B' }).click();
+    await expect(canvasNode(page, 'tb-far')).toHaveCount(1);
+    await page.getByRole('button', { name: 'Main menu' }).click();
+    await page.getByRole('menuitem', { name: 'Library…' }).click();
+    await page.getByTestId('library-entry').click();
+    await expect(page.locator('.react-flow__node').filter({ hasText: 'Counter' })).toBeInViewport();
+  });
+
+  test('a saved version brings a flow back', async ({ page, request }) => {
+    page.on('dialog', (dialog) => void dialog.accept());
+    await page.goto('/flow/tools-a');
+    await page.getByRole('button', { name: 'Main menu' }).click();
+    await page.getByRole('menuitem', { name: 'Project…' }).click();
+    const dialog = page.getByTestId('project-dialog');
+    await dialog.getByLabel('What changed?').fill('before the rename');
+    await dialog.getByRole('button', { name: 'Save version' }).click();
+    await expect(dialog.getByTestId('version').first()).toContainText('before the rename');
+    await dialog.getByRole('button', { name: 'Close' }).click();
+
+    await canvasNode(page, 'ta-fn').getByText('Counter').dblclick();
+    await page.locator('#node-name').fill('Renamed');
+    await page.getByTestId('config-done').click();
+    await page.getByRole('button', { name: 'Main menu' }).click();
+    await page.getByRole('menuitem', { name: 'Project…' }).click();
+    const item = dialog.getByTestId('version-item').filter({ hasText: 'Tools A' });
+    // A single change is open already.
+    const expand = async () => {
+      const row = item.getByRole('button', { name: 'Tools A' });
+      if ((await row.getAttribute('aria-expanded')) === 'false') await row.click();
+    };
+    await expand();
+    await expect(item).toContainText('Counter → Renamed');
+    await item.getByRole('button', { name: 'Restore' }).click();
+    // The renamed state became a version first, so the way back shows now.
+    await expect(dialog.getByTestId('version').first()).toContainText('Before restoring "Tools A"');
+    await expect(page.getByText('Restored "Tools A"')).toBeVisible();
+    await expand();
+    await expect(item).toContainText('Renamed → Counter');
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await expect(canvasNode(page, 'ta-fn')).toContainText('Counter');
+    expect((await (await request.get('/api/flows/tools-a')).json()).nodes['ta-fn'].name).toBe('Counter');
+  });
+});

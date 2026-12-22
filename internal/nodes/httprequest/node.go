@@ -33,6 +33,10 @@
 //   - TLS certificate verification is on by default; InsecureSkipVerify
 //     must be explicitly set (or a referenced tls-config node's own
 //     VerifyServerCert explicitly false) to disable it.
+//
+// AuthType adds authentication as Node-RED does: basic (User/Password),
+// digest (answering the server's 401 challenge once, MD5 or SHA-256) or
+// bearer (Password is the token). Password is a secret property.
 package httprequest
 
 import (
@@ -79,32 +83,30 @@ type Node struct {
 	// not set. Ignored if TLS is set (the referenced tls-config node's own
 	// VerifyServerCert controls that instead).
 	InsecureSkipVerify bool
+	// AuthType is AuthNone (also ""), AuthBasic, AuthDigest or AuthBearer.
+	AuthType string
+	// User is the user name of basic and digest authentication.
+	User string
+	// Password is the password of basic and digest authentication and the
+	// token of bearer authentication.
+	Password string
 }
 
-// Execute resolves Url, issues the request (with msg.payload as the body
+// Receive resolves Url, issues the request (with msg.payload as the body
 // for a non-GET/HEAD method unless Headers/msg already sets Content-Length
-// 0), and returns a copy of input with payload/statusCode/headers set from
-// the response.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	c := base.Context(ctx)
-	rt, _ := registry.RuntimeFromContext(c)
+// 0), and sends msg on with payload/statusCode/headers set from the
+// response.
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	rt, _ := registry.RuntimeFromContext(ctx)
 
-	valueResolver := typedvalue.Resolver{Message: input}
-	if rt != nil {
-		if rt.FlowContext != nil {
-			valueResolver.FlowContext = rt.FlowContext
-		}
-		if rt.GlobalContext != nil {
-			valueResolver.GlobalContext = rt.GlobalContext
-		}
-	}
+	valueResolver := base.Resolver(ctx, msg)
 	rawURL, err := n.Url.Resolve(valueResolver)
 	if err != nil {
-		return nil, fmt.Errorf("http request: %w", err)
+		return fmt.Errorf("http request: %w", err)
 	}
 	urlStr, _ := rawURL.(string)
 	if urlStr == "" {
-		return nil, fmt.Errorf("http request: url is empty")
+		return fmt.Errorf("http request: url is empty")
 	}
 
 	method := n.Method
@@ -114,9 +116,9 @@ func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[strin
 
 	var bodyReader io.Reader
 	if method != "GET" && method != "HEAD" {
-		body, err := requestBodyBytes(input["payload"])
+		body, err := requestBodyBytes(msg["payload"])
 		if err != nil {
-			return nil, fmt.Errorf("http request: %w", err)
+			return fmt.Errorf("http request: %w", err)
 		}
 		bodyReader = bytes.NewReader(body)
 	}
@@ -125,20 +127,21 @@ func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[strin
 	if timeout <= 0 {
 		timeout = defaultTimeout
 	}
-	reqCtx, cancel := context.WithTimeout(c, timeout)
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(reqCtx, method, urlStr, bodyReader)
 	if err != nil {
-		return nil, fmt.Errorf("http request: %w", err)
+		return fmt.Errorf("http request: %w", err)
 	}
 	for k, v := range n.Headers {
 		req.Header.Set(k, v)
 	}
+	n.authorize(req)
 
 	client, err := n.buildClient(rt)
 	if err != nil {
-		return nil, fmt.Errorf("http request: %w", err)
+		return fmt.Errorf("http request: %w", err)
 	}
 	// buildClient makes a fresh Transport per call; without this its
 	// keep-alive connection (and the two goroutines behind it) would
@@ -147,34 +150,46 @@ func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[strin
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("http request: %w", err)
+		return fmt.Errorf("http request: %w", err)
+	}
+	retry, err := n.digestRetry(req, resp)
+	if err != nil {
+		resp.Body.Close()
+		return fmt.Errorf("http request: %w", err)
+	}
+	if retry != nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBytes))
+		resp.Body.Close()
+		if resp, err = client.Do(retry); err != nil {
+			return fmt.Errorf("http request: %w", err)
+		}
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
-		return nil, fmt.Errorf("http request: reading response: %w", err)
+		return fmt.Errorf("http request: reading response: %w", err)
 	}
 
-	out := base.CloneMap(input)
-	out["statusCode"] = float64(resp.StatusCode)
-	out["headers"] = headerToMap(resp.Header)
+	msg["statusCode"] = float64(resp.StatusCode)
+	msg["headers"] = headerToMap(resp.Header)
 	if isJSON(resp.Header.Get("Content-Type")) {
 		var v interface{}
 		if err := json.Unmarshal(respBody, &v); err == nil {
-			out["payload"] = v
+			msg["payload"] = v
 		} else {
-			out["payload"] = string(respBody)
+			msg["payload"] = string(respBody)
 		}
 	} else {
-		out["payload"] = string(respBody)
+		msg["payload"] = string(respBody)
 	}
-	return out, nil
+	out.Send(0, msg)
+	return nil
 }
 
 // buildClient resolves an optional tls-config/http-proxy config node
-// reference (safe to do here: Execute always runs after Deploy completes,
-// unlike an EmittingNode's Start - see docs/NODE_PALETTE_PLAN.md, Phase 6).
+// reference (safe to do here: Receive always runs after Deploy completes,
+// unlike SetConfig - see registry.NodeRuntime.GetNode).
 func (n *Node) buildClient(rt *registry.NodeRuntime) (*http.Client, error) {
 	transport := &http.Transport{}
 
@@ -260,6 +275,7 @@ func headerToMap(h http.Header) map[string]interface{} {
 	return out
 }
 
+// Validate checks the configuration; SetConfig calls it.
 func (n *Node) Validate() error {
 	switch n.Url.Type {
 	case "":
@@ -271,26 +287,15 @@ func (n *Node) Validate() error {
 	if n.TimeoutMs < 0 {
 		return fmt.Errorf("http request: timeoutMs cannot be negative")
 	}
+	switch n.AuthType {
+	case "", AuthNone, AuthBasic, AuthDigest, AuthBearer:
+	default:
+		return fmt.Errorf("http request: unknown authType %q", n.AuthType)
+	}
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	headers := make(map[string]interface{}, len(n.Headers))
-	for k, v := range n.Headers {
-		headers[k] = v
-	}
-	return map[string]interface{}{
-		"url":                base.ValueToConfig(n.Url),
-		"method":             n.Method,
-		"headers":            headers,
-		"timeoutMs":          n.TimeoutMs,
-		"maxRedirects":       n.MaxRedirects,
-		"tls":                n.TLS,
-		"proxy":              n.Proxy,
-		"insecureSkipVerify": n.InsecureSkipVerify,
-	}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Url = base.ParseValue(config["url"])
 	n.Method = "GET"
@@ -321,18 +326,21 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 	if v, ok := config["insecureSkipVerify"].(bool); ok {
 		n.InsecureSkipVerify = v
 	}
+	n.AuthType, _ = config["authType"].(string)
+	n.User, _ = config["user"].(string)
+	n.Password, _ = config["password"].(string)
 	return n.Validate()
 }
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("http request", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("http request", func() registry.Node {
 		return &Node{Method: "GET"}
 	}, registry.NodeMetadata{
 		ID:          "http request",
 		Type:        "http request",
 		Name:        "HTTP request",
-		Description: "Issues an outgoing HTTP request and returns the response - see package docs for the security rationale (SSRF is not blocked; timeouts/size caps/redirect caps are)",
+		Description: "Sends an HTTP request and returns the response",
 		Category:    "network",
 		Inputs: []registry.Port{
 			{ID: "input", Name: "Input", Description: "Message that triggers the request", Required: true},
@@ -343,88 +351,112 @@ func init() {
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
 				"method": {
-					Type:        "string",
-					Description: "HTTP method",
-					Default:     "GET",
-					Enum:        []string{"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD"},
-					Label:       "Method",
-					Group:       "Request",
-					Order:       1,
-					Widget:      "select",
+					Type:    "string",
+					Default: "GET",
+					Enum:    []string{"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD"},
+					Label:   "Method",
+					Group:   "Request",
+					Order:   1,
+					Widget:  "select",
 				},
 				"url": {
-					Type:        "object",
-					Description: `Request URL, e.g. {"type":"str","value":"https://example.com"}`,
-					Default:     map[string]interface{}{"type": "str", "value": ""},
-					Label:       "URL",
-					Group:       "Request",
-					Order:       2,
-					Widget:      "typedInput",
-					TypedInput:  &registry.TypedInputOptions{Types: registry.ValueTypes, Default: "str"},
+					Type:       "object",
+					Default:    map[string]interface{}{"type": "str", "value": ""},
+					Label:      "URL",
+					Group:      "Request",
+					Order:      2,
+					Widget:     "typedInput",
+					TypedInput: &registry.TypedInputOptions{Types: registry.ValueTypes, Default: "str"},
 				},
 				"headers": {
-					Type:        "object",
-					Description: "Fixed request headers",
-					Default:     map[string]interface{}{},
-					Label:       "Headers",
-					Group:       "Request",
-					Order:       3,
-					Widget:      "keyValue",
+					Type:    "object",
+					Default: map[string]interface{}{},
+					Label:   "Headers",
+					Group:   "Request",
+					Order:   3,
+					Widget:  "keyValue",
 				},
 				"timeoutMs": {
-					Type:        "number",
-					Description: "Request timeout in milliseconds",
-					Default:     float64(30000),
-					Min:         base.FloatPtr(0),
-					Label:       "Timeout",
-					Group:       "Connection",
-					Order:       4,
-					Widget:      "duration",
-					Unit:        "ms",
+					Type:    "number",
+					Default: float64(30000),
+					Min:     base.FloatPtr(0),
+					Label:   "Timeout",
+					Group:   "Connection",
+					Order:   4,
+					Widget:  "duration",
+					Unit:    "ms",
 				},
 				"maxRedirects": {
-					Type:        "number",
-					Description: "Maximum redirects to follow",
-					Default:     float64(5),
-					Min:         base.FloatPtr(0),
-					Label:       "Maximum redirects",
-					Group:       "Connection",
-					Order:       5,
-					Widget:      "number",
+					Type:    "number",
+					Default: float64(5),
+					Min:     base.FloatPtr(0),
+					Label:   "Maximum redirects",
+					Group:   "Connection",
+					Order:   5,
+					Widget:  "number",
 				},
 				"tls": {
-					Type:        "string",
-					Description: "ID of an existing tls-config node (optional)",
-					Default:     "",
-					Label:       "TLS configuration",
-					Group:       "Connection",
-					Order:       6,
-					Widget:      "nodeSelect",
-					NodeTypes:   []string{"tls-config"},
+					Type:      "string",
+					Default:   "",
+					Label:     "TLS configuration",
+					Group:     "Connection",
+					Order:     6,
+					Widget:    "nodeSelect",
+					NodeTypes: []string{"tls-config"},
 				},
 				"proxy": {
-					Type:        "string",
-					Description: "ID of an existing http-proxy node (optional)",
-					Default:     "",
-					Label:       "Proxy",
-					Group:       "Connection",
-					Order:       7,
-					Widget:      "nodeSelect",
-					NodeTypes:   []string{"http proxy"},
+					Type:      "string",
+					Default:   "",
+					Label:     "Proxy",
+					Group:     "Connection",
+					Order:     7,
+					Widget:    "nodeSelect",
+					NodeTypes: []string{"http proxy"},
 				},
 				"insecureSkipVerify": {
-					Type:        "boolean",
-					Description: "Skip TLS certificate verification (ignored if tls is set); testing only",
-					Default:     false,
-					Label:       "Skip certificate verification",
-					Group:       "Connection",
-					Order:       8,
-					Widget:      "boolean",
+					Type:    "boolean",
+					Default: false,
+					Label:   "Accept any certificate (insecure)",
+					Group:   "Connection",
+					Order:   8,
+					Widget:  "boolean",
+					// A tls-config node decides itself.
+					VisibleWhen: &registry.Condition{Property: "tls", Values: []string{""}},
+				},
+				"authType": {
+					Type:    "string",
+					Default: AuthNone,
+					Label:   "Authentication",
+					Group:   "Authentication",
+					Order:   9,
+					Widget:  "select",
+					Options: []registry.Option{
+						{Value: AuthNone, Label: "None"}, {Value: AuthBasic, Label: "Basic"},
+						{Value: AuthDigest, Label: "Digest"}, {Value: AuthBearer, Label: "Bearer token"},
+					},
+				},
+				"user": {
+					Type:        "string",
+					Default:     "",
+					Label:       "User",
+					Group:       "Authentication",
+					Order:       10,
+					Widget:      "text",
+					VisibleWhen: &registry.Condition{Property: "authType", Values: []string{AuthBasic, AuthDigest}},
+				},
+				"password": {
+					Type:        "string",
+					Default:     "",
+					Label:       "Password / token",
+					Group:       "Authentication",
+					Order:       11,
+					Widget:      "credential",
+					VisibleWhen: &registry.Condition{Property: "authType", Values: []string{AuthBasic, AuthDigest, AuthBearer}},
 				},
 			},
 			Required: []string{"url"},
 		},
-		Help: "**Sends an HTTP request** and emits the response: `msg.payload` is the body, `msg.statusCode` and `msg.headers` the rest. `msg.payload` of the incoming message is sent as the request body for POST/PUT/PATCH.",
+		Help: "**Sends an HTTP request** and emits the response: `msg.payload` is the body, `msg.statusCode` and `msg.headers` the rest. `msg.payload` of the incoming message is sent as the request body for POST/PUT/PATCH.\n\n*Digest* answers the challenge of the server, *Bearer token* sends the token. A chosen TLS configuration decides itself whether the certificate is checked; accept any certificate only for tests.",
 		Icon: "globe",
 		Tags: []string{"network", "http", "request", "client"},
 	})

@@ -1,4 +1,5 @@
 import type { NodeProps } from '@xyflow/react';
+import { useTranslation } from 'react-i18next';
 import { NodeShell } from './NodeShell';
 import { NodeHandles } from './NodeHandles';
 import { NodeIcon } from './CategoryIcon';
@@ -6,7 +7,8 @@ import { useRuntimeStore, selectNodeStatus } from '../store/runtimeStore';
 import type { CanvasNode } from './canvasTypes';
 
 export function NodeComponent({ id, data, selected }: NodeProps<CanvasNode>) {
-  const { label, node, metadata, outputs, flowId } = data;
+  const { label, node, metadata, outputs, flowId, missing } = data;
+  const { t } = useTranslation();
   const category = metadata?.category || 'custom';
   const status = useRuntimeStore(selectNodeStatus(flowId, id));
 
@@ -19,9 +21,10 @@ export function NodeComponent({ id, data, selected }: NodeProps<CanvasNode>) {
       status={status}
       color={metadata?.color}
       disabled={node.disabled}
-      title={metadata?.description || `Node: ${metadata?.name || node.type}`}
+      missing={missing}
+      title={missing ? t('canvas.missingType', { type: node.type }) : metadata?.description || `Node: ${metadata?.name || node.type}`}
     >
-      <NodeHandles inputPorts={metadata?.inputs || []} outputPorts={outputs} />
+      <NodeHandles inputPorts={missing ? [{ id: 'input', name: '', description: '', required: false }] : metadata?.inputs || []} outputPorts={outputs} />
     </NodeShell>
   );
 }

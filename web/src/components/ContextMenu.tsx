@@ -28,7 +28,9 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
       if (ref.current && !ref.current.contains(event.target as Node)) onClose();
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key !== 'Escape') return;
+      event.preventDefault(); // the key is used: a dialog underneath stays open
+      onClose();
     };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);

@@ -15,6 +15,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
 // generateSelfSignedPEM returns a fresh self-signed cert/key pair as PEM
@@ -47,14 +49,16 @@ func TestNode_ConfigRoundTrip(t *testing.T) {
 	require.NoError(t, n.SetConfig(map[string]interface{}{
 		"certType":         "pem",
 		"cert":             "cert-data",
-		"key":              "key-data",
+		"key":              "key-path",
+		"keyPem":           "key-data",
 		"ca":               "ca-data",
 		"servername":       "example.com",
 		"verifyServerCert": false,
 	}))
 	assert.Equal(t, "pem", n.CertType)
 	assert.Equal(t, "cert-data", n.Cert)
-	assert.Equal(t, "key-data", n.Key)
+	assert.Equal(t, "key-path", n.Key)
+	assert.Equal(t, "key-data", n.KeyPEM)
 	assert.Equal(t, "ca-data", n.CA)
 	assert.Equal(t, "example.com", n.ServerName)
 	assert.False(t, n.VerifyServerCert)
@@ -84,7 +88,7 @@ func TestNode_TLSConfig_InsecureSkipVerify(t *testing.T) {
 
 func TestNode_TLSConfig_PEMMode(t *testing.T) {
 	certPEM, keyPEM := generateSelfSignedPEM(t)
-	n := &Node{CertType: "pem", Cert: string(certPEM), Key: string(keyPEM), CA: string(certPEM)}
+	n := &Node{CertType: "pem", Cert: string(certPEM), KeyPEM: string(keyPEM), CA: string(certPEM)}
 	cfg, err := n.TLSConfig()
 	require.NoError(t, err)
 	require.Len(t, cfg.Certificates, 1)
@@ -122,7 +126,51 @@ func TestNode_TLSConfig_EnvMode(t *testing.T) {
 	require.Len(t, cfg.Certificates, 1)
 }
 
-func TestNode_Execute_NotSupported(t *testing.T) {
-	_, err := (&Node{}).Execute(nil, map[string]interface{}{})
-	assert.Error(t, err)
+func TestNode_TLSConfig_EncryptedKey(t *testing.T) {
+	for _, key := range []string{"pbes2-sha256-aes256.key", "pbes2-sha1-aes128.key", "legacy-aes256.key"} {
+		t.Run(key, func(t *testing.T) {
+			n := &Node{CertType: "files", Cert: "testdata/cert.pem", Key: "testdata/" + key, Passphrase: "secret"}
+			cfg, err := n.TLSConfig()
+			require.NoError(t, err)
+			require.Len(t, cfg.Certificates, 1)
+
+			n.Passphrase = "wrong"
+			_, err = n.TLSConfig()
+			assert.Error(t, err)
+
+			n.Passphrase = ""
+			_, err = n.TLSConfig()
+			assert.ErrorContains(t, err, "passphrase")
+		})
+	}
+}
+
+func TestNode_PassphraseIsSecret(t *testing.T) {
+	meta, err := registry.GetGlobalRegistry().GetMetadata("tls-config")
+	require.NoError(t, err)
+	assert.Contains(t, meta.SecretFields(), "passphrase")
+	n := &Node{}
+	require.NoError(t, n.SetConfig(map[string]interface{}{"passphrase": "p"}))
+	assert.Equal(t, "p", n.Passphrase)
+}
+
+// TestPEMModeReadsOnlyTheSecretKey: in "pem" mode the key comes from the
+// secret keyPem; a leftover "key" (a path from "files" mode) is ignored.
+func TestPEMModeReadsOnlyTheSecretKey(t *testing.T) {
+	certPEM, keyPEM := generateSelfSignedPEM(t)
+	n := &Node{CertType: "pem", Cert: string(certPEM), Key: string(keyPEM)}
+	_, err := n.TLSConfig()
+	assert.Error(t, err, "the key in the plain property must not be used")
+
+	n = &Node{CertType: "pem", Cert: string(certPEM), Key: "/etc/old/path.key", KeyPEM: string(keyPEM)}
+	cfg, err := n.TLSConfig()
+	require.NoError(t, err)
+	assert.Len(t, cfg.Certificates, 1)
+}
+
+func TestKeyPEMIsSecret(t *testing.T) {
+	meta, err := registry.GetGlobalRegistry().GetMetadata("tls-config")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"keyPem", "passphrase"}, meta.SecretFields())
+	assert.True(t, meta.ConfigSchema.Properties["keyPem"].Multiline)
 }

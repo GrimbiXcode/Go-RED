@@ -1,10 +1,6 @@
-import type { FlowNode, NodeConnection } from '../types/flow';
+import type { FlowDocument } from '../lib/flowDocument';
 
-/** The editable part of a flow: what undo/redo and autosave operate on. */
-export interface FlowDocument {
-  nodes: Record<string, FlowNode>;
-  connections: NodeConnection[];
-}
+/** Bounded undo/redo stacks of flow documents (snapshots, not diffs). */
 
 export const HISTORY_LIMIT = 100;
 

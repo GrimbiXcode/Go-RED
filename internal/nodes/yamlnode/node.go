@@ -7,9 +7,9 @@
 package yamlnode
 
 import (
+	"context"
 	"fmt"
 
-	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"gopkg.in/yaml.v3"
 )
@@ -18,26 +18,25 @@ import (
 // distinction the way JSON does, so there is nothing to configure yet.
 type Node struct{}
 
-// Execute parses input["payload"] if it's a string, or marshals it to a
-// YAML string otherwise.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	output := base.CloneMap(input)
-
-	switch payload := input["payload"].(type) {
+// Receive parses msg.payload if it's a string, or marshals it to a YAML
+// string otherwise, and sends the message on.
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	switch payload := msg["payload"].(type) {
 	case string:
 		var parsed interface{}
 		if err := yaml.Unmarshal([]byte(payload), &parsed); err != nil {
-			return nil, fmt.Errorf("yaml: %w", err)
+			return fmt.Errorf("yaml: %w", err)
 		}
-		output["payload"] = normalize(parsed)
+		msg["payload"] = normalize(parsed)
 	default:
 		data, err := yaml.Marshal(payload)
 		if err != nil {
-			return nil, fmt.Errorf("yaml: %w", err)
+			return fmt.Errorf("yaml: %w", err)
 		}
-		output["payload"] = string(data)
+		msg["payload"] = string(data)
 	}
-	return output, nil
+	out.Send(0, msg)
+	return nil
 }
 
 // normalize converts the map[string]interface{} yaml.v3 usually produces
@@ -71,15 +70,12 @@ func normalize(v interface{}) interface{} {
 	}
 }
 
-func (n *Node) Validate() error { return nil }
-
-func (n *Node) GetConfig() map[string]interface{} { return map[string]interface{}{} }
-
-func (n *Node) SetConfig(config map[string]interface{}) error { return nil }
+// SetConfig implements registry.Node; there is nothing to configure.
+func (n *Node) SetConfig(config map[string]any) error { return nil }
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("yaml", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("yaml", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
 		ID:          "yaml",

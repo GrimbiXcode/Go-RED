@@ -9,6 +9,7 @@
 package change
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"strings"
@@ -40,17 +41,21 @@ type Node struct {
 	Rules []Rule
 }
 
-// Execute applies Rules in order to a copy of input.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	output := base.CloneMap(input)
-	valueResolver, propResolver := base.Resolvers(ctx, output)
+// Receive implements registry.InputNode: it applies Rules in order to msg
+// and sends it on port 0. A failing rule fails the message.
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	if msg == nil {
+		msg = registry.Msg{}
+	}
+	valueResolver, propResolver := base.Resolvers(ctx, msg)
 
 	for i, rule := range n.Rules {
 		if err := applyRule(rule, valueResolver, propResolver); err != nil {
-			return nil, fmt.Errorf("change: rule %d (%s): %w", i, rule.Action, err)
+			return fmt.Errorf("change: rule %d (%s): %w", i, rule.Action, err)
 		}
 	}
-	return output, nil
+	out.Send(0, msg)
+	return nil
 }
 
 func applyRule(rule Rule, valueResolver typedvalue.Resolver, propResolver typedvalue.PropertyResolver) error {
@@ -104,24 +109,55 @@ func applyRule(rule Rule, valueResolver typedvalue.Resolver, propResolver typedv
 	}
 }
 
-func (n *Node) Validate() error { return nil }
-
-func (n *Node) GetConfig() map[string]interface{} {
-	rules := make([]interface{}, len(n.Rules))
+// Validate checks every rule: a known action, well-formed targets, and a
+// "set" value that resolves (a JSONata syntax error fails the deploy).
+func (n *Node) Validate() error {
 	for i, r := range n.Rules {
-		rules[i] = map[string]interface{}{
-			"action":    r.Action,
-			"target":    base.PropertyRefToConfig(r.Target),
-			"value":     base.ValueToConfig(r.Value),
-			"moveTo":    base.PropertyRefToConfig(r.MoveTo),
-			"from":      r.From,
-			"to":        r.To,
-			"fromRegex": r.FromRegex,
+		if err := validateRef(r.Target); err != nil {
+			return fmt.Errorf("change: rule %d: target: %w", i, err)
+		}
+		switch r.Action {
+		case "set":
+			if err := r.Value.Validate(); err != nil {
+				return fmt.Errorf("change: rule %d: %w", i, err)
+			}
+		case "move":
+			if err := validateRef(r.MoveTo); err != nil {
+				return fmt.Errorf("change: rule %d: move to: %w", i, err)
+			}
+		case "change":
+			if r.FromRegex {
+				if _, err := regexp.Compile(r.From); err != nil {
+					return fmt.Errorf("change: rule %d: invalid regex %q: %w", i, r.From, err)
+				}
+			}
+		case "delete":
+		default:
+			return fmt.Errorf("change: rule %d: unsupported action %q", i, r.Action)
 		}
 	}
-	return map[string]interface{}{"rules": rules}
+	return nil
 }
 
+func validateRef(ref typedvalue.PropertyRef) error {
+	switch ref.Type {
+	case typedvalue.TypeMsg:
+		if ref.Path == "" {
+			return fmt.Errorf("the message property is empty")
+		}
+		_, err := typedvalue.ParsePath(ref.Path)
+		return err
+	case typedvalue.TypeFlow, typedvalue.TypeGlobal:
+		if _, key := typedvalue.ParseContextKey(ref.Path); key == "" {
+			return fmt.Errorf("the context key is empty")
+		}
+		return nil
+	default:
+		return fmt.Errorf("unsupported type %q", ref.Type)
+	}
+}
+
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Rules = nil
 	rawRules, ok := config["rules"].([]interface{})
@@ -153,7 +189,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("change", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("change", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
 		ID:          "change",
@@ -170,12 +206,11 @@ func init() {
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
 				"rules": {
-					Type:        "array",
-					Description: `Ordered [{"action","target","value","moveTo","from","to","fromRegex"}] rules, applied in order`,
-					Default:     []interface{}{},
-					Label:       "Rules",
-					Order:       1,
-					Widget:      "list",
+					Type:    "array",
+					Default: []interface{}{},
+					Label:   "Rules",
+					Order:   1,
+					Widget:  "list",
 					Items: &registry.Schema{
 						Properties: map[string]registry.Property{
 							"action": {

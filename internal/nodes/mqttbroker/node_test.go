@@ -26,7 +26,7 @@ func (fakeMQTTClient) Unsubscribe(...string) mqtt.Token        { return nil }
 func (fakeMQTTClient) AddRoute(string, mqtt.MessageHandler)    {}
 func (fakeMQTTClient) OptionsReader() mqtt.ClientOptionsReader { return mqtt.ClientOptionsReader{} }
 
-func TestNode_ConfigRoundTrip(t *testing.T) {
+func TestNode_SetConfig(t *testing.T) {
 	n := &Node{}
 	require.NoError(t, n.SetConfig(map[string]interface{}{
 		"url":                "tcp://localhost:1883",
@@ -110,9 +110,4 @@ func TestNode_Close_NoClient_NoPanic(t *testing.T) {
 	assert.NotPanics(t, func() {
 		require.NoError(t, n.Close())
 	})
-}
-
-func TestNode_Execute_NotSupported(t *testing.T) {
-	_, err := (&Node{}).Execute(nil, map[string]interface{}{})
-	assert.Error(t, err)
 }

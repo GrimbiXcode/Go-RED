@@ -1,39 +1,12 @@
-// Flow and Node Connection types for Go-RED
+// Flow types for the editor.
 //
-// The wire-format types below are generated from the Go backend (see
-// internal/dto) via `go generate ./internal/dto/...` — do not hand-describe
-// their shape here. Only UI-only types that never cross the wire are
-// hand-written in this file.
-export type {
-  Connection as NodeConnection,
-  Flow,
-  Node as FlowNode,
-  FlowStatus,
-  FlowConfig,
-  NodeStatus,
-} from './generated';
+// The wire-format types are generated from the Go backend (see
+// internal/dto) via `go generate ./internal/dto/...`; do not hand-describe
+// their shape here. `FlowNode` and `NodeConnection` are the established
+// editor names for the generated `Node` and `Connection`.
+export type { Connection as NodeConnection, Flow, Node as FlowNode } from './generated';
 
-import type { Flow, FlowStatus } from './generated';
+import type { NodeMetadata } from './generated';
 
-export interface FlowMetadata {
-  id: string;
-  name: string;
-  description?: string;
-  nodeCount: number;
-  connectionCount: number;
-  status: FlowStatus;
-  lastDeployed?: string;
-  lastError?: string;
-}
-
-export interface FlowState {
-  flows: Flow[];
-  activeFlows: string[];
-  lastUpdated: string;
-}
-
-// Node registry type for available node types
-// Using any to avoid circular dependency with node.ts
-export interface NodeRegistry {
-  [nodeType: string]: any;
-}
+/** Node type name to its metadata, as `FlowCanvas` looks it up per node. */
+export type NodeRegistry = Record<string, NodeMetadata>;

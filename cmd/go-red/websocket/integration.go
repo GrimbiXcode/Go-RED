@@ -131,6 +131,8 @@ func (h *WebSocketHandler) HandleMessage(client *Client, message WebSocketMessag
 	switch message.Type {
 	case MessageTypeFlowList:
 		h.handleFlowList(client)
+	case MessageTypeSubflowList:
+		h.BroadcastToClient(client, MessageTypeSubflowList, map[string]interface{}{"subflows": h.allSubflows()})
 	case MessageTypeFlowGet:
 		var p flowIDPayload
 		if decode(&p) {
@@ -172,6 +174,22 @@ func (h *WebSocketHandler) FlowChanged(flowID string) {
 func (h *WebSocketHandler) FlowDeleted(flowID string) {
 	h.hub.Broadcast(MessageTypeFlowDelete, map[string]interface{}{"flowId": flowID})
 	h.broadcastFlowList()
+}
+
+// SubflowsChanged tells every client the current subflow definitions, and
+// the flow list, since flows using a changed subflow are marked as changed.
+func (h *WebSocketHandler) SubflowsChanged() {
+	h.hub.Broadcast(MessageTypeSubflowList, map[string]interface{}{"subflows": h.allSubflows()})
+	h.broadcastFlowList()
+}
+
+func (h *WebSocketHandler) allSubflows() []dto.Subflow {
+	subflows := h.flowEngine.GetAllSubflows()
+	out := make([]dto.Subflow, len(subflows))
+	for i, sf := range subflows {
+		out[i] = dto.SubflowToWire(sf)
+	}
+	return out
 }
 
 // allFlowSummaries returns the wire-format summary of every flow.
@@ -251,6 +269,7 @@ func (h *WebSocketHandler) handleStateSync(client *Client) {
 
 	h.BroadcastToClient(client, MessageTypeStateSync, map[string]interface{}{
 		"flows":     flows,
+		"subflows":  h.allSubflows(),
 		"nodeTypes": h.nodeRegistry.GetAllNodes(),
 	})
 }

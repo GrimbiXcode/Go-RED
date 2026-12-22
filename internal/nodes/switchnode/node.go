@@ -3,24 +3,23 @@
 // can't be a package name).
 //
 // Switch tests one property of the message against an ordered list of
-// rules and routes to the output port matching each rule that matches (rule
-// index N -> output port "N"), via registry.MultiOutputExecutor. Comparison
+// rules and sends the message on the output port of each rule that matches
+// (rule index N -> port index N, port ID "N"). Comparison
 // semantics are a simplified, Go-idiomatic subset of Node-RED's JS-based
 // rules: numbers compare numerically if both sides parse as one, otherwise
-// as strings; there is no jsonata support (see docs/NODE_PALETTE_PLAN.md).
+// as strings. The property may be a JSONata expression or an environment
+// variable instead of a location, rule values take every typed-value type,
+// and the "jsonata_exp" operator matches when its expression is true.
 //
-// registry.NodeMetadata.Outputs below is a display-only placeholder (2
-// ports) - the actual number of live output ports is determined per node
-// instance by len(Rules), which NodeMetadata (registered once per node
-// *type*, not per instance) has no way to express yet. Routing itself does
-// not depend on NodeMetadata at all: it works purely from the output port
-// ID a ExecuteMulti result key and the matching connection's SourcePort.
+// The number of output ports follows len(Rules) through
+// NodeMetadata.OutputsFrom (registry.OutputPortIDs); the two Outputs below
+// only describe the ports for the palette.
 package switchnode
 
 import (
+	"context"
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
@@ -38,7 +37,10 @@ type Rule struct {
 
 // Node holds a Switch node's configuration.
 type Node struct {
+	// Property is the location under test (msg, flow, global); Expr, when
+	// set, replaces it with a jsonata or env value.
 	Property typedvalue.PropertyRef
+	Expr     *typedvalue.Value
 	Rules    []Rule
 	// CheckAll, if true (the default, matching Node-RED), evaluates every
 	// rule so a message can be routed to multiple outputs; if false,
@@ -46,57 +48,64 @@ type Node struct {
 	CheckAll bool
 }
 
-// ExecuteMulti evaluates Rules against Property and routes to output port
-// "<rule index>" for each match.
-func (n *Node) ExecuteMulti(ctx interface{}, input map[string]interface{}) (map[string]map[string]interface{}, error) {
-	valueResolver, propResolver := base.Resolvers(ctx, input)
-	testVal, testExists := n.Property.Get(propResolver)
-
-	outputs := make(map[string]map[string]interface{})
-	for i, rule := range n.Rules {
-		matched, err := evaluateRule(rule, testVal, testExists, valueResolver)
+// Receive evaluates Rules against Property and sends msg on output port
+// <rule index> for every match (only the first with CheckAll false).
+func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	valueResolver, propResolver := base.Resolvers(ctx, msg)
+	var testVal interface{}
+	var testExists bool
+	if n.Expr != nil {
+		v, err := n.Expr.Resolve(valueResolver)
 		if err != nil {
-			return nil, fmt.Errorf("switch: rule %d: %w", i, err)
+			return fmt.Errorf("switch: property: %w", err)
 		}
-		if !matched {
+		testVal, testExists = v, v != nil
+	} else {
+		testVal, testExists = n.Property.Get(propResolver)
+	}
+
+	var matched []int
+	unmatched := true // no rule since the last "else" matched, as in Node-RED
+	for i, rule := range n.Rules {
+		ok, err := evaluateRule(rule, testVal, testExists, valueResolver)
+		if err != nil {
+			return fmt.Errorf("switch: rule %d: %w", i, err)
+		}
+		if rule.Operator == "else" {
+			ok, unmatched = unmatched, true
+		}
+		if !ok {
 			continue
 		}
-		outputs[strconv.Itoa(i)] = base.CloneMap(input)
+		unmatched = false
+		matched = append(matched, i)
 		if !n.CheckAll {
 			break
 		}
 	}
-	return outputs, nil
-}
-
-// Execute exists only to satisfy registry.NodeExecutor (embedded in
-// registry.MultiOutputExecutor) - the engine always calls ExecuteMulti for
-// a node implementing it, never this.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	_, err := n.ExecuteMulti(ctx, input)
-	return input, err
-}
-
-func (n *Node) Validate() error { return nil }
-
-func (n *Node) GetConfig() map[string]interface{} {
-	rules := make([]interface{}, len(n.Rules))
-	for i, r := range n.Rules {
-		rules[i] = map[string]interface{}{
-			"operator": r.Operator,
-			"value":    base.ValueToConfig(r.Value),
-			"value2":   base.ValueToConfig(r.Value2),
+	// Every port but the last gets its own copy; the last gets msg itself.
+	for k, port := range matched {
+		if k == len(matched)-1 {
+			out.Send(port, msg)
+		} else {
+			out.Send(port, registry.CloneMsg(msg))
 		}
 	}
-	return map[string]interface{}{
-		"property": base.PropertyRefToConfig(n.Property),
-		"checkAll": n.CheckAll,
-		"rules":    rules,
-	}
+	return nil
 }
 
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Property = base.ParsePropertyRef(config["property"], typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"})
+	n.Expr = nil
+	if t := n.Property.Type; t == typedvalue.TypeJSONata || t == typedvalue.TypeEnv {
+		// Not a location: the editor stores these as {type, value}.
+		v := base.ParseValue(config["property"])
+		if v.Value == "" {
+			v.Value = n.Property.Path
+		}
+		n.Expr = &v
+	}
 
 	n.CheckAll = true
 	if checkAll, ok := config["checkAll"].(bool); ok {
@@ -121,6 +130,50 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 	return n.Validate()
 }
 
+// valueOperators compare the property against Value; "btwn" also uses
+// Value2.
+var valueOperators = map[string]bool{
+	"eq": true, "neq": true, "lt": true, "lte": true, "gt": true, "gte": true,
+	"btwn": true, "cont": true, "regex": true, "jsonata_exp": true,
+}
+
+var plainOperators = map[string]bool{
+	"true": true, "false": true, "null": true, "nnull": true, "empty": true, "nempty": true, "else": true,
+}
+
+// Validate checks the property and every rule's operator and values.
+func (n *Node) Validate() error {
+	if n.Expr != nil {
+		if err := n.Expr.Validate(); err != nil {
+			return fmt.Errorf("switch: property: %w", err)
+		}
+	} else if n.Property.Type == typedvalue.TypeMsg {
+		if _, err := typedvalue.ParsePath(n.Property.Path); err != nil {
+			return fmt.Errorf("switch: property: %w", err)
+		}
+	}
+	for i, r := range n.Rules {
+		switch {
+		case plainOperators[r.Operator]:
+		case valueOperators[r.Operator]:
+			if r.Operator == "jsonata_exp" && r.Value.Type != typedvalue.TypeJSONata {
+				return fmt.Errorf("switch: rule %d: a JSONata rule needs a jsonata value", i)
+			}
+			if err := r.Value.Validate(); err != nil {
+				return fmt.Errorf("switch: rule %d: %w", i, err)
+			}
+			if r.Operator == "btwn" {
+				if err := r.Value2.Validate(); err != nil {
+					return fmt.Errorf("switch: rule %d: %w", i, err)
+				}
+			}
+		default:
+			return fmt.Errorf("switch: rule %d: unsupported operator %q", i, r.Operator)
+		}
+	}
+	return nil
+}
+
 func evaluateRule(rule Rule, testVal interface{}, testExists bool, resolver typedvalue.Resolver) (bool, error) {
 	switch rule.Operator {
 	case "else":
@@ -139,6 +192,14 @@ func evaluateRule(rule Rule, testVal interface{}, testExists bool, resolver type
 		return isEmpty(testVal), nil
 	case "nempty":
 		return !isEmpty(testVal), nil
+	case "jsonata_exp":
+		// The expression sees the whole message; it matches when it is true.
+		v, err := rule.Value.Resolve(resolver)
+		if err != nil {
+			return false, err
+		}
+		b, ok := v.(bool)
+		return ok && b, nil
 	}
 
 	// Every remaining operator compares testVal against rule.Value, which
@@ -228,7 +289,7 @@ func isEmpty(v interface{}) bool {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("switch", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("switch", func() registry.Node {
 		return &Node{
 			Property: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"},
 			CheckAll: true,
@@ -249,21 +310,19 @@ func init() {
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
 				"property": {
-					Type:        "object",
-					Description: `Property to test, e.g. {"type":"msg","path":"payload"}`,
-					Default:     map[string]interface{}{"type": "msg", "path": "payload"},
-					Label:       "Property",
-					Order:       1,
-					Widget:      "typedInput",
-					TypedInput:  &registry.TypedInputOptions{Types: registry.PropertyRefTypes, Default: "msg"},
+					Type:       "object",
+					Default:    map[string]interface{}{"type": "msg", "path": "payload"},
+					Label:      "Property",
+					Order:      1,
+					Widget:     "typedInput",
+					TypedInput: &registry.TypedInputOptions{Types: []string{registry.TypedMsg, registry.TypedFlow, registry.TypedGlobal, registry.TypedJSONata, registry.TypedEnv}, Default: "msg"},
 				},
 				"rules": {
-					Type:        "array",
-					Description: `Ordered [{"operator","value","value2"}] rules; rule index N routes to output port "N"`,
-					Default:     []interface{}{},
-					Label:       "Rules",
-					Order:       2,
-					Widget:      "list",
+					Type:    "array",
+					Default: []interface{}{},
+					Label:   "Rules",
+					Order:   2,
+					Widget:  "list",
 					Items: &registry.Schema{
 						Properties: map[string]registry.Property{
 							"operator": {
@@ -272,7 +331,7 @@ func init() {
 								Label:   "Operator",
 								Order:   1,
 								Widget:  "select",
-								Options: []registry.Option{{Value: "eq", Label: "=="}, {Value: "neq", Label: "!="}, {Value: "lt", Label: "<"}, {Value: "lte", Label: "<="}, {Value: "gt", Label: ">"}, {Value: "gte", Label: ">="}, {Value: "btwn", Label: "is between"}, {Value: "cont", Label: "contains"}, {Value: "regex", Label: "matches regex"}, {Value: "true", Label: "is true"}, {Value: "false", Label: "is false"}, {Value: "null", Label: "is null"}, {Value: "nnull", Label: "is not null"}, {Value: "empty", Label: "is empty"}, {Value: "nempty", Label: "is not empty"}, {Value: "else", Label: "otherwise"}},
+								Options: []registry.Option{{Value: "eq", Label: "=="}, {Value: "neq", Label: "!="}, {Value: "lt", Label: "<"}, {Value: "lte", Label: "<="}, {Value: "gt", Label: ">"}, {Value: "gte", Label: ">="}, {Value: "btwn", Label: "is between"}, {Value: "cont", Label: "contains"}, {Value: "regex", Label: "matches regex"}, {Value: "true", Label: "is true"}, {Value: "false", Label: "is false"}, {Value: "null", Label: "is null"}, {Value: "nnull", Label: "is not null"}, {Value: "empty", Label: "is empty"}, {Value: "nempty", Label: "is not empty"}, {Value: "jsonata_exp", Label: "JSONata expression is true"}, {Value: "else", Label: "otherwise"}},
 							},
 							"value": {
 								Type:        "object",
@@ -281,7 +340,7 @@ func init() {
 								Order:       2,
 								Widget:      "typedInput",
 								TypedInput:  &registry.TypedInputOptions{Types: registry.ValueTypes, Default: "str"},
-								VisibleWhen: &registry.Condition{Property: "operator", Values: []string{"eq", "neq", "lt", "lte", "gt", "gte", "btwn", "cont", "regex"}},
+								VisibleWhen: &registry.Condition{Property: "operator", Values: []string{"eq", "neq", "lt", "lte", "gt", "gte", "btwn", "cont", "regex", "jsonata_exp"}},
 							},
 							"value2": {
 								Type:        "object",
@@ -297,16 +356,15 @@ func init() {
 					},
 				},
 				"checkAll": {
-					Type:        "boolean",
-					Description: "Evaluate every rule (true) or stop at the first match (false)",
-					Default:     true,
-					Label:       "Check all rules",
-					Order:       3,
-					Widget:      "boolean",
+					Type:    "boolean",
+					Default: true,
+					Label:   "Send to every matching rule",
+					Order:   3,
+					Widget:  "boolean",
 				},
 			},
 		},
-		Help:        "**Routes messages by rules.** Each rule owns one output port; a message is sent to the port of every rule that matches (or only the first, with *Check all rules* off). *otherwise* matches when no earlier rule did.",
+		Help:        "**Routes messages by rules.** Each rule owns one output port; a message is sent to the port of every rule that matches (or only the first, with *Send to every matching rule* off). *otherwise* matches when no earlier rule did. The property can also be a JSONata expression over the message, and *JSONata expression is true* matches when the rule's expression yields `true` (e.g. `payload.temp > 20 and topic = \"kitchen\"`).",
 		OutputsFrom: &registry.OutputsFrom{Property: "rules", Label: "{{operator}} {{value.value}}"},
 		Icon:        "route",
 		Tags:        []string{"function", "switch", "route", "condition"},

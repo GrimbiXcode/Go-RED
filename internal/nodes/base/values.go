@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"strconv"
-	"strings"
 )
 
 // ToFloat converts any Go numeric value (float32/float64, every int and
@@ -186,51 +185,6 @@ func ToBytes(v interface{}) ([]byte, error) {
 	}
 }
 
-// CloneMap returns a shallow copy of src: a new map with the same keys
-// and the same (not copied) values, so a node can add or replace top-level
-// message properties without mutating the message it was given. A nil src
-// yields an empty, non-nil map.
-func CloneMap(src map[string]interface{}) map[string]interface{} {
-	dst := make(map[string]interface{}, len(src))
-	for k, v := range src {
-		dst[k] = v
-	}
-	return dst
-}
-
-// SetMsgPathCopy writes value at the dot-separated path within msg,
-// copying every intermediate map along the path instead of writing into
-// it. msg itself is modified, but maps it shares with other messages
-// (after a shallow CloneMap) are left alone, so N messages cloned from one
-// input can each hold a different value at "payload.items". A missing or
-// non-map intermediate segment becomes a new map, as in PropertyRef.Set.
-// An empty path is a no-op.
-func SetMsgPathCopy(msg map[string]interface{}, path string, value interface{}) {
-	if msg == nil || path == "" {
-		return
-	}
-	segments := strings.Split(path, ".")
-	current := msg
-	for _, segment := range segments[:len(segments)-1] {
-		next, _ := current[segment].(map[string]interface{})
-		copied := CloneMap(next)
-		current[segment] = copied
-		current = copied
-	}
-	current[segments[len(segments)-1]] = value
-}
-
 // FloatPtr returns a pointer to f, for the Min/Max fields of a
 // registry.Property in a node's config schema.
 func FloatPtr(f float64) *float64 { return &f }
-
-// StringsToConfig converts a []string to the []interface{} form a
-// GetConfig map holds (the shape JSON decoding produces). A nil or empty
-// input yields an empty, non-nil slice.
-func StringsToConfig(values []string) []interface{} {
-	out := make([]interface{}, len(values))
-	for i, s := range values {
-		out[i] = s
-	}
-	return out
-}

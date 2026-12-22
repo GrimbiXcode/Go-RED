@@ -10,9 +10,16 @@ import (
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpin"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// outputFunc adapts a function to registry.Output.
+type outputFunc func(port int, msg registry.Msg)
+
+func (f outputFunc) Send(port int, msg registry.Msg) { f(port, msg) }
 
 func TestMain(m *testing.M) {
 	os.Setenv("GORED_HTTP_NODE_PORT", "0")
@@ -20,7 +27,7 @@ func TestMain(m *testing.M) {
 }
 
 // requestAndAwaitMessage deploys a real httpin.Node, fires a request at it
-// in the background (it blocks until this test's Node.Execute completes
+// in the background (it blocks until this test's Node.Receive completes
 // the response), and returns the message httpin emitted plus a channel
 // that will receive the eventual HTTP response.
 func requestAndAwaitMessage(t *testing.T, method, path, reqPath string) (map[string]interface{}, <-chan *http.Response) {
@@ -31,9 +38,9 @@ func requestAndAwaitMessage(t *testing.T, method, path, reqPath string) (map[str
 
 	received := make(chan map[string]interface{}, 1)
 	go func() {
-		_ = n.Start(ctx, func(payload map[string]interface{}) {
+		_ = n.Start(ctx, outputFunc(func(_ int, payload registry.Msg) {
 			received <- payload
-		})
+		}))
 	}()
 
 	require.Eventually(t, func() bool { return httpin.SharedAddr() != "" }, 2*time.Second, 5*time.Millisecond)
@@ -57,12 +64,12 @@ func requestAndAwaitMessage(t *testing.T, method, path, reqPath string) (map[str
 	}
 }
 
-func TestNode_Execute_WritesJSONResponse(t *testing.T) {
+func TestNode_Receive_WritesJSONResponse(t *testing.T) {
 	msg, respCh := requestAndAwaitMessage(t, "GET", "/rt/json", "/rt/json")
 	msg["payload"] = map[string]interface{}{"ok": true}
 
 	n := &Node{}
-	out, err := n.Execute(nil, msg)
+	out, err := nodetest.Single(t, nil, n, msg)
 	require.NoError(t, err)
 	assert.Equal(t, msg, out)
 
@@ -78,12 +85,12 @@ func TestNode_Execute_WritesJSONResponse(t *testing.T) {
 	}
 }
 
-func TestNode_Execute_StringPayload_PlainText(t *testing.T) {
+func TestNode_Receive_StringPayload_PlainText(t *testing.T) {
 	msg, respCh := requestAndAwaitMessage(t, "GET", "/rt/text", "/rt/text")
 	msg["payload"] = "hello"
 
 	n := &Node{}
-	_, err := n.Execute(nil, msg)
+	_, err := nodetest.Single(t, nil, n, msg)
 	require.NoError(t, err)
 
 	resp := <-respCh
@@ -93,12 +100,12 @@ func TestNode_Execute_StringPayload_PlainText(t *testing.T) {
 	assert.Equal(t, "hello", string(body))
 }
 
-func TestNode_Execute_FixedStatusCode(t *testing.T) {
+func TestNode_Receive_FixedStatusCode(t *testing.T) {
 	msg, respCh := requestAndAwaitMessage(t, "GET", "/rt/status", "/rt/status")
 	msg["payload"] = "created"
 
 	n := &Node{StatusCode: 201}
-	_, err := n.Execute(nil, msg)
+	_, err := nodetest.Single(t, nil, n, msg)
 	require.NoError(t, err)
 
 	resp := <-respCh
@@ -106,13 +113,13 @@ func TestNode_Execute_FixedStatusCode(t *testing.T) {
 	assert.Equal(t, http.StatusCreated, resp.StatusCode)
 }
 
-func TestNode_Execute_MsgStatusCode(t *testing.T) {
+func TestNode_Receive_MsgStatusCode(t *testing.T) {
 	msg, respCh := requestAndAwaitMessage(t, "GET", "/rt/msgstatus", "/rt/msgstatus")
 	msg["payload"] = "teapot"
 	msg["statusCode"] = float64(418)
 
 	n := &Node{}
-	_, err := n.Execute(nil, msg)
+	_, err := nodetest.Single(t, nil, n, msg)
 	require.NoError(t, err)
 
 	resp := <-respCh
@@ -120,13 +127,13 @@ func TestNode_Execute_MsgStatusCode(t *testing.T) {
 	assert.Equal(t, 418, resp.StatusCode)
 }
 
-func TestNode_Execute_CustomHeaders(t *testing.T) {
+func TestNode_Receive_CustomHeaders(t *testing.T) {
 	msg, respCh := requestAndAwaitMessage(t, "GET", "/rt/headers", "/rt/headers")
 	msg["payload"] = "x"
 	msg["headers"] = map[string]interface{}{"X-Custom": "value"}
 
 	n := &Node{}
-	_, err := n.Execute(nil, msg)
+	_, err := nodetest.Single(t, nil, n, msg)
 	require.NoError(t, err)
 
 	resp := <-respCh
@@ -134,9 +141,9 @@ func TestNode_Execute_CustomHeaders(t *testing.T) {
 	assert.Equal(t, "value", resp.Header.Get("X-Custom"))
 }
 
-func TestNode_Execute_MissingHandle_Errors(t *testing.T) {
+func TestNode_Receive_MissingHandle_Errors(t *testing.T) {
 	n := &Node{}
-	_, err := n.Execute(nil, map[string]interface{}{"payload": "x"})
+	_, err := nodetest.Single(t, nil, n, registry.Msg{"payload": "x"})
 	assert.Error(t, err)
 }
 

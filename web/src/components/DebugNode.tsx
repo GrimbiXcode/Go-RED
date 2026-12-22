@@ -26,4 +26,3 @@ export function DebugNode({ id, data, selected }: NodeProps<CanvasNode>) {
   );
 }
 
-export default DebugNode;

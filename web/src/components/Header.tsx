@@ -3,10 +3,14 @@ import { useTranslation } from 'react-i18next';
 import { ChevronDown, Menu, Monitor, Moon, Redo2, Sun, Undo2 } from 'lucide-react';
 import { SUPPORTED_LANGUAGES, setLanguage, type Language } from '../i18n';
 import { THEME_PREFERENCES, useThemeStore, type ThemePreference } from '../lib/theme';
+import { getUser, logout } from '../lib/auth';
 import { WebSocketStatus } from './WebSocketStatus';
+import { DASHBOARD_URL } from '../lib/points';
 
 export interface HeaderProps {
   hasFlow: boolean;
+  /** A subflow is open: the main button deploys every modified flow instead. */
+  inSubflow?: boolean;
   /** The draft differs from what is running (or the flow never ran). */
   hasChanges: boolean;
   canDeploy: boolean;
@@ -15,13 +19,26 @@ export interface HeaderProps {
   canRedo: boolean;
   /** Other flows whose draft differs from their running instance. */
   modifiedFlows?: number;
+  /** Running flows (for "restart all flows"). */
+  runningFlows?: number;
+  /** Restart only the modified nodes of a running flow instead of all of them. */
+  deployMode?: 'full' | 'nodes';
+  onDeployModeChange?: (mode: 'full' | 'nodes') => void;
   onDeploy: () => void;
   onDeployAll?: () => void;
+  onRestartAll?: () => void;
   onUndeploy: () => void;
   onUndo: () => void;
   onRedo: () => void;
   onExport: () => void;
   onImport: () => void;
+  onSearch?: () => void;
+  onLibrary?: () => void;
+  onVersions?: () => void;
+  onDevices?: () => void;
+  onShortcuts?: () => void;
+  /** Compare the draft with what runs. */
+  onShowChanges?: () => void;
 }
 
 function MenuItem({ onClick, disabled, active, children }: { onClick: () => void; disabled?: boolean; active?: boolean; children: ReactNode }) {
@@ -67,26 +84,39 @@ const iconButton = 'w-8 h-8 flex items-center justify-center rounded-md text-whi
 /**
  * Dark app bar: wordmark and connection state on the left; undo/redo,
  * Stop and the Deploy split button (this flow / every modified flow) on
- * the right, followed by the main menu (export, import, language, theme).
+ * the right, followed by the main menu. The connection shows
+ * only while there is none; the status bar always has it.
  */
 export function Header({
   hasFlow,
+  inSubflow,
   hasChanges,
   canDeploy,
   canUndeploy,
   canUndo,
   canRedo,
   modifiedFlows = 0,
+  runningFlows = 0,
+  deployMode = 'full',
+  onDeployModeChange,
   onDeploy,
   onDeployAll,
+  onRestartAll,
   onUndeploy,
   onUndo,
   onRedo,
   onExport,
   onImport,
+  onSearch,
+  onLibrary,
+  onVersions,
+  onDevices,
+  onShortcuts,
+  onShowChanges,
 }: HeaderProps) {
   const { t, i18n } = useTranslation();
   const [menuOpen, setMenuOpen] = useState(false);
+  const user = getUser();
   const [deployMenuOpen, setDeployMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const deployRef = useRef<HTMLDivElement>(null);
@@ -100,8 +130,17 @@ export function Header({
       if (menuRef.current && !menuRef.current.contains(target)) setMenuOpen(false);
       if (deployRef.current && !deployRef.current.contains(target)) setDeployMenuOpen(false);
     };
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setMenuOpen(false);
+      setDeployMenuOpen(false);
+    };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
   }, [menuOpen, deployMenuOpen]);
 
   const runAndClose = useCallback(
@@ -113,14 +152,22 @@ export function Header({
     []
   );
 
-  const deployTitle = !hasFlow
-    ? t('header.noFlow')
-    : hasChanges
-      ? t('header.deployChanged')
-      : canDeploy
-        ? t('header.deploy')
-        : t('header.nothingToDeploy');
+  const allCount = modifiedFlows + (canDeploy && hasFlow ? 1 : 0);
+  const deployAllLabel = `${t('header.deployAll')}${allCount > 0 ? ` (${allCount})` : ''}`;
+  const mainEnabled = inSubflow ? !!onDeployAll && modifiedFlows > 0 : canDeploy;
+  const deployTitle = inSubflow
+    ? modifiedFlows > 0
+      ? t('header.deployAll')
+      : t('header.nothingToDeploy')
+    : !hasFlow
+      ? t('header.noFlow')
+      : hasChanges
+        ? t('header.deployChanged')
+        : canDeploy
+          ? t('header.deploy')
+          : t('header.nothingToDeploy');
   const canDeployAll = canDeploy || modifiedFlows > 0;
+  const canOpenDeployMenu = canDeployAll || (hasFlow && !!onShowChanges) || runningFlows > 0 || !!onDeployModeChange;
 
   return (
     <header className="h-11 flex items-center justify-between gap-3 px-3 bg-header text-white shrink-0 shadow-panel" data-testid="app-header">
@@ -131,14 +178,14 @@ export function Header({
             <span className="text-accent">Go</span>-RED
           </span>
         </div>
-        <WebSocketStatus variant="dot" />
+        <WebSocketStatus variant="dot" onlyProblems />
       </div>
 
       <div className="flex items-center gap-1.5">
-        <button className={iconButton} onClick={onUndo} disabled={!canUndo} title={`${t('header.undo')} (Ctrl+Z)`} aria-label={t('header.undo')}>
+        <button className={iconButton} onClick={onUndo} disabled={!canUndo} title={`${t('header.undo')} (${t('keys.ctrl')}+Z)`} aria-label={t('header.undo')}>
           <Undo2 className="w-4 h-4" aria-hidden="true" />
         </button>
-        <button className={`${iconButton} mr-2`} onClick={onRedo} disabled={!canRedo} title={`${t('header.redo')} (Ctrl+Y)`} aria-label={t('header.redo')}>
+        <button className={`${iconButton} mr-2`} onClick={onRedo} disabled={!canRedo} title={`${t('header.redo')} (${t('keys.ctrl')}+Y)`} aria-label={t('header.redo')}>
           <Redo2 className="w-4 h-4" aria-hidden="true" />
         </button>
 
@@ -156,21 +203,21 @@ export function Header({
         <div className="relative flex items-stretch" ref={deployRef}>
           <button
             className={`pl-3 pr-2.5 h-8 rounded-l-md text-xs font-semibold ${
-              canDeploy ? 'bg-accent text-accent-fg hover:bg-accent-strong' : 'bg-white/10 text-white/35 cursor-not-allowed'
+              mainEnabled ? 'bg-accent text-accent-fg hover:bg-accent-strong' : 'bg-white/10 text-white/35 cursor-not-allowed'
             }`}
-            onClick={onDeploy}
-            disabled={!canDeploy}
+            onClick={inSubflow ? onDeployAll : onDeploy}
+            disabled={!mainEnabled}
             title={deployTitle}
             data-testid="deploy-button"
           >
-            {hasChanges && hasFlow ? `● ${t('header.deploy')}` : t('header.deploy')}
+            {inSubflow ? deployAllLabel : hasChanges && hasFlow ? `● ${t('header.deploy')}` : t('header.deploy')}
           </button>
           <button
             className={`w-6 h-8 rounded-r-md flex items-center justify-center border-l ${
-              canDeployAll ? 'bg-accent text-accent-fg border-black/15 hover:bg-accent-strong' : 'bg-white/10 text-white/35 border-white/10 cursor-not-allowed'
+              canDeployAll ? 'bg-accent text-accent-fg border-black/15 hover:bg-accent-strong' : 'bg-white/10 text-white/60 border-white/10 hover:bg-white/15'
             }`}
             onClick={() => setDeployMenuOpen((open) => !open)}
-            disabled={!canDeployAll}
+            disabled={!canOpenDeployMenu}
             aria-label={t('header.deployOptions')}
             aria-expanded={deployMenuOpen}
             aria-haspopup="menu"
@@ -184,8 +231,35 @@ export function Header({
                 {t('header.deployThis')}
               </MenuItem>
               <MenuItem onClick={runAndClose(() => onDeployAll?.())} disabled={!onDeployAll || (!canDeploy && modifiedFlows === 0)}>
-                {t('header.deployAll', { count: modifiedFlows + (canDeploy && hasFlow ? 1 : 0) })}
+                {deployAllLabel}
               </MenuItem>
+              {onShowChanges && (
+                <MenuItem onClick={runAndClose(onShowChanges)} disabled={!hasFlow}>
+                  {t('header.showChanges')}
+                </MenuItem>
+              )}
+              <MenuItem onClick={runAndClose(() => onRestartAll?.())} disabled={!onRestartAll || runningFlows === 0}>
+                {t('header.restartAll')}
+              </MenuItem>
+              {onDeployModeChange && (
+                <>
+                  <div className="my-1 border-t border-line" />
+                  <MenuSection label={t('header.deployModeLabel')} />
+                  {(['full', 'nodes'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      role="menuitemradio"
+                      aria-checked={deployMode === mode}
+                      className="w-full text-left px-3 py-1.5 text-sm flex items-start gap-2 hover:bg-accent-soft text-fg"
+                      onClick={() => onDeployModeChange(mode)}
+                      data-testid={`deploy-mode-${mode}`}
+                    >
+                      <span className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full border ${deployMode === mode ? 'bg-accent border-accent' : 'border-line-strong'}`} aria-hidden="true" />
+                      <span className={deployMode === mode ? 'font-semibold' : ''}>{t(`header.deployMode.${mode}`)}</span>
+                    </button>
+                  ))}
+                </>
+              )}
             </div>
           )}
         </div>
@@ -197,10 +271,18 @@ export function Header({
 
           {menuOpen && (
             <div role="menu" className="absolute right-0 mt-1 w-56 bg-panel text-fg rounded-md shadow-float border border-line py-1 z-40 animate-fade-in">
+              <MenuItem onClick={runAndClose(() => window.open(DASHBOARD_URL, '_blank', 'noopener'))}>{t('header.dashboard')}</MenuItem>
+              <div className="my-1 border-t border-line" />
+              <MenuItem onClick={runAndClose(onImport)}>{t('header.import')}</MenuItem>
               <MenuItem onClick={runAndClose(onExport)} disabled={!hasFlow}>
                 {t('header.export')}
               </MenuItem>
-              <MenuItem onClick={runAndClose(onImport)}>{t('header.import')}</MenuItem>
+              {onLibrary && <MenuItem onClick={runAndClose(onLibrary)}>{t('header.library')}</MenuItem>}
+              {onVersions && <MenuItem onClick={runAndClose(onVersions)}>{t('header.versions')}</MenuItem>}
+              <div className="my-1 border-t border-line" />
+              {onSearch && <MenuItem onClick={runAndClose(onSearch)}>{t('header.search')}</MenuItem>}
+              {onDevices && <MenuItem onClick={runAndClose(onDevices)}>{t('header.devices')}</MenuItem>}
+              {onShortcuts && <MenuItem onClick={runAndClose(onShortcuts)}>{t('header.shortcuts')}</MenuItem>}
               <div className="my-1 border-t border-line" />
               <MenuSection label={t('language.label')} />
               {SUPPORTED_LANGUAGES.map((language: Language) => (
@@ -216,6 +298,13 @@ export function Header({
                   {t(`theme.${preference}`)}
                 </MenuItem>
               ))}
+              {user && (
+                <>
+                  <div className="my-1 border-t border-line" />
+                  <MenuSection label={t('auth.signedInAs', { user })} />
+                  <MenuItem onClick={runAndClose(() => void logout().then(() => window.location.reload()))}>{t('auth.signOut')}</MenuItem>
+                </>
+              )}
             </div>
           )}
         </div>

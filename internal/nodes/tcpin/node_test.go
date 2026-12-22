@@ -7,9 +7,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// chanOutput is a registry.Output that forwards every message to a channel.
+type chanOutput chan registry.Msg
+
+func (c chanOutput) Send(_ int, msg registry.Msg) { c <- msg }
 
 func freePort(t *testing.T) int {
 	t.Helper()
@@ -27,7 +33,7 @@ func TestNode_Validate(t *testing.T) {
 	assert.NoError(t, (&Node{Port: 1234, Server: false, Host: "localhost"}).Validate())
 }
 
-func TestNode_ConfigRoundTrip(t *testing.T) {
+func TestNode_SetConfig(t *testing.T) {
 	n := &Node{}
 	require.NoError(t, n.SetConfig(map[string]interface{}{
 		"host": "example.com", "port": float64(1234), "server": false, "splitLines": true, "datatype": "utf8",
@@ -39,20 +45,15 @@ func TestNode_ConfigRoundTrip(t *testing.T) {
 	assert.Equal(t, "utf8", n.Datatype)
 }
 
-func TestNode_Execute_NotSupported(t *testing.T) {
-	_, err := (&Node{}).Execute(nil, map[string]interface{}{})
-	assert.Error(t, err)
-}
-
 func TestNode_Start_ServerMode_RawChunks(t *testing.T) {
 	port := freePort(t)
 	n := &Node{Port: port, Server: true, Datatype: "utf8"}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	received := make(chan map[string]interface{}, 1)
+	received := make(chanOutput, 1)
 	go func() {
-		_ = n.Start(ctx, func(payload map[string]interface{}) { received <- payload })
+		_ = n.Start(ctx, received)
 	}()
 
 	var conn net.Conn
@@ -81,9 +82,9 @@ func TestNode_Start_ServerMode_SplitLines(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	received := make(chan map[string]interface{}, 3)
+	received := make(chanOutput, 3)
 	go func() {
-		_ = n.Start(ctx, func(payload map[string]interface{}) { received <- payload })
+		_ = n.Start(ctx, received)
 	}()
 
 	var conn net.Conn
@@ -128,9 +129,9 @@ func TestNode_Start_ClientMode(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	received := make(chan map[string]interface{}, 1)
+	received := make(chanOutput, 1)
 	go func() {
-		_ = n.Start(ctx, func(payload map[string]interface{}) { received <- payload })
+		_ = n.Start(ctx, received)
 	}()
 
 	select {

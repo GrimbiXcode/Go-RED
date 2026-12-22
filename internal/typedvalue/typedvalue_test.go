@@ -64,7 +64,7 @@ func TestValueResolve_Literals(t *testing.T) {
 	})
 
 	t.Run("unsupported type errors", func(t *testing.T) {
-		_, err := Value{Type: "jsonata", Value: "$now()"}.Resolve(Resolver{})
+		_, err := Value{Type: "cron", Value: "* * * * *"}.Resolve(Resolver{})
 		assert.Error(t, err)
 	})
 }
@@ -132,4 +132,12 @@ func TestValueResolve_FlowAndGlobal(t *testing.T) {
 		require.NoError(t, err)
 		assert.Nil(t, v)
 	})
+}
+
+func TestEnvUsesTheResolverLookup(t *testing.T) {
+	r := Resolver{Env: func(name string) (string, bool) { return "x-" + name, true }}
+	v, err := Value{Type: TypeEnv, Value: "HOST"}.Resolve(r)
+	if err != nil || v != "x-HOST" {
+		t.Fatalf("got %v, %v", v, err)
+	}
 }

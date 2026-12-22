@@ -20,18 +20,7 @@ type Node struct {
 	Scope []string
 }
 
-// Execute returns input unchanged; only runs if something is mistakenly
-// wired directly into Catch, which Node-RED's editor doesn't allow either.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	return input, nil
-}
-
-func (n *Node) Validate() error { return nil }
-
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{"scope": base.StringsToConfig(n.Scope)}
-}
-
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Scope = base.Config(config).StringSlice("scope")
 	return nil
@@ -56,9 +45,9 @@ func (n *Node) inScope(nodeID string) bool {
 func (n *Node) EagerlyReady() {}
 
 // Start subscribes to the flow's error events for the lifetime of ctx,
-// emitting an error-augmented copy of the failing message for every error
+// sending an error-augmented copy of the failing message for every error
 // that falls within this Catch node's scope.
-func (n *Node) Start(ctx context.Context, emit func(map[string]interface{})) error {
+func (n *Node) Start(ctx context.Context, out registry.Output) error {
 	rt, ok := registry.RuntimeFromContext(ctx)
 	if !ok {
 		registry.SignalReady(ctx)
@@ -71,7 +60,10 @@ func (n *Node) Start(ctx context.Context, emit func(map[string]interface{})) err
 			return
 		}
 
-		payload := base.CloneMap(evt.Payload)
+		payload := registry.CloneMsg(evt.Msg)
+		if payload == nil {
+			payload = registry.Msg{}
+		}
 		payload["error"] = map[string]interface{}{
 			"message": evt.Err.Error(),
 			"source": map[string]interface{}{
@@ -79,7 +71,7 @@ func (n *Node) Start(ctx context.Context, emit func(map[string]interface{})) err
 				"type": evt.NodeType,
 			},
 		}
-		emit(payload)
+		out.Send(0, payload)
 	})
 
 	registry.SignalReady(ctx)
@@ -89,13 +81,13 @@ func (n *Node) Start(ctx context.Context, emit func(map[string]interface{})) err
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("catch", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("catch", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
 		ID:          "catch",
 		Type:        "catch",
 		Name:        "Catch",
-		Description: "Fires with an error-augmented message when another node in this flow fails",
+		Description: "Catches errors of other nodes in this flow",
 		Category:    "flow-control",
 		Inputs:      []registry.Port{},
 		Outputs: []registry.Port{
@@ -104,13 +96,12 @@ func init() {
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
 				"scope": {
-					Type:        "array",
-					Description: "Node IDs to catch errors from; empty catches every node in this flow",
-					Default:     []interface{}{},
-					Label:       "Scope",
-					Order:       1,
-					Widget:      "nodeSelect",
-					Multiple:    true,
+					Type:     "array",
+					Default:  []interface{}{},
+					Label:    "Only these nodes (none = all)",
+					Order:    1,
+					Widget:   "nodeSelect",
+					Multiple: true,
 				},
 			},
 		},

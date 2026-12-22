@@ -41,7 +41,7 @@ class MockWebSocket {
   
   constructor(url: string | URL) {
     this.url = String(url);
-    this.readyState = 1; // OPEN
+    this.readyState = 0; // CONNECTING
     this.onopen = null;
     this.onclose = null;
     this.onerror = null;
@@ -51,12 +51,15 @@ class MockWebSocket {
     this.protocol = '';
     this.bufferedAmount = 0;
     
-    setTimeout(() => {
+    // Opens on the next microtask: deterministic, and unaffected by fake timers.
+    queueMicrotask(() => {
+      if (this.readyState !== 0) return;
+      this.readyState = 1; // OPEN
       if (this.onopen) {
         const event = new Event('open');
         this.onopen(event);
       }
-    }, 0);
+    });
   }
   
   addEventListener(_type: string, _listener: EventListenerOrEventListenerObject, _options?: boolean | AddEventListenerOptions): void {}

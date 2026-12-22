@@ -60,13 +60,7 @@ func (n *Node) ProxyFunc() func(*http.Request) (*url.URL, error) {
 	}
 }
 
-// Execute exists only to satisfy registry.NodeExecutor - a config node has
-// no message inputs/outputs of its own and is never wired into a flow's
-// message path.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	return nil, fmt.Errorf("http proxy: config nodes have no message input")
-}
-
+// Validate checks the configuration; SetConfig calls it.
 func (n *Node) Validate() error {
 	if n.URL == "" {
 		return fmt.Errorf("http proxy: url is required")
@@ -77,19 +71,9 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	noProxy := make([]interface{}, len(n.NoProxy))
-	for i, v := range n.NoProxy {
-		noProxy[i] = v
-	}
-	return map[string]interface{}{
-		"url":      n.URL,
-		"username": n.Username,
-		"password": n.Password,
-		"noProxy":  noProxy,
-	}
-}
-
+// SetConfig implements registry.Node. Config nodes have no ports and
+// implement nothing else; consumers reach them through
+// registry.NodeRuntime.GetNode.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	if v, ok := config["url"].(string); ok {
 		n.URL = v
@@ -113,13 +97,13 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("http proxy", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("http proxy", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
 		ID:          "http proxy",
 		Type:        "http proxy",
 		Name:        "HTTP Proxy",
-		Description: "Reusable outbound HTTP/HTTPS proxy configuration, referenced by ID from http request",
+		Description: "Proxy for HTTP request nodes",
 		Category:    "config",
 		Inputs:      []registry.Port{},
 		Outputs:     []registry.Port{},
@@ -127,7 +111,6 @@ func init() {
 			Properties: map[string]registry.Property{
 				"url": {
 					Type:        "string",
-					Description: "Proxy address, e.g. http://proxy.example.com:8080",
 					Default:     "",
 					Label:       "URL",
 					Placeholder: "http://proxy.example:3128",
@@ -135,24 +118,21 @@ func init() {
 					Widget:      "text",
 				},
 				"username": {
-					Type:        "string",
-					Description: "Proxy Basic Auth username",
-					Default:     "",
-					Label:       "Username",
-					Order:       2,
-					Widget:      "text",
+					Type:    "string",
+					Default: "",
+					Label:   "Username",
+					Order:   2,
+					Widget:  "text",
 				},
 				"password": {
-					Type:        "string",
-					Description: "Proxy Basic Auth password",
-					Default:     "",
-					Label:       "Password",
-					Order:       3,
-					Widget:      "credential",
+					Type:    "string",
+					Default: "",
+					Label:   "Password",
+					Order:   3,
+					Widget:  "credential",
 				},
 				"noProxy": {
 					Type:        "array",
-					Description: "Hostnames that bypass the proxy and connect directly",
 					Default:     []interface{}{},
 					Label:       "Bypass proxy for",
 					Placeholder: "localhost",

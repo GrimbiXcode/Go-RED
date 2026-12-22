@@ -15,6 +15,7 @@ func TestParseValue(t *testing.T) {
 	}{
 		{"typed map", map[string]interface{}{"type": "str", "value": "hello"}, typedvalue.Value{Type: typedvalue.TypeString, Value: "hello"}},
 		{"msg path", map[string]interface{}{"type": "msg", "value": "payload.x"}, typedvalue.Value{Type: typedvalue.TypeMsg, Value: "payload.x"}},
+		{"msg path as the editor stores it", map[string]interface{}{"type": "msg", "path": "payload.x"}, typedvalue.Value{Type: typedvalue.TypeMsg, Value: "payload.x"}},
 		{"missing value", map[string]interface{}{"type": "num"}, typedvalue.Value{Type: typedvalue.TypeNumber}},
 		{"non-string value is dropped", map[string]interface{}{"type": "num", "value": 5.0}, typedvalue.Value{Type: typedvalue.TypeNumber}},
 		{"missing type", map[string]interface{}{"value": "x"}, typedvalue.Value{Value: "x"}},
@@ -26,14 +27,6 @@ func TestParseValue(t *testing.T) {
 			assert.Equal(t, tt.want, ParseValue(tt.raw))
 		})
 	}
-}
-
-func TestValueToConfigRoundTrip(t *testing.T) {
-	v := typedvalue.Value{Type: typedvalue.TypeJSON, Value: `{"a":1}`}
-	cfg := ValueToConfig(v)
-	assert.Equal(t, map[string]interface{}{"type": "json", "value": `{"a":1}`}, cfg)
-	assert.Equal(t, v, ParseValue(cfg))
-	assert.Equal(t, map[string]interface{}{"type": "", "value": ""}, ValueToConfig(typedvalue.Value{}))
 }
 
 func TestParsePropertyRef(t *testing.T) {
@@ -56,11 +49,4 @@ func TestParsePropertyRef(t *testing.T) {
 			assert.Equal(t, tt.want, ParsePropertyRef(tt.raw, def))
 		})
 	}
-}
-
-func TestPropertyRefToConfigRoundTrip(t *testing.T) {
-	ref := typedvalue.PropertyRef{Type: typedvalue.TypeFlow, Path: "counter"}
-	cfg := PropertyRefToConfig(ref)
-	assert.Equal(t, map[string]interface{}{"type": "flow", "path": "counter"}, cfg)
-	assert.Equal(t, ref, ParsePropertyRef(cfg, typedvalue.PropertyRef{}))
 }

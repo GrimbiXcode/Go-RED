@@ -6,13 +6,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestNode_ConfigRoundTrip(t *testing.T) {
+func TestNode_SetConfig(t *testing.T) {
 	n := &Node{}
 	require.NoError(t, n.SetConfig(map[string]interface{}{
 		"firstPayload":  map[string]interface{}{"type": "str", "value": "go"},
@@ -22,9 +23,6 @@ func TestNode_ConfigRoundTrip(t *testing.T) {
 	assert.Equal(t, typedvalue.Value{Type: typedvalue.TypeString, Value: "go"}, n.FirstPayload)
 	assert.Equal(t, typedvalue.Value{Type: typedvalue.TypeBool, Value: "false"}, n.SecondPayload)
 	assert.Equal(t, int64(500), n.DelayMs)
-
-	cfg := n.GetConfig()
-	assert.Equal(t, int64(500), cfg["delayMs"])
 }
 
 func TestNode_SetConfig_Defaults(t *testing.T) {
@@ -40,10 +38,10 @@ func TestNode_Validate(t *testing.T) {
 	assert.NoError(t, (&Node{DelayMs: 0}).Validate())
 }
 
-func TestNode_Execute_FirstPayload(t *testing.T) {
+func TestNode_Receive_FirstPayload(t *testing.T) {
 	t.Run("default passthrough sends the original payload unchanged", func(t *testing.T) {
 		n := &Node{FirstPayload: typedvalue.Value{Type: typedvalue.TypeMsg, Value: "payload"}}
-		output, err := n.Execute(context.Background(), map[string]interface{}{"payload": "hello", "topic": "t"})
+		output, err := nodetest.Single(t, context.Background(), n, registry.Msg{"payload": "hello", "topic": "t"})
 		require.NoError(t, err)
 		assert.Equal(t, "hello", output["payload"])
 		assert.Equal(t, "t", output["topic"])
@@ -51,130 +49,84 @@ func TestNode_Execute_FirstPayload(t *testing.T) {
 
 	t.Run("a configured literal overrides the payload", func(t *testing.T) {
 		n := &Node{FirstPayload: typedvalue.Value{Type: typedvalue.TypeString, Value: "fixed"}}
-		output, err := n.Execute(context.Background(), map[string]interface{}{"payload": "original"})
+		output, err := nodetest.Single(t, context.Background(), n, registry.Msg{"payload": "original"})
 		require.NoError(t, err)
 		assert.Equal(t, "fixed", output["payload"])
 	})
 }
 
-func TestNode_Execute_SecondPayload(t *testing.T) {
-	t.Run("delivers the second payload to this node's own output after the delay", func(t *testing.T) {
-		var mu sync.Mutex
-		var deliveredTo string
-		var deliveredPayload map[string]interface{}
-		done := make(chan struct{})
-
-		rt := registry.NewNodeRuntime("f1", "trigger-1", "trigger", nil, nil, nil, func(nodeID string, payload map[string]interface{}) {
-			mu.Lock()
-			deliveredTo = nodeID
-			deliveredPayload = payload
-			mu.Unlock()
-			close(done)
-		}, nil)
-		ctx := registry.WithRuntime(context.Background(), rt)
-
+func TestNode_Receive_SecondPayload(t *testing.T) {
+	t.Run("sends the second payload on the same output after the delay", func(t *testing.T) {
 		n := &Node{
 			FirstPayload:  typedvalue.Value{Type: typedvalue.TypeMsg, Value: "payload"},
 			SecondPayload: typedvalue.Value{Type: typedvalue.TypeBool, Value: "false"},
 			DelayMs:       10,
 		}
 
-		output, err := n.Execute(ctx, map[string]interface{}{"payload": "hello"})
+		rec, err := nodetest.Run(context.Background(), n, registry.Msg{"payload": "hello", "topic": "t"})
 		require.NoError(t, err)
-		assert.Equal(t, "hello", output["payload"], "the immediate send is unaffected by the scheduled second send")
+		first := rec.All()
+		require.Len(t, first, 1, "only the immediate message is sent before the delay")
+		assert.Equal(t, "hello", first[0].Msg["payload"], "the immediate send is unaffected by the scheduled second send")
 
-		select {
-		case <-done:
-		case <-time.After(time.Second):
-			t.Fatal("second payload was never delivered")
-		}
-
-		mu.Lock()
-		defer mu.Unlock()
-		assert.Equal(t, "trigger-1", deliveredTo, "delivered to this node's own ID, so it goes out its normal wires")
-		assert.Equal(t, false, deliveredPayload["payload"])
+		all := rec.WaitFor(t, 2, time.Second)
+		assert.Equal(t, 0, all[1].Port, "the second message goes out the node's normal output")
+		assert.Equal(t, false, all[1].Msg["payload"])
+		assert.Equal(t, "t", all[1].Msg["topic"], "the second message carries the other properties of the trigger message")
+		assert.Equal(t, "hello", all[0].Msg["payload"], "the second message does not share state with the first")
+		require.NoError(t, n.Close())
 	})
 
 	t.Run("no second send is scheduled when SecondPayload is unconfigured", func(t *testing.T) {
-		called := false
-		rt := registry.NewNodeRuntime("f1", "trigger-1", "trigger", nil, nil, nil, func(nodeID string, payload map[string]interface{}) { called = true }, nil)
-		ctx := registry.WithRuntime(context.Background(), rt)
-
 		n := &Node{FirstPayload: typedvalue.Value{Type: typedvalue.TypeMsg, Value: "payload"}, DelayMs: 5}
-		_, err := n.Execute(ctx, map[string]interface{}{"payload": "x"})
+		rec, err := nodetest.Run(context.Background(), n, registry.Msg{"payload": "x"})
 		require.NoError(t, err)
 
 		time.Sleep(30 * time.Millisecond)
-		assert.False(t, called)
-	})
-
-	t.Run("no NodeRuntime available: first payload still sends, second is silently skipped", func(t *testing.T) {
-		n := &Node{
-			FirstPayload:  typedvalue.Value{Type: typedvalue.TypeMsg, Value: "payload"},
-			SecondPayload: typedvalue.Value{Type: typedvalue.TypeBool, Value: "false"},
-			DelayMs:       5,
-		}
-		output, err := n.Execute(context.Background(), map[string]interface{}{"payload": "x"})
-		require.NoError(t, err)
-		assert.Equal(t, "x", output["payload"])
+		assert.Equal(t, 1, rec.Len())
 	})
 }
 
 func TestNode_Close_StopsPendingTimers(t *testing.T) {
-	var called bool
-	var mu sync.Mutex
-	rt := registry.NewNodeRuntime("f1", "trigger-1", "trigger", nil, nil, nil, func(nodeID string, payload map[string]interface{}) {
-		mu.Lock()
-		called = true
-		mu.Unlock()
-	}, nil)
-	ctx := registry.WithRuntime(context.Background(), rt)
-
 	n := &Node{
 		FirstPayload:  typedvalue.Value{Type: typedvalue.TypeMsg, Value: "payload"},
 		SecondPayload: typedvalue.Value{Type: typedvalue.TypeBool, Value: "false"},
 		DelayMs:       50,
 	}
 
-	_, err := n.Execute(ctx, map[string]interface{}{})
+	rec, err := nodetest.Run(context.Background(), n, registry.Msg{})
 	require.NoError(t, err)
 
 	require.NoError(t, n.Close())
 
 	time.Sleep(100 * time.Millisecond) // long enough for the (cancelled) timer to have fired
-	mu.Lock()
-	defer mu.Unlock()
-	assert.False(t, called, "Close should have stopped the pending timer before it fired")
+	assert.Equal(t, 1, rec.Len(), "Close should have stopped the pending timer before it fired")
 }
 
 func TestNode_Close_PreventsSchedulingNewTimers(t *testing.T) {
-	called := false
-	rt := registry.NewNodeRuntime("f1", "trigger-1", "trigger", nil, nil, nil, func(nodeID string, payload map[string]interface{}) { called = true }, nil)
-	ctx := registry.WithRuntime(context.Background(), rt)
-
 	n := &Node{FirstPayload: typedvalue.Value{Type: typedvalue.TypeMsg, Value: "payload"}, SecondPayload: typedvalue.Value{Type: typedvalue.TypeBool, Value: "false"}, DelayMs: 5}
 	require.NoError(t, n.Close())
 
-	_, err := n.Execute(ctx, map[string]interface{}{})
+	rec, err := nodetest.Run(context.Background(), n, registry.Msg{})
 	require.NoError(t, err)
 
 	time.Sleep(30 * time.Millisecond)
-	assert.False(t, called)
+	assert.Equal(t, 1, rec.Len(), "only the immediate message is sent after Close")
 }
 
-func TestNode_Execute_ConcurrentSchedulingIsSafe(t *testing.T) {
-	rt := registry.NewNodeRuntime("f1", "trigger-1", "trigger", nil, nil, nil, func(nodeID string, payload map[string]interface{}) {}, nil)
-	ctx := registry.WithRuntime(context.Background(), rt)
+func TestNode_Receive_ConcurrentSchedulingIsSafe(t *testing.T) {
 	n := &Node{FirstPayload: typedvalue.Value{Type: typedvalue.TypeMsg, Value: "payload"}, SecondPayload: typedvalue.Value{Type: typedvalue.TypeBool, Value: "false"}, DelayMs: 20}
+	rec := &nodetest.Recorder{}
 
 	var wg sync.WaitGroup
 	for i := 0; i < 50; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, _ = n.Execute(ctx, map[string]interface{}{})
+			_ = n.Receive(context.Background(), registry.Msg{}, rec)
 		}()
 	}
 	wg.Wait()
+	rec.WaitFor(t, 100, time.Second)
 	require.NoError(t, n.Close())
 }

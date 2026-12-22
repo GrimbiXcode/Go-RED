@@ -18,26 +18,27 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/function"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/inject"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
+	"github.com/GrimbiXcode/Go-RED/internal/state"
 	"github.com/GrimbiXcode/Go-RED/internal/webui"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// memoryStateManager is an in-memory engine.StateManager for handler tests.
-type memoryStateManager struct {
+// memoryFlowStore is an in-memory engine.FlowStore for handler tests.
+type memoryFlowStore struct {
 	flows map[string]*engine.Flow
 }
 
-func newMemoryStateManager() *memoryStateManager {
-	return &memoryStateManager{flows: make(map[string]*engine.Flow)}
+func newMemoryFlowStore() *memoryFlowStore {
+	return &memoryFlowStore{flows: make(map[string]*engine.Flow)}
 }
 
-func (m *memoryStateManager) SaveFlow(flow *engine.Flow) error {
+func (m *memoryFlowStore) SaveFlow(flow *engine.Flow) error {
 	m.flows[flow.ID] = flow.Clone()
 	return nil
 }
 
-func (m *memoryStateManager) LoadFlow(flowID string) (*engine.Flow, error) {
+func (m *memoryFlowStore) LoadFlow(flowID string) (*engine.Flow, error) {
 	flow, ok := m.flows[flowID]
 	if !ok {
 		return nil, engine.ErrFlowNotFound
@@ -45,7 +46,7 @@ func (m *memoryStateManager) LoadFlow(flowID string) (*engine.Flow, error) {
 	return flow.Clone(), nil
 }
 
-func (m *memoryStateManager) LoadAllFlows() ([]*engine.Flow, error) {
+func (m *memoryFlowStore) LoadAllFlows() ([]*engine.Flow, error) {
 	flows := make([]*engine.Flow, 0, len(m.flows))
 	for _, flow := range m.flows {
 		flows = append(flows, flow.Clone())
@@ -53,7 +54,7 @@ func (m *memoryStateManager) LoadAllFlows() ([]*engine.Flow, error) {
 	return flows, nil
 }
 
-func (m *memoryStateManager) DeleteFlow(flowID string) error {
+func (m *memoryFlowStore) DeleteFlow(flowID string) error {
 	if _, ok := m.flows[flowID]; !ok {
 		return engine.ErrFlowNotFound
 	}
@@ -61,7 +62,7 @@ func (m *memoryStateManager) DeleteFlow(flowID string) error {
 	return nil
 }
 
-var _ engine.StateManager = (*memoryStateManager)(nil)
+var _ engine.FlowStore = (*memoryFlowStore)(nil)
 
 // newTestServer returns a started engine and the real router (without the
 // WebSocket endpoint) so tests exercise exactly the routes main wires up.
@@ -75,11 +76,16 @@ func newTestServer(t *testing.T) (*engine.FlowEngine, http.Handler) {
 func newTestServerWith(t *testing.T, opts routerOptions) (*engine.FlowEngine, http.Handler) {
 	t.Helper()
 	reg := registry.GetGlobalRegistry()
-	e := engine.NewFlowEngine(engine.EngineConfig{
+	config := engine.EngineConfig{
 		MessageBufferSize: 100,
 		DefaultTimeout:    5 * time.Second,
-	}, reg)
-	e.SetStateManager(newMemoryStateManager())
+	}
+	if opts.Points != nil {
+		config.Points = opts.Points
+		config.Notices = opts.Notices
+	}
+	e := engine.NewFlowEngine(config, reg)
+	e.SetFlowStore(newMemoryFlowStore())
 	require.NoError(t, e.Start())
 	t.Cleanup(func() { e.Stop() })
 	if opts.WebDir == "" {
@@ -260,17 +266,17 @@ func TestDeployErrors(t *testing.T) {
 		assert.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
 	})
 
-	t.Run("unknown node type is 422", func(t *testing.T) {
-		w := do(t, h, http.MethodPost, "/api/flows", dto.FlowCreateRequest{ID: "unknowntype", Name: "Unknown"})
+	t.Run("a node that refuses its configuration is 422", func(t *testing.T) {
+		w := do(t, h, http.MethodPost, "/api/flows", dto.FlowCreateRequest{ID: "badconfig", Name: "Bad"})
 		require.Equal(t, http.StatusCreated, w.Code)
-		w = do(t, h, http.MethodPut, "/api/flows/unknowntype", dto.FlowUpdateRequest{
-			Nodes: map[string]dto.Node{"n1": {ID: "n1", Type: "does-not-exist", Config: map[string]interface{}{}}},
+		w = do(t, h, http.MethodPut, "/api/flows/badconfig", dto.FlowUpdateRequest{
+			Nodes: map[string]dto.Node{"n1": {ID: "n1", Type: "switch", Config: map[string]interface{}{"rules": []interface{}{map[string]interface{}{"operator": "no-such-operator"}}}}},
 		})
 		require.Equal(t, http.StatusOK, w.Code)
-		w = do(t, h, http.MethodPost, "/api/flows/unknowntype/deploy", nil)
+		w = do(t, h, http.MethodPost, "/api/flows/badconfig/deploy", nil)
 		assert.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
 
-		w = do(t, h, http.MethodGet, "/api/flows/unknowntype", nil)
+		w = do(t, h, http.MethodGet, "/api/flows/badconfig", nil)
 		var flow dto.Flow
 		decodeBody(t, w, &flow)
 		assert.Equal(t, dto.FlowStatusError, flow.Status)
@@ -326,6 +332,45 @@ func TestImportFlow(t *testing.T) {
 		w := do(t, h, http.MethodPost, "/api/flows/import", dto.Flow{ID: "x"})
 		assert.Equal(t, http.StatusBadRequest, w.Code)
 	})
+
+	t.Run("an export carries the schema version and imports again", func(t *testing.T) {
+		w := do(t, h, http.MethodGet, "/api/flows/"+newID+"/export", nil)
+		require.Equal(t, http.StatusOK, w.Code)
+		var exported map[string]interface{}
+		decodeBody(t, w, &exported)
+		assert.Equal(t, float64(state.CurrentSchemaVersion()), exported["schemaVersion"])
+		assert.Equal(t, "Imported", exported["name"])
+
+		w = do(t, h, http.MethodPost, "/api/flows/import", exported)
+		assert.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	})
+
+	t.Run("an old export is migrated", func(t *testing.T) {
+		// Before schema version 4 a Function node had one port "output"
+		// and a missing useMsg meant the legacy mode.
+		w := do(t, h, http.MethodPost, "/api/flows/import", map[string]interface{}{
+			"name": "Old",
+			"nodes": map[string]interface{}{
+				"fn":  map[string]interface{}{"id": "fn", "type": "function", "config": map[string]interface{}{"code": "return input;"}},
+				"dbg": map[string]interface{}{"id": "dbg", "type": "debug", "config": map[string]interface{}{}},
+			},
+			"connections": []interface{}{map[string]interface{}{"id": "c1", "sourceNode": "fn", "sourcePort": "output", "targetNode": "dbg", "targetPort": "input"}},
+		})
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		var resp map[string]interface{}
+		decodeBody(t, w, &resp)
+		w = do(t, h, http.MethodGet, "/api/flows/"+resp["flowId"].(string), nil)
+		var flow dto.Flow
+		decodeBody(t, w, &flow)
+		assert.Equal(t, "0", flow.Connections[0].SourcePort)
+		assert.Equal(t, false, flow.Nodes["fn"].Config["useMsg"])
+	})
+
+	t.Run("an export from a newer build is refused", func(t *testing.T) {
+		w := do(t, h, http.MethodPost, "/api/flows/import", map[string]interface{}{"name": "Future", "schemaVersion": 9999})
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+		assert.Contains(t, w.Body.String(), "newer Go-RED")
+	})
 }
 
 func TestHealth(t *testing.T) {
@@ -370,7 +415,8 @@ func TestSPAFallback(t *testing.T) {
 func TestEmbeddedEditorOrHint(t *testing.T) {
 	e, _ := newTestServer(t)
 	h := newRouter(e, registry.GetGlobalRegistry(), nil, routerOptions{})
-	w := serve(h, request(http.MethodGet, "/flow/abc", nil))
+	// A browser navigation; /flow/:id without text/html is Node-RED's admin API.
+	w := serve(h, request(http.MethodGet, "/flow/abc", map[string]string{"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"}))
 	if _, built := webui.Dist(); built {
 		assert.Equal(t, http.StatusOK, w.Code)
 		assert.Contains(t, w.Body.String(), "<div id=\"root\">")

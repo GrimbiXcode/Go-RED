@@ -59,18 +59,26 @@ export function hasClipboard(): boolean {
   return readClipboard() !== null;
 }
 
+/** Replaces every string in a config value that is a key of ids. */
+function remapReferences(value: unknown, ids: Map<string, string>): unknown {
+  if (typeof value === 'string') return ids.get(value) ?? value;
+  if (Array.isArray(value)) return value.map((item) => remapReferences(item, ids));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, remapReferences(item, ids)]));
+  return value;
+}
+
 /**
- * Materializes a clip: fresh ids, connections remapped between the copies,
- * positions shifted by the offset. Names are kept (Node-RED does the same).
+ * Materializes a clip: fresh ids, connections and references between the
+ * copies (a node and its config node) remapped, positions shifted by the offset. Names are kept (Node-RED does the same).
  */
 export function materializeClip(clip: Clip, offset: { x: number; y: number }, newId: () => string): PasteResult {
   const idMap = new Map<string, string>();
+  for (const node of clip.nodes) idMap.set(node.id, newId());
   const nodes = clip.nodes.map((node) => {
-    const id = newId();
-    idMap.set(node.id, id);
     return {
       ...structuredClone(node),
-      id,
+      id: idMap.get(node.id)!,
+      config: remapReferences(structuredClone(node.config || {}), idMap) as FlowNode['config'],
       position: { x: (node.position?.x ?? 0) + offset.x, y: (node.position?.y ?? 0) + offset.y },
     };
   });

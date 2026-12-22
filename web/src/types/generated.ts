@@ -2,9 +2,31 @@
 // cmd/go-red/websocket. DO NOT EDIT — run `go generate ./internal/dto/...`
 // (or `make generate-types`) to regenerate after changing those packages.
 
-export type MessageType = 'flow:list' | 'flow:get' | 'flow:delete' | 'flow:status' | 'subscribe' | 'unsubscribe' | 'flow:snapshot' | 'node:status' | 'debug:message' | 'flow:metrics' | 'message:send' | 'error' | 'info' | 'ping' | 'pong' | 'state:sync' | '*';
+export type MessageType = 'flow:list' | 'flow:get' | 'flow:delete' | 'flow:status' | 'subflow:list' | 'subscribe' | 'unsubscribe' | 'flow:snapshot' | 'node:status' | 'debug:message' | 'flow:metrics' | 'message:send' | 'error' | 'info' | 'ping' | 'pong' | 'state:sync' | '*';
 
-export type FlowStatus = 'draft' | 'running' | 'error' | 'deploying' | 'undeploying';
+export type FlowStatus = 'draft' | 'running' | 'error';
+
+export type PointKind = 'auto' | 'number' | 'boolean' | 'text' | 'table' | 'image';
+
+export type PointLevel = 'normal' | 'warning' | 'alarm';
+
+export type NoticeLevel = 'info' | 'warning' | 'alarm';
+
+export type FormFieldKind = 'text' | 'number' | 'boolean' | 'select' | 'date';
+
+export type QuestionKind = 'yesno' | 'choice' | 'form';
+
+export type ControlKind = 'switch' | 'button' | 'slider' | 'select' | 'form';
+
+export type ControlGuard = '' | 'confirm' | 'hold';
+
+export type CommandStatus = 'pending' | 'confirmed' | 'unconfirmed' | 'sent' | 'replaced';
+
+export type TileView = '' | 'value' | 'bar';
+
+export type TileSize = 'small' | 'wide' | 'large';
+
+export type LiveMessageType = 'snapshot' | 'points' | 'alive' | 'notices';
 
 export interface Position {
   x: number;
@@ -29,17 +51,26 @@ export interface Connection {
   targetPort?: string;
 }
 
-export interface RetryPolicy {
-  maxRetries: number;
-  backoff: number;
-  maxBackoff: number;
-  retryOn: string[];
+export interface EnvVar {
+  name: string;
+  type?: string;
+  value: string;
+}
+
+export interface Group {
+  id: string;
+  name?: string;
+  nodes: string[];
+  style?: Record<string, any>;
+  env?: EnvVar[];
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
 export interface FlowConfig {
-  timeout: number;
   maxConcurrency: number;
-  retryPolicy: RetryPolicy;
   environment: Record<string, string>;
 }
 
@@ -50,12 +81,13 @@ export interface Flow {
   order?: number;
   nodes: Record<string, Node>;
   connections: Connection[];
+  groups?: Record<string, Group>;
   status: FlowStatus;
   config: FlowConfig;
   createdAt: string;
   updatedAt: string;
   deployedAt?: string;
-  version: string;
+  revision?: string;
 }
 
 export interface FlowSummary {
@@ -82,16 +114,473 @@ export interface FlowUpdateRequest {
   order?: number;
   nodes?: Record<string, Node>;
   connections?: Connection[];
+  groups?: Record<string, Group>;
   config?: FlowConfig;
+  baseRevision?: string;
 }
 
-export interface Message {
+export interface SubflowPort {
+  x: number;
+  y: number;
+  label?: string;
+}
+
+export interface Subflow {
   id: string;
+  name: string;
+  description?: string;
+  category?: string;
+  color?: string;
+  icon?: string;
+  nodes: Record<string, Node>;
+  connections: Connection[];
+  groups?: Record<string, Group>;
+  inputs: SubflowPort[];
+  outputs: SubflowPort[];
+  env?: EnvVar[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface LinkTarget {
   flowId: string;
-  payload: Record<string, any>;
-  metadata: Record<string, string>;
-  path: string[];
-  timestamp: string;
+  flowName: string;
+  nodeId: string;
+  name?: string;
+}
+
+export interface NodeContainer {
+  kind: string;
+  id: string;
+  name: string;
+}
+
+export interface SearchHit {
+  container: NodeContainer;
+  nodeId: string;
+  type: string;
+  name?: string;
+  disabled?: boolean;
+  property?: string;
+  value?: string;
+}
+
+export interface SearchResponse {
+  hits: SearchHit[];
+  more: boolean;
+}
+
+export interface ConfigNode {
+  container: NodeContainer;
+  nodeId: string;
+  type: string;
+  name?: string;
+  disabled?: boolean;
+  usedBy: string[];
+}
+
+export interface DeployedFlow {
+  flow: Flow;
+  changedSecrets: Record<string, string[]>;
+  changedSubflows: NodeContainer[];
+}
+
+export interface ScheduleResponse {
+  cron: string;
+  next: string[];
+  zone: string;
+  error?: string;
+}
+
+export interface LibraryEntry {
+  path: string;
+  updatedAt: string;
+}
+
+export interface LibraryItem {
+  nodes?: Node[];
+  connections?: Connection[];
+  text?: string;
+}
+
+export interface ProjectVersion {
+  hash: string;
+  parent?: string;
+  merged?: string;
+  message: string;
+  author: string;
+  time: string;
+}
+
+export interface CustomTile {
+  name?: string;
+  html: string;
+  points: string[];
+}
+
+export interface DashboardTile {
+  id: string;
+  point: string;
+  size: TileSize;
+  view?: TileView;
+  first?: boolean;
+  custom?: CustomTile;
+}
+
+export interface DashboardSection {
+  id: string;
+  name: string;
+  tiles: DashboardTile[];
+}
+
+export interface Dashboard {
+  id: string;
+  name: string;
+  revision: number;
+  sections: DashboardSection[];
+}
+
+export interface PointLimits {
+  alarmLow?: number;
+  warnLow?: number;
+  warnHigh?: number;
+  alarmHigh?: number;
+}
+
+export interface PointColumn {
+  key: string;
+  label?: string;
+}
+
+export interface PointRange {
+  min: number;
+  max: number;
+}
+
+export interface PointOption {
+  value: string;
+  label?: string;
+}
+
+export interface FormField {
+  name: string;
+  label?: string;
+  kind: FormFieldKind;
+  required?: boolean;
+  options?: string[];
+}
+
+export interface PointControl {
+  kind: ControlKind;
+  label?: string;
+  min?: number;
+  max?: number;
+  step?: number;
+  options?: PointOption[];
+  fields?: FormField[];
+  noFeedback?: boolean;
+  timeout?: number;
+  guard?: ControlGuard;
+}
+
+export interface PointDefinition {
+  path: string;
+  name?: string;
+  kind: PointKind;
+  unit?: string;
+  decimals?: number;
+  trueText?: string;
+  falseText?: string;
+  limits: PointLimits;
+  columns?: PointColumn[];
+  range?: PointRange;
+  expectedEvery?: number;
+  history?: number;
+  control?: PointControl;
+}
+
+export interface ProjectContent {
+  version?: ProjectVersion;
+  flows: Flow[];
+  subflows: Subflow[];
+  dashboards: Dashboard[];
+  points: PointDefinition[];
+}
+
+export interface ProjectBranch {
+  name: string;
+  head: string;
+  remoteOnly?: boolean;
+}
+
+export interface ProjectRemote {
+  url: string;
+  username?: string;
+  hasToken: boolean;
+  head?: string;
+  ahead: number;
+  behind: number;
+  fetchedAt?: string;
+}
+
+export interface ProjectStatus {
+  branch: string;
+  head: string;
+  changes: number;
+  branches: ProjectBranch[];
+  remote?: ProjectRemote;
+}
+
+export interface ProjectRemoteRequest {
+  url: string;
+  username?: string;
+  token?: string;
+}
+
+export interface ProjectBranchRequest {
+  name: string;
+  from?: string;
+}
+
+export interface ProjectResolution {
+  use: string;
+  value?: any;
+}
+
+export interface ProjectMergeRequest {
+  kind: string;
+  version: string;
+  head: string;
+  preview?: boolean;
+  message?: string;
+  resolutions?: Record<string, ProjectResolution>;
+}
+
+export interface ProjectHunk {
+  text?: string;
+  conflict?: boolean;
+  ours?: string;
+  theirs?: string;
+}
+
+export interface ProjectConflict {
+  key: string;
+  kind: string;
+  id: string;
+  name: string;
+  itemKind?: string;
+  itemId?: string;
+  itemName?: string;
+  nodeType?: string;
+  property?: string;
+  text?: boolean;
+  hunks?: ProjectHunk[];
+  removed?: string;
+  base?: any;
+  ours?: any;
+  theirs?: any;
+}
+
+export interface ProjectMergeResult {
+  upToDate?: boolean;
+  conflicts: ProjectConflict[];
+  before: ProjectContent;
+  after: ProjectContent;
+  version?: ProjectVersion;
+}
+
+export interface SaveVersionRequest {
+  message: string;
+  files?: string[];
+}
+
+export interface RestoreRequest {
+  version: string;
+  kind: string;
+  id: string;
+}
+
+export interface PointSource {
+  flowId: string;
+  flowName: string;
+  nodeId: string;
+  nodeName?: string;
+}
+
+export interface PointCommand {
+  id: number;
+  value: any;
+  user?: string;
+  at: string;
+  status: CommandStatus;
+  timeout: number;
+}
+
+export interface PointState {
+  path: string;
+  name: string;
+  kind: PointKind;
+  value: any;
+  updatedAt?: string;
+  staleAfter: number;
+  level: PointLevel;
+  limit?: number;
+  limitHigh?: boolean;
+  active: boolean;
+  source?: PointSource;
+  defined: boolean;
+  definition: PointDefinition;
+  listening?: boolean;
+  command?: PointCommand;
+}
+
+export interface Question {
+  kind: QuestionKind;
+  options?: string[];
+  fields?: FormField[];
+}
+
+export interface Notice {
+  id: string;
+  level: NoticeLevel;
+  title?: string;
+  text?: string;
+  at: string;
+  until?: string;
+  question?: Question;
+}
+
+export interface LiveMessage {
+  type: LiveMessageType;
+  serverTime: string;
+  dashboard?: Dashboard;
+  points: PointState[];
+  notices?: Notice[];
+}
+
+export interface DashboardSummary {
+  id: string;
+  name: string;
+  tiles: number;
+}
+
+export interface AddTileRequest {
+  point: string;
+  section: string;
+  size?: TileSize;
+}
+
+export interface CommandRequest {
+  point: string;
+  value?: any;
+  issuedAt?: string;
+}
+
+export interface DashboardRequest {
+  name: string;
+  revision: number;
+  sections: DashboardSection[];
+}
+
+export interface DashboardExport {
+  type: string;
+  schemaVersion: number;
+  dashboard: Dashboard;
+  points: PointDefinition[];
+}
+
+export interface DashboardImport {
+  dashboard: Dashboard;
+  created: string[];
+  kept: string[];
+}
+
+export interface PointNode {
+  flowId: string;
+  flowName: string;
+  subflow?: boolean;
+  nodeId: string;
+  nodeName: string;
+  nodeType: string;
+}
+
+export interface PointUsage {
+  path: string;
+  nodes: PointNode[];
+  dashboards: DashboardSummary[];
+}
+
+export interface AnswerRequest {
+  question: string;
+  value: any;
+}
+
+export interface PointSpan {
+  from: number;
+  to: number;
+  on: boolean;
+}
+
+export interface PointHistory {
+  from: number;
+  to: number;
+  times: number[];
+  mean: (number | null)[];
+  min: (number | null)[];
+  max: (number | null)[];
+  spans: PointSpan[];
+  onMs: number;
+}
+
+export interface LoggedCommand {
+  value: any;
+  user?: string;
+  at: string;
+  status: CommandStatus;
+}
+
+export interface DashboardRight {
+  id: string;
+  name?: string;
+  operate: boolean;
+}
+
+export interface Access {
+  user?: string;
+  device?: boolean;
+  anonymous?: boolean;
+  editor: boolean;
+  edit: boolean;
+  dashboards: DashboardRight[];
+}
+
+export interface Device {
+  id: string;
+  name: string;
+  created: string;
+  lastSeen?: string;
+  dashboards: DashboardRight[];
+}
+
+export interface DeviceRequest {
+  code?: string;
+  name: string;
+  dashboards: DashboardRight[];
+}
+
+export interface PairingStart {
+  code: string;
+  secret: string;
+  expiresIn: number;
+  interval: number;
+}
+
+export interface PairingRequest {
+  secret: string;
+}
+
+export interface PairingResult {
+  token?: string;
 }
 
 export interface DeployResponse {
@@ -102,8 +591,18 @@ export interface DeployResponse {
   message?: string;
 }
 
+export interface DeployRequest {
+  mode: string;
+}
+
+export interface DeployAllResponse {
+  mode: string;
+  results: DeployResponse[];
+}
+
 export interface ErrorResponse {
   error: string;
+  code?: string;
 }
 
 export interface FlowStatusEvent {
@@ -204,7 +703,9 @@ export interface Property {
   items?: Schema;
   nodeTypes?: string[];
   multiple?: boolean;
+  crossFlow?: boolean;
   visibleWhen?: Condition;
+  multiline?: boolean;
 }
 
 export interface Schema {

@@ -15,11 +15,21 @@ cmd/go-red/            server: main.go (wiring), config.go (flags/env/YAML),
 cmd/gentypes/          go generate: Go DTOs -> web/src/types/generated.ts
 internal/engine/       flows, per-flow dispatch, runtime events, benchmarks
 internal/registry/     node types, schema v2, NodeRuntime, context stores
-internal/nodes/*/      47 built-in nodes, one package each; base/ = shared helpers
+internal/nodes/*/      61 built-in nodes, one package each; base/ = shared helpers
+internal/extension/    node types from other processes (JSON lines over stdin/stdout)
+extensions/            example extension and the host for Node-RED contrib nodes (JS)
 internal/nodered/      Node-RED flows.json import and export
-internal/state/        flow files with schemaVersion, backups, quarantine
+internal/state/        data directory layout, flow store (schemaVersion, backups, quarantine)
+internal/points/       data points: named values flows write and dashboards show
+internal/timeline/     history of the data points and log of commands (SQLite)
+internal/adminauth/    permissions, users, sessions, paired devices
+internal/notices/      notices and questions of flows, shown by the dashboards (memory only)
+internal/dashboard/    dashboards (sections of tiles), one JSON file each
+internal/history/      versions, branches and remote of the project in a Git repository (go-git)
+internal/flowmerge/    three-way merge of flows, dashboards and points by content
 internal/dto/          wire types for REST and WebSocket (source of generated.ts)
 internal/typedvalue/   msg/flow/global/str/num/json typed values and property refs
+internal/jsonata/      JSONata in Go (port of the reference; official test suite)
 internal/webui/        embed of the built editor (Vite writes to webui/dist)
 web/                   React 18 + TypeScript editor (own Go module so `./...` skips it)
 docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, plans
@@ -84,11 +94,15 @@ docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, pl
 
 ## Where to read more
 
+- `docs/CONFIGURATION.md` - flags, environment, YAML file, users
 - `docs/PROTOCOL.md` - REST, WebSocket, schemas, auth, config, persistence format
 - `docs/ARCHITECTURE.md` - components, dispatch, lifecycle, events, editor
 - `docs/NODE_DEVELOPMENT.md` - writing a node, `internal/nodes/base`, cancellation
+- `docs/EXTENSIONS.md` - extension protocol, Node-RED contrib nodes
 - `docs/PERFORMANCE.md` - benchmark results and how to read them
 - `docs/NEXT_LEVEL_PLAN.md` - the phased plan and what each phase changed
 - `docs/INDUSTRY_NODE_CATALOG.md` - catalogue of planned nodes and packages for industrial use (nothing in it is built yet)
+- `docs/NODE_RED_PARITY_PLAN.md` - what is missing for Node-RED parity, phased
+- `docs/DASHBOARD_PLAN.md` - concept and phases of the dashboard (D1 to D6 built: data points, view, controls, editor, history, rights and devices, notices, questions and custom tiles)
 
 Go 1.25+, Node 22 for building the editor (18+ runs the tests).

@@ -8,10 +8,9 @@
 // The underlying mqtt.Client is created and told to Connect (with
 // SetConnectRetry/SetAutoReconnect, so it keeps retrying in the background
 // rather than failing Deploy if the broker isn't up yet) inside SetConfig,
-// not inside an EmittingNode.Start. The engine launches every
-// registry.EmittingNode's Start in its own goroutine with no ordering
-// guarantee relative to each other (internal/engine/engine.go's
-// startEmittingNodes) - if this node deferred connecting to Start, an
+// not inside a registry.Starter's Start. The engine launches every
+// Starter's Start in its own goroutine with no ordering guarantee
+// relative to each other - if this node deferred connecting to Start, an
 // mqtt-in node's own Start could run concurrently and find no client yet.
 // SetConfig, by contrast, runs synchronously inside Deploy's single-node-
 // at-a-time initialization loop, which always finishes for every node
@@ -156,13 +155,7 @@ func (n *Node) Close() error {
 	return nil
 }
 
-// Execute exists only to satisfy registry.NodeExecutor - a config node has
-// no message inputs/outputs of its own and is never wired into a flow's
-// message path.
-func (n *Node) Execute(ctx interface{}, input map[string]interface{}) (map[string]interface{}, error) {
-	return nil, fmt.Errorf("mqtt-broker: config nodes have no message input")
-}
-
+// Validate checks the configuration; SetConfig calls it.
 func (n *Node) Validate() error {
 	if n.URL == "" {
 		return fmt.Errorf("mqtt-broker: url is required")
@@ -170,20 +163,9 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-func (n *Node) GetConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"url":                n.URL,
-		"clientId":           n.ClientID,
-		"username":           n.Username,
-		"password":           n.Password,
-		"cleanSession":       n.CleanSession,
-		"keepAliveSec":       n.KeepAliveSec,
-		"useTLS":             n.UseTLS,
-		"insecureSkipVerify": n.InsecureSkipVerify,
-	}
-}
-
-func (n *Node) SetConfig(config map[string]interface{}) error {
+// SetConfig implements registry.Node: it decodes and validates the
+// configuration and starts connecting in the background.
+func (n *Node) SetConfig(config map[string]any) error {
 	if v, ok := config["url"].(string); ok {
 		n.URL = v
 	}
@@ -218,13 +200,13 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 
 func init() {
 	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("mqtt-broker", func() registry.NodeExecutor {
+	err := reg.RegisterFactory("mqtt-broker", func() registry.Node {
 		return &Node{ClientID: fmt.Sprintf("go-red-%d", time.Now().UnixNano())}
 	}, registry.NodeMetadata{
 		ID:          "mqtt-broker",
 		Type:        "mqtt-broker",
 		Name:        "MQTT Broker",
-		Description: "Shared MQTT broker connection, referenced by ID from mqtt in/mqtt out",
+		Description: "Connection to an MQTT broker, shared by MQTT nodes",
 		Category:    "config",
 		Inputs:      []registry.Port{},
 		Outputs:     []registry.Port{},
@@ -232,7 +214,6 @@ func init() {
 			Properties: map[string]registry.Property{
 				"url": {
 					Type:        "string",
-					Description: "Broker URL, e.g. tcp://localhost:1883 or ssl://localhost:8883",
 					Default:     "",
 					Label:       "URL",
 					Placeholder: "tcp://broker.example:1883",
@@ -242,7 +223,6 @@ func init() {
 				},
 				"clientId": {
 					Type:        "string",
-					Description: "MQTT client ID (default: a generated unique ID)",
 					Default:     "",
 					Label:       "Client ID",
 					Placeholder: "auto",
@@ -251,57 +231,51 @@ func init() {
 					Widget:      "text",
 				},
 				"keepAliveSec": {
-					Type:        "number",
-					Description: "MQTT keep-alive interval in seconds",
-					Default:     float64(60),
-					Min:         base.FloatPtr(1),
-					Label:       "Keep-alive",
-					Group:       "Connection",
-					Order:       3,
-					Widget:      "duration",
-					Unit:        "s",
+					Type:    "number",
+					Default: float64(60),
+					Min:     base.FloatPtr(1),
+					Label:   "Keep-alive",
+					Group:   "Connection",
+					Order:   3,
+					Widget:  "duration",
+					Unit:    "s",
 				},
 				"cleanSession": {
-					Type:        "boolean",
-					Description: "Start a clean MQTT session on each connect",
-					Default:     true,
-					Label:       "Clean session",
-					Group:       "Connection",
-					Order:       4,
-					Widget:      "boolean",
+					Type:    "boolean",
+					Default: true,
+					Label:   "Clean session",
+					Group:   "Connection",
+					Order:   4,
+					Widget:  "boolean",
 				},
 				"username": {
-					Type:        "string",
-					Description: "Broker username",
-					Default:     "",
-					Label:       "Username",
-					Group:       "Security",
-					Order:       5,
-					Widget:      "text",
+					Type:    "string",
+					Default: "",
+					Label:   "Username",
+					Group:   "Security",
+					Order:   5,
+					Widget:  "text",
 				},
 				"password": {
-					Type:        "string",
-					Description: "Broker password",
-					Default:     "",
-					Label:       "Password",
-					Group:       "Security",
-					Order:       6,
-					Widget:      "credential",
+					Type:    "string",
+					Default: "",
+					Label:   "Password",
+					Group:   "Security",
+					Order:   6,
+					Widget:  "credential",
 				},
 				"useTLS": {
-					Type:        "boolean",
-					Description: "Connect over TLS",
-					Default:     false,
-					Label:       "Use TLS",
-					Group:       "Security",
-					Order:       7,
-					Widget:      "boolean",
+					Type:    "boolean",
+					Default: false,
+					Label:   "Use TLS",
+					Group:   "Security",
+					Order:   7,
+					Widget:  "boolean",
 				},
 				"insecureSkipVerify": {
 					Type:        "boolean",
-					Description: "Skip broker certificate verification (testing only)",
 					Default:     false,
-					Label:       "Skip certificate verification",
+					Label:       "Accept any certificate (insecure)",
 					Group:       "Security",
 					Order:       8,
 					Widget:      "boolean",
@@ -310,7 +284,7 @@ func init() {
 			},
 			Required: []string{"url"},
 		},
-		Help: "**Connection to an MQTT broker**, shared by every `mqtt in` and `mqtt out` node that references it. The connection is opened when the flow deploys and reconnects on its own.\n\nTurn on *Use TLS* for `mqtts://` URLs.",
+		Help: "**Connection to an MQTT broker**, shared by every `mqtt in` and `mqtt out` node that references it. The connection is opened when the flow deploys and reconnects on its own.\n\nTurn on *Use TLS* for `mqtts://` URLs.\n\nAccept any certificate only for tests. A client ID is made up when none is given; *Clean session* off lets the broker keep subscriptions and missed messages for it.",
 		Icon: "server",
 		Tags: []string{"config", "mqtt", "broker"},
 	})

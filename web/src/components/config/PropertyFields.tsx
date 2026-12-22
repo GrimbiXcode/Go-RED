@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Schema } from '../../types/generated';
 import { groupProperties, isVisible, resolveProperties, type ResolvedProperty } from '../../schema/properties';
+import { isEmptyValue } from '../../schema/validate';
 import { widgetRegistry } from './widgets';
 import type { WidgetContext } from './types';
 
@@ -18,7 +20,7 @@ export interface PropertyFieldsProps {
   compact?: boolean;
 }
 
-function Field({ prop, id, value, onChange, error, required, context, setInvalid, compact }: {
+function Field({ prop, id, value, onChange, error: problem, required, context, setInvalid, compact }: {
   prop: ResolvedProperty;
   id: string;
   value: unknown;
@@ -30,6 +32,14 @@ function Field({ prop, id, value, onChange, error, required, context, setInvalid
   compact?: boolean;
 }) {
   const Widget = widgetRegistry[prop.widget];
+  // A field nobody has filled in yet is marked by its asterisk; it becomes an error once it is left empty.
+  const [touched, setTouched] = useState(false);
+  const error = touched || !isEmptyValue(value, prop.widget) ? problem : undefined;
+  const touch = () => setTouched(true);
+  const change = (next: unknown) => {
+    touch();
+    onChange(next);
+  };
   const label = (
     <label htmlFor={id} className="text-xs font-medium text-muted">
       {prop.label}
@@ -57,9 +67,9 @@ function Field({ prop, id, value, onChange, error, required, context, setInvalid
   }
 
   return (
-    <div data-testid={`field-${id}`} data-widget={prop.widget}>
+    <div data-testid={`field-${id}`} data-widget={prop.widget} onBlur={touch}>
       <div className="mb-1">{label}</div>
-      <Widget id={id} property={prop.schema} value={value} onChange={onChange} setInvalid={setInvalid} error={error} context={context} />
+      <Widget id={id} property={prop.schema} value={value} onChange={change} setInvalid={setInvalid} error={error} required={required} context={context} />
       {help}
       {errorLine}
     </div>

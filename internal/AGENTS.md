@@ -8,12 +8,17 @@ The root `AGENTS.md` still applies.
 
 ```
 internal/
+├── adminauth/   permissions (*, read, dashboard:<id>[:operate]), users, sessions, paired devices
 ├── dto/         wire types for REST/WebSocket; source of web/src/types/generated.ts
 ├── engine/      flow definitions, per-flow runtime, routing, runtime events
-├── nodered/     Node-RED flows.json import/export (engine.Flow <-> Node-RED arrays)
+├── extension/   node types from other processes (JSON lines over stdin/stdout)
+├── points/      data points (definitions in points.json, values and commands in memory), implements registry.PointSink
+├── timeline/    history.db: what data points were, condensed, and who operated them; written in batches
+├── dashboard/   dashboards/<id>.json: sections of tiles that show points; publish under a revision check
+├── nodered/     Node-RED flows.json import/export (engine.Flow <-> Node-RED arrays; ExportAll/AdminID for the admin API)
 ├── nodes/       one package per built-in node type, plus nodes/base helpers
-├── registry/    NodeExecutor and optional node interfaces, NodeMetadata/schema, NodeRuntime
-├── state/       FileStateManager: flow files, backups, quarantine, schema migrations
+├── registry/    the node API (Node, InputNode, Starter, Output), NodeMetadata/schema, NodeRuntime
+├── state/       persistence: DataDir layout, FlowStore (flow files, backups, quarantine, migrations)
 ├── typedvalue/  Node-RED style typed inputs ({type, value} / {type, path}) and resolvers
 └── webui/       the built editor embedded with go:embed (Dist()); dist/ is written by npm run build
 ```
@@ -25,14 +30,20 @@ registry     imports no other internal package
 typedvalue   imports no other internal package
 webui        imports no other internal package
 engine       -> registry
-state        -> engine        (implements engine.StateManager)
+state        -> engine, registry (implements engine.FlowStore, registry.ContextStorage)
+timeline     -> state
+points       -> registry, state, timeline
+dashboard    -> points, state
 nodered      -> engine
-dto          -> engine
+dto          -> engine, points, dashboard
 nodes/base   -> registry, typedvalue
 nodes/<x>    -> registry, nodes/base, typedvalue, and at most a sibling node package
                 (httprequest -> httpproxy, tlsconfig; httpresponse, websocketlistener -> httpin;
-                 mqttin, mqttout -> mqttbroker)
-cmd/go-red   -> engine, registry, state, dto, nodered, webui, nodes/* (blank imports)
+                 mqttin, mqttout -> mqttbroker; sqlitenode -> sqlitedb;
+                 serialin, serialout, serialrequest -> serialport; emailin, emailout -> mailutil;
+                 point, command -> internal/points for the path check)
+extension    -> registry
+cmd/go-red   -> engine, registry, state, dto, points, dashboard, nodered, extension, webui, nodes/* (blank imports)
 cmd/gentypes -> dto, registry, cmd/go-red/websocket
 ```
 
@@ -61,12 +72,12 @@ drops and overloads are counted and logged sparingly (first occurrence, then eve
 
 **Concurrency.** Every deployed flow has its own queue, dispatcher goroutine and
 bounded execution slots; there is no engine-wide worker pool or per-message lock.
-Nodes receive a `context.Context` that is cancelled on undeploy, redeploy and per-node
-timeout, and must honour it (dial with context, `select` on `ctx.Done()`, close
+Nodes send through `registry.Output` from any goroutine and receive a `context.Context`
+that is cancelled on undeploy, redeploy and execution timeout, and must honour it (dial with context, `select` on `ctx.Done()`, close
 listeners when `Start`'s context ends). See `engine/AGENTS.md` and `nodes/AGENTS.md`.
 
 **Definition vs. runtime.** The engine keeps the editable `Flow` definition apart from
-the deploy-time snapshot an `ActiveFlow` executes. Editing never changes a running flow
+the runtime (`flowRuntime`) built from a deploy-time snapshot. Editing never changes a running flow
 until it is redeployed. `GetFlow`/`GetAllFlows` return clones; `Deploy`/`AddFlow` take
 ownership of the pointer passed in.
 
@@ -105,7 +116,7 @@ Do not add a wire field, enum value or WebSocket message type that does not go t
 these packages, and do not hand-write a TypeScript interface for a backend shape instead
 of re-exporting it from `generated.ts`.
 
-Engine types (`engine.Flow`, `engine.Message`, `engine.FlowStatus`, `time.Duration`
+Engine types (`engine.Flow`, `engine.FlowStatus`, `time.Duration`
 fields) are the internal representation, not the wire shape; `internal/dto` does the
 conversion in one place (`convert.go`, `events.go`).
 
@@ -117,4 +128,5 @@ conversion in one place (`convert.go`, `events.go`).
 - `docs/NODE_DEVELOPMENT.md` — writing a node, `nodes/base` helpers, context rules.
 - `docs/PERFORMANCE.md` — benchmark results from `internal/engine/bench_test.go` and
   how to read them. Measure before claiming throughput.
-- `docs/NODE_PALETTE_PLAN.md` — which Node-RED core nodes exist here and why some do not.
+- `docs/NODE_PALETTE_PLAN.md` (historical) — why some Node-RED core nodes are cut down.
+- `docs/CLEANUP_REPORT.md` — phase 0 findings and decisions behind the current structure.

@@ -1,11 +1,12 @@
 import { useTranslation } from 'react-i18next';
-import { X } from 'lucide-react';
+import { Dialog } from './Dialog';
 
 export interface ShortcutHelpProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
+/** The keys are shown as they are; mouse actions are translated. */
 const GROUPS: { title: string; items: [string, string][] }[] = [
   {
     title: 'shortcuts.editing',
@@ -24,11 +25,11 @@ const GROUPS: { title: string; items: [string, string][] }[] = [
   {
     title: 'shortcuts.canvas',
     items: [
-      ['Drag', 'shortcuts.select'],
-      ['Space+Drag', 'shortcuts.pan'],
+      ['shortcuts.keys.drag', 'shortcuts.select'],
+      ['shortcuts.keys.spaceDrag', 'shortcuts.pan'],
       ['+ / −', 'shortcuts.zoom'],
-      ['Double-click', 'shortcuts.quickAdd'],
-      ['Right-click', 'shortcuts.contextMenu'],
+      ['shortcuts.keys.doubleClick', 'shortcuts.quickAdd'],
+      ['shortcuts.keys.rightClick', 'shortcuts.contextMenu'],
     ],
   },
   {
@@ -36,7 +37,8 @@ const GROUPS: { title: string; items: [string, string][] }[] = [
     items: [
       ['Ctrl+S', 'shortcuts.deploy'],
       ['Ctrl+E', 'shortcuts.export'],
-      ['Ctrl+F or /', 'shortcuts.find'],
+      ['Ctrl+F, /', 'shortcuts.find'],
+      ['Ctrl+Shift+F', 'shortcuts.search'],
       ['?', 'shortcuts.help'],
     ],
   },
@@ -47,32 +49,24 @@ export function ShortcutHelp({ isOpen, onClose }: ShortcutHelpProps) {
   const { t } = useTranslation();
   if (!isOpen) return null;
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" role="dialog" aria-label={t('shortcuts.title')} onClick={onClose}>
-      <div className="bg-panel rounded-md shadow-float w-full max-w-lg" onClick={(event) => event.stopPropagation()} data-testid="shortcut-help">
-        <div className="flex items-center justify-between px-4 py-3 border-b border-line">
-          <h3 className="font-semibold text-sm text-fg">{t('shortcuts.title')}</h3>
-          <button className="text-faint hover:text-muted" onClick={onClose} aria-label={t('common.close')}>
-            <X className="w-4 h-4" aria-hidden="true" />
-          </button>
-        </div>
-        <div className="p-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
-          {GROUPS.map((group) => (
-            <div key={group.title}>
-              <div className="text-2xs uppercase tracking-wide text-faint mb-2">{t(group.title)}</div>
-              <dl className="space-y-1.5">
-                {group.items.map(([keys, label]) => (
-                  <div key={keys} className="flex items-center gap-2 text-xs">
-                    <dt>
-                      <kbd className="px-1.5 py-0.5 rounded border border-line bg-surface font-mono text-2xs text-fg whitespace-nowrap">{keys}</kbd>
-                    </dt>
-                    <dd className="text-muted">{t(label)}</dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
-          ))}
-        </div>
+    <Dialog title={t('shortcuts.title')} onClose={onClose} testId="shortcut-help" size="wide">
+      <div className="p-4 grid grid-cols-1 sm:grid-cols-3 gap-6">
+        {GROUPS.map((group) => (
+          <div key={group.title}>
+            <div className="text-2xs uppercase tracking-wide text-faint mb-2">{t(group.title)}</div>
+            <dl className="space-y-1.5">
+              {group.items.map(([keys, label]) => (
+                <div key={keys} className="flex items-center gap-2 text-xs">
+                  <dt>
+                    <kbd className="px-1.5 py-0.5 rounded border border-line bg-surface font-mono text-2xs text-fg whitespace-nowrap">{keys.startsWith('shortcuts.') ? t(keys) : keys.replace('Ctrl', t('keys.ctrl')).replace('Del', t('keys.del'))}</kbd>
+                  </dt>
+                  <dd className="text-muted">{t(label)}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        ))}
       </div>
-    </div>
+    </Dialog>
   );
 }

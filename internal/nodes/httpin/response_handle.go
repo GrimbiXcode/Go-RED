@@ -8,8 +8,8 @@ import (
 // KeyResponseHandle is the message key an "http in" node stores its
 // *ResponseHandle under; "http response" (internal/nodes/httpresponse)
 // reads it back out to complete the underlying HTTP request. It survives
-// every node's shallow cloneMap helper along the way, since the pointer
-// value itself is just copied like any other map value.
+// registry.CloneMsg along the way, which shares handle values instead of
+// copying them.
 const KeyResponseHandle = "_httpResponse"
 
 // ResponseHandle correlates an in-flight net/http request with the message

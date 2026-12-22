@@ -15,9 +15,13 @@ export type Widget =
   | 'duration'
   | 'json'
   | 'stringList'
-  | 'nodeSelect';
+  | 'nodeSelect'
+  | 'time'
+  | 'dashboard'
+  | 'point'
+  | 'weekdays';
 
-const WIDGETS: Widget[] = ['text', 'textarea', 'number', 'boolean', 'select', 'typedInput', 'code', 'list', 'keyValue', 'credential', 'duration', 'json', 'stringList', 'nodeSelect'];
+const WIDGETS: Widget[] = ['text', 'textarea', 'number', 'boolean', 'select', 'typedInput', 'code', 'list', 'keyValue', 'credential', 'duration', 'json', 'stringList', 'nodeSelect', 'time', 'weekdays', 'dashboard', 'point'];
 
 export function isWidget(value: unknown): value is Widget {
   return typeof value === 'string' && (WIDGETS as string[]).includes(value);

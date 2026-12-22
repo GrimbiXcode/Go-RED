@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Flow, FlowNode } from '../types/flow';
 
 vi.mock('../utils/api', () => ({
@@ -10,7 +10,6 @@ vi.mock('../utils/api', () => ({
   deployFlow: vi.fn(),
   undeployFlow: vi.fn(),
   getNodes: vi.fn(),
-  generateId: () => 'generated',
 }));
 
 import * as api from '../utils/api';
@@ -35,10 +34,9 @@ function makeFlow(): Flow {
       { id: 'bc', sourceNode: 'b', sourcePort: 'output', targetNode: 'c', targetPort: 'input' },
     ],
     status: 'draft',
-    config: { timeout: 30, maxConcurrency: 100, retryPolicy: { maxRetries: 3, backoff: 1, maxBackoff: 30, retryOn: [] }, environment: {} },
+    config: { maxConcurrency: 100, environment: {} },
     createdAt: '2026-01-01T00:00:00Z',
     updatedAt: '2026-01-01T00:00:00Z',
-    version: '1.0',
   };
 }
 
@@ -52,6 +50,10 @@ beforeEach(async () => {
   vi.mocked(api.updateFlow).mockImplementation(async (id, data) => ({ ...makeFlow(), ...(data as Partial<Flow>), id }));
   await store().selectFlow('f1');
   useEditorStore.setState({ selectedNodeIds: [], pendingSelection: null });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('clipboard', () => {

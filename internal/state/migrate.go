@@ -21,7 +21,16 @@ const schemaVersionKey = "schemaVersion"
 //	1  the format up to Phase 5 (files without the key count as 1)
 //	2  config.maxConcurrency 0 means "engine default"; the former default
 //	   of 100 was never enforced and now becomes 0 (see migrateV1)
-var currentSchemaVersion = 2
+//	3  the never-read fields version, config.timeout and config.retryPolicy
+//	   are gone (see migrateV2)
+//	4  Function nodes have numbered output ports ("0", "1", ...) and default
+//	   to Node-RED semantics (see migrateV3)
+//	5  flows may hold groups and subflow instances, and subflow files exist
+//	   (subflows/<id>.json, same versioning); the step is empty, the bump
+//	   keeps older builds from loading and rewriting such files without them
+//	6  a tls-config node with certType "pem" keeps its private key in the
+//	   secret property keyPem instead of key (see migrateV5)
+var currentSchemaVersion = 6
 
 // migrations maps a schema version v to the function that upgrades a raw
 // flow object (the decoded JSON, mutated in place) from v to v+1. Loading a
@@ -30,6 +39,10 @@ var currentSchemaVersion = 2
 // migrations[2].
 var migrations = map[int]func(map[string]any) error{
 	1: migrateV1,
+	2: migrateV2,
+	3: migrateV3,
+	4: migrateV4,
+	5: migrateV5,
 }
 
 // migrateV1 upgrades a version 1 flow to version 2. Version 1 files carry
@@ -46,6 +59,104 @@ func migrateV1(raw map[string]any) error {
 		config["maxConcurrency"] = 0
 	}
 	return nil
+}
+
+// migrateV2 upgrades a version 2 flow to version 3 by dropping the fields
+// nothing ever read: the top-level "version" placeholder ("1.0") and the
+// per-flow "timeout" and "retryPolicy" in config. The engine has no retry
+// logic and bounds executions with its own per-node timeout.
+func migrateV2(raw map[string]any) error {
+	delete(raw, "version")
+	if config, ok := raw["config"].(map[string]any); ok {
+		delete(config, "timeout")
+		delete(config, "retryPolicy")
+	}
+	return nil
+}
+
+// migrateV3 upgrades a version 3 flow to version 4 for the rebuilt Function
+// node. Its outputs now follow config.outputs with port IDs "0", "1", ...,
+// so wires from its former single port "output" move to "0". A missing
+// useMsg used to mean the legacy mode (input instead of msg) and now means
+// Node-RED semantics, so it is written out as false to keep such nodes
+// behaving as before.
+func migrateV3(raw map[string]any) error {
+	nodes, _ := raw["nodes"].(map[string]any)
+	functions := map[string]bool{}
+	for id, value := range nodes {
+		node, ok := value.(map[string]any)
+		if !ok || node["type"] != "function" {
+			continue
+		}
+		functions[id] = true
+		config, ok := node["config"].(map[string]any)
+		if !ok {
+			config = map[string]any{}
+			node["config"] = config
+		}
+		if _, ok := config["useMsg"]; !ok {
+			config["useMsg"] = false
+		}
+	}
+	connections, _ := raw["connections"].([]any)
+	for _, value := range connections {
+		conn, ok := value.(map[string]any)
+		if !ok {
+			continue
+		}
+		source, _ := conn["sourceNode"].(string)
+		if port, _ := conn["sourcePort"].(string); functions[source] && (port == "output" || port == "") {
+			conn["sourcePort"] = "0"
+		}
+	}
+	return nil
+}
+
+// migrateV4 upgrades a version 4 flow to version 5. Version 5 only adds
+// what version 4 files cannot contain (groups, subflow instances, subflow
+// files), so there is nothing to convert.
+func migrateV4(map[string]any) error { return nil }
+
+// migrateV5 upgrades a version 5 flow or subflow to version 6. A tls-config
+// node with certType "pem" held its private key as PEM text in the plain
+// property key; it moves to keyPem, a secret property, so the credential
+// store takes it over (CredentialFlowStore moves it out of the file on load,
+// ScrubSecrets out of backups). In the other modes key stays a path or an
+// env var name.
+func migrateV5(raw map[string]any) error {
+	nodes, _ := raw["nodes"].(map[string]any)
+	for _, value := range nodes {
+		node, ok := value.(map[string]any)
+		if !ok || node["type"] != "tls-config" {
+			continue
+		}
+		config, _ := node["config"].(map[string]any)
+		if config == nil || config["certType"] != "pem" {
+			continue
+		}
+		if key, ok := config["key"]; ok {
+			if _, has := config["keyPem"]; !has && key != "" {
+				config["keyPem"] = key
+			}
+			delete(config, "key")
+		}
+	}
+	return nil
+}
+
+// CurrentSchemaVersion is the schema version this build writes into flow
+// files and Go-RED exports.
+func CurrentSchemaVersion() int { return currentSchemaVersion }
+
+// Migrate upgrades a decoded flow object in place to the current schema
+// version, the same chain LoadFlow runs. It also serves Go-RED exports
+// (GET /api/flows/{id}/export), which share the flow file's keys for
+// everything a migration touches (nodes with type and config, connections,
+// config); migrations must keep it that way. A missing schemaVersion counts
+// as 1. A newer version yields ErrSchemaVersionTooNew.
+func Migrate(raw map[string]any) error {
+	_, err := migrate(raw)
+	return err
 }
 
 // numberEquals reports whether a decoded JSON number equals n.

@@ -1,0 +1,1041 @@
+/*
+ * The dashboard page. Calm while all is well: colour only for a warning, an
+ * alarm and what can be operated, and then on the whole tile. Colours are
+ * the editor's design tokens (styles/tailwind.css).
+ */
+.db-page {
+  min-height: 100vh;
+  container-type: inline-size;
+  padding: 20px clamp(12px, 2.4vw, 32px) 32px;
+  background: var(--bg-app);
+  color: var(--fg);
+  font-size: 16px;
+  line-height: 1.45;
+}
+.db-page :focus-visible,
+.db-dialog :focus-visible {
+  outline: 3px solid var(--accent-text);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.db-icon {
+  display: inline-block;
+  width: 1.1em;
+  height: 1.1em;
+  flex: none;
+  vertical-align: -0.18em;
+}
+.db-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 18px;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 500;
+}
+.db-nav a,
+.db-headline a,
+.db-dialog a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent-text);
+}
+.db-dialog dd a {
+  min-height: 0;
+  text-decoration: underline;
+}
+
+.db-headline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 22px;
+  margin: 14px 0 22px;
+}
+.db-headline h1 {
+  font-size: clamp(30px, 6cqi, 46px);
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+  font-weight: 600;
+}
+.db-headline p {
+  color: var(--fg-muted);
+}
+.db-jump {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 22px;
+  font-weight: 600;
+  background: var(--bg-panel);
+}
+.db-jump[data-tone='warning'] {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+.db-jump[data-tone='alarm'] {
+  background: var(--alarm);
+  color: var(--alarm-fg);
+}
+
+.db-sections {
+  columns: 430px 3;
+  column-gap: 20px;
+}
+/* A single section has the whole width. */
+.db-sections:has(> section:only-of-type) {
+  columns: auto;
+}
+.db-sections section {
+  break-inside: avoid;
+  margin-bottom: 20px;
+}
+.db-sections > section > h2 {
+  margin-bottom: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+/* One sheet per section. Tiles grow, so a row is always full. */
+.db-sheet {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--line);
+}
+.db-tile {
+  position: relative;
+  display: flex;
+  flex: 1 1 150px;
+  min-width: 0;
+  container-type: inline-size;
+  background: var(--bg-panel);
+  transition: background 0.18s;
+}
+.db-tile[data-size='wide'] {
+  flex: 2 1 300px;
+}
+.db-tile[data-size='large'] {
+  flex: 1 1 100%;
+}
+.db-tile-in {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: 118px;
+  padding: 14px 16px;
+}
+.db-name {
+  min-height: 24px;
+  font-size: 15px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  color: var(--fg-muted);
+}
+/* The whole tile opens the details. */
+.db-name::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.db-value {
+  display: block;
+  margin-top: auto;
+  font-size: clamp(30px, 24cqi, 44px);
+  line-height: 1.05;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.db-value small {
+  margin-inline-start: 0.25em;
+  font-size: max(14px, 0.42em);
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--fg-muted);
+}
+.db-value.db-words {
+  font-size: clamp(20px, 12cqi, 28px);
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  white-space: normal;
+  hyphens: auto;
+  overflow-wrap: anywhere;
+}
+.db-tile .db-words {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+.db-status {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.db-tile[data-tone='warning'] {
+  background: var(--warn-soft);
+}
+.db-tile[data-tone='warning'] :is(.db-name, .db-status, small) {
+  color: var(--warn-text);
+}
+.db-tile[data-tone='alarm'] {
+  background: var(--alarm);
+  color: var(--alarm-fg);
+}
+.db-tile[data-tone='alarm'] :is(.db-name, .db-status, small) {
+  color: inherit;
+}
+.db-tile[data-tone='alarm'] :focus-visible {
+  outline-color: currentColor;
+  outline-offset: -4px;
+}
+.db-tile:is([data-tone='warning'], [data-tone='alarm']) .db-status {
+  font-weight: 600;
+}
+.db-tile:is([data-tone='stale'], [data-tone='offline']) .db-value {
+  opacity: 0.45;
+}
+
+.db-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-weight: 600;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.db-button:disabled {
+  opacity: 0.4;
+}
+.db-dialog {
+  width: min(680px, calc(100vw - 24px));
+  max-height: 88vh;
+  margin: auto;
+  padding: 22px;
+  border-radius: 14px;
+  background: var(--bg-panel);
+  color: var(--fg);
+}
+.db-dialog::backdrop {
+  background: rgb(0 0 0 / 0.6);
+}
+.db-dialog header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.db-dialog h2 {
+  min-width: 0;
+  font-size: 22px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.db-dialog .db-value {
+  margin: 14px 0;
+  font-size: 44px;
+}
+.db-dialog .db-value.db-words {
+  font-size: 28px;
+}
+.db-dialog dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 18px;
+  margin: 16px 0;
+}
+.db-dialog dt {
+  color: var(--fg-muted);
+}
+.db-dialog dd {
+  overflow-wrap: anywhere;
+}
+
+/* Controls lie above the name, whose button covers the whole tile. */
+.db-control {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: auto;
+}
+.db-tile:has(.db-control) .db-value {
+  pointer-events: none;
+}
+.db-note {
+  font-size: 14px;
+  color: var(--fg-muted);
+}
+.db-note:empty {
+  display: none;
+}
+.db-tile:is([data-tone='warning'], [data-tone='alarm']) .db-note {
+  color: inherit;
+}
+.db-switch {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  font-size: 18px;
+  font-weight: 600;
+  text-align: start;
+}
+.db-switch span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Next to the switch there is no room for words. */
+@container (max-width: 210px) {
+  .db-switch {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+}
+.db-switch i {
+  position: relative;
+  flex: none;
+  width: 60px;
+  height: 34px;
+  border-radius: 17px;
+  background: var(--bg-app);
+  color: var(--fg-muted);
+  box-shadow: inset 0 0 0 2px currentColor;
+  transition: background 0.18s;
+}
+.db-switch i::after {
+  content: '';
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: currentColor;
+  transition: transform 0.18s;
+}
+.db-switch[aria-checked='mixed'] i::after {
+  transform: translateX(13px);
+}
+.db-switch[aria-checked='true'] i {
+  background: var(--accent-text);
+  box-shadow: none;
+  color: var(--bg-panel);
+}
+.db-switch[aria-checked='true'] i::after {
+  transform: translateX(26px);
+}
+.db-switch[data-wait] i {
+  color: var(--accent-text);
+  background: repeating-linear-gradient(135deg, var(--accent-soft) 0 6px, var(--bg-app) 6px 12px);
+}
+.db-press {
+  width: 100%;
+}
+.db-button[aria-disabled] {
+  opacity: 0.6;
+}
+.db-quiet {
+  background: none;
+}
+.db-hold {
+  position: relative;
+  overflow: hidden;
+  border: 2px solid var(--accent-text);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+.db-hold::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--accent-text);
+  opacity: 0.3;
+  transform: scaleX(0);
+  transform-origin: 0 0;
+}
+.db-hold[data-held]::before {
+  transform: none;
+  transition: transform 1s linear;
+}
+.db-hold span {
+  position: relative;
+}
+.db-question {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.db-question .db-press {
+  flex: 1 1 130px;
+  width: auto;
+}
+.db-slider {
+  width: 100%;
+  height: 48px;
+  margin: 0;
+  accent-color: var(--accent-text);
+  /* The page still scrolls when a finger starts on the slider. */
+  touch-action: pan-y;
+}
+.db-segments {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--bg-app);
+  color: var(--fg);
+}
+.db-segments button {
+  flex: 1 1 auto;
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-weight: 500;
+}
+.db-segments [aria-pressed='true'] {
+  background: var(--accent-text);
+  color: var(--bg-panel);
+  font-weight: 600;
+}
+.db-segments [data-wait] {
+  box-shadow: inset 0 0 0 2px var(--accent-text);
+}
+.db-select {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 10px;
+  border: 1px solid var(--fg-muted);
+  border-radius: 8px;
+  background: var(--bg-panel);
+  color: var(--fg);
+  font-size: 16px;
+}
+:is(.db-switch, .db-slider, .db-select, .db-segments button):disabled {
+  opacity: 0.4;
+}
+/* Runs out while the device has time to confirm. */
+.db-wait {
+  position: absolute;
+  inset: auto 0 0;
+  height: 4px;
+  background: var(--accent-text);
+  transform-origin: 0 0;
+  animation: db-run linear forwards;
+}
+.db-tile[data-tone='alarm'] .db-wait {
+  background: currentColor;
+}
+@keyframes db-run {
+  to {
+    transform: scaleX(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .db-tile,
+  .db-switch i,
+  .db-switch i::after {
+    transition: none;
+  }
+  .db-wait {
+    animation: none;
+  }
+}
+
+/* A number on its scale. */
+.db-meter {
+  position: relative;
+  display: block;
+  flex: none;
+  height: 12px;
+  margin: 8px 0 4px;
+  border-radius: 6px;
+  background: var(--bg-sunken);
+}
+.db-meter b {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 6px;
+  background: var(--fg-muted);
+}
+.db-meter i {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: currentColor;
+}
+.db-tile:is([data-tone='warning'], [data-tone='alarm']) .db-meter {
+  background: color-mix(in srgb, currentColor 22%, transparent);
+}
+.db-tile:is([data-tone='warning'], [data-tone='alarm']) .db-meter b {
+  background: currentColor;
+}
+.db-tile:is([data-tone='stale'], [data-tone='offline']) .db-meter {
+  opacity: 0.45;
+}
+
+.db-links,
+.db-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 18px;
+  min-width: 0;
+}
+.db-actions {
+  flex: none;
+  justify-content: flex-end;
+}
+.db-actions button {
+  min-height: 44px;
+  font-weight: 500;
+  color: var(--accent-text);
+}
+.db-links a {
+  overflow-wrap: anywhere;
+}
+.db-links [aria-current] {
+  color: var(--fg);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 6px;
+}
+
+/* Pairing and who operated */
+.db-code {
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--bg-sunken);
+  text-align: center;
+  font-size: 40px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+}
+.db-more {
+  min-height: 44px;
+  color: var(--accent-text);
+}
+
+/* Editing */
+.db-bar {
+  position: sticky;
+  top: 8px;
+  z-index: 9;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 18px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--bg-panel);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 0.2);
+}
+.db-bar strong {
+  margin-inline-end: auto;
+  font-weight: 600;
+}
+.db-bar p {
+  flex-basis: 100%;
+}
+.db-tool {
+  display: inline-flex;
+  flex: none;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--bg-sunken);
+  color: var(--fg);
+  font-size: 15px;
+  font-weight: 600;
+}
+.db-tool:disabled {
+  opacity: 0.4;
+}
+.db-tool[aria-pressed='true'],
+.db-tool.db-primary {
+  background: var(--accent-text);
+  color: var(--bg-panel);
+}
+.db-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0;
+}
+.db-field {
+  flex: 1 1 160px;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--bg-panel);
+  color: var(--fg);
+  font-size: 16px;
+}
+.db-title {
+  margin-bottom: 18px;
+  font-size: 22px;
+  font-weight: 600;
+}
+.db-section-tools {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.db-section-tools .db-field {
+  flex: 1 1 0;
+}
+.db-add {
+  display: flex;
+  flex: 1 1 200px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  margin-top: 8px;
+  border: 2px dashed var(--line-strong);
+  border-radius: 8px;
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.db-edit [data-section][data-drop] .db-add {
+  border-color: var(--accent-text);
+  background: var(--accent-soft);
+}
+.db-edit .db-tile {
+  flex-direction: column;
+}
+.db-edit .db-tile[data-size='small'] {
+  flex-basis: 210px;
+}
+.db-edit .db-tile-in {
+  opacity: 0.6;
+}
+.db-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px;
+}
+.db-tools .db-tool {
+  background: var(--bg-sunken);
+  color: var(--fg);
+}
+.db-tools select.db-tool {
+  flex: 1 1 84px;
+  min-width: 0;
+  max-width: 150px;
+}
+.db-tools .db-tool[aria-pressed='true'] {
+  background: var(--accent-text);
+  color: var(--bg-panel);
+}
+.db-tools .db-end {
+  margin-inline-start: auto;
+}
+.db-tools .db-handle {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  cursor: grab;
+  /* The finger drags the tile, not the page. */
+  touch-action: none;
+}
+.db-tile[data-dragged] {
+  opacity: 0.45;
+}
+.db-tile[data-drop]::before {
+  content: '';
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  border: 0 solid var(--accent-text);
+  pointer-events: none;
+}
+.db-tile[data-drop='left']::before {
+  border-left-width: 5px;
+}
+.db-tile[data-drop='right']::before {
+  border-right-width: 5px;
+}
+.db-tile[data-drop='top']::before {
+  border-top-width: 5px;
+}
+.db-tile[data-drop='bottom']::before {
+  border-bottom-width: 5px;
+}
+.db-ghost {
+  position: fixed;
+  z-index: 20;
+  top: 12px;
+  left: 12px;
+  max-width: 260px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--accent-text);
+  color: var(--bg-panel);
+  font-weight: 600;
+  pointer-events: none;
+}
+.db-dialog h3 {
+  margin: 16px 0 4px;
+  color: var(--fg-muted);
+  font-weight: 600;
+}
+.db-dialog > .db-field {
+  margin-top: 14px;
+}
+.db-picks button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 6px 4px;
+  border-top: 1px solid var(--line);
+  text-align: start;
+}
+.db-picks button > span:first-of-type {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.db-picks b {
+  display: block;
+  font-weight: 500;
+}
+.db-picks small {
+  color: var(--fg-muted);
+  font-size: 14px;
+}
+.db-picks .db-icon {
+  color: var(--accent-text);
+}
+.db-pick-value {
+  max-width: 40%;
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+.db-kept {
+  margin: 10px 0;
+  padding-inline-start: 20px;
+  list-style: disc;
+  overflow-wrap: anywhere;
+}
+.db-file {
+  cursor: pointer;
+}
+.db-file:focus-within {
+  outline: 3px solid var(--accent-text);
+  outline-offset: 2px;
+}
+.db-file input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+/* In a narrow tile the choices get a row of their own. */
+@container (max-width: 345px) {
+  .db-tools select.db-tool {
+    order: 1;
+    flex: 1 1 40%;
+    max-width: none;
+  }
+}
+
+/* History: in the colour of the text, so it is calm like the value. */
+.db-with-spark {
+  display: flex;
+  align-items: flex-end;
+  gap: 18px;
+  margin-top: auto;
+}
+.db-spark {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 48px;
+}
+.db-spark-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.db-spark-range {
+  fill: currentColor;
+  opacity: 0.16;
+}
+.db-past {
+  position: relative;
+  z-index: 1;
+}
+.db-dialog .db-past {
+  margin-top: 14px;
+}
+.db-plot {
+  position: relative;
+  min-height: 200px;
+}
+.db-plot-empty {
+  display: grid;
+  place-items: center;
+  min-height: 80px;
+}
+.db-tip {
+  position: absolute;
+  top: 0;
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: var(--fg);
+  color: var(--bg-panel);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.db-ranges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.db-ranges button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 15px;
+  font-weight: 500;
+}
+.db-ranges [aria-pressed='true'] {
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 6px;
+}
+.db-band {
+  position: relative;
+  height: 26px;
+  margin: 6px 0 2px;
+  border-radius: 4px;
+  overflow: hidden;
+  /* Where nothing is known there is only the outline. */
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.db-band i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--bg-sunken);
+}
+.db-band i[data-on] {
+  background: var(--fg-muted);
+}
+.db-band-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+}
+.db-tile:is([data-tone='stale'], [data-tone='offline']) .db-past {
+  opacity: 0.6;
+}
+
+/* What flows tell and ask */
+.db-notices {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 22px;
+}
+.db-notices:empty {
+  display: none;
+}
+.db-notice {
+  display: flex;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-panel);
+}
+.db-notice > .db-icon {
+  margin-top: 0.2em;
+}
+.db-notice > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.db-notice h2 {
+  font-weight: 600;
+}
+.db-notice p {
+  white-space: pre-line;
+}
+.db-notice small {
+  color: var(--fg-muted);
+}
+.db-notice .db-row {
+  margin: 10px 0 6px;
+}
+.db-notice[data-tone='question'] {
+  border: 2px solid var(--accent-text);
+}
+.db-notice[data-tone='warning'] {
+  border-color: transparent;
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+.db-notice[data-tone='alarm'] {
+  border-color: transparent;
+  background: var(--alarm);
+  color: var(--alarm-fg);
+}
+.db-notice:is([data-tone='warning'], [data-tone='alarm']) small {
+  color: inherit;
+}
+.db-notice[data-tone='alarm'] :focus-visible {
+  outline-color: currentColor;
+}
+.db-hide {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin: -6px -10px 0 0;
+}
+.db-notices .db-more {
+  justify-self: start;
+}
+
+/* Forms */
+.db-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+.db-form > div > label,
+.db-form legend {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 500;
+}
+.db-form small {
+  color: var(--fg-muted);
+  font-size: 14px;
+  font-weight: 400;
+}
+.db-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+.db-check small {
+  color: var(--fg-muted);
+}
+.db-check input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  accent-color: var(--accent-text);
+}
+.db-checks {
+  max-height: 180px;
+  margin-top: 6px;
+  overflow-y: auto;
+}
+.db-danger {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--danger);
+  color: var(--danger);
+}
+.db-solid {
+  background: var(--accent-text);
+  color: var(--bg-panel);
+}
+.db-source {
+  padding: 10px;
+  font-family: ui-monospace, monospace;
+  font-size: 14px;
+}
+
+/* Tables, pictures and custom tiles */
+.db-table {
+  position: relative;
+  z-index: 1;
+  max-height: 420px;
+  overflow: auto;
+  font-size: 15px;
+}
+.db-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.db-table :is(th, td) {
+  max-width: 320px;
+  padding: 8px 14px 8px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: break-word;
+}
+.db-table th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-panel);
+  color: var(--fg-muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.db-table [data-number] {
+  font-variant-numeric: tabular-nums;
+}
+.db-image {
+  width: 100%;
+  max-height: 70vh;
+  border-radius: 6px;
+  object-fit: contain;
+}
+.db-frame {
+  display: block;
+  width: 100%;
+  border: 0;
+}
+.db-plain::after {
+  content: none;
+}
+.db-tile:is([data-tone='stale'], [data-tone='offline']) :is(.db-table, .db-image, .db-frame) {
+  opacity: 0.45;
+}

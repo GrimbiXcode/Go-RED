@@ -18,10 +18,6 @@ func FlowStatusFromEngine(s engine.FlowStatus) FlowStatus {
 		return FlowStatusRunning
 	case engine.FlowStatusError:
 		return FlowStatusError
-	case engine.FlowStatusDeploying:
-		return FlowStatusDeploying
-	case engine.FlowStatusUndeploying:
-		return FlowStatusUndeploying
 	default:
 		return FlowStatus(s)
 	}
@@ -98,22 +94,16 @@ func ToWire(f *engine.Flow) Flow {
 		Order:       f.Order,
 		Nodes:       nodes,
 		Connections: connections,
+		Groups:      GroupsToWire(f.Groups),
 		Status:      FlowStatusFromEngine(f.Status),
 		Config: FlowConfig{
-			Timeout:        int(f.Config.Timeout.Seconds()),
 			MaxConcurrency: f.Config.MaxConcurrency,
-			RetryPolicy: RetryPolicy{
-				MaxRetries: f.Config.RetryPolicy.MaxRetries,
-				Backoff:    int(f.Config.RetryPolicy.Backoff.Seconds()),
-				MaxBackoff: int(f.Config.RetryPolicy.MaxBackoff.Seconds()),
-				RetryOn:    f.Config.RetryPolicy.RetryOn,
-			},
-			Environment: f.Config.Environment,
+			Environment:    f.Config.Environment,
 		},
 		CreatedAt:  f.CreatedAt.Format(time.RFC3339),
 		UpdatedAt:  f.UpdatedAt.Format(time.RFC3339),
 		DeployedAt: formatOptionalTime(f.DeployedAt),
-		Version:    f.Version,
+		Revision:   f.Revision(),
 	}
 }
 
@@ -153,7 +143,7 @@ func (req *FlowUpdateRequest) ApplyTo(f *engine.Flow) {
 	if req.Order != nil {
 		f.Order = *req.Order
 	}
-	if req.Name == nil && req.Description == nil && req.Nodes == nil && req.Connections == nil && req.Config == nil {
+	if req.Name == nil && req.Description == nil && req.Nodes == nil && req.Connections == nil && req.Groups == nil && req.Config == nil {
 		// Moving a tab is not an edit of the flow.
 		return
 	}
@@ -177,9 +167,14 @@ func (req *FlowUpdateRequest) ApplyTo(f *engine.Flow) {
 		}
 		f.Connections = conns
 	}
+	if req.Groups != nil {
+		f.Groups = GroupsFromWire(req.Groups)
+	}
 	if req.Config != nil {
-		f.Config.Timeout = time.Duration(req.Config.Timeout) * time.Second
 		f.Config.MaxConcurrency = req.Config.MaxConcurrency
+		if f.Config.Environment == nil && len(req.Config.Environment) > 0 {
+			f.Config.Environment = make(map[string]string, len(req.Config.Environment))
+		}
 		for k, v := range req.Config.Environment {
 			f.Config.Environment[k] = v
 		}
@@ -203,39 +198,10 @@ func PopulateFromWire(f *engine.Flow, wire Flow) {
 	for i, c := range wire.Connections {
 		f.Connections[i] = ConnectionFromWire(c)
 	}
+	f.Groups = GroupsFromWire(wire.Groups)
 
-	f.Config.Timeout = time.Duration(wire.Config.Timeout) * time.Second
 	f.Config.MaxConcurrency = wire.Config.MaxConcurrency
-	f.Config.RetryPolicy = engine.RetryPolicy{
-		MaxRetries: wire.Config.RetryPolicy.MaxRetries,
-		Backoff:    time.Duration(wire.Config.RetryPolicy.Backoff) * time.Second,
-		MaxBackoff: time.Duration(wire.Config.RetryPolicy.MaxBackoff) * time.Second,
-		RetryOn:    wire.Config.RetryPolicy.RetryOn,
-	}
 	if wire.Config.Environment != nil {
 		f.Config.Environment = wire.Config.Environment
 	}
-}
-
-// MessageToWire converts an engine Message to its canonical wire
-// representation.
-func MessageToWire(m *engine.Message) Message {
-	return Message{
-		ID:        m.ID,
-		FlowID:    m.FlowID,
-		Payload:   m.Payload,
-		Metadata:  m.Metadata,
-		Path:      m.Path,
-		Timestamp: m.Timestamp.Format(time.RFC3339),
-	}
-}
-
-// MessagesToWire converts a slice of engine Messages to their canonical
-// wire representation.
-func MessagesToWire(msgs []engine.Message) []Message {
-	wire := make([]Message, len(msgs))
-	for i, m := range msgs {
-		wire[i] = MessageToWire(&m)
-	}
-	return wire
 }

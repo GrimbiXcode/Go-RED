@@ -169,6 +169,14 @@ describe('dynamic ports', () => {
     expect(outputPortsFor({ ...switchMeta, outputsFrom: undefined }, {})).toEqual(switchMeta.outputs);
   });
 
+  it('takes the port count from a number property, min while it is missing', () => {
+    const meta = { ...switchMeta, outputsFrom: { property: 'outputs', min: 1 } };
+    expect(outputPortIds(meta, { outputs: 3 })).toEqual(['0', '1', '2']);
+    expect(outputPortIds(meta, {})).toEqual(['0']);
+    expect(outputPortIds(meta, { outputs: 0 })).toEqual([]);
+    expect(outputPortsFor(meta, { outputs: 2 }).map((p) => p.name)).toEqual(['1', '2']);
+  });
+
   it('renders label templates with nested paths and falls back to the index', () => {
     expect(renderPortLabel('{{a.b}}', { a: { b: 'x' } }, 0)).toBe('x');
     expect(renderPortLabel('{{missing}}', {}, 4)).toBe('5');
@@ -197,5 +205,12 @@ describe('renderMarkdown', () => {
     expect(html).toContain('<ul><li>one</li><li>two</li></ul>');
     expect(html).toContain('<pre><code>let a = 1 &lt; 2;</code></pre>');
     expect(html).not.toContain('<script');
+  });
+
+  it('accepts a timestamp in milliseconds, which is stored as an empty format', () => {
+    const value = prop({ type: 'object', widget: 'typedInput', typedInput: { types: ['date', 'str'] } });
+    const problems = (config: Record<string, unknown>) => validateConfig({ properties: { value }, required: ['value'] }, config, (key) => key);
+    expect(problems({ value: { type: 'date', value: '' } })).toEqual({});
+    expect(problems({ value: { type: 'str', value: '' } })).toEqual({ value: 'validation.required' });
   });
 });
