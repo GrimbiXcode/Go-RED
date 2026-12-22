@@ -779,11 +779,11 @@ string → text), so older schemas keep working.
 |---|---|
 | `label`, `description`, `placeholder` | caption, help text under the field, input placeholder |
 | `group`, `order` | section heading and sort position |
-| `widget` | `text`, `textarea`, `number`, `boolean`, `select`, `typedInput`, `code`, `list`, `keyValue`, `credential`, `duration`, `json`, `stringList`, `nodeSelect`, `time` (`HH:MM`), `weekdays` (checkboxes, stored as a cron list) |
+| `widget` | `text`, `textarea`, `number`, `boolean`, `select`, `typedInput`, `code`, `list`, `keyValue`, `credential`, `duration`, `json`, `stringList`, `nodeSelect`, `time` (`HH:MM`), `weekdays` (checkboxes, stored as a cron list), `dashboard` (ID of a dashboard, empty for all), `point` (path of a data point, suggests the existing ones) |
 | `options` | labelled choices for `select` (`enum` is the unlabelled form) |
 | `language` | syntax of a `code` field: `javascript`, `json`, `mustache`, `text` |
 | `unit` | unit a `duration` value is stored in: `ms`, `s` or `min` (the widget converts) |
-| `typedInput` | `{types, default?}`; types are `msg`, `flow`, `global` (stored as `{type, path}`) and `str`, `num`, `bool`, `json`, `bin`, `re`, `date`, `jsonata`, `env` (stored as `{type, value}`); see *Typed values* below |
+| `typedInput` | `{types, default?}`; types are `msg`, `flow`, `global` (stored as `{type, path}`) and `str`, `num`, `bool`, `json`, `bin`, `re`, `date`, `jsonata`, `env` (stored as `{type, value}`); the type `""` offers "nothing"; see *Typed values* below |
 | `items` | schema of one element of a `list` array |
 | `nodeTypes`, `multiple` | `nodeSelect` offers nodes of these types from the same flow; with `multiple` the value is an array of IDs |
 | `crossFlow` | `nodeSelect` also offers the `link in` nodes of other flows (`GET /api/links`), stored as `flowId:nodeId` |
@@ -791,7 +791,8 @@ string → text), so older schemas keep working.
 
 ### Typed values
 
-A typed value is `{type, value}` (a location is `{type, path}`). What
+A typed value is `{type, value}` (a location is `{type, path}`; a value of
+type `msg`, `flow` or `global` may have `path` instead of `value`). What
 each type resolves to when the node runs:
 
 | Type | `value` | Result |

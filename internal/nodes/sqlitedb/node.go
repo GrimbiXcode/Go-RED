@@ -148,7 +148,8 @@ func init() {
 			Properties: map[string]registry.Property{
 				"db": {
 					Type: "string", Label: "Database", Order: 1, Widget: registry.WidgetText, Default: "",
-					Description: "Path of the file, or :memory: for a database that is gone after undeploy", Placeholder: "/data/sensors.db",
+					Placeholder: "/data/sensors.db",
+					Description: ":memory: is lost on undeploy",
 				},
 				"mode": {
 					Type: "string", Label: "Mode", Order: 2, Widget: registry.WidgetSelect, Default: "RWC",

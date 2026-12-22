@@ -2,11 +2,12 @@ package execnode
 
 import (
 	"context"
-	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -214,4 +215,15 @@ func TestNode_Receive_StderrCaptured(t *testing.T) {
 	assert.NotEqual(t, float64(0), output["exitCode"])
 	stderr, _ := output["stderr"].(string)
 	assert.True(t, strings.TrimSpace(stderr) != "", "expected some stderr output")
+}
+
+func TestNode_Start_ShowsThatTheServerDisabledIt(t *testing.T) {
+	for _, tt := range []struct{ enabled, want string }{{"", "disabled on the server"}, {"1", ""}} {
+		t.Setenv(enableEnvVar, tt.enabled)
+		bus, got := registry.NewEventBus(), ""
+		bus.OnStatus(func(evt registry.NodeStatusEvent) { got = evt.Status.Text })
+		rt := nodetest.Runtime(&nodetest.Recorder{}, registry.RuntimeOptions{NodeID: "x", Events: bus})
+		require.NoError(t, (&Node{Command: "echo"}).Start(nodetest.Context(rt), nil))
+		assert.Equal(t, tt.want, got)
+	}
 }

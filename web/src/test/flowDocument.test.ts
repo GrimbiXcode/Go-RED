@@ -45,6 +45,8 @@ describe('flowDocument', () => {
     expect(doc.nodes.d).toBeUndefined();
     expect(next.connections).toBe(doc.connections);
     expect(addNode(doc, createNode('a', 'debug', { x: 0, y: 0 }))).toBeNull();
+    // Without repeat an inject node means an interval, as before the repeat modes.
+    expect(createNode('i', 'inject', { x: 0, y: 0 }).config).toEqual({ repeat: 'none' });
   });
 
   it('adds nodes with their ids and only new connections between known nodes', () => {

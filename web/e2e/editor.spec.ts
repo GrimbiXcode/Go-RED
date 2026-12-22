@@ -268,8 +268,10 @@ test.describe('flow editor', () => {
     await page.locator('.react-flow__node[data-id="h1"]').dblclick();
     const tray = page.getByTestId('node-config');
     await expect(tray.getByTestId('config-done')).toBeDisabled();
+    await tray.getByPlaceholder('/users/:id').focus();
+    await tray.getByPlaceholder('/users/:id').blur();
     await expect(tray.getByTestId('field-error')).toHaveText('Required');
-    await tray.getByPlaceholder('/hook').fill('/e2e-hook');
+    await tray.getByPlaceholder('/users/:id').fill('/e2e-hook');
     await expect(tray.getByTestId('config-done')).toBeEnabled();
     await tray.getByTestId('config-done').click();
     await waitForSaved(page);

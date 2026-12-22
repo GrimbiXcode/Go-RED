@@ -26,7 +26,7 @@ Registered type, package and interfaces (`I` = `InputNode`, `S` = `Starter`,
 |---|---|
 | `input` | `inject` (I S C) |
 | `output` | `debug` (I) |
-| `function` | `function` (I S C, goja), `change` (I), `range` → `rangenode` (I), `rbe` (I), `template` (I), `delay` (I S C), `trigger` (I C), `exec` → `execnode` (I) |
+| `function` | `function` (I S C, goja), `change` (I), `range` → `rangenode` (I), `rbe` (I), `template` (I), `delay` (I S C), `trigger` (I C), `exec` → `execnode` (I S) |
 | `parser` | `json` → `jsonnode`, `yaml` → `yamlnode`, `csv` → `csvnode`, `xml` → `xmlnode`, `html` → `htmlnode` (all I) |
 | `flow-control` | `junction` (I), `comment` (–), `catch` (S R), `status` (S R), `complete` (S R), `link in` → `linkin` (I, via Deliver), `link out` → `linkout` (I), `link call` → `linkcall` (I C), `switch` → `switchnode` (I), `split` (I), `join` (I C), `sort` → `sortnode` (I), `batch` (I S C) |
 | `storage` | `file` (I), `file in` → `filein` (I), `watch` (S), `sqlite` → `sqlitenode` (I) |
@@ -148,7 +148,7 @@ Every registered node must pass `NodeMetadata.Check()` and have `Help` (Markdown
 `WidgetDuration` needs `Unit`, `WidgetCode` needs `Language`, `WidgetTypedInput` is
 `Type: "object"`, `WidgetList`/`WidgetStringList` are `Type: "array"`,
 `WidgetKeyValue`/`WidgetJSON` are `object` or `array`. A node's own `Default`s must pass
-`Schema.Validate`, except required placeholders (empty URL, port 0). `Icon` is a Lucide
+`Schema.Validate`, except required placeholders (empty URL); field texts stay under 61 characters, list item fields have none. `Icon` is a Lucide
 name from the set in `web/src/components/icons.ts`; add the icon there in the same
 change if it is new. Category colours live in the frontend and are keyed by the
 category string, so a new category needs a frontend change too.

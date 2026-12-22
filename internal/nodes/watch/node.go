@@ -172,7 +172,6 @@ func init() {
 			Properties: map[string]registry.Property{
 				"files": {
 					Type:        "string",
-					Description: "Comma-separated list of files/directories to watch",
 					Default:     "",
 					Label:       "Files or directories",
 					Placeholder: "/var/log/app, /etc/app.conf",
@@ -181,16 +180,16 @@ func init() {
 				},
 				"recursive": {
 					Type:        "boolean",
-					Description: "Also watch subdirectories that exist when the node starts",
 					Default:     false,
 					Label:       "Include subdirectories",
 					Order:       2,
 					Widget:      "boolean",
+					Description: "Folders created later are not watched",
 				},
 			},
 			Required: []string{"files"},
 		},
-		Help: "**Watches files or directories** and emits a message for every change, with `msg.payload` set to the changed path and `msg.event` to the kind of change.",
+		Help: "**Watches files or directories** and emits a message for every change, with `msg.payload` set to the changed path and `msg.event` to the kind of change.\n\nSeveral paths are separated by commas. Subfolders that are created later are not watched.",
 		Icon: "eye",
 		Tags: []string{"storage", "watch", "file", "inotify"},
 	})

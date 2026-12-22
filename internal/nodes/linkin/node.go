@@ -32,7 +32,7 @@ func init() {
 		ID:          "link in",
 		Type:        "link in",
 		Name:        "Link In",
-		Description: "Entry point for Link Out and Link Call nodes, also from other flows; has no input port of its own",
+		Description: "Entry point for Link Out and Link Call nodes, also from other flows",
 		Category:    "flow-control",
 		Inputs:      []registry.Port{},
 		Outputs: []registry.Port{

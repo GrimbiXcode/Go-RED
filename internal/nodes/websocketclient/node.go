@@ -241,7 +241,7 @@ func init() {
 		ID:          "websocket-client",
 		Type:        "websocket-client",
 		Name:        "WebSocket Client",
-		Description: "Outgoing WebSocket connection to a remote URL (auto-reconnecting), referenced by ID from websocket in/out",
+		Description: "Outgoing WebSocket connection, reconnects on its own",
 		Category:    "config",
 		Inputs:      []registry.Port{},
 		Outputs:     []registry.Port{},
@@ -249,7 +249,6 @@ func init() {
 			Properties: map[string]registry.Property{
 				"url": {
 					Type:        "string",
-					Description: "WebSocket URL to connect to, e.g. ws://example.com/socket",
 					Default:     "",
 					Label:       "URL",
 					Placeholder: "ws://host:port/path",

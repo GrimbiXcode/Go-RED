@@ -502,7 +502,7 @@ func init() {
 		ID:          "inject",
 		Type:        "inject",
 		Name:        "Inject",
-		Description: "Injects a message into a flow",
+		Description: "Injects a message by hand or on a schedule",
 		Category:    "input",
 		Inputs: []registry.Port{
 			{ID: "input", Name: "Input", Description: "Trigger input (optional)", Required: false},
@@ -513,20 +513,18 @@ func init() {
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
 				"payload": {
-					Type:        "object",
-					Description: "The data to inject",
-					Default:     map[string]interface{}{"payload": ""},
-					Label:       "Message",
-					Order:       1,
-					Widget:      registry.WidgetJSON,
+					Type:    "object",
+					Default: map[string]interface{}{"payload": ""},
+					Label:   "Message",
+					Order:   1,
+					Widget:  registry.WidgetJSON,
 				},
 				"props": {
-					Type:        "array",
-					Description: `Message properties set each time the node fires, [{"property":"payload","value":{"type":"date","value":""}}]`,
-					Default:     []interface{}{},
-					Label:       "Properties",
-					Order:       2,
-					Widget:      registry.WidgetList,
+					Type:    "array",
+					Default: []interface{}{},
+					Label:   "Properties",
+					Order:   2,
+					Widget:  registry.WidgetList,
 					Items: &registry.Schema{
 						Properties: map[string]registry.Property{
 							"property": {
@@ -549,24 +547,22 @@ func init() {
 					},
 				},
 				"topic": {
-					Type:        "string",
-					Description: "Optional topic for the message",
-					Default:     "",
-					Label:       "Topic",
-					Order:       3,
-					Widget:      registry.WidgetText,
+					Type:    "string",
+					Default: "",
+					Label:   "Topic",
+					Order:   3,
+					Widget:  registry.WidgetText,
 				},
 				"repeat": {
-					Type:        "string",
-					Description: "When to inject automatically",
-					Default:     RepeatInterval,
-					Enum:        []string{RepeatNone, RepeatInterval, RepeatTime, RepeatBetween, RepeatCron},
+					Type:    "string",
+					Default: RepeatInterval,
+					Enum:    []string{RepeatNone, RepeatInterval, RepeatTime, RepeatBetween, RepeatCron},
 					Options: []registry.Option{
-						{Value: RepeatNone, Label: "none"},
-						{Value: RepeatInterval, Label: "interval"},
-						{Value: RepeatTime, Label: "at a specific time"},
-						{Value: RepeatBetween, Label: "interval between times"},
-						{Value: RepeatCron, Label: "cron expression"},
+						{Value: RepeatNone, Label: "Never"},
+						{Value: RepeatInterval, Label: "At an interval"},
+						{Value: RepeatTime, Label: "At a specific time"},
+						{Value: RepeatBetween, Label: "At an interval between two times"},
+						{Value: RepeatCron, Label: "Cron expression"},
 					},
 					Label:  "Repeat",
 					Order:  4,
@@ -574,7 +570,6 @@ func init() {
 				},
 				"interval": {
 					Type:        "number",
-					Description: "Time between injections in ms (0 = never)",
 					Default:     0,
 					Min:         base.FloatPtr(0),
 					Label:       "Every",
@@ -582,10 +577,10 @@ func init() {
 					Widget:      registry.WidgetDuration,
 					Unit:        "ms",
 					VisibleWhen: repeatIs(RepeatInterval),
+					Description: "0 = never",
 				},
 				"at": {
 					Type:        "string",
-					Description: "Time of day, HH:MM (server time zone)",
 					Default:     "12:00",
 					Pattern:     `^([01]?\d|2[0-3]):[0-5]\d$`,
 					Placeholder: "HH:MM",
@@ -596,7 +591,6 @@ func init() {
 				},
 				"betweenEvery": {
 					Type:        "number",
-					Description: "Minutes between injections",
 					Default:     5,
 					Min:         base.FloatPtr(1),
 					Max:         base.FloatPtr(59),
@@ -607,7 +601,6 @@ func init() {
 				},
 				"betweenStart": {
 					Type:        "number",
-					Description: "First hour (0-23)",
 					Default:     8,
 					Min:         base.FloatPtr(0),
 					Max:         base.FloatPtr(23),
@@ -618,7 +611,6 @@ func init() {
 				},
 				"betweenEnd": {
 					Type:        "number",
-					Description: "End hour, exclusive (1-24)",
 					Default:     18,
 					Min:         base.FloatPtr(0),
 					Max:         base.FloatPtr(24),
@@ -629,7 +621,6 @@ func init() {
 				},
 				"days": {
 					Type:        "string",
-					Description: "Weekdays (server time zone)",
 					Default:     "*",
 					Pattern:     `^(\*|[0-7](-[0-7])?(,[0-7](-[0-7])?)*)$`,
 					Placeholder: "*",
@@ -640,7 +631,6 @@ func init() {
 				},
 				"crontab": {
 					Type:        "string",
-					Description: "Cron expression as in Node-RED (cronosjs): [second] minute hour day-of-month month day-of-week [year], with L, W, # and @daily etc.",
 					Default:     "",
 					Placeholder: "*/5 * * * *",
 					Label:       "Cron",
@@ -649,16 +639,14 @@ func init() {
 					VisibleWhen: repeatIs(RepeatCron),
 				},
 				"injectOnce": {
-					Type:        "boolean",
-					Description: "Inject once when the flow is deployed",
-					Default:     false,
-					Label:       "Inject once after deploy",
-					Order:       12,
-					Widget:      registry.WidgetBoolean,
+					Type:    "boolean",
+					Default: false,
+					Label:   "Inject once after deploy",
+					Order:   12,
+					Widget:  registry.WidgetBoolean,
 				},
 				"onceDelay": {
 					Type:        "number",
-					Description: "Delay before the first injection after deploy",
 					Default:     0,
 					Min:         base.FloatPtr(0),
 					Label:       "after",
@@ -670,9 +658,9 @@ func init() {
 			},
 		},
 		Help: "**Starts a flow by hand or on a schedule.** Click the button on the node to inject the message now. " +
-			"*Repeat* injects automatically: on an *interval*, *at a specific time* on chosen weekdays, every few minutes *between* two hours, " +
-			"or on a *cron* expression (`minute hour day month weekday`, optionally with a leading seconds field). " +
-			"Times use the server's time zone. The message is given as JSON, e.g. `{\"payload\": \"tick\"}`.",
+			"*Repeat* injects automatically: *at an interval*, *at a specific time* on chosen weekdays, every few minutes *between* two hours, " +
+			"or on a *cron* expression (`minute hour day month weekday`, optionally with a leading seconds and a trailing year field; `L`, `W`, `#` and `@daily` work as in Node-RED). " +
+			"Times use the server's time zone. The message is given as JSON, e.g. `{\"payload\": \"tick\"}`; *Properties* are set on top of it, and *Topic* last.",
 		Icon: "circle-play",
 		Tags: []string{"input", "inject", "trigger", "cron", "schedule"},
 	})

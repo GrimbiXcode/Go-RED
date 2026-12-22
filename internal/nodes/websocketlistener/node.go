@@ -203,7 +203,7 @@ func init() {
 		ID:          "websocket-listener",
 		Type:        "websocket-listener",
 		Name:        "WebSocket Listener",
-		Description: "Server-side WebSocket endpoint on the shared http-in listener, referenced by ID from websocket in/out",
+		Description: "WebSocket endpoint of this server",
 		Category:    "config",
 		Inputs:      []registry.Port{},
 		Outputs:     []registry.Port{},
@@ -211,7 +211,6 @@ func init() {
 			Properties: map[string]registry.Property{
 				"path": {
 					Type:        "string",
-					Description: "WebSocket endpoint path, e.g. /ws/echo",
 					Default:     "",
 					Label:       "Path",
 					Placeholder: "/ws",

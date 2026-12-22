@@ -80,6 +80,15 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 	return nil
 }
 
+// Start implements registry.Starter: it shows on the node when the server
+// does not allow it to run commands. The flow still starts.
+func (n *Node) Start(ctx context.Context, _ registry.Output) error {
+	if rt, ok := base.Runtime(ctx); ok && os.Getenv(enableEnvVar) == "" {
+		rt.Status(registry.Status{Fill: "red", Shape: "ring", Text: "disabled on the server"})
+	}
+	return nil
+}
+
 // run executes the command for msg and returns msg with the results.
 func (n *Node) run(parent context.Context, msg registry.Msg) (registry.Msg, error) {
 	if os.Getenv(enableEnvVar) == "" {
@@ -241,7 +250,7 @@ func init() {
 		ID:          "exec",
 		Type:        "exec",
 		Name:        "Exec",
-		Description: "Runs a fixed external command (argv-based, never via a shell) and returns stdout/stderr/exit code. Disabled unless GORED_ENABLE_EXEC is set on the server - see package docs for the full security rationale.",
+		Description: "Runs a system command. Needs GORED_ENABLE_EXEC on the server.",
 		Category:    "function",
 		Inputs: []registry.Port{
 			{ID: "input", Name: "Input", Description: "Message that triggers the command", Required: true},
@@ -253,7 +262,6 @@ func init() {
 			Properties: map[string]registry.Property{
 				"command": {
 					Type:        "string",
-					Description: "Executable name or path (never taken from the message)",
 					Default:     "",
 					Label:       "Command",
 					Placeholder: "/usr/bin/uptime",
@@ -261,35 +269,32 @@ func init() {
 					Widget:      "text",
 				},
 				"args": {
-					Type:        "array",
-					Description: "Fixed extra arguments, in order",
-					Default:     []interface{}{},
-					Label:       "Arguments",
-					Order:       2,
-					Widget:      "stringList",
+					Type:    "array",
+					Default: []interface{}{},
+					Label:   "Arguments",
+					Order:   2,
+					Widget:  "stringList",
 				},
 				"appendPayload": {
-					Type:        "boolean",
-					Description: "Append msg.payload (string or array of strings) as trailing arguments",
-					Default:     false,
-					Label:       "Append msg.payload as extra argument",
-					Order:       3,
-					Widget:      "boolean",
+					Type:    "boolean",
+					Default: false,
+					Label:   "Append msg.payload as extra argument",
+					Order:   3,
+					Widget:  "boolean",
 				},
 				"timeoutMs": {
-					Type:        "number",
-					Description: "Maximum run time in milliseconds",
-					Default:     float64(30000),
-					Min:         base.FloatPtr(0),
-					Label:       "Timeout",
-					Order:       4,
-					Widget:      "duration",
-					Unit:        "ms",
+					Type:    "number",
+					Default: float64(30000),
+					Min:     base.FloatPtr(0),
+					Label:   "Timeout",
+					Order:   4,
+					Widget:  "duration",
+					Unit:    "ms",
 				},
 			},
 			Required: []string{"command"},
 		},
-		Help: "**Runs a system command** and emits its output: `msg.payload` is stdout, `msg.stderr` and `msg.rc` carry stderr and the exit code.",
+		Help: "**Runs a system command** and emits its output: `msg.payload` is stdout, `msg.stderr` and `msg.exitCode` carry stderr and the exit code.\n\nThe command is never taken from the message and runs without a shell; every argument is passed as it is. *Append msg.payload* takes a string or an array of strings. The node only runs when the environment variable `GORED_ENABLE_EXEC` is set on the server.",
 		Icon: "terminal",
 		Tags: []string{"function", "exec", "command", "shell"},
 	})

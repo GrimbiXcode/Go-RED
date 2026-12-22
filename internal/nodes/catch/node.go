@@ -87,7 +87,7 @@ func init() {
 		ID:          "catch",
 		Type:        "catch",
 		Name:        "Catch",
-		Description: "Fires with an error-augmented message when another node in this flow fails",
+		Description: "Catches errors of other nodes in this flow",
 		Category:    "flow-control",
 		Inputs:      []registry.Port{},
 		Outputs: []registry.Port{
@@ -96,13 +96,12 @@ func init() {
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
 				"scope": {
-					Type:        "array",
-					Description: "Node IDs to catch errors from; empty catches every node in this flow",
-					Default:     []interface{}{},
-					Label:       "Scope",
-					Order:       1,
-					Widget:      "nodeSelect",
-					Multiple:    true,
+					Type:     "array",
+					Default:  []interface{}{},
+					Label:    "Only these nodes (none = all)",
+					Order:    1,
+					Widget:   "nodeSelect",
+					Multiple: true,
 				},
 			},
 		},

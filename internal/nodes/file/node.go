@@ -214,26 +214,23 @@ func init() {
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
 				"filename": {
-					Type:        "object",
-					Description: `Path to write, e.g. {"type":"str","value":"/tmp/out.txt"}`,
-					Default:     map[string]interface{}{"type": "str", "value": ""},
-					Label:       "File name",
-					Order:       1,
-					Widget:      "typedInput",
-					TypedInput:  &registry.TypedInputOptions{Types: registry.ValueTypes, Default: "str"},
+					Type:       "object",
+					Default:    map[string]interface{}{"type": "str", "value": ""},
+					Label:      "File name",
+					Order:      1,
+					Widget:     "typedInput",
+					TypedInput: &registry.TypedInputOptions{Types: registry.ValueTypes, Default: "str"},
 				},
 				"action": {
-					Type:        "string",
-					Description: "append, overwrite, or delete",
-					Default:     "append",
-					Label:       "Action",
-					Order:       2,
-					Widget:      "select",
-					Options:     []registry.Option{{Value: "append", Label: "Append to file"}, {Value: "overwrite", Label: "Overwrite file"}, {Value: "delete", Label: "Delete file"}},
+					Type:    "string",
+					Default: "append",
+					Label:   "Action",
+					Order:   2,
+					Widget:  "select",
+					Options: []registry.Option{{Value: "append", Label: "Append to file"}, {Value: "overwrite", Label: "Overwrite file"}, {Value: "delete", Label: "Delete file"}},
 				},
 				"appendNewline": {
 					Type:        "boolean",
-					Description: "Append a newline after the written payload",
 					Default:     false,
 					Label:       "Append newline",
 					Order:       3,
@@ -242,7 +239,6 @@ func init() {
 				},
 				"createDir": {
 					Type:        "boolean",
-					Description: "Create the parent directory if it doesn't exist",
 					Default:     false,
 					Label:       "Create directory if missing",
 					Order:       4,
@@ -251,7 +247,6 @@ func init() {
 				},
 				"encoding": {
 					Type:        "string",
-					Description: "utf8 (payload written as-is) or base64 (payload is a base64 string, decoded before writing)",
 					Default:     "utf8",
 					Label:       "Encoding",
 					Order:       5,
@@ -262,7 +257,7 @@ func init() {
 			},
 			Required: []string{"filename", "action"},
 		},
-		Help: "**Writes `msg.payload` to a file**, appending or overwriting, or deletes the file. The file name can come from the message.",
+		Help: "**Writes `msg.payload` to a file**, appending or overwriting, or deletes the file. The file name can come from the message.\n\n*Base64* decodes the payload, a Base64 string, before writing.",
 		Icon: "save",
 		Tags: []string{"storage", "file", "write"},
 	})

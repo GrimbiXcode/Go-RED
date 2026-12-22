@@ -151,13 +151,13 @@ func init() {
 	properties := map[string]registry.Property{
 		"to": {
 			Type: "string", Label: "To", Order: 1, Widget: registry.WidgetText, Default: "", Placeholder: "msg.to",
-			Description: "Recipients, separated by commas; empty uses msg.to, msg.cc, msg.bcc and msg.replyTo",
+			Description: "Comma-separated. Empty: msg.to, msg.cc, msg.bcc",
 		},
 		"server": {Type: "string", Label: "Server", Group: "Server", Order: 2, Widget: registry.WidgetText, Default: "", Placeholder: "smtp.example.org"},
 		"port":   {Type: "number", Label: "Port", Group: "Server", Order: 3, Widget: registry.WidgetNumber, Default: 465.0, Min: base.FloatPtr(1), Max: base.FloatPtr(65535)},
 		"secure": {
 			Type: "boolean", Label: "TLS from the start", Group: "Server", Order: 4, Widget: registry.WidgetBoolean, Default: true,
-			Description: "Usually on for port 465 and off for 587, where STARTTLS is used if the server offers it",
+			Description: "Port 465: on. Port 587: off (STARTTLS)",
 		},
 		"tls": {Type: "boolean", Label: "Check the server's certificate", Group: "Server", Order: 5, Widget: registry.WidgetBoolean, Default: true},
 	}
@@ -173,6 +173,7 @@ func init() {
 		Inputs:       []registry.Port{{ID: "input", Name: "Input", Description: "Message to send", Required: true}},
 		ConfigSchema: registry.Schema{Properties: properties, Required: []string{"server", "port"}},
 		Help: "**Sends an e-mail** with `msg.payload` as the text and `msg.topic` as the subject.\n\n" +
+			"- `msg.to`, `msg.cc`, `msg.bcc` and `msg.replyTo` hold the recipients when *To* is empty.\n" +
 			"- HTML in the payload is sent as HTML; `msg.plaintext` is then the text version.\n" +
 			"- A buffer is sent as an attachment named `msg.filename`, with `msg.description` as the text.\n" +
 			"- `msg.attachments`: `{filename, content, contentType, cid}` or an array of them. `content` is text or a buffer; `encoding: \"base64\"` decodes text. Files are not read from a `path`.\n" +

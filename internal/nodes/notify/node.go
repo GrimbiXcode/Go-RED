@@ -104,25 +104,22 @@ func init() {
 			Properties: map[string]registry.Property{
 				"title": {
 					Type: "string", Label: "Title", Order: 1, Widget: registry.WidgetText, Default: "",
-					Description: "Short heading, optional",
 				},
 				"text": {
 					Type: "object", Label: "Text", Order: 2, Widget: registry.WidgetTypedInput,
-					Description: "What to show. An empty text takes the notice back",
-					Default:     map[string]any{"type": "msg", "value": "payload"},
-					TypedInput:  &registry.TypedInputOptions{Types: registry.ValueTypes, Default: "msg"},
+					Default:    map[string]any{"type": "msg", "value": "payload"},
+					TypedInput: &registry.TypedInputOptions{Types: registry.ValueTypes, Default: "msg"},
 				},
 				"level": {
 					Type: "string", Label: "Level", Order: 3, Widget: registry.WidgetSelect, Default: "info",
-					Description: "Warnings and alarms count in the headline of the dashboard",
 					Options: []registry.Option{
 						{Value: "info", Label: "Information"}, {Value: "warning", Label: "Warning"},
-						{Value: "alarm", Label: "Alarm"}, {Value: levelFromMsg, Label: "from msg.level"},
+						{Value: "alarm", Label: "Alarm"}, {Value: levelFromMsg, Label: "From msg.level"},
 					},
 				},
 				"seconds": {
 					Type: "number", Label: "Show for", Order: 4, Widget: registry.WidgetDuration, Unit: "s", Default: 60, Min: base.FloatPtr(0),
-					Description: "0 shows it until an empty text or a new notice with the same topic comes",
+					Description: "0 = until replaced or taken back",
 				},
 				"dashboard": base.DashboardProperty(5),
 				"user":      base.AudienceUserProperty(6),
@@ -133,7 +130,7 @@ func init() {
 - **Text**: what to show, normally ` + "`msg.payload`" + `. An **empty text takes the notice back**.
 - ` + "`msg.topic`" + `: a notice with the same topic replaces the one before, so a state that lasts is one notice and not many.
 - **Level**: a warning or an alarm colours the notice and counts in the headline. ` + "`msg.level`" + ` can hold ` + "`info`, `warning` or `alarm`" + `.
-- **Dashboard** and **User**: who sees it; empty means everybody. The user can also be a paired device. Without a login nobody has a name, so a notice for a user reaches nobody.
+- **Dashboard** and **User or device**: who sees it; empty means everybody. The user can also be a paired device. Without a login nobody has a name, so a notice for a user reaches nobody.
 
 People can close a notice, on their own screen only. All notices of this node end when it stops, also with a new deploy, and are not kept over a restart. There is no notification on a locked phone: the dashboard has to be open.`,
 		Icon: "message-square-warning",

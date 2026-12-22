@@ -109,7 +109,7 @@ func init() {
 		ID:          "websocket out",
 		Type:        "websocket out",
 		Name:        "WebSocket out",
-		Description: "Sends msg.payload through a websocket-listener or websocket-client config node",
+		Description: "Sends msg.payload over a WebSocket connection",
 		Category:    "network",
 		Inputs: []registry.Port{
 			{ID: "input", Name: "Input", Description: "Message to send", Required: true},
@@ -120,13 +120,12 @@ func init() {
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
 				"server": {
-					Type:        "string",
-					Description: "ID of an existing websocket-listener or websocket-client config node",
-					Default:     "",
-					Label:       "Connection",
-					Order:       1,
-					Widget:      "nodeSelect",
-					NodeTypes:   []string{"websocket-listener", "websocket-client"},
+					Type:      "string",
+					Default:   "",
+					Label:     "Connection",
+					Order:     1,
+					Widget:    "nodeSelect",
+					NodeTypes: []string{"websocket-listener", "websocket-client"},
 				},
 			},
 			Required: []string{"server"},

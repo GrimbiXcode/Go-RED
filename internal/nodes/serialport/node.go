@@ -220,11 +220,11 @@ func init() {
 	sel := func(label, group string, order int, def string, options ...registry.Option) registry.Property {
 		return registry.Property{Type: "string", Label: label, Group: group, Order: order, Widget: registry.WidgetSelect, Default: def, Options: options}
 	}
-	text := func(label, group string, order int, def, description string) registry.Property {
-		return registry.Property{Type: "string", Label: label, Group: group, Order: order, Widget: registry.WidgetText, Default: def, Description: description}
+	text := func(label, group string, order int, def string) registry.Property {
+		return registry.Property{Type: "string", Label: label, Group: group, Order: order, Widget: registry.WidgetText, Default: def}
 	}
-	path := text("Port", "Connection", 1, "", "For example /dev/ttyUSB0 or COM3")
-	path.Placeholder = "/dev/ttyUSB0"
+	path := text("Port", "Connection", 1, "")
+	path.Placeholder = "/dev/ttyUSB0 or COM3"
 	err := registry.GetGlobalRegistry().RegisterFactory("serial-port", func() registry.Node { return &Node{} }, registry.NodeMetadata{
 		ID:          "serial-port",
 		Type:        "serial-port",
@@ -243,17 +243,17 @@ func init() {
 				"stopbits": sel("Stop bits", "Connection", 5, "1", registry.Option{Value: "1", Label: "1"}, registry.Option{Value: "1.5", Label: "1.5"}, registry.Option{Value: "2", Label: "2"}),
 				"dtr":      sel("DTR", "Connection", 6, "none", level...),
 				"rts":      sel("RTS", "Connection", 7, "none", level...),
-				"waitfor":  text("Start at", "Input", 8, "", "Ignore everything until this character arrives; empty begins at once"),
-				"out": sel("Split input", "Input", 9, SplitChar, registry.Option{Value: SplitChar, Label: "On a character"}, registry.Option{Value: SplitTime, Label: "Some time after the first byte"},
-					registry.Option{Value: SplitInterbyte, Label: "After a silence"}, registry.Option{Value: SplitCount, Label: "Into fixed lengths"}),
-				"newline":         text("At", "Input", 10, `\n`, `The character (\n, \r, \t, 0x0a), the time in ms, or the number of bytes`),
+				"waitfor":  text("Ignore input until", "Input", 8, ""),
+				"out": sel("Split input", "Input", 9, SplitChar, registry.Option{Value: SplitChar, Label: "On a character (\\n, 0x0a)"}, registry.Option{Value: SplitTime, Label: "After a time from the first byte (ms)"},
+					registry.Option{Value: SplitInterbyte, Label: "After a silence (ms)"}, registry.Option{Value: SplitCount, Label: "Into fixed lengths (bytes)"}),
+				"newline":         text("At", "Input", 10, `\n`),
 				"bin":             sel("Deliver", "Input", 11, "false", registry.Option{Value: "false", Label: "Text"}, registry.Option{Value: "bin", Label: "Binary buffers"}),
-				"addchar":         text("Add to output", "Output", 12, "", `Characters added to every message that is written, for example \n`),
+				"addchar":         text("Append to every message", "Output", 12, ""),
 				"responsetimeout": {Type: "number", Label: "Request timeout", Group: "Request", Order: 13, Widget: registry.WidgetDuration, Unit: "ms", Default: 10000.0, Min: base.FloatPtr(1)},
 			},
 			Required: []string{"serialport"},
 		},
-		Help: "**A serial port.** Nodes with the same settings share it, also in different flows. A port that is missing or unplugged is tried again every 5 seconds.\n\nThe server's user needs access to the device (on Linux usually the group `dialout`).",
+		Help: "**A serial port.** Nodes with the same settings share it, also in different flows. A port that is missing or unplugged is tried again every 5 seconds.\n\nThe server's user needs access to the device (on Linux usually the group `dialout`).\n\nCharacters are written as they are, as `\\n`, `\\r`, `\\t` or as a code like `0x0a`. *Ignore input until* waits for its character; empty begins at once.",
 	})
 	if err != nil {
 		panic(err)

@@ -14,6 +14,9 @@ export function ListWidget({ id, property, value, onChange, error, context, setI
   const items = Array.isArray(value) ? (value as Record<string, unknown>[]) : [];
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const itemSchema = property.items;
+  const type = context.flow?.nodes[context.nodeId ?? '']?.type;
+  // Every rule of a switch node owns an output.
+  const ownsOutput = context.nodeTypes.some((nodeType) => nodeType.type === type && nodeType.outputsFrom?.property === id);
 
   const update = (next: Record<string, unknown>[]) => onChange(next);
   const move = (from: number, to: number) => {
@@ -44,7 +47,7 @@ export function ListWidget({ id, property, value, onChange, error, context, setI
             <span className="cursor-grab select-none" title={t('widgets.drag')}>
               ⋮⋮
             </span>
-            <span className="flex-1 truncate">{itemTitle(item) || t('widgets.itemN', { n: index + 1 })}</span>
+            <span className="flex-1 truncate">{itemTitle(item) || t(ownsOutput ? 'widgets.outputN' : 'widgets.itemN', { n: index + 1 })}</span>
             <button type="button" className={smallButtonClass} onClick={() => move(index, index - 1)} disabled={index === 0} aria-label={t('widgets.moveUp')}>
               ↑
             </button>

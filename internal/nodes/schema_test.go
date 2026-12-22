@@ -85,6 +85,8 @@ func TestEveryNodeSchemaIsWellFormed(t *testing.T) {
 			assert.NotEmpty(t, meta.Help, "help text")
 			assert.NotEmpty(t, meta.Description, "description")
 
+			assertShortDescriptions(t, meta.ConfigSchema)
+
 			seenOrder := map[int]string{}
 			for name, prop := range meta.ConfigSchema.Properties {
 				assert.NotEmpty(t, prop.Label, "label of %s", name)
@@ -109,6 +111,21 @@ func TestEveryNodeSchemaIsWellFormed(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// assertShortDescriptions keeps the text under a field to what its label,
+// unit, placeholder and options cannot say (docs/NODE_DEVELOPMENT.md).
+func assertShortDescriptions(t *testing.T, schema registry.Schema) {
+	t.Helper()
+	for name, prop := range schema.Properties {
+		assert.LessOrEqual(t, len([]rune(prop.Description)), 60, "description of %s belongs into Help", name)
+		assert.NotContains(t, prop.Description, `{"`, "description of %s shows stored JSON", name)
+		if prop.Items != nil {
+			for item, p := range prop.Items.Properties {
+				assert.Empty(t, p.Description, "the editor does not show the description of %s.%s", name, item)
+			}
+		}
 	}
 }
 

@@ -97,13 +97,12 @@ func init() {
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
 				"scope": {
-					Type:        "array",
-					Description: "Node IDs to watch; empty watches every node in this flow",
-					Default:     []interface{}{},
-					Label:       "Scope",
-					Order:       1,
-					Widget:      "nodeSelect",
-					Multiple:    true,
+					Type:     "array",
+					Default:  []interface{}{},
+					Label:    "Only these nodes (none = all)",
+					Order:    1,
+					Widget:   "nodeSelect",
+					Multiple: true,
 				},
 			},
 		},

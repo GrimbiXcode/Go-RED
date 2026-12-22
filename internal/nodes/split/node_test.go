@@ -109,3 +109,12 @@ func TestNode_PartsDoNotShareNestedValues(t *testing.T) {
 	out[0]["meta"].(map[string]any)["k"] = "changed"
 	assert.Equal(t, "v", out[1]["meta"].(map[string]any)["k"])
 }
+
+func TestNode_StringMode_EscapedSeparator(t *testing.T) {
+	for _, separator := range []string{`\n`, "\n", ""} {
+		out, err := run(t, &Node{Property: payload, Separator: separator}, registry.Msg{"payload": "a\nb"})
+		require.NoError(t, err)
+		require.Len(t, out, 2, "separator %q", separator)
+		assert.Equal(t, "b", out[1]["payload"])
+	}
+}

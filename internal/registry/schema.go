@@ -26,6 +26,8 @@ const (
 	WidgetStringList = "stringList" // []string
 	WidgetNodeSelect = "nodeSelect" // ID of another node in the flow (or IDs, with Multiple)
 	WidgetTime       = "time"       // time of day, "HH:MM"
+	WidgetDashboard  = "dashboard"  // ID of a dashboard, "" for all
+	WidgetPoint      = "point"      // path of a data point, with the existing ones to pick from
 	WidgetWeekdays   = "weekdays"   // weekday checkboxes, stored as a cron list ("*", "1-5", "0,6")
 )
 
@@ -43,6 +45,8 @@ const (
 	TypedDate    = "date"
 	TypedBin     = "bin"
 	TypedRegexp  = "re"
+	// TypedNothing is the choice of no value; the node gets an empty type.
+	TypedNothing = ""
 )
 
 // PropertyRefTypes are the TypedInput types for a location (typedvalue.PropertyRef).
@@ -57,13 +61,14 @@ var (
 		WidgetSelect: true, WidgetTypedInput: true, WidgetCode: true, WidgetList: true,
 		WidgetKeyValue: true, WidgetCredential: true, WidgetDuration: true, WidgetJSON: true,
 		WidgetStringList: true, WidgetNodeSelect: true, WidgetTime: true, WidgetWeekdays: true,
+		WidgetDashboard: true, WidgetPoint: true,
 	}
 	knownLanguages  = map[string]bool{"javascript": true, "json": true, "mustache": true, "text": true}
 	knownUnits      = map[string]bool{"ms": true, "s": true, "min": true}
 	knownTypedTypes = map[string]bool{
 		TypedMsg: true, TypedFlow: true, TypedGlobal: true, TypedString: true,
 		TypedNumber: true, TypedBool: true, TypedJSON: true, TypedEnv: true,
-		TypedJSONata: true, TypedDate: true, TypedBin: true, TypedRegexp: true,
+		TypedJSONata: true, TypedDate: true, TypedBin: true, TypedRegexp: true, TypedNothing: true,
 	}
 )
 

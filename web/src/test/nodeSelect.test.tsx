@@ -1,11 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { useFlowStore } from '../store/flowStore';
 import { widgetRegistry } from '../components/config/widgets';
 import type { Property } from '../types/generated';
 import type { Flow } from '../types/flow';
 
 const fetchLinkTargets = vi.fn();
-vi.mock('../utils/api', () => ({ fetchLinkTargets: () => fetchLinkTargets() }));
+vi.mock('../utils/api', async (original) => ({ ...(await original<typeof import('../utils/api')>()), fetchLinkTargets: () => fetchLinkTargets(), fetchDashboards: async () => [{ id: 'home', name: 'Home' }] }));
+
 
 const flow: Flow = {
   id: 'main',
@@ -67,5 +69,46 @@ describe('NodeSelectWidget across flows', () => {
     renderSelect({}, '');
     expect(fetchLinkTargets).not.toHaveBeenCalled();
     expect(Array.from((screen.getByTestId('node-select-links') as HTMLSelectElement).options).map((o) => o.value)).toEqual(['', 'here']);
+  });
+});
+
+describe('NodeSelectWidget for config nodes', () => {
+  const render2 = (nodes: Flow['nodes'], required = true) => {
+    const onChange = vi.fn();
+    const NodeSelect = widgetRegistry.nodeSelect;
+    const property = { type: 'string', widget: 'nodeSelect', nodeTypes: ['mqtt-broker'] } as unknown as Property;
+    const context = { flow: { ...flow, nodes }, nodeTypes: [{ type: 'mqtt-broker', name: 'MQTT Broker', category: 'config' } as never], nodeId: 'out' };
+    render(<NodeSelect id="broker" property={property} value="" onChange={onChange} setInvalid={() => {}} required={required} context={context} />);
+    return onChange;
+  };
+  const broker = (id: string) => ({ [id]: { id, type: 'mqtt-broker', position: { x: 0, y: 0 }, config: {}, disabled: false } });
+
+  it('adds the missing node instead of offering none', () => {
+    const addNode = vi.fn(() => 'new');
+    useFlowStore.setState({ addNode });
+    const onChange = render2({ out: { ...flow.nodes.out, position: { x: 5, y: 10 } } });
+    fireEvent.click(screen.getByRole('button', { name: '+ Add MQTT Broker' }));
+    expect(addNode).toHaveBeenCalledWith('mqtt-broker', { x: 5, y: 90 });
+    expect(onChange).toHaveBeenCalledWith('new');
+  });
+
+  it('chooses the only one for a required field, and nothing else', () => {
+    expect(render2({ ...flow.nodes, ...broker('b1') })).toHaveBeenCalledWith('b1');
+    expect(render2({ ...flow.nodes, ...broker('b1') }, false)).not.toHaveBeenCalled();
+    expect(render2({ ...flow.nodes, ...broker('b1'), ...broker('b2') })).not.toHaveBeenCalled();
+  });
+});
+
+describe('DashboardWidget', () => {
+  it('offers the dashboards by name and keeps one that is gone', async () => {
+    const onChange = vi.fn();
+    const Dashboard = widgetRegistry.dashboard;
+    render(<Dashboard id="dashboard" property={{ type: 'string' } as Property} value="old" onChange={onChange} setInvalid={() => {}} context={{ flow, nodeTypes: [] }} />);
+    await screen.findByRole('option', { name: 'Home' });
+    const select = screen.getByRole('combobox') as HTMLSelectElement;
+    expect(select.value).toBe('old');
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(['All', 'old', 'Home']);
+    fireEvent.change(select, { target: { value: '' } });
+    expect(onChange).toHaveBeenCalledWith('');
   });
 });

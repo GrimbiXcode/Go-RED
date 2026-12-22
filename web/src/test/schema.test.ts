@@ -206,4 +206,11 @@ describe('renderMarkdown', () => {
     expect(html).toContain('<pre><code>let a = 1 &lt; 2;</code></pre>');
     expect(html).not.toContain('<script');
   });
+
+  it('accepts a timestamp in milliseconds, which is stored as an empty format', () => {
+    const value = prop({ type: 'object', widget: 'typedInput', typedInput: { types: ['date', 'str'] } });
+    const problems = (config: Record<string, unknown>) => validateConfig({ properties: { value }, required: ['value'] }, config, (key) => key);
+    expect(problems({ value: { type: 'date', value: '' } })).toEqual({});
+    expect(problems({ value: { type: 'str', value: '' } })).toEqual({ value: 'validation.required' });
+  });
 });

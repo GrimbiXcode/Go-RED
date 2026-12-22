@@ -109,7 +109,7 @@ func (n *Node) splitArray(arr []interface{}, input map[string]interface{}) []map
 }
 
 func (n *Node) splitString(s string, input map[string]interface{}) []map[string]interface{} {
-	sep := n.Separator
+	sep := base.Unescape(n.Separator)
 	if sep == "" {
 		sep = "\n"
 	}
@@ -177,7 +177,7 @@ func init() {
 		ID:          "split",
 		Type:        "split",
 		Name:        "Split",
-		Description: "Splits an array, object, or string property into one message per element, with msg.parts grouping metadata for Join/Sort",
+		Description: "Splits an array, object or text into one message per element",
 		Category:    "flow-control",
 		Inputs: []registry.Port{
 			{ID: "input", Name: "Input", Description: "Message to split", Required: true},
@@ -188,26 +188,23 @@ func init() {
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
 				"property": {
-					Type:        "object",
-					Description: `Property to split, e.g. {"type":"msg","path":"payload"}`,
-					Default:     map[string]interface{}{"type": "msg", "path": "payload"},
-					Label:       "Property",
-					Order:       1,
-					Widget:      "typedInput",
-					TypedInput:  &registry.TypedInputOptions{Types: registry.PropertyRefTypes, Default: "msg"},
+					Type:       "object",
+					Default:    map[string]interface{}{"type": "msg", "path": "payload"},
+					Label:      "Property",
+					Order:      1,
+					Widget:     "typedInput",
+					TypedInput: &registry.TypedInputOptions{Types: registry.PropertyRefTypes, Default: "msg"},
 				},
 				"mode": {
-					Type:        "string",
-					Description: "array, string, or object; empty auto-detects from the property's type",
-					Default:     "",
-					Label:       "Mode",
-					Order:       2,
-					Widget:      "select",
-					Options:     []registry.Option{{Value: "", Label: "By payload type"}, {Value: "array", Label: "Array"}, {Value: "string", Label: "String"}, {Value: "object", Label: "Object"}},
+					Type:    "string",
+					Default: "",
+					Label:   "Mode",
+					Order:   2,
+					Widget:  "select",
+					Options: []registry.Option{{Value: "", Label: "By payload type"}, {Value: "array", Label: "Array"}, {Value: "string", Label: "String"}, {Value: "object", Label: "Object"}},
 				},
 				"separator": {
 					Type:        "string",
-					Description: "Separator for string mode",
 					Default:     "\n",
 					Label:       "Separator",
 					Placeholder: "\\n",
@@ -217,7 +214,7 @@ func init() {
 				},
 			},
 		},
-		Help: "**Splits `msg.payload` into a sequence** of messages: one per array element, per line or separator of a string, or per key of an object. Each message carries `msg.parts` so a `join` node can reassemble them.",
+		Help: "**Splits `msg.payload` into a sequence** of messages: one per array element, per line or separator of a string, or per key of an object. Each message carries `msg.parts` so a `join` node can reassemble them.\n\n*Separator* understands `\\n`, `\\r` and `\\t`.",
 		Icon: "scissors",
 		Tags: []string{"flow-control", "split", "sequence"},
 	})

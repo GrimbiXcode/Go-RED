@@ -92,18 +92,16 @@ func init() {
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
 				"mode": {
-					Type:        "string",
-					Description: "link sends to the selected nodes, return back to the calling Link Call node",
-					Default:     ModeLink,
-					Enum:        []string{ModeLink, ModeReturn},
-					Options:     []registry.Option{{Value: ModeLink, Label: "send to link in nodes"}, {Value: ModeReturn, Label: "return to the link call"}},
-					Label:       "Mode",
-					Order:       1,
-					Widget:      registry.WidgetSelect,
+					Type:    "string",
+					Default: ModeLink,
+					Enum:    []string{ModeLink, ModeReturn},
+					Options: []registry.Option{{Value: ModeLink, Label: "Send to link in nodes"}, {Value: ModeReturn, Label: "Return to the link call"}},
+					Label:   "Mode",
+					Order:   1,
+					Widget:  registry.WidgetSelect,
 				},
 				"links": {
 					Type:        "array",
-					Description: "Target Link In nodes: IDs in this flow, \"flowID:nodeID\" in another flow",
 					Default:     []interface{}{},
 					Label:       "Link in nodes",
 					Order:       2,

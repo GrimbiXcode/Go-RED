@@ -82,7 +82,7 @@ func init() {
 		ID:          "websocket in",
 		Type:        "websocket in",
 		Name:        "WebSocket in",
-		Description: "Emits one message per message received on a websocket-listener or websocket-client config node",
+		Description: "Receives WebSocket messages",
 		Category:    "network",
 		Inputs:      []registry.Port{},
 		Outputs: []registry.Port{
@@ -91,13 +91,12 @@ func init() {
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
 				"server": {
-					Type:        "string",
-					Description: "ID of an existing websocket-listener or websocket-client config node",
-					Default:     "",
-					Label:       "Connection",
-					Order:       1,
-					Widget:      "nodeSelect",
-					NodeTypes:   []string{"websocket-listener", "websocket-client"},
+					Type:      "string",
+					Default:   "",
+					Label:     "Connection",
+					Order:     1,
+					Widget:    "nodeSelect",
+					NodeTypes: []string{"websocket-listener", "websocket-client"},
 				},
 			},
 			Required: []string{"server"},

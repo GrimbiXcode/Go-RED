@@ -213,17 +213,15 @@ func init() {
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
 				"mode": {
-					Type:        "string",
-					Description: "delay (fixed hold per message) or rate (steady release rate)",
-					Default:     "delay",
-					Label:       "Mode",
-					Order:       1,
-					Widget:      "select",
-					Options:     []registry.Option{{Value: "delay", Label: "Delay each message"}, {Value: "rate", Label: "Rate limit"}},
+					Type:    "string",
+					Default: "delay",
+					Label:   "Mode",
+					Order:   1,
+					Widget:  "select",
+					Options: []registry.Option{{Value: "delay", Label: "Delay each message"}, {Value: "rate", Label: "Rate limit"}},
 				},
 				"delayMs": {
 					Type:        "number",
-					Description: "Delay in milliseconds (delay mode)",
 					Default:     float64(5000),
 					Min:         base.FloatPtr(0),
 					Label:       "Delay",
@@ -234,7 +232,6 @@ func init() {
 				},
 				"rateLimit": {
 					Type:        "number",
-					Description: "Messages released per rateIntervalMs (rate mode)",
 					Default:     float64(1),
 					Min:         base.FloatPtr(1),
 					Label:       "Messages",
@@ -244,7 +241,6 @@ func init() {
 				},
 				"rateIntervalMs": {
 					Type:        "number",
-					Description: "Interval in milliseconds rateLimit applies to (rate mode)",
 					Default:     float64(1000),
 					Min:         base.FloatPtr(1),
 					Label:       "per",
@@ -255,16 +251,15 @@ func init() {
 				},
 				"dropIntermediate": {
 					Type:        "boolean",
-					Description: "rate mode: keep only the most recently queued message instead of queuing every one",
 					Default:     false,
-					Label:       "Drop intermediate messages",
+					Label:       "Keep only the latest message",
 					Order:       5,
 					Widget:      "boolean",
 					VisibleWhen: &registry.Condition{Property: "mode", Values: []string{"rate"}},
 				},
 			},
 		},
-		Help: "**Delays each message** by a fixed time, or **limits the rate** to a number of messages per interval (queueing or dropping the rest).",
+		Help: "**Delays each message** by a fixed time, or **limits the rate** to a number of messages per interval (queueing or dropping the rest).\n\n*Keep only the latest message* drops the older waiting ones.",
 		Icon: "timer",
 		Tags: []string{"function", "delay", "rate-limit", "timing"},
 	})

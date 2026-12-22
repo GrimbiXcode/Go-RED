@@ -101,7 +101,7 @@ func init() {
 		ID:          "http response",
 		Type:        "http response",
 		Name:        "HTTP response",
-		Description: "Completes the HTTP request an upstream http in node is holding open",
+		Description: "Answers the request of an HTTP in node",
 		Category:    "network",
 		Inputs: []registry.Port{
 			{ID: "input", Name: "Input", Description: "Message carrying a pending HTTP request", Required: true},
@@ -113,14 +113,13 @@ func init() {
 			Properties: map[string]registry.Property{
 				"statusCode": {
 					Type:        "number",
-					Description: "Fixed status code; 0 uses msg.statusCode, defaulting to 200",
 					Default:     float64(0),
 					Min:         base.FloatPtr(0),
 					Max:         base.FloatPtr(599),
 					Label:       "Status code",
-					Placeholder: "200",
 					Order:       1,
 					Widget:      "number",
+					Description: "0 = msg.statusCode, else 200",
 				},
 			},
 		},

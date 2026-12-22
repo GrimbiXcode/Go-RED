@@ -17,8 +17,7 @@ func ResolveText(v typedvalue.Value, r typedvalue.Resolver) (string, error) {
 // DashboardProperty is the setting for which dashboard shows something.
 func DashboardProperty(order int) registry.Property {
 	return registry.Property{
-		Type: "string", Label: "Dashboard", Order: order, Widget: registry.WidgetText, Default: "", Placeholder: "all",
-		Description: "ID of a dashboard as in its address (/d/home: home). Empty: all",
+		Type: "string", Label: "Dashboard", Order: order, Widget: registry.WidgetDashboard, Default: "",
 	}
 }
 
@@ -33,8 +32,8 @@ func AudienceUser(config map[string]any) typedvalue.Value {
 // AudienceUserProperty is the setting for which user sees something.
 func AudienceUserProperty(order int) registry.Property {
 	return registry.Property{
-		Type: "object", Label: "User", Order: order, Widget: registry.WidgetTypedInput,
-		Description: "Name of a user or paired device. Empty: everybody",
+		Type: "object", Label: "User or device", Order: order, Widget: registry.WidgetTypedInput,
+		Placeholder: "everybody",
 		Default:     map[string]any{"type": "str", "value": ""},
 		TypedInput:  &registry.TypedInputOptions{Types: registry.ValueTypes, Default: "str"},
 	}

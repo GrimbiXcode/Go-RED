@@ -206,12 +206,11 @@ func init() {
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
 				"rules": {
-					Type:        "array",
-					Description: `Ordered [{"action","target","value","moveTo","from","to","fromRegex"}] rules, applied in order`,
-					Default:     []interface{}{},
-					Label:       "Rules",
-					Order:       1,
-					Widget:      "list",
+					Type:    "array",
+					Default: []interface{}{},
+					Label:   "Rules",
+					Order:   1,
+					Widget:  "list",
 					Items: &registry.Schema{
 						Properties: map[string]registry.Property{
 							"action": {

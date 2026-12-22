@@ -184,17 +184,14 @@ func init() {
 			Properties: map[string]registry.Property{
 				"title": {
 					Type: "string", Label: "Title", Order: 1, Widget: registry.WidgetText, Default: "",
-					Description: "Short heading, optional",
 				},
 				"text": {
 					Type: "object", Label: "Question", Order: 2, Widget: registry.WidgetTypedInput,
-					Description: "The question",
-					Default:     map[string]any{"type": "msg", "value": "payload"},
-					TypedInput:  &registry.TypedInputOptions{Types: registry.ValueTypes, Default: "msg"},
+					Default:    map[string]any{"type": "msg", "value": "payload"},
+					TypedInput: &registry.TypedInputOptions{Types: registry.ValueTypes, Default: "msg"},
 				},
 				"kind": {
 					Type: "string", Label: "Answer", Order: 3, Widget: registry.WidgetSelect, Default: string(registry.QuestionYesNo),
-					Description: "How the question is answered",
 					Options: []registry.Option{
 						{Value: string(registry.QuestionYesNo), Label: "Yes or no"},
 						{Value: string(registry.QuestionChoice), Label: "Choice"},
@@ -203,21 +200,19 @@ func init() {
 				},
 				"options": {
 					Type: "array", Label: "Choices", Order: 4, Widget: registry.WidgetStringList, Default: []string{},
-					Description: "What can be chosen",
 					VisibleWhen: &registry.Condition{Property: "kind", Values: []string{string(registry.QuestionChoice)}},
 				},
 				"fields": {
 					Type: "array", Label: "Fields", Order: 5, Widget: registry.WidgetList, Default: []any{},
-					Description: "What to fill in",
 					VisibleWhen: &registry.Condition{Property: "kind", Values: []string{string(registry.QuestionForm)}},
 					Items: &registry.Schema{
 						Properties: map[string]registry.Property{
-							"name":     {Type: "string", Label: "Name", Order: 1, Widget: registry.WidgetText, Default: "", Description: "Key of the field in msg.payload"},
-							"label":    {Type: "string", Label: "Label", Order: 2, Widget: registry.WidgetText, Default: "", Description: "What the dashboard shows; empty: the name"},
-							"kind":     {Type: "string", Label: "Kind", Order: 3, Widget: registry.WidgetSelect, Enum: registry.FormFieldKinds, Default: string(registry.FieldText), Description: "What can be entered"},
-							"required": {Type: "boolean", Label: "Required", Order: 4, Widget: registry.WidgetBoolean, Default: false, Description: "Must be filled in"},
+							"name":     {Type: "string", Label: "Name", Order: 1, Widget: registry.WidgetText, Default: ""},
+							"label":    {Type: "string", Label: "Label", Order: 2, Widget: registry.WidgetText, Default: ""},
+							"kind":     {Type: "string", Label: "Kind", Order: 3, Widget: registry.WidgetSelect, Enum: registry.FormFieldKinds, Default: string(registry.FieldText)},
+							"required": {Type: "boolean", Label: "Required", Order: 4, Widget: registry.WidgetBoolean, Default: false},
 							"options": {
-								Type: "array", Label: "Choices", Order: 5, Widget: registry.WidgetStringList, Default: []string{}, Description: "What can be chosen",
+								Type: "array", Label: "Choices", Order: 5, Widget: registry.WidgetStringList, Default: []string{},
 								VisibleWhen: &registry.Condition{Property: "kind", Values: []string{string(registry.FieldSelect)}},
 							},
 						},
@@ -226,7 +221,6 @@ func init() {
 				},
 				"timeout": {
 					Type: "number", Label: "Time to answer", Order: 6, Widget: registry.WidgetDuration, Unit: "s", Default: 300, Min: base.FloatPtr(1),
-					Description: "After this time the message leaves by the second output",
 				},
 				"dashboard": base.DashboardProperty(7),
 				"user":      base.AudienceUserProperty(8),
@@ -236,14 +230,14 @@ func init() {
 
 **Output 1, answer**: the message with
 
-- ` + "`msg.payload`" + `: true or false, the chosen text, or an object with the fields of the form. A field that was left empty is missing.
+- ` + "`msg.payload`" + `: true or false, the chosen text, or an object with the fields of the form. A field that was left empty is missing; one without a label shows its name.
 - ` + "`msg.answer`" + `: ` + "`time`" + ` and, with a login, ` + "`user`" + `.
 
 **Output 2, no answer**: the unchanged message, when the time is over. Wire it: nobody may be in front of a dashboard.
 
 Every message asks a question of its own, at most 20 at a time. ` + "`msg.reset`" + ` takes back all open ones without sending anything. So does stopping the flow or a new deploy.
 
-Only somebody who may operate the dashboard sees the question. **Dashboard** and **User** narrow it further; without a login nobody has a name, so a question for a user reaches nobody.`,
+Only somebody who may operate the dashboard sees the question. **Dashboard** and **User or device** narrow it further; without a login nobody has a name, so a question for a user reaches nobody.`,
 		Icon: "message-circle-question",
 		Tags: []string{"dashboard", "ask", "question", "confirm", "form", "dialog"},
 	})

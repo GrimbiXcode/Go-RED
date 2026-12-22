@@ -123,7 +123,7 @@ func Properties(order int) map[string]registry.Property {
 		},
 		"saslformat": {
 			Type: "boolean", Label: "Build the XOAUTH2 response from the token", Group: "Login", Order: order + 4, Widget: registry.WidgetBoolean, Default: true, VisibleWhen: oauth,
-			Description: "Off when the property already holds the complete, base64 encoded response",
+			Description: "Off: the token is already base64 encoded",
 		},
 	}
 }

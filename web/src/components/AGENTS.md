@@ -71,7 +71,7 @@ path. Components export only named symbols (no default exports).
 - `widgets.tsx`: one component per `Widget` and `widgetRegistry` (`text`,
   `textarea`, `number`, `boolean`, `select`, `typedInput`, `code`, `list`,
   `keyValue`, `credential`, `duration`, `json`, `stringList`, `nodeSelect`,
-  `time`, `weekdays`).
+  `time`, `weekdays`, `dashboard`, `point`).
   `credential` never shows a stored secret: the server sends it as
   `SECRET_PLACEHOLDER` (`"__PWRD__"`), the field stays empty with the
   *stored* hint and the marker goes back unchanged until the user types.

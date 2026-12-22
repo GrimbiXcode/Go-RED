@@ -179,8 +179,10 @@ Blank-import the package in `cmd/go-red/main.go` and in
 `docs/PROTOCOL.md`, "Node schemas"). Rules of thumb:
 
 - Give every property a `Label`, an `Order` and a `Widget` (constants in
-  `internal/registry/schema.go`); `Description` is the help text under the
-  field. Use `Group` to split long forms into sections.
+  `internal/registry/schema.go`); leave `Description` (the text
+  under the field) empty unless label, unit, placeholder and options cannot say
+  it: a syntax, what 0 or empty means, data loss. At most 60 characters;
+  everything else goes into `Help`. Use `Group` to split long forms into sections.
 - Use `WidgetTypedInput` with `registry.PropertyRefTypes` for a location
   (`{type, path}`, resolved with `typedvalue.PropertyRef`) and with
   `registry.ValueTypes` for a value (`{type, value}`, resolved with

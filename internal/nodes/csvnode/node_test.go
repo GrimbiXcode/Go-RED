@@ -110,3 +110,11 @@ func TestNode_Receive_RoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, original, serialized["payload"])
 }
+
+func TestNode_Receive_TabDelimiter(t *testing.T) {
+	for _, delimiter := range []string{`\t`, "\t"} {
+		output, err := nodetest.Single(t, nil, &Node{Delimiter: delimiter}, registry.Msg{"payload": "a\tb\n"})
+		require.NoError(t, err)
+		assert.Equal(t, []interface{}{[]interface{}{"a", "b"}}, output["payload"])
+	}
+}

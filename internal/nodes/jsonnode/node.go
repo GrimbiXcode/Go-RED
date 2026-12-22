@@ -76,12 +76,11 @@ func init() {
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
 				"pretty": {
-					Type:        "boolean",
-					Description: "Indent the output when stringifying",
-					Default:     false,
-					Label:       "Pretty-print output",
-					Order:       1,
-					Widget:      "boolean",
+					Type:    "boolean",
+					Default: false,
+					Label:   "Pretty-print output",
+					Order:   1,
+					Widget:  "boolean",
 				},
 			},
 		},

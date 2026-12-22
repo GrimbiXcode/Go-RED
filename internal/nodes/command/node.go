@@ -62,11 +62,11 @@ func init() {
 			Properties: map[string]registry.Property{
 				"path": {
 					Type:        "string",
-					Description: "Path of the data point to operate, e.g. livingroom/light",
 					Label:       "Data point",
 					Order:       1,
-					Widget:      registry.WidgetText,
+					Widget:      registry.WidgetPoint,
 					Default:     "",
+					Placeholder: "livingroom/light",
 				},
 			},
 			Required: []string{"path"},

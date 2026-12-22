@@ -8,10 +8,18 @@ interface TypedValue {
   path?: string;
 }
 
-const ALL_TYPES = ['msg', 'flow', 'global', 'str', 'num', 'bool', 'json', 'bin', 're', 'date', 'jsonata', 'env'];
+/** An empty type stands for no value ("nothing"); a property has to offer it. */
+const ALL_TYPES = ['', 'msg', 'flow', 'global', 'str', 'num', 'bool', 'json', 'bin', 're', 'date', 'jsonata', 'env'];
 
 /** Formats of the date type: milliseconds since the epoch, ISO 8601, a date object. */
 const DATE_FORMATS = ['', 'iso', 'object'];
+
+/** The text stored for a type: what its control cannot show is not kept from the type before. */
+function textFor(type: string, text: string): string {
+  if (type === 'bool') return text === 'true' ? 'true' : 'false';
+  if (type === 'date') return DATE_FORMATS.includes(text) ? text : '';
+  return type === '' ? '' : text;
+}
 
 /** Types edited in a monospace text area. */
 const AREA_TYPES = ['json', 'bin', 'jsonata'];
@@ -31,12 +39,13 @@ function normalize(raw: unknown, fallbackType: string): TypedValue {
  */
 export function TypedInputWidget({ id, property, value, onChange, error }: WidgetProps) {
   const { t } = useTranslation();
-  const types = (property.typedInput?.types || ALL_TYPES).filter((type) => ALL_TYPES.includes(type));
-  const current = normalize(value, property.typedInput?.default || types[0] || 'str');
+  const types = (property.typedInput?.types || ALL_TYPES.slice(1)).filter((type) => ALL_TYPES.includes(type));
+  const current = normalize(value, types.includes('') ? '' : property.typedInput?.default || types[0] || 'str');
   const text = current.path ?? current.value ?? '';
 
   const emit = (type: string, nextText: string) => {
-    onChange(isRefType(type) ? { type, path: nextText } : { type, value: nextText });
+    const stored = textFor(type, nextText);
+    onChange(isRefType(type) ? { type, path: stored } : { type, value: stored });
   };
 
   return (
@@ -49,11 +58,11 @@ export function TypedInputWidget({ id, property, value, onChange, error }: Widge
       >
         {types.map((type) => (
           <option key={type} value={type}>
-            {t(`widgets.typed.${type}`)}
+            {t(`widgets.typed.${type || 'nothing'}`)}
           </option>
         ))}
       </select>
-      {current.type === 'bool' ? (
+      {current.type === '' ? null : current.type === 'bool' ? (
         <select id={id} className={fieldClass(error)} value={text === 'true' ? 'true' : 'false'} onChange={(event) => emit(current.type, event.target.value)}>
           <option value="true">{t('widgets.true')}</option>
           <option value="false">{t('widgets.false')}</option>

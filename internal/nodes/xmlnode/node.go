@@ -227,7 +227,7 @@ func init() {
 		ID:          "xml",
 		Type:        "xml",
 		Name:        "XML",
-		Description: "Converts msg.payload between an XML string and an object, based on its current type (see package docs for the object schema)",
+		Description: "Converts between XML text and objects",
 		Category:    "parser",
 		Inputs: []registry.Port{
 			{ID: "input", Name: "Input", Description: "Message with an XML string or object payload", Required: true},

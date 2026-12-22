@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
@@ -28,7 +29,7 @@ type Node struct {
 	// serializing objects, keys are taken from the first row and sorted for
 	// determinism (map iteration order is not stable).
 	Columns []string
-	// Delimiter is a single character, default ",".
+	// Delimiter is a single character, default ","; `\t` is a tab.
 	Delimiter string
 }
 
@@ -55,10 +56,19 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 	return nil
 }
 
+// comma is the first character of Delimiter, which may be written as an
+// escape (\t).
+func (n *Node) comma() (rune, bool) {
+	for _, c := range base.Unescape(n.Delimiter) {
+		return c, true
+	}
+	return 0, false
+}
+
 func (n *Node) reader(text string) *csv.Reader {
 	r := csv.NewReader(strings.NewReader(text))
-	if n.Delimiter != "" {
-		r.Comma = rune(n.Delimiter[0])
+	if c, ok := n.comma(); ok {
+		r.Comma = c
 	}
 	return r
 }
@@ -108,8 +118,8 @@ func (n *Node) parse(text string) (interface{}, error) {
 func (n *Node) serialize(rows []interface{}) (string, error) {
 	var buf strings.Builder
 	w := csv.NewWriter(&buf)
-	if n.Delimiter != "" {
-		w.Comma = rune(n.Delimiter[0])
+	if c, ok := n.comma(); ok {
+		w.Comma = c
 	}
 
 	headers := n.Columns
@@ -194,24 +204,21 @@ func init() {
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
 				"delimiter": {
-					Type:        "string",
-					Description: "Field delimiter character",
-					Default:     ",",
-					Label:       "Delimiter",
-					Order:       1,
-					Widget:      "text",
+					Type:    "string",
+					Default: ",",
+					Label:   "Delimiter",
+					Order:   1,
+					Widget:  "text",
 				},
 				"hasHeaderRow": {
-					Type:        "boolean",
-					Description: "First row is field names (parse) / write a header row (serialize)",
-					Default:     false,
-					Label:       "First row is the header",
-					Order:       2,
-					Widget:      "boolean",
+					Type:    "boolean",
+					Default: false,
+					Label:   "First row is the header",
+					Order:   2,
+					Widget:  "boolean",
 				},
 				"columns": {
 					Type:        "array",
-					Description: "Explicit column names/order; overrides the first row when parsing",
 					Default:     []interface{}{},
 					Label:       "Column names",
 					Placeholder: "name",
@@ -220,7 +227,7 @@ func init() {
 				},
 			},
 		},
-		Help: "**Converts between CSV text and objects.** A CSV string becomes an array of objects; an array of objects becomes CSV text.",
+		Help: "**Converts between CSV text and objects.** A CSV string becomes an array of objects; an array of objects becomes CSV text.\n\nWith *First row is the header* the names come from the first row, and a header row is written; otherwise *Column names* are used. When writing, *Column names* also set the order. `\\t` as the delimiter is a tab.",
 		Icon: "table",
 		Tags: []string{"parser", "csv"},
 	})

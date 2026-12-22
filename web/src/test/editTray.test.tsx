@@ -128,6 +128,7 @@ describe('NodeEditTray', () => {
     // A new rule shows operator and value, but not the second value.
     fireEvent.click(screen.getByTestId('list-add-rules'));
     const item = screen.getByTestId('list-item-rules-0');
+    expect(within(item).getByText('Output 1')).toBeInTheDocument();
     expect(within(item).getByTestId('field-rules.0.operator')).toBeInTheDocument();
     expect(within(item).getByTestId('field-rules.0.value')).toBeInTheDocument();
     expect(within(item).queryByTestId('field-rules.0.value2')).not.toBeInTheDocument();
@@ -135,6 +136,7 @@ describe('NodeEditTray', () => {
     // The empty value is required, so Done is blocked with an inline error.
     const done = screen.getByTestId('config-done');
     expect(done).toBeDisabled();
+    fireEvent.blur(within(item).getByRole('textbox'));
     expect(within(item).getByTestId('field-error')).toHaveTextContent('Required');
 
     fireEvent.change(within(item).getByRole('textbox'), { target: { value: 'on' } });
@@ -160,6 +162,9 @@ describe('NodeEditTray', () => {
     const done = screen.getByTestId('config-done');
     expect(done).toBeDisabled();
     expect(screen.getByTestId('config-problems')).toHaveTextContent('1 problem');
+    // The asterisk says it; the error comes once the field is left empty.
+    expect(screen.queryByTestId('field-error')).not.toBeInTheDocument();
+    fireEvent.blur(screen.getByPlaceholderText('/hook'));
     expect(screen.getByTestId('field-error')).toHaveAttribute('data-field', 'path');
 
     fireEvent.change(screen.getByPlaceholderText('/hook'), { target: { value: '/e2e' } });

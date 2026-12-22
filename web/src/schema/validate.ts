@@ -15,6 +15,8 @@ export function isEmptyValue(value: unknown, widget?: string): boolean {
     if (widget === 'typedInput') {
       const typed = value as { type?: string; value?: unknown; path?: unknown };
       if (!typed.type) return true;
+      // The time in milliseconds is stored as an empty format.
+      if (typed.type === 'date') return false;
       const inner = typed.path !== undefined ? typed.path : typed.value;
       return inner === undefined || inner === null || String(inner).trim() === '';
     }

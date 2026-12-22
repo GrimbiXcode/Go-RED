@@ -45,4 +45,21 @@ describe('TypedInputWidget', () => {
     fireEvent.change(screen.getByLabelText('Value type'), { target: { value: 'jsonata' } });
     expect(onChange).toHaveBeenCalledWith({ type: 'jsonata', value: 'payload.a' });
   });
+
+  it('offers no value where the property does', () => {
+    const onChange = renderWidget({}, ['', 'str', 'bool', 'date']);
+    const type = screen.getByLabelText('Value type') as HTMLSelectElement;
+    expect(type.value).toBe('');
+    expect(type.options[0].textContent).toBe('nothing');
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    // What the control shows is what is stored.
+    fireEvent.change(type, { target: { value: 'bool' } });
+    expect(onChange).toHaveBeenLastCalledWith({ type: 'bool', value: 'false' });
+  });
+
+  it('goes back from a text to nothing', () => {
+    const onChange = renderWidget({ type: 'str', value: 'x' }, ['', 'str']);
+    fireEvent.change(screen.getByLabelText('Value type'), { target: { value: '' } });
+    expect(onChange).toHaveBeenLastCalledWith({ type: '', value: '' });
+  });
 });

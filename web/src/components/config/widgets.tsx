@@ -7,8 +7,9 @@ import { TypedInputWidget } from './TypedInputWidget';
 import { ListWidget } from './ListWidget';
 import { fieldClass, smallButtonClass, type WidgetProps } from './types';
 import { formatWeekdays, parseWeekdays } from '../../lib/weekdays';
-import { fetchLinkTargets } from '../../utils/api';
-import type { LinkTarget } from '../../types/generated';
+import { fetchDashboards, fetchLinkTargets, fetchPoints } from '../../utils/api';
+import { useFlowStore } from '../../store/flowStore';
+import type { DashboardSummary, LinkTarget } from '../../types/generated';
 
 function TextWidget({ id, property, value, onChange, error }: WidgetProps) {
   return (
@@ -121,7 +122,7 @@ const UNIT_FACTORS: Record<string, number> = { ms: 1, s: 1000, min: 60_000, h: 3
 const UNITS = ['ms', 's', 'min', 'h'];
 
 function bestUnit(ms: number, stored: string): string {
-  if (!ms) return stored;
+  if (!ms) return stored === 'ms' ? 's' : stored;
   for (const unit of [...UNITS].reverse()) {
     if (ms % UNIT_FACTORS[unit] === 0) return unit;
   }
@@ -279,7 +280,7 @@ function useCrossFlowTargets(enabled: boolean, ownFlowId: string | undefined): N
   );
 }
 
-function NodeSelectWidget({ id, property, value, onChange, error, context }: WidgetProps) {
+function NodeSelectWidget({ id, property, value, onChange, error, required, context }: WidgetProps) {
   const { t } = useTranslation();
   const local = useMemo<NodeCandidate[]>(() => {
     const nodes = Object.values(context.flow?.nodes || {}).filter((node) => node.id !== context.nodeId);
@@ -302,6 +303,20 @@ function NodeSelectWidget({ id, property, value, onChange, error, context }: Wid
     }
     return [...byFlow.entries()];
   }, [remote]);
+
+  const addConfigNode = (type: string) => {
+    const own = context.flow?.nodes[context.nodeId ?? '']?.position ?? { x: 0, y: 0 };
+    const added = useFlowStore.getState().addNode(type, { x: own.x, y: own.y + 80 });
+    if (added) onChange(added);
+  };
+
+  const current = value === undefined || value === null ? '' : Array.isArray(value) ? String(value[0] ?? '') : String(value);
+  const only = required && !property.multiple && candidates.length === 1 ? candidates[0].id : '';
+  useEffect(() => {
+    if (only && current === '') onChange(only);
+    // Only when the choice becomes the only one, not after every change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [only]);
 
   if (property.multiple) {
     const selected = new Set(Array.isArray(value) ? value.map(String) : []);
@@ -330,16 +345,28 @@ function NodeSelectWidget({ id, property, value, onChange, error, context }: Wid
     );
   }
 
-  const current = value === undefined || value === null ? '' : Array.isArray(value) ? String(value[0] ?? '') : String(value);
   const known = current === '' || candidates.some((c) => c.id === current);
   const renderOption = (candidate: NodeCandidate) => (
     <option key={candidate.id} value={candidate.id}>
       {candidate.label}
     </option>
   );
+  // A config node (broker, database, port) that does not exist yet is added from here.
+  const missing = local.length === 0 ? context.nodeTypes.filter((type) => type.category === 'config' && property.nodeTypes?.includes(type.type)) : [];
+  if (missing.length > 0 && current === '') {
+    return (
+      <div className="flex flex-wrap gap-x-3 gap-y-1" data-testid={`node-select-${id}`}>
+        {missing.map((type, index) => (
+          <button key={type.type} id={index === 0 ? id : undefined} type="button" className="text-xs text-accent-text hover:underline" onClick={() => addConfigNode(type.type)}>
+            + {t('widgets.addNode', { type: type.name })}
+          </button>
+        ))}
+      </div>
+    );
+  }
   return (
     <select id={id} className={fieldClass(error)} value={current} onChange={(event) => onChange(event.target.value)} data-testid={`node-select-${id}`}>
-      <option value="">{t('widgets.none')}</option>
+      <option value="">{required ? t('widgets.choose') : t('widgets.none')}</option>
       {!known && <option value={current}>{current}</option>}
       {groups.length > 0 ? (
         <>
@@ -378,6 +405,66 @@ function TimeWidget({ id, value, onChange, error }: WidgetProps) {
   const [hours, minutes] = String(value ?? '').split(':');
   const shown = minutes === undefined ? '' : `${hours.padStart(2, '0')}:${minutes}`;
   return <input id={id} type="time" className={`${fieldClass(error)} !w-32`} value={shown} onChange={(event) => onChange(event.target.value)} />;
+}
+
+/** A dashboard by its name; "" stands for all of them. */
+function DashboardWidget({ id, value, onChange, error }: WidgetProps) {
+  const { t } = useTranslation();
+  const [dashboards, setDashboards] = useState<DashboardSummary[]>([]);
+  useEffect(() => {
+    let active = true;
+    fetchDashboards()
+      .then((list) => active && setDashboards(list))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+  const current = value === undefined || value === null ? '' : String(value);
+  return (
+    <select id={id} className={fieldClass(error)} value={current} onChange={(event) => onChange(event.target.value)}>
+      <option value="">{t('widgets.allDashboards')}</option>
+      {current !== '' && !dashboards.some((dashboard) => dashboard.id === current) && <option value={current}>{current}</option>}
+      {dashboards.map((dashboard) => (
+        <option key={dashboard.id} value={dashboard.id}>
+          {dashboard.name || dashboard.id}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** The path of a data point: a new one is typed, an existing one is suggested. */
+function PointWidget({ id, property, value, onChange, error }: WidgetProps) {
+  const [paths, setPaths] = useState<string[]>([]);
+  useEffect(() => {
+    let active = true;
+    fetchPoints()
+      .then((list) => active && setPaths(list.map((point) => point.path)))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+  return (
+    <>
+      <input
+        id={id}
+        type="text"
+        list={`${id}-points`}
+        autoComplete="off"
+        className={fieldClass(error)}
+        value={value === undefined || value === null ? '' : String(value)}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={property.placeholder || ''}
+      />
+      <datalist id={`${id}-points`}>
+        {paths.map((path) => (
+          <option key={path} value={path} />
+        ))}
+      </datalist>
+    </>
+  );
 }
 
 const MONDAY_FIRST = [1, 2, 3, 4, 5, 6, 0];
@@ -467,4 +554,6 @@ export const widgetRegistry: Record<Widget, ComponentType<WidgetProps>> = {
   nodeSelect: NodeSelectWidget,
   time: TimeWidget,
   weekdays: WeekdaysWidget,
+  dashboard: DashboardWidget,
+  point: PointWidget,
 };

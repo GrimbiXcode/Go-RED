@@ -19,6 +19,7 @@ export interface WidgetProps {
   /** Widgets holding text the user is still typing (JSON) report parse problems here; null clears. */
   setInvalid: (message: string | null) => void;
   error?: string;
+  required?: boolean;
   context: WidgetContext;
 }
 

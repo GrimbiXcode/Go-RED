@@ -13,8 +13,8 @@
 //   - the descendant combinator (whitespace), e.g. "div.card p"
 //
 // Not supported: child (>), sibling (+, ~) combinators, attribute
-// selectors ([href]), pseudo-classes (:nth-child, :first-child, ...), or
-// comma-separated selector lists.
+// selectors ([href]), pseudo-classes (:nth-child, :first-child, ...), * or
+// comma-separated selector lists; they are an error of the message.
 package htmlnode
 
 import (
@@ -25,6 +25,9 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"golang.org/x/net/html"
 )
+
+// unsupported are the characters of selectors that would silently match nothing.
+const unsupported = ">+~[]:,*"
 
 // Node holds an HTML node's configuration.
 type Node struct {
@@ -44,6 +47,10 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 	payload, ok := msg["payload"].(string)
 	if !ok {
 		return fmt.Errorf("html: payload must be a string, got %T", msg["payload"])
+	}
+
+	if i := strings.IndexAny(n.Selector, unsupported); i >= 0 {
+		return fmt.Errorf("html: %q is not supported in the selector %q, only tag, .class, #id and descendants", n.Selector[i:i+1], n.Selector)
 	}
 
 	doc, err := html.Parse(strings.NewReader(payload))
@@ -254,7 +261,7 @@ func init() {
 		ID:          "html",
 		Type:        "html",
 		Name:        "HTML",
-		Description: "Extracts content from an HTML string using a CSS selector (tag/.class/#id and descendant combinator only - see package docs)",
+		Description: "Extracts elements from HTML with a CSS selector",
 		Category:    "parser",
 		Inputs: []registry.Port{
 			{ID: "input", Name: "Input", Description: "Message with an HTML string payload", Required: true},
@@ -266,25 +273,23 @@ func init() {
 			Properties: map[string]registry.Property{
 				"selector": {
 					Type:        "string",
-					Description: "CSS selector subset: tag, .class, #id, descendant combinator",
 					Default:     "",
 					Label:       "CSS selector",
-					Placeholder: "div.content > p",
 					Order:       1,
 					Widget:      "text",
+					Placeholder: "div.content p",
+					Description: "Only tag, .class, #id and descendants (space)",
 				},
 				"ret": {
-					Type:        "string",
-					Description: "html (outer markup), text (text content), or attr (an attribute value)",
-					Default:     "html",
-					Label:       "Return",
-					Order:       2,
-					Widget:      "select",
-					Options:     []registry.Option{{Value: "html", Label: "HTML"}, {Value: "text", Label: "Text"}, {Value: "attr", Label: "Attribute value"}},
+					Type:    "string",
+					Default: "html",
+					Label:   "Return",
+					Order:   2,
+					Widget:  "select",
+					Options: []registry.Option{{Value: "html", Label: "HTML"}, {Value: "text", Label: "Text"}, {Value: "attr", Label: "Attribute value"}},
 				},
 				"attr": {
 					Type:        "string",
-					Description: "Attribute name to extract when ret is \"attr\"",
 					Default:     "",
 					Label:       "Attribute",
 					Placeholder: "href",
@@ -294,7 +299,7 @@ func init() {
 				},
 			},
 		},
-		Help: "**Extracts elements from HTML** in `msg.payload` with a CSS selector and returns their HTML, text or an attribute.",
+		Help: "**Extracts elements from HTML** in `msg.payload` with a CSS selector and returns their HTML, text or an attribute.\n\nThe selector may name tags, `.class` and `#id`, with a space for \"somewhere inside\": `div.content p`. Anything else (`>`, `+`, `~`, `[...]`, `:...`, `*`, lists with commas) is an error.",
 		Icon: "code-xml",
 		Tags: []string{"parser", "html", "selector"},
 	})

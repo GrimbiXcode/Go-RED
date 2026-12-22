@@ -118,3 +118,12 @@ func TestParseSelector(t *testing.T) {
 	assert.Equal(t, []string{"card", "highlight"}, sel[0].Classes)
 	assert.Equal(t, "p", sel[1].Tag)
 }
+
+func TestNode_Receive_UnsupportedSelectorErrors(t *testing.T) {
+	for _, selector := range []string{"div > p", "a[href]", "h1 + p", "h1 ~ p", "p:first-child", "h1, p", "*"} {
+		n := &Node{}
+		require.NoError(t, n.SetConfig(map[string]any{"selector": selector}), "the flow still starts")
+		_, err := nodetest.Single(t, nil, n, registry.Msg{"payload": sampleHTML})
+		assert.ErrorContains(t, err, "not supported", selector)
+	}
+}

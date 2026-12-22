@@ -37,9 +37,15 @@ export interface UpdateNodeOptions {
 
 export type IdGenerator = () => string;
 
-/** A new, enabled node with an empty config. */
+/**
+ * Settings a new node starts with. An inject node without repeat is one from
+ * before the repeat modes and means an interval, so "never" is written out.
+ */
+const NEW_NODE_CONFIG: Record<string, Record<string, unknown>> = { inject: { repeat: 'none' } };
+
+/** A new, enabled node; its config is empty but for NEW_NODE_CONFIG. */
 export function createNode(id: string, type: string, position: { x: number; y: number }, name = ''): FlowNode {
-  return { id, type, name, position, config: {}, disabled: false };
+  return { id, type, name, position, config: { ...NEW_NODE_CONFIG[type] }, disabled: false };
 }
 
 /** Same endpoints and ports; missing ports count as `output`/`input`. */
