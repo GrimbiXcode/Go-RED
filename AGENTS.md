@@ -89,5 +89,6 @@ docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, pl
 - `docs/NODE_DEVELOPMENT.md` - writing a node, `internal/nodes/base`, cancellation
 - `docs/PERFORMANCE.md` - benchmark results and how to read them
 - `docs/NEXT_LEVEL_PLAN.md` - the phased plan and what each phase changed
+- `docs/INDUSTRY_NODE_CATALOG.md` - catalogue of planned nodes and packages for industrial use (nothing in it is built yet)
 
 Go 1.25+, Node 22 for building the editor (18+ runs the tests).
