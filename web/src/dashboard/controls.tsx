@@ -74,25 +74,22 @@ const wanted = (point: PointState, operation: Operation): PointValue | undefined
 /** What there is to say about operating the point. */
 export function useOperationNote(point: PointState, operation: Operation, now: number, online: boolean, locked = false): string {
   const { t } = useTranslation();
-  const { full } = usePointTexts();
   const { control } = point.definition;
   if (!control || !online) return '';
   if (locked) return t('dashboard.viewOnly');
   if (operation.refusal) return t(`dashboard.refused.${operation.refusal}`);
-  const want = wanted(point, operation);
-  if (want !== undefined) return control.kind === 'slider' || control.kind === 'select' ? t('dashboard.waitsFor', { value: full(point, want) }) : t('dashboard.waits');
+  // A switch says itself that it is switching.
+  if (wanted(point, operation) !== undefined) return control.kind === 'switch' ? '' : t('dashboard.waits');
   const { command } = point;
   if (command) {
     const since = now - Date.parse(command.at);
-    if (command.status === 'unconfirmed' && since < timeoutOf(point) + UNCONFIRMED_MS) {
-      const value = full(point);
-      return value && !triggers(control) ? t('dashboard.unconfirmedStill', { value }) : t('dashboard.unconfirmed');
-    }
+    if (command.status === 'unconfirmed' && since < timeoutOf(point) + UNCONFIRMED_MS) return t('dashboard.unconfirmed');
     if (command.status === 'sent' && triggers(control) && since < REFUSAL_MS) return t('dashboard.sent');
   }
   // A stopped source is stated already.
   if (!point.listening) return point.active ? t('dashboard.notListening') : '';
-  return control.noFeedback ? t('dashboard.noFeedback') : '';
+  // The value shown is then only what was asked for. A button shows none.
+  return control.noFeedback && !triggers(control) ? t('dashboard.noFeedback') : '';
 }
 
 /** Runs out while the device has time to confirm. */
@@ -103,7 +100,7 @@ export function PendingBar({ point, now }: { point: PointState; now: number }) {
 }
 
 /** A question that takes itself back when it is not answered. */
-function useAsk<T>() {
+export function useAsk<T>() {
   const [asked, setAsked] = useState<{ value: T } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const keep = useCallback(() => clearTimeout(timer.current), []);
@@ -127,6 +124,8 @@ function useAsk<T>() {
 }
 
 interface PressProps {
+  /** What it does, for the question. */
+  what: string;
   onDone: () => void;
   disabled: boolean;
   /** Not now, but the button keeps its focus. */
@@ -135,7 +134,7 @@ interface PressProps {
 }
 
 /** Acts after a second tap. */
-function ConfirmButton({ onDone, disabled, blocked, children }: PressProps) {
+function ConfirmButton({ what, onDone, disabled, blocked, children }: PressProps) {
   const { t } = useTranslation();
   const { asked, ask, drop } = useAsk<true>();
   return (
@@ -151,13 +150,13 @@ function ConfirmButton({ onDone, disabled, blocked, children }: PressProps) {
         onDone();
       }}
     >
-      {asked ? t('dashboard.again') : children}
+      {asked ? t('dashboard.really', { value: what }) : children}
     </button>
   );
 }
 
 /** Acts when it was held for a second; with the keyboard, when it is pressed twice. */
-function HoldButton({ onDone, disabled, blocked, children, onHold, onRelease }: PressProps & { onHold?: () => void; onRelease?: () => void }) {
+function HoldButton({ what, onDone, disabled, blocked, children, onHold, onRelease }: PressProps & { onHold?: () => void; onRelease?: () => void }) {
   const { t } = useTranslation();
   const { asked, ask, drop } = useAsk<true>();
   const [held, setHeld] = useState(false);
@@ -208,7 +207,7 @@ function HoldButton({ onDone, disabled, blocked, children, onHold, onRelease }: 
         onDone();
       }}
     >
-      <span>{asked ? t('dashboard.pressAgain') : children}</span>
+      <span>{asked ? t('dashboard.really', { value: what }) : children}</span>
     </button>
   );
 }
@@ -231,7 +230,7 @@ function Switch({ point, control, operation, disabled }: ControlProps) {
     return (
       <>
         <Value point={point} none={t('dashboard.unknownValue')} />
-        <HoldButton disabled={disabled} blocked={pending} onDone={() => void operation.send(next)}>
+        <HoldButton what={value(point, next) ?? ''} disabled={disabled} blocked={pending} onDone={() => void operation.send(next)}>
           {pending ? t('dashboard.switching') : t('dashboard.holdFor', { value: value(point, next) })}
         </HoldButton>
       </>
@@ -270,7 +269,7 @@ function Trigger({ point, control, operation, disabled }: ControlProps) {
     <>
       {point.value !== null && point.value !== undefined && !control.noFeedback && <Value point={point} />}
       {control.guard ? (
-        <Press disabled={disabled} blocked={pending} onDone={press}>
+        <Press what={label} disabled={disabled} blocked={pending} onDone={press}>
           {control.guard === 'hold' ? t('dashboard.holdFor', { value: label }) : label}
         </Press>
       ) : (
@@ -290,7 +289,7 @@ function Question({ point, control, value, onYes, ask }: { point: PointState; co
   return (
     <span className="db-question">
       {control.guard === 'hold' ? (
-        <HoldButton disabled={false} onDone={onYes} onHold={ask.keep} onRelease={ask.later}>
+        <HoldButton what={text} disabled={false} onDone={onYes} onHold={ask.keep} onRelease={ask.later}>
           {t('dashboard.holdFor', { value: text })}
         </HoldButton>
       ) : (
@@ -461,7 +460,7 @@ function Form({ point, control, operation, disabled }: ControlProps) {
         {label}
       </button>
       {open && (
-        <Dialog title={point.name} onClose={() => setOpen(false)} testId="form-dialog">
+        <Dialog title={point.name} onClose={() => setOpen(false)} testId="form-dialog" input>
           <FormFields fields={control.fields ?? []} submit={label} disabled={disabled || pending} onSubmit={(values) => void operation.send(values).then((refusal) => refusal === null && setOpen(false))} />
           {operation.refusal && <p role="alert">{t(`dashboard.refused.${operation.refusal}`)}</p>}
           {disabled && <p role="status">{t('dashboard.notNow')}</p>}

@@ -87,6 +87,9 @@ describe('what a value may claim', () => {
     const summary = summarize(points, NOW);
     expect(summary.notices.map((p) => p.path)).toEqual(['a', 'w']);
     expect(summary.missing.map((p) => p.path)).toEqual(['old']);
+    // A button misses no value, but it is said that it does nothing.
+    const button = point('b', { value: null, active: false, definition: { path: 'b', kind: 'auto', limits: {}, control: { kind: 'button' } } });
+    expect(summarize([button], NOW)).toMatchObject({ missing: [], blocked: [{ path: 'b' }] });
   });
 
   it('writes ages and numbers in the language', () => {
@@ -170,10 +173,10 @@ describe('the dashboard page', () => {
 
   it('names what needs a look, in words too', async () => {
     await show([point('hot', { level: 'alarm', limit: 20, limitHigh: true }), point('gone', { active: false }), point('ok')]);
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('1 notice');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('1 notice, 1 value missing');
     const [hot, gone] = screen.getAllByTestId('tile');
     expect(hot).toHaveAttribute('data-tone', 'alarm');
-    expect(within(hot).getByTestId('tile-status')).toHaveTextContent('Alarm: from 20 °C');
+    expect(within(hot).getByTestId('tile-status')).toHaveTextContent('Alarm: ≥ 20 °C');
     expect(gone).toHaveAttribute('data-tone', 'stale');
     expect(within(gone).getByTestId('tile-status')).toHaveTextContent('Source stopped');
   });
@@ -185,20 +188,10 @@ describe('the dashboard page', () => {
     expect(screen.getByTestId('tile')).toHaveAttribute('data-tone', 'offline');
   });
 
-  it('explains an empty dashboard', async () => {
+  it('leads from an empty dashboard to the first tile', async () => {
     await show([]);
-    expect(screen.getByText(/Show on dashboard/)).toBeInTheDocument();
-  });
-
-  it('removes a tile after asking', async () => {
-    await show([point('a')]);
-    fireEvent.click(within(screen.getByTestId('tile')).getByRole('button'));
-    const button = await screen.findByTestId('tile-remove');
-    fireEvent.click(button);
-    expect(button).toHaveTextContent('Really remove?');
-    fireEvent.click(button);
-    await waitFor(() => expect(screen.queryByTestId('tile-details')).toBeNull());
-    expect(fetchMock).toHaveBeenLastCalledWith('/api/dashboards/home/tiles/t-a', expect.objectContaining({ method: 'DELETE' }));
+    fireEvent.click(await screen.findByTestId('dashboard-start'));
+    expect(await screen.findByTestId('point-picker')).toBeInTheDocument();
   });
 });
 

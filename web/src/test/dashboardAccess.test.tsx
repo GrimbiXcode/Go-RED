@@ -81,7 +81,8 @@ describe('rights on a dashboard', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Lamp' }));
     expect(await screen.findByTestId('command-log')).toHaveTextContent('Off, Wall, 0 sec. ago, confirmed');
-    expect(screen.queryByTestId('tile-remove')).not.toBeInTheDocument();
+    // The path of a point means something to those who build flows.
+    expect(screen.queryByText('Data point')).not.toBeInTheDocument();
   });
 
   it('lets a device operate and offers it nothing else', async () => {
@@ -100,6 +101,13 @@ describe('rights on a dashboard', () => {
     render(<DashboardApp id="plant" />);
     expect(await screen.findByText('This dashboard is not open to you')).toBeInTheDocument();
     expect(await screen.findByRole('link', { name: 'Garden' })).toHaveAttribute('href', '/d/garden');
+  });
+
+  it('says who can help when no dashboard is open', async () => {
+    answers['GET /api/dashboards/home'] = () => [403, {}];
+    answers['GET /api/me'] = access({ user: 'guest' });
+    render(<DashboardApp id="home" />);
+    expect(await screen.findByText('An administrator can open one for you.')).toBeInTheDocument();
   });
 
   it('offers a login that can be refused where none is needed', async () => {

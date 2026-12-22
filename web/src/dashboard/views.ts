@@ -1,4 +1,5 @@
 import type { DashboardTile, PointRange, PointState, TileView } from '../types/generated';
+import { triggers } from './condition';
 
 /** The scale of a number: its range, or else that of its slider. */
 export function scaleOf(point: PointState): PointRange | null {
@@ -12,7 +13,9 @@ export function scaleOf(point: PointState): PointRange | null {
 /** The views that fit a point; '' is its control, or else its value. */
 export function viewsFor(point: PointState): TileView[] {
   const views: TileView[] = [''];
-  if (point.definition.control) views.push('value');
+  const { control } = point.definition;
+  // A button or form without feedback never has a value.
+  if (control && !(control.noFeedback && triggers(control))) views.push('value');
   if ((point.kind === 'number' || point.definition.kind === 'number') && scaleOf(point)) views.push('bar');
   return views;
 }

@@ -32,7 +32,7 @@ export function PointPicker({ points, shown, onPick, onWrite, onClose }: { point
       <button type="button" className="db-more" onClick={onWrite} data-testid="custom-add">
         <CodeXml className="db-icon" aria-hidden="true" /> {t('dashboard.edit.custom.add')}
       </button>
-      {points === null ? <p>{t('dashboard.loading')}</p> : points.length === 0 ? <p>{t('dashboard.emptyHint')}</p> : groups.length === 0 && <p>{t('dashboard.edit.nothingFound')}</p>}
+      {points === null ? <p>{t('dashboard.loading')}</p> : points.length === 0 ? <p>{t('dashboard.edit.noPoints')}</p> : groups.length === 0 && <p>{t('dashboard.edit.nothingFound')}</p>}
       {groups.map(([group, members]) => (
         <section key={group} aria-label={group || undefined}>
           {group && <h3>{group}</h3>}
@@ -55,7 +55,7 @@ export function PointPicker({ points, shown, onPick, onWrite, onClose }: { point
                       <b>{point.name}</b>
                       <small>
                         {point.path}
-                        {there && `, ${t('dashboard.edit.shown')}`}
+                        {there && <span className="sr-only">, {t('dashboard.edit.shown')}</span>}
                       </small>
                     </span>
                     <span className="db-pick-value">{full(point) || t('dashboard.noValue')}</span>

@@ -68,7 +68,7 @@ test.describe('dashboard', () => {
     await expect(page.getByTestId('node-config')).toBeHidden();
     await expect(temperature).toHaveAttribute('data-tone', 'warning');
     await expect(temperature.getByTestId('tile-value')).toHaveText('22°C');
-    await expect(temperature.getByTestId('tile-status')).toContainText('Warning: from 20');
+    await expect(temperature.getByTestId('tile-status')).toContainText('Warning: ≥ 20');
     await expect(dashboard.getByRole('heading', { level: 1 })).toHaveText('1 notice');
 
     expect((await request.post(`/api/flows/${FLOW}/undeploy`)).ok()).toBeTruthy();
@@ -78,8 +78,10 @@ test.describe('dashboard', () => {
     await dashboard.bringToFront();
     await temperature.getByRole('button').click();
     await expect(dashboard.getByTestId('tile-details')).toContainText('living-room/temperature');
-    await dashboard.getByTestId('tile-remove').click();
-    await dashboard.getByTestId('tile-remove').click();
+    await dashboard.getByTestId('tile-details').getByRole('button', { name: 'Close' }).click();
+    await dashboard.getByTestId('dashboard-edit').click();
+    await dashboard.getByRole('button', { name: 'Remove Temperature' }).click();
+    await dashboard.getByTestId('draft-publish').click();
     await expect(dashboard.getByRole('heading', { level: 1 })).toHaveText('Nothing here yet');
   });
 
@@ -91,13 +93,13 @@ test.describe('dashboard', () => {
     await page.setViewportSize({ width: 360, height: 740 });
     await page.goto('/d/home');
     await expect(page.getByTestId('tile')).toHaveCount(2);
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('2 values are missing');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('2 values missing');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
     await context.setOffline(true);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('No connection');
     await expect(tile(page, 'First')).toHaveAttribute('data-tone', 'offline');
     await context.setOffline(false);
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('2 values are missing');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('2 values missing');
   });
 
   // The acceptance of phase D2: wanted and actual value stay apart.
@@ -227,7 +229,7 @@ test.describe('dashboard', () => {
     expect((await request.post('/api/dashboards/home/tiles', { data: { point: 'b', section: 'Theirs' } })).ok()).toBeTruthy();
     await expect(page.getByTestId('draft-conflict')).toBeVisible();
     await page.getByTestId('draft-publish').click();
-    await page.getByRole('button', { name: 'Keep theirs, discard my draft' }).click();
+    await page.getByRole('button', { name: 'Discard my draft' }).click();
     await expect(tile(page, 'Beta')).toBeVisible();
     await expect(page.getByTestId('tile')).toHaveCount(1);
   });

@@ -149,7 +149,12 @@ export interface StoredDraft extends Draft {
 
 const storageKey = (dashboardId: string) => `go-red.dashboard-draft.${dashboardId}`;
 
+/** Drafts that could not be stored: they live as long as the page. */
+const unstored = new Map<string, StoredDraft>();
+
 export function loadDraft(dashboardId: string): StoredDraft | null {
+  const kept = unstored.get(dashboardId);
+  if (kept) return kept;
   try {
     const stored = JSON.parse(window.localStorage.getItem(storageKey(dashboardId)) ?? 'null') as StoredDraft | null;
     const sound = stored && typeof stored.name === 'string' && typeof stored.revision === 'number' && stored.changes > 0 && Array.isArray(stored.sections) && stored.sections.every((s) => typeof s.id === 'string' && Array.isArray(s.tiles));
@@ -161,10 +166,11 @@ export function loadDraft(dashboardId: string): StoredDraft | null {
 
 /** Keeps the draft, or forgets it (null). */
 export function storeDraft(dashboardId: string, draft: StoredDraft | null): void {
+  unstored.delete(dashboardId);
   try {
     if (draft) window.localStorage.setItem(storageKey(dashboardId), JSON.stringify(draft));
     else window.localStorage.removeItem(storageKey(dashboardId));
   } catch {
-    // Without storage the draft lives as long as the page.
+    if (draft) unstored.set(dashboardId, draft);
   }
 }

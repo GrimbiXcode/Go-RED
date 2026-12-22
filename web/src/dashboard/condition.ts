@@ -45,13 +45,18 @@ export interface Summary {
   notices: PointState[];
   /** Points without a current value. */
   missing: PointState[];
+  /** Buttons and forms that no flow listens to: they miss no value, but nothing happens. */
+  blocked: PointState[];
 }
 
 /** What the headline of the dashboard says. */
 export function summarize(points: PointState[], now: number): Summary {
   const current = points.filter((point) => conditionOf(point, now) === 'current');
+  const rest = points.filter((point) => conditionOf(point, now) !== 'current');
+  const isBlocked = ({ value, definition }: PointState) => !!definition.control && triggers(definition.control) && (value === null || value === undefined);
   return {
     notices: [...current.filter((p) => p.level === 'alarm'), ...current.filter((p) => p.level === 'warning')],
-    missing: points.filter((point) => conditionOf(point, now) !== 'current'),
+    missing: rest.filter((point) => !isBlocked(point)),
+    blocked: rest.filter(isBlocked),
   };
 }

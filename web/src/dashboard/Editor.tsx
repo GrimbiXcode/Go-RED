@@ -6,6 +6,7 @@ import { fetchDashboard, fetchPoints, publishDashboard, RequestError } from './a
 import { Dialog } from './Dialog';
 import { pointsOf } from './condition';
 import { CustomDialog } from './CustomDialog';
+import { useAsk } from './controls';
 import { CustomTile } from './CustomTile';
 import {
   addCustom,
@@ -48,6 +49,9 @@ export interface EditorProps {
   published: Dashboard;
   now: number;
   online: boolean;
+  /** Start with the choice of a tile. */
+  adding?: boolean;
+  /** The draft, if there is one, is kept. */
   onClose: () => void;
 }
 
@@ -117,18 +121,19 @@ function NameField({ value, label, placeholder, onChange, className }: { value: 
 
 const typing = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || target.matches('textarea, input:not([type=checkbox], [type=range], [type=button])'));
 
-export function Editor({ id, published, now, online, onClose }: EditorProps) {
+export function Editor({ id, published, now, online, adding = false, onClose }: EditorProps) {
   const { t } = useTranslation();
   const [initial] = useState(() => loadDraft(id));
   const [history, setHistory] = useState(() => (initial ? startHistory({ name: initial.name, sections: initial.sections }, initial.changes) : startHistory(draftOf(published))));
   /** The published revision the draft is based on. */
   const [base, setBase] = useState(initial?.revision ?? published.revision);
-  const [picker, setPicker] = useState<{ sectionId: string | null } | null>(null);
+  const [picker, setPicker] = useState<{ sectionId: string | null } | null>(adding ? { sectionId: null } : null);
   /** The custom tile being written: a new one for a section, or one that is there. */
   const [writing, setWriting] = useState<{ sectionId: string | null; tile?: DashboardTile } | null>(null);
   const [more, setMore] = useState(false);
   const [asking, setAsking] = useState(false);
-  const [sureDiscard, setSureDiscard] = useState(false);
+  const discard = useAsk<true>();
+  const { drop } = discard;
   const [publishing, setPublishing] = useState(false);
   const [error, setError] = useState<'forbidden' | 'invalid' | 'failed' | 'gone' | null>(null);
   const [said, setSaid] = useState('');
@@ -140,8 +145,8 @@ export function Editor({ id, published, now, online, onClose }: EditorProps) {
   const change = useCallback((next: (draft: Draft) => Draft) => {
     setHistory((current) => commit(current, next(current.present)));
     setError(null);
-    setSureDiscard(false);
-  }, []);
+    drop();
+  }, [drop]);
 
   // Nothing to lose yet: follow what was published.
   useEffect(() => {
@@ -197,6 +202,7 @@ export function Editor({ id, published, now, online, onClose }: EditorProps) {
     if (tile) place(tile, moveTile(draft, tileId, sectionId, before));
   });
 
+  /** Leaves without a draft. */
   const leave = () => {
     storeDraft(id, null);
     onClose();
@@ -231,7 +237,7 @@ export function Editor({ id, published, now, online, onClose }: EditorProps) {
   return (
     <div className="db-edit" data-testid="dashboard-editor">
       <div className="db-bar" role="toolbar" aria-label={t('dashboard.edit.toolbar')}>
-        <strong data-testid="draft-changes">{changes > 0 ? t('dashboard.edit.changes', { count: changes }) : t('dashboard.edit.draft')}</strong>
+        <strong data-testid="draft-changes">{changes > 0 && t('dashboard.edit.changes', { count: changes })}</strong>
         <button type="button" className="db-tool" disabled={history.past.length === 0} aria-label={t('dashboard.edit.undo')} title={t('dashboard.edit.undo')} onClick={() => setHistory(undo)}>
           <Undo2 className="db-icon" aria-hidden="true" />
         </button>
@@ -241,9 +247,14 @@ export function Editor({ id, published, now, online, onClose }: EditorProps) {
         <button type="button" className="db-tool" onClick={() => setMore(true)}>
           {t('dashboard.edit.more')}
         </button>
-        <button type="button" className="db-tool" onClick={() => (changes > 0 && !sureDiscard ? setSureDiscard(true) : leave())} data-testid="draft-discard">
-          {changes === 0 ? t('dashboard.edit.stop') : sureDiscard ? t('dashboard.edit.discardSure') : t('dashboard.edit.discard')}
+        <button type="button" className="db-tool" onClick={onClose} data-testid="draft-close">
+          {t('dashboard.edit.stop')}
         </button>
+        {changes > 0 && (
+          <button type="button" className="db-tool" onClick={() => (discard.asked ? leave() : discard.ask(true))} data-testid="draft-discard">
+            {discard.asked ? t('dashboard.edit.discardSure') : t('dashboard.edit.discard')}
+          </button>
+        )}
         <button type="button" className="db-tool db-primary" disabled={changes === 0 || publishing || !online} onClick={() => (conflict ? setAsking(true) : void publish(base))} data-testid="draft-publish">
           {t('dashboard.edit.publish')}
         </button>
@@ -338,10 +349,9 @@ export function Editor({ id, published, now, online, onClose }: EditorProps) {
           onClose={() => setWriting(null)}
         />
       )}
-      {more && <MoreDialog id={id} onDeleted={() => storeDraft(id, null)} onClose={() => setMore(false)} />}
+      {more && <MoreDialog id={id} name={published.name || t('dashboard.title')} changed={changes > 0} onDeleted={() => storeDraft(id, null)} onClose={() => setMore(false)} />}
       {asking && (
         <Dialog title={t('dashboard.edit.conflictTitle')} onClose={() => setAsking(false)} testId="draft-conflict-dialog">
-          <p>{t('dashboard.edit.conflictText')}</p>
           <div className="db-row">
             <button type="button" className="db-button" onClick={() => void publish(published.revision)}>
               {t('dashboard.edit.publishMine')}
@@ -456,7 +466,7 @@ function TileTools({ tile, name, point, onWrite, drag, onStep, onPatch, onRemove
         </select>
       )}
       <button type="button" className="db-tool db-end" aria-pressed={!!tile.first} aria-label={t('dashboard.edit.firstOn', { name })} title={t('dashboard.edit.firstHint')} onClick={() => onPatch({ first: !tile.first })}>
-        <Smartphone className="db-icon" aria-hidden="true" />
+        <Smartphone className="db-icon" aria-hidden="true" /> {t('dashboard.first')}
       </button>
       <button type="button" className="db-tool" aria-label={t('dashboard.edit.removeTile', { name })} onClick={onRemove}>
         <X className="db-icon" aria-hidden="true" />

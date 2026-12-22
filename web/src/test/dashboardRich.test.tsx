@@ -86,8 +86,10 @@ describe('a question', () => {
   it('is answered with yes or no and says when it was too late', async () => {
     posted.mockResolvedValue({ ok: false, status: 404 });
     await show([point('a', { value: 1 })], undefined, [notice('q', { question: { kind: 'yesno' }, until: new Date(Date.now() + 170_000).toISOString() })]);
-    expect(heading()).toBe('A question is waiting');
+    expect(heading()).toBe('1 open question');
     expect(screen.getByTestId('question').textContent).toContain('3 min left');
+    tell([notice('q', { question: { kind: 'yesno' } }), notice('w', { level: 'warning' })]);
+    expect(heading()).toBe('1 notice, 1 open question');
     fireEvent.click(screen.getByRole('button', { name: 'No' }));
     expect(posted).toHaveBeenCalledWith('/api/dashboards/home/answers', { question: 'q', value: false });
     expect((await screen.findByRole('alert')).textContent).toBe('This question is not open any more.');
@@ -124,6 +126,11 @@ describe('a form', () => {
     fireEvent.click(within(screen.getByTestId('tile-control')).getByRole('button', { name: 'Order' }));
     const dialog = screen.getByTestId('form-dialog');
     fireEvent.change(within(dialog).getByLabelText('what'), { target: { value: 'Tea' } });
+    // Neither a click beside it nor one Escape drops what was typed.
+    fireEvent.click(dialog);
+    expect(fireEvent(dialog, new Event('cancel', { cancelable: true }))).toBe(false);
+    expect(within(dialog).getByRole('button', { name: 'Discard input?' })).toBeInTheDocument();
+    expect(fireEvent(dialog, new Event('cancel', { cancelable: true }))).toBe(true);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Order' }));
     await within(dialog).findByRole('alert');
     expect(within(dialog).getByLabelText<HTMLInputElement>('what').value).toBe('Tea');
@@ -181,6 +188,20 @@ describe('a custom tile', () => {
     expect(sandboxDocument('')).toContain("default-src 'none'");
     // Its points count in the headline like those of any tile.
     expect(heading()).toBe('1 notice');
+  });
+
+  it('starts with an example for the chosen point', async () => {
+    fetchMock.mockImplementation(async (url: string) => ({ ok: true, status: 200, json: async () => (url === '/api/points' ? [point('b', { name: 'A < B' })] : url === '/api/me' ? { editor: true, edit: true, dashboards: [] } : []) }));
+    await show([], []);
+    fireEvent.click(await screen.findByTestId('dashboard-start'));
+    fireEvent.click(await screen.findByTestId('custom-add'));
+    const html = () => within(screen.getByTestId('custom-dialog')).getByLabelText<HTMLTextAreaElement>('HTML, CSS and JavaScript');
+    expect(html().value).toBe('');
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'A < B b' }));
+    expect(html().value).toContain('<p>A &#60; B: <b data-point="b"></b></p>');
+    fireEvent.change(html(), { target: { value: 'mine' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'A < B b' }));
+    expect(html().value).toBe('mine');
   });
 
   it('is written in the editor and published with its points', async () => {

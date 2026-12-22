@@ -62,7 +62,7 @@ export function Pairing({ onToken }: { onToken: (token: string) => void }) {
         {code ? `${code.slice(0, 3)}-${code.slice(3)}` : '…'}
       </p>
       <p className="text-muted" role="status">
-        {failed ? t('dashboard.pairing.failed') : t('dashboard.pairing.waiting')}
+        {failed && t('dashboard.pairing.failed')}
       </p>
     </div>
   );

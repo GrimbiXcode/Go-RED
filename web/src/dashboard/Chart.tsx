@@ -46,7 +46,8 @@ export default function Chart({ point, history, hours, tone, range }: { point: P
         width: Math.max(element.clientWidth, 100),
         height: HEIGHT,
         legend: { show: false },
-        padding: [8, 8, 0, 0],
+        // The last time is centred on the edge: half of it needs room.
+        padding: [8, 4 + 3.5 * day.format(0).length, 0, 0],
         cursor: { y: false, drag: { x: false, y: false }, points: { size: 9 } },
         scales: {
           x: { range: () => [latest.current.history.from / 1000, latest.current.history.to / 1000] },

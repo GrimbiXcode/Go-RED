@@ -27,6 +27,8 @@
 }
 .db-nav {
   display: flex;
+  flex-wrap: wrap;
+  gap: 0 18px;
   justify-content: space-between;
   align-items: center;
   min-height: 44px;
@@ -157,7 +159,7 @@
 }
 .db-value small {
   margin-inline-start: 0.25em;
-  font-size: 0.42em;
+  font-size: max(14px, 0.42em);
   font-weight: 500;
   letter-spacing: 0;
   color: var(--fg-muted);
@@ -561,6 +563,7 @@
 .db-tool {
   display: inline-flex;
   flex: none;
+  gap: 5px;
   align-items: center;
   justify-content: center;
   min-width: 44px;
@@ -959,6 +962,9 @@
   min-height: 44px;
   overflow-wrap: anywhere;
 }
+.db-check small {
+  color: var(--fg-muted);
+}
 .db-check input {
   flex: none;
   width: 22px;
@@ -969,6 +975,11 @@
   max-height: 180px;
   margin-top: 6px;
   overflow-y: auto;
+}
+.db-danger {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--danger);
+  color: var(--danger);
 }
 .db-solid {
   background: var(--accent-text);
