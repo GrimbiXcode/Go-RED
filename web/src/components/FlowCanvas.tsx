@@ -9,8 +9,10 @@ import {
   useEdgesState,
   useNodesInitialized,
   useReactFlow,
+  useUpdateNodeInternals,
   type Connection,
   type Edge,
+  type InternalNode,
   type Node,
   type NodeTypes,
   type OnDelete,
@@ -194,6 +196,9 @@ export function mergeCanvasNodes<N extends Node>(current: N[], incoming: N[]): N
   });
 }
 
+/** Whether a node is measured but xyflow has no positions of its ports, so it cannot draw its wires. */
+export const lostPorts = (node: Node, internal: InternalNode | undefined): boolean => !!node.measured?.width && !!internal && !internal.internals.handleBounds;
+
 /** The wire under a screen point, if any (edges carry their id as data-id). */
 export function edgeIdAt(clientX: number, clientY: number): string | null {
   if (typeof document === 'undefined' || typeof document.elementsFromPoint !== 'function') return null;
@@ -229,7 +234,8 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
   const wrapper = useRef<HTMLDivElement>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState<AnyCanvasNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
-  const { screenToFlowPosition, zoomIn, zoomOut, fitView } = useReactFlow();
+  const { screenToFlowPosition, zoomIn, zoomOut, fitView, getInternalNode } = useReactFlow();
+  const updateNodeInternals = useUpdateNodeInternals();
   const nodesInitialized = useNodesInitialized();
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [quickAdd, setQuickAdd] = useState<{ x: number; y: number } | null>(null);
@@ -309,6 +315,14 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
     setNodes((current) => mergeCanvasNodes(current, flowNodes));
     setEdges(flowEdges);
   }, [flowNodes, flowEdges, setNodes, setEdges]);
+
+  // xyflow forgets where a node's ports are when a store update lands
+  // between measuring the node and taking the measurement over, and does not
+  // measure again: the node's wires would stay invisible. Ask for it.
+  useEffect(() => {
+    const lost = nodes.filter((node) => lostPorts(node, getInternalNode(node.id))).map((node) => node.id);
+    if (lost.length > 0) updateNodeInternals(lost);
+  }, [nodes, getInternalNode, updateNodeInternals]);
 
   // A paste or duplicate asks for its new nodes to be selected.
   useEffect(() => {

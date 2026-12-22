@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { flowNodeToCanvasNode, connectionToEdge, mergeCanvasNodes } from '../components/FlowCanvas';
+import { flowNodeToCanvasNode, connectionToEdge, mergeCanvasNodes, lostPorts } from '../components/FlowCanvas';
+import type { InternalNode } from '@xyflow/react';
 import type { CanvasNode } from '../components/canvasTypes';
 import type { FlowNode, NodeRegistry } from '../types/flow';
 
@@ -96,5 +97,16 @@ describe('mergeCanvasNodes', () => {
   it('drops nodes that no longer exist', () => {
     const merged = mergeCanvasNodes(incoming(), incoming().slice(1));
     expect(merged.map((n) => n.id)).toEqual(['b']);
+  });
+});
+
+describe('lostPorts', () => {
+  it('finds measured nodes whose ports xyflow has forgotten', () => {
+    const canvasNode = { id: 'a', position: { x: 0, y: 0 }, data: {}, measured: { width: 10, height: 10 } };
+    const internal = (handleBounds?: object) => ({ internals: { handleBounds } }) as unknown as InternalNode;
+    expect(lostPorts(canvasNode, internal())).toBe(true);
+    expect(lostPorts(canvasNode, internal({ source: [], target: [] }))).toBe(false);
+    expect(lostPorts({ ...canvasNode, measured: undefined }, internal())).toBe(false);
+    expect(lostPorts(canvasNode, undefined)).toBe(false);
   });
 });
