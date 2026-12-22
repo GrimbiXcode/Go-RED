@@ -33,6 +33,7 @@ export function GroupEditTray({ group, onClose }: GroupEditTrayProps) {
       onClose={onClose}
       onDone={done}
       doneDisabled={!env.valid}
+      dirty={env.dirty || name !== (group.name || '')}
       footerStart={
         <button
           type="button"

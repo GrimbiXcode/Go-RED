@@ -86,7 +86,7 @@ export function subflowNodeType(sf: Subflow): NodeMetadata {
           t('subflow.instanceEnv'),
           (sf.env || []).length > 0
             ? t('subflow.instanceEnvHelp', { names: (sf.env || []).map((v) => v.name).join(', ') })
-            : t('subflow.instanceEnvNone')
+            : ''
         ),
       },
       required: [],

@@ -151,7 +151,7 @@ describe('the settings of a point in the node dialog', () => {
     api.savePoint.mockRejectedValue(new ApiError('limits must rise', 400));
     const onSave = open();
     expect(await screen.findByTestId('point-current')).toHaveTextContent('New data point');
-    fireEvent.change(screen.getByLabelText('Name', { selector: '#point-name' }), { target: { value: 'Boiler' } });
+    fireEvent.change(screen.getByLabelText('Name on the dashboard'), { target: { value: 'Boiler' } });
     fireEvent.click(screen.getByTestId('config-done'));
     expect(await screen.findByRole('alert')).toHaveTextContent('limits must rise');
     expect(onSave).not.toHaveBeenCalled();

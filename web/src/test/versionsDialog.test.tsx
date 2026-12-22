@@ -1,11 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 
-const api = vi.hoisted(() => ({ fetchVersions: vi.fn(), fetchVersion: vi.fn(), saveVersion: vi.fn(), restoreVersion: vi.fn(), fetchFlows: vi.fn() }));
+const api = vi.hoisted(() => ({ fetchVersions: vi.fn(), fetchVersion: vi.fn(), saveVersion: vi.fn(), restoreVersion: vi.fn(), fetchFlows: vi.fn(), fetchFlow: vi.fn() }));
 vi.mock('../utils/api', async (original) => ({ ...(await original<typeof import('../utils/api')>()), ...api }));
 
+import { ApiError } from '../utils/api';
 import { VersionsDialog } from '../components/VersionsDialog';
 import { useFlowStore } from '../store/flowStore';
+import { useNotificationStore } from '../store/notificationStore';
 import { useProjectStore } from '../store/projectStore';
 
 const flow = (id: string, name: string, code: string) => ({ id, name, nodes: { a: { id: 'a', type: 'function', name: 'Calc', position: { x: 0, y: 0 }, config: { code }, disabled: false } }, connections: [], config: { maxConcurrency: 0, environment: {} } });
@@ -24,7 +26,9 @@ beforeEach(() => {
   vi.spyOn(window, 'confirm').mockReturnValue(true);
   api.fetchVersions.mockResolvedValue(versions);
   api.fetchVersion.mockImplementation(async (id: string) => content[id]);
+  api.saveVersion.mockReset().mockResolvedValue({});
   api.fetchFlows.mockResolvedValue([]);
+  api.fetchFlow.mockRejectedValue(new ApiError('not found', 404));
   useFlowStore.setState({ flow: null, subflow: null, editVersion: 0, savedVersion: 0 });
   useProjectStore.setState({ versions: null, more: false });
 });
@@ -36,10 +40,12 @@ describe('VersionsDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: /Main/ }));
     expect(screen.getByTestId('flow-diff')).toHaveTextContent('two → three');
     const save = screen.getByRole('button', { name: 'Save version' });
-    expect(save).toBeDisabled();
     fireEvent.change(screen.getByLabelText('What changed?'), { target: { value: ' third ' } });
     fireEvent.click(save);
     await waitFor(() => expect(api.saveVersion).toHaveBeenCalledWith('third'));
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+    await waitFor(() => expect(api.saveVersion).toHaveBeenLastCalledWith('Extra, Main'));
   });
 
   it('shows what a version changed, or how it differs from now, and restores from it', async () => {
@@ -50,6 +56,32 @@ describe('VersionsDialog', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /Extra/ })).toHaveTextContent('removed'));
     fireEvent.click(screen.getAllByRole('button', { name: 'Restore' })[0]);
     await waitFor(() => expect(api.restoreVersion).toHaveBeenCalledWith({ version: 'h2', kind: 'flow', id: 'g' }));
+    expect(api.saveVersion).toHaveBeenCalledWith('Before restoring "Extra"');
+    expect(window.confirm).not.toHaveBeenCalled();
+  });
+
+  it('restores nothing when the current state cannot be saved, unless it is saved already', async () => {
+    render(<VersionsDialog onClose={vi.fn()} />);
+    const restore = await screen.findAllByRole('button', { name: 'Restore' });
+    api.saveVersion.mockRejectedValueOnce(new ApiError('disk full', 500));
+    fireEvent.click(restore[0]);
+    await waitFor(() => expect(useNotificationStore.getState().toasts.map((toast) => toast.message).join()).toContain('disk full'));
+    expect(api.restoreVersion).not.toHaveBeenCalled();
+    api.saveVersion.mockRejectedValueOnce(new ApiError('nothing changed', 409));
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Restore' }))[0]);
+    await waitFor(() => expect(api.restoreVersion).toHaveBeenCalledTimes(1));
+  });
+
+  it('asks when nodes with secrets would go away', async () => {
+    const secret = flow('f', 'Main', 'three');
+    api.fetchFlow.mockResolvedValue({ ...secret, nodes: { ...secret.nodes, b: { id: 'b', type: 'mqtt-broker', name: '', position: { x: 0, y: 0 }, config: { password: '__PWRD__' }, disabled: false } } });
+    vi.mocked(window.confirm).mockReturnValue(false);
+    render(<VersionsDialog onClose={vi.fn()} />);
+    const item = (await screen.findAllByTestId('version-item')).find((element) => element.textContent?.includes('Main'))!;
+    fireEvent.click(within(item).getByRole('button', { name: 'Restore' }));
+    await waitFor(() => expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('passwords')));
+    expect(api.saveVersion).not.toHaveBeenCalled();
+    expect(api.restoreVersion).not.toHaveBeenCalled();
   });
 
   it('lists dashboards and data points that differ and restores a dashboard', async () => {
@@ -63,8 +95,6 @@ describe('VersionsDialog', () => {
     const item = await screen.findByTestId('version-dashboard');
     expect(item).toHaveTextContent('Dashboard House');
     expect(screen.getByTestId('version-points')).toHaveTextContent('1 data point differsa/p');
-    expect(screen.getByText(/visible at once/)).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('What changed?'), { target: { value: 'x' } });
     expect(screen.getByRole('button', { name: 'Save version' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
     await waitFor(() => expect(api.restoreVersion).toHaveBeenCalledWith({ version: 'h2', kind: 'dashboard', id: 'home' }));

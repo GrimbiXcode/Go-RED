@@ -43,6 +43,7 @@ export function SidebarTabs({ tabs, activeTabId, onSelectTab }: SidebarTabsProps
               }`}
               onClick={() => onSelectTab(isActive ? null : tab.id)}
               title={tab.label}
+              data-testid={`sidebar-tab-${tab.id}`}
               aria-pressed={isActive}
             >
               {tab.icon}

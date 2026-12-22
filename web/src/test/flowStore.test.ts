@@ -478,7 +478,7 @@ describe('flowStore save conflicts', () => {
     vi.mocked(api.updateFlow).mockRejectedValueOnce(conflictError);
     store().addNode('debug', { x: 100, y: 0 });
     await store().flushSave();
-    expect(store().saveError).toContain('changed meanwhile');
+    expect(store().saveError).toBe('The flow was changed elsewhere');
     expect(store().conflict).toBe(true);
 
     vi.mocked(api.updateFlow).mockClear();

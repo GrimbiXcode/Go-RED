@@ -1,9 +1,10 @@
-import { useState, useCallback, useRef, type ChangeEvent } from 'react';
+import { useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { notify } from '../store/notificationStore';
 import { useFlowStore } from '../store/flowStore';
 import { useNodeTypesStore } from '../store/nodeTypesStore';
 import { errorMessage } from '../utils/errors';
+import { Dialog } from './Dialog';
 
 interface ImportModalProps {
   isOpen: boolean;
@@ -41,7 +42,38 @@ export function previewNodeRed(data: unknown[], knownTypes: Set<string>): Previe
   };
 }
 
-export function ImportModal({ isOpen, onClose, onFlowImported }: ImportModalProps) {
+/** A file input with a button of our own: the browser's speaks the language of the browser. */
+function FilePicker({ label, file, onPick, disabled }: { label: string; file: File | null; onPick: (file: File) => void; disabled: boolean }) {
+  const { t } = useTranslation();
+  return (
+    <div>
+      <div className="text-xs font-medium text-fg mb-2">{label}</div>
+      <div className="flex items-center gap-2 min-w-0">
+        <label className="relative shrink-0 px-3 py-1.5 bg-sunken text-fg rounded hover:bg-line text-xs cursor-pointer focus-within:ring-2 focus-within:ring-accent">
+          {t('import.choose')}
+          <input
+            type="file"
+            accept=".json"
+            className="sr-only"
+            aria-label={label}
+            disabled={disabled}
+            onClick={(event) => {
+              event.currentTarget.value = ''; // so the same file can be chosen again after a change
+            }}
+            onChange={(event) => event.target.files?.[0] && onPick(event.target.files[0])}
+          />
+        </label>
+        {file && <span className="text-xs text-muted truncate">{file.name}</span>}
+      </div>
+    </div>
+  );
+}
+
+export function ImportModal(props: ImportModalProps) {
+  return props.isOpen ? <ImportDialog {...props} /> : null;
+}
+
+function ImportDialog({ onClose, onFlowImported }: ImportModalProps) {
   const { t } = useTranslation();
   const [isImporting, setIsImporting] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -49,24 +81,18 @@ export function ImportModal({ isOpen, onClose, onFlowImported }: ImportModalProp
   const [error, setError] = useState<string>('');
   const [credentialsFile, setCredentialsFile] = useState<File | null>(null);
   const [credentialSecret, setCredentialSecret] = useState('');
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const credentialsInputRef = useRef<HTMLInputElement>(null);
 
-  const handleFileChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => {
-      const file = event.target.files?.[0];
-      if (!file) {
-        setError(t('import.noFile'));
-        return;
-      }
+  const chooseFile = useCallback(
+    (file: File) => {
+      setSelectedFile(file);
+      setPreview(null);
+      setCredentialsFile(null);
+      setCredentialSecret('');
       if (!file.name.endsWith('.json')) {
         setError(t('import.notJson'));
         return;
       }
-
-      setSelectedFile(file);
       setError('');
-      setPreview(null);
 
       const reader = new FileReader();
       reader.onload = (loadEvent) => {
@@ -99,10 +125,7 @@ export function ImportModal({ isOpen, onClose, onFlowImported }: ImportModalProp
   );
 
   const handleImport = useCallback(async () => {
-    if (!selectedFile) {
-      setError(t('import.noFile'));
-      return;
-    }
+    if (!selectedFile) return;
     try {
       setIsImporting(true);
       setError('');
@@ -124,145 +147,94 @@ export function ImportModal({ isOpen, onClose, onFlowImported }: ImportModalProp
       const message = errorMessage(err);
       setError(message);
       notify('error', t('import.failed', { message }));
-    } finally {
       setIsImporting(false);
     }
   }, [selectedFile, preview, credentialsFile, credentialSecret, onClose, onFlowImported, t]);
 
-  const handleReset = useCallback(() => {
-    setSelectedFile(null);
-    setPreview(null);
-    setError('');
-    setCredentialsFile(null);
-    setCredentialSecret('');
-    if (fileInputRef.current) fileInputRef.current.value = '';
-    if (credentialsInputRef.current) credentialsInputRef.current.value = '';
-  }, []);
-
-  if (!isOpen) {
-    return null;
-  }
-
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" role="dialog" aria-label={t('import.title')}>
-      <div className="bg-panel rounded shadow-xl w-full max-w-md">
-        <div className="flex items-center justify-between px-4 py-3 border-b border-line">
-          <h3 className="font-semibold text-sm text-fg">{t('import.title')}</h3>
-          <button className="text-faint hover:text-muted" onClick={onClose} aria-label={t('common.close')}>
-            ✕
-          </button>
-        </div>
-
-        <div className="p-4">
-          <p className="text-sm text-muted mb-4">{t('import.text')}</p>
-
-          <div className="mb-4">
-            <label className="block text-xs font-medium text-fg mb-2" htmlFor="import-flow-file">
-              {t('import.fileLabel')}
-            </label>
-            <div className="flex gap-2">
-              <input id="import-flow-file" type="file" ref={fileInputRef} onChange={handleFileChange} accept=".json" className="flex-1 text-xs" disabled={isImporting} />
-              <button
-                className="px-3 py-1.5 bg-sunken text-fg rounded hover:bg-line text-xs"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={isImporting}
-              >
-                {t('import.browse')}
-              </button>
-            </div>
-          </div>
-
-          {preview?.format === 'node-red' && (
-            <div className="mb-4 space-y-2" data-testid="import-credentials">
-              <label className="block text-xs font-medium text-fg" htmlFor="import-credentials-file">
-                {t('import.credentialsLabel')}
-              </label>
-              <input
-                id="import-credentials-file"
-                type="file"
-                ref={credentialsInputRef}
-                accept=".json"
-                className="w-full text-xs"
-                disabled={isImporting}
-                onChange={(event) => setCredentialsFile(event.target.files?.[0] ?? null)}
-              />
-              {credentialsFile && (
-                <>
-                  <label className="block text-xs font-medium text-fg" htmlFor="import-credential-secret">
-                    {t('import.credentialSecretLabel')}
-                  </label>
-                  <input
-                    id="import-credential-secret"
-                    type="password"
-                    autoComplete="off"
-                    className="w-full px-2 py-1 text-xs bg-panel text-fg border border-line rounded"
-                    value={credentialSecret}
-                    onChange={(event) => setCredentialSecret(event.target.value)}
-                    disabled={isImporting}
-                  />
-                  <p className="text-xs text-muted">{t('import.credentialSecretHint')}</p>
-                </>
-              )}
-            </div>
-          )}
-
-          {error && <div className="bg-danger-soft text-danger-text p-3 rounded mb-4 text-xs">{t('import.errorPrefix', { message: error })}</div>}
-
-          {preview && (
-            <div className="bg-accent-soft p-3 rounded mb-4">
-              <h4 className="font-medium text-accent-text mb-2 text-xs">{t('import.preview')}</h4>
-              <div className="text-xs text-fg space-y-1" data-testid="import-preview" data-format={preview.format}>
-                <div>
-                  <strong>{t('import.format')}:</strong> {preview.format === 'node-red' ? t('import.formatNodeRed') : t('import.formatGoRed')}
-                </div>
-                {preview.format === 'node-red' && (
-                  <div>
-                    <strong>{t('import.flows')}:</strong> {preview.flows}
-                  </div>
-                )}
-                <div>
-                  <strong>{t('import.name')}:</strong> {preview.name}
-                </div>
-                <div>
-                  <strong>{t('import.description')}:</strong> {preview.description || t('import.none')}
-                </div>
-                <div>
-                  <strong>{t('import.nodes')}:</strong> {preview.nodes}
-                </div>
-                <div>
-                  <strong>{t('import.connections')}:</strong> {preview.connections}
-                </div>
-                {preview.unsupported.length > 0 && (
-                  <div className="text-warn-text" data-testid="import-unsupported">
-                    <strong>{t('import.unsupported')}:</strong> {preview.unsupported.join(', ')}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-line">
+    <Dialog
+      title={t('import.title')}
+      onClose={onClose}
+      size="small"
+      dirty={isImporting || !!selectedFile}
+      footer={
+        <>
           <button className="px-3 py-1.5 text-xs text-muted hover:bg-sunken rounded" onClick={onClose} disabled={isImporting}>
             {t('import.cancel')}
           </button>
           <button
-            className="px-3 py-1.5 text-xs text-danger-text hover:bg-danger-soft rounded disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent"
-            onClick={handleReset}
-            disabled={isImporting || !selectedFile}
-          >
-            {t('import.clear')}
-          </button>
-          <button
             className="px-3 py-1.5 bg-accent text-accent-fg rounded hover:bg-accent-strong text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed"
             onClick={handleImport}
-            disabled={isImporting || !selectedFile || !!error}
+            disabled={isImporting || !preview}
           >
             {isImporting ? t('import.importing') : t('import.action')}
           </button>
-        </div>
+        </>
+      }
+    >
+      <div className="p-4 space-y-4">
+        <FilePicker label={t('import.fileLabel')} file={selectedFile} onPick={chooseFile} disabled={isImporting} />
+
+        {preview?.format === 'node-red' && (
+          <div className="space-y-2" data-testid="import-credentials">
+            <FilePicker label={t('import.credentialsLabel')} file={credentialsFile} onPick={setCredentialsFile} disabled={isImporting} />
+            {credentialsFile && (
+              <>
+                <label className="block text-xs font-medium text-fg" htmlFor="import-credential-secret">
+                  {t('import.credentialSecretLabel')}
+                </label>
+                <input
+                  id="import-credential-secret"
+                  type="password"
+                  autoComplete="off"
+                  className="w-full px-2 py-1 text-xs bg-panel text-fg border border-line rounded"
+                  value={credentialSecret}
+                  onChange={(event) => setCredentialSecret(event.target.value)}
+                  disabled={isImporting}
+                />
+                <p className="text-xs text-muted">{t('import.credentialSecretHint')}</p>
+              </>
+            )}
+          </div>
+        )}
+
+        {error && <div className="bg-danger-soft text-danger-text p-3 rounded text-xs">{t('import.errorPrefix', { message: error })}</div>}
+
+        {preview && (
+          <div className="bg-accent-soft p-3 rounded">
+            <h4 className="font-medium text-accent-text mb-2 text-xs">{t('import.preview')}</h4>
+            <div className="text-xs text-fg space-y-1" data-testid="import-preview" data-format={preview.format}>
+              <div>
+                <strong>{t('import.format')}:</strong> {preview.format === 'node-red' ? t('import.formatNodeRed') : t('import.formatGoRed')}
+              </div>
+              {preview.format === 'node-red' && (
+                <div>
+                  <strong>{t('import.flows')}:</strong> {preview.flows}
+                </div>
+              )}
+              <div>
+                <strong>{t('import.name')}:</strong> {preview.name}
+              </div>
+              {preview.description && (
+                <div>
+                  <strong>{t('import.description')}:</strong> {preview.description}
+                </div>
+              )}
+              <div>
+                <strong>{t('import.nodes')}:</strong> {preview.nodes}
+              </div>
+              <div>
+                <strong>{t('import.connections')}:</strong> {preview.connections}
+              </div>
+              {preview.unsupported.length > 0 && (
+                <div className="text-warn-text" data-testid="import-unsupported">
+                  <strong>{t('import.unsupported')}:</strong> {preview.unsupported.join(', ')}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
-    </div>
+    </Dialog>
   );
 }
-

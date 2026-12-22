@@ -85,11 +85,13 @@ function FormFieldList({ fields, onEdit }: { fields: FormField[]; onEdit: (field
 
 export interface PointControlSettingsProps {
   point: PointDefinition;
+  /** Something takes what is operated: a running flow, or the command node being edited. */
+  listening: boolean;
   onEdit: (point: PointDefinition) => void;
 }
 
 /** How a data point is operated from the dashboard. */
-export function PointControlSettings({ point, onEdit }: PointControlSettingsProps) {
+export function PointControlSettings({ point, listening, onEdit }: PointControlSettingsProps) {
   const { t } = useTranslation();
   const { control } = point;
   const edit = (patch: Partial<PointControl>) => control && onEdit({ ...point, control: { ...control, ...patch } });
@@ -101,25 +103,22 @@ export function PointControlSettings({ point, onEdit }: PointControlSettingsProp
       {text}
     </label>
   );
-  const number = (key: 'min' | 'max' | 'step' | 'timeout', placeholder = '') => (
+  const number = (key: 'min' | 'max' | 'step') => (
     <div>
       {label(`control-${key}`, t(`point.control.${key}`))}
       <input
         id={`point-control-${key}`}
         type="number"
-        step={key === 'timeout' ? '1' : 'any'}
-        min={key === 'timeout' ? 0 : undefined}
+        step="any"
         className={inputClass}
         value={control?.[key] ?? (key === 'min' ? 0 : '')}
-        placeholder={placeholder}
         onChange={(event) => edit({ [key]: event.target.value === '' ? undefined : Number(event.target.value) })}
       />
     </div>
   );
 
   return (
-    <fieldset className="border-t border-line pt-3 space-y-3" data-testid="point-control-settings">
-      <legend className="sr-only">{t('point.control.title')}</legend>
+    <div className="space-y-3" data-testid="point-control-settings">
       <div>
         {label('control', t('point.control.title'))}
         <select id="point-control" className={inputClass} value={control?.kind ?? ''} onChange={(event) => onEdit(withControl(point, event.target.value as ControlKind | ''))}>
@@ -130,7 +129,7 @@ export function PointControlSettings({ point, onEdit }: PointControlSettingsProp
             </option>
           ))}
         </select>
-        {control && <div className="mt-1 text-2xs text-muted">{t('point.control.hint')}</div>}
+        {control && !listening && <div className="mt-1 text-2xs text-warn-text">{t('point.control.notListening')}</div>}
       </div>
       {(control?.kind === 'button' || control?.kind === 'form') && (
         <div>
@@ -190,13 +189,30 @@ export function PointControlSettings({ point, onEdit }: PointControlSettingsProp
       {control && (
         <>
           <div>
-            <label className="flex items-center gap-2 text-xs text-fg">
-              <input id="point-control-noFeedback" type="checkbox" className="h-4 w-4 accent-accent" checked={!!control.noFeedback} onChange={(event) => edit({ noFeedback: event.target.checked })} />
-              {t('point.control.noFeedback')}
-            </label>
-            <div className="mt-1 text-2xs text-muted">{t(control.noFeedback ? 'point.control.noFeedbackHint' : control.kind === 'button' || control.kind === 'form' ? 'point.control.buttonFeedbackHint' : 'point.control.feedbackHint')}</div>
+            <div className="flex items-center justify-between gap-2 text-xs text-fg min-h-[30px]">
+              <label className="flex items-center gap-2">
+                <input id="point-control-feedback" type="checkbox" className="h-4 w-4 accent-accent" checked={!control.noFeedback} onChange={(event) => edit({ noFeedback: !event.target.checked })} />
+                {t('point.control.feedback')}
+              </label>
+              {!control.noFeedback && (
+                <span className="flex items-center gap-1">
+                  <input
+                    id="point-control-timeout"
+                    type="number"
+                    step="1"
+                    min={0}
+                    className={`${inputClass} !w-16`}
+                    value={control.timeout ?? ''}
+                    placeholder="5"
+                    aria-label={t('point.control.timeout')}
+                    onChange={(event) => edit({ timeout: event.target.value === '' ? undefined : Number(event.target.value) })}
+                  />
+                  s
+                </span>
+              )}
+            </div>
+            {!control.noFeedback && <div className="mt-1 text-2xs text-muted">{t('point.control.feedbackHint')}</div>}
           </div>
-          {!control.noFeedback && number('timeout', '5')}
           {/* Filling in a form is no accident. */}
           {control.kind !== 'form' && (
           <div>
@@ -210,6 +226,6 @@ export function PointControlSettings({ point, onEdit }: PointControlSettingsProp
           )}
         </>
       )}
-    </fieldset>
+    </div>
   );
 }

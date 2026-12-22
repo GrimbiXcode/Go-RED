@@ -177,10 +177,10 @@ describe('ChangesDialog', () => {
     expect(props.onDeploy).toHaveBeenCalled();
   });
 
-  it('says so when the flow does not run', async () => {
+  it('lists everything as added when the flow does not run', async () => {
     api.fetchDeployed.mockRejectedValue(new ApiError('not deployed', 409));
     render(<ChangesDialog {...props} />);
-    expect(await screen.findByText(/not running/)).toBeInTheDocument();
+    expect((await screen.findAllByTestId('diff-node')).map((row) => row.dataset.kind)).toEqual(['added', 'added']);
   });
 });
 

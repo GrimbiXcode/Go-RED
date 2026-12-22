@@ -134,7 +134,11 @@ test.describe('editor tools', () => {
     await item.getByRole('button', { name: 'Tools A' }).click();
     await expect(item).toContainText('Counter → Renamed');
     await item.getByRole('button', { name: 'Restore' }).click();
-    await expect(item).toBeHidden();
+    // The renamed state became a version first, so the way back shows now.
+    await expect(dialog.getByTestId('version').first()).toContainText('Before restoring "Tools A"');
+    await expect(page.getByText('Restored "Tools A"')).toBeVisible();
+    await item.getByRole('button', { name: 'Tools A' }).click();
+    await expect(item).toContainText('Renamed → Counter');
     await dialog.getByRole('button', { name: 'Close' }).click();
     await expect(canvasNode(page, 'ta-fn')).toContainText('Counter');
     expect((await (await request.get('/api/flows/tools-a')).json()).nodes['ta-fn'].name).toBe('Counter');

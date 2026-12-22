@@ -18,8 +18,19 @@ interface ProjectState {
   loadMore: () => Promise<void>;
   /** Saves every flow, subflow, dashboard and data point as a new version. */
   save: (message: string) => Promise<void>;
-  /** Makes a flow, subflow or dashboard what it was in a version; the open flow is reloaded. */
-  restore: (version: string, kind: RestoreKind, id: string) => Promise<void>;
+  /**
+   * Makes a flow, subflow or dashboard what it was in a version; the open
+   * flow is reloaded. The current state becomes a version first, described
+   * by message; without it nothing is restored.
+   */
+  restore: (version: string, kind: RestoreKind, id: string, message: string) => Promise<void>;
+}
+
+/** Saves pending edits; a version without them would not be the current state. */
+async function saveDraft(): Promise<void> {
+  await useFlowStore.getState().flushSave();
+  const { saveState, saveError } = useFlowStore.getState();
+  if (saveState === 'error') throw new Error(saveError || 'Saving the flow failed');
 }
 
 /** Versions of all flows, kept by the server in a Git repository. */
@@ -37,13 +48,19 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     set({ versions: [...versions, ...older], more: older.length === PAGE });
   },
   save: async (message) => {
-    await useFlowStore.getState().flushSave();
+    await saveDraft();
     await api.saveVersion(message);
     await get().load();
   },
-  restore: async (version, kind, id) => {
-    await useFlowStore.getState().flushSave();
+  restore: async (version, kind, id, message) => {
+    await saveDraft();
+    try {
+      await api.saveVersion(message);
+    } catch (error) {
+      if (!(error instanceof api.ApiError && error.status === 409)) throw error; // 409: nothing changed since the last one
+    }
     await api.restoreVersion({ version, kind, id });
+    await get().load();
     if (kind === 'dashboard') return;
     if (kind === 'subflow') await useSubflowStore.getState().loadSubflows();
     else await useFlowStore.getState().loadFlows();

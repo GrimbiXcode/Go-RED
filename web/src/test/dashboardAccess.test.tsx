@@ -181,6 +181,8 @@ describe('the devices dialog', () => {
     const approve = screen.getByRole('button', { name: 'Approve' });
     fireEvent.change(screen.getByLabelText(/Code on the device/), { target: { value: 'abc-234' } });
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Wall' } });
+    expect(approve).toBeEnabled(); // the first dashboard is preset to view
+    fireEvent.change(screen.getByLabelText('Start dashboard'), { target: { value: 'none' } });
     expect(approve).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Plant'), { target: { value: 'operate' } });
     fireEvent.click(approve);
@@ -188,7 +190,7 @@ describe('the devices dialog', () => {
     answers['POST /api/devices'] = () => [201, wall];
     answers['GET /api/devices'] = () => [200, [wall]];
     fireEvent.click(approve);
-    expect(await screen.findByText('home: View and operate')).toBeInTheDocument();
+    expect(await screen.findByText('Start dashboard: View and operate')).toBeInTheDocument();
     expect(requests.find((r) => r.key === 'POST /api/devices')!.body).toEqual({ code: 'abc-234', name: 'Wall', dashboards: [{ id: 'plant', operate: true }] });
   });
 
@@ -211,6 +213,6 @@ describe('the devices dialog', () => {
   it('explains a server without logins', async () => {
     answers['GET /api/devices'] = () => [404, {}];
     render(<DevicesDialog onClose={() => undefined} />);
-    expect(await screen.findByText(/has no logins/)).toBeInTheDocument();
+    expect(await screen.findByText(/No login set up/)).toBeInTheDocument();
   });
 });

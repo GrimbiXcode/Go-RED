@@ -119,7 +119,7 @@ describe('NodeEditTray', () => {
   it('renders schema fields in order, with the name on top and rules editable in a list', () => {
     const { onSave } = renderTray(flow.nodes.sw);
     const tray = screen.getByTestId('node-config');
-    expect(within(tray).getByPlaceholderText('Optional display name')).toBeInTheDocument();
+    expect(within(tray).getByLabelText('Name')).toBeInTheDocument();
 
     const fields = within(tray).getAllByTestId(/^field-/).map((el) => el.getAttribute('data-testid'));
     expect(fields).toEqual(['field-property', 'field-rules', 'field-checkAll']);
@@ -197,26 +197,34 @@ describe('NodeEditTray', () => {
     expect(onSave.mock.calls[0][0].config).toEqual({ interval: 5400 });
   });
 
-  it('edits code in CodeMirror and keeps description and enabled state on their tabs', () => {
+  it('edits code in CodeMirror and keeps notes and enabled state', () => {
     const { onSave } = renderTray(flow.nodes.fn);
     const editor = screen.getByTestId('code-editor');
     expect(editor).toHaveAttribute('data-language', 'javascript');
     expect(editor.querySelector('.cm-content')).toHaveTextContent('return input;');
 
-    fireEvent.click(screen.getByTestId('config-tab-description'));
-    fireEvent.change(screen.getByPlaceholderText('Notes about this node (Markdown)'), { target: { value: 'Doubles **everything**' } });
-    expect(screen.getByText('No help available for this node type.')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId('config-tab-appearance'));
+    fireEvent.click(screen.getByTestId('config-tab-help'));
+    fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'Doubles **everything**' } });
+    expect(screen.queryByTestId('node-type-help')).toBeNull();
     fireEvent.click(screen.getByLabelText('Enabled'));
 
     fireEvent.click(screen.getByTestId('config-done'));
     expect(onSave.mock.calls[0][0]).toMatchObject({ description: 'Doubles **everything**', disabled: true, config: { code: 'return input;', useMsg: false } });
   });
 
+  it('closes on Escape only while nothing was changed', () => {
+    const { onClose } = renderTray(flow.nodes.fn);
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'x' } });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: '' } });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('shows the node type help as Markdown', () => {
     renderTray(flow.nodes.sw);
-    fireEvent.click(screen.getByTestId('config-tab-description'));
+    fireEvent.click(screen.getByTestId('config-tab-help'));
     expect(screen.getByTestId('node-type-help').innerHTML).toContain('<strong>Routes messages</strong>');
   });
 });

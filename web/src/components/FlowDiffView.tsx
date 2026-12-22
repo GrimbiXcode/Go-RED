@@ -17,15 +17,16 @@ const kindClass: Record<ChangeKind, string> = {
   moved: 'bg-sunken text-muted',
 };
 
-function show(value: unknown): string {
+function show(value: unknown, t: (key: string) => string): string {
   if (value === undefined) return '–';
+  if (typeof value === 'boolean') return t(value ? 'diff.yes' : 'diff.no');
   return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
 }
 
 function Change({ change, label }: { change: PropertyChange; label: string }) {
   const { t } = useTranslation();
-  const before = show(change.before);
-  const after = show(change.after);
+  const before = show(change.before, t);
+  const after = show(change.after, t);
   return (
     <div className="mt-1.5">
       <div className="text-2xs font-medium text-muted">{label}</div>

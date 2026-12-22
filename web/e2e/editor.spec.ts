@@ -68,7 +68,7 @@ async function dragNode(page: Page, nodeId: string, dx: number, dy: number) {
 }
 
 function openDebugTab(page: Page) {
-  return page.getByRole('button', { name: 'Debug', exact: true }).click();
+  return page.getByTestId('sidebar-tab-debug').click();
 }
 
 test.describe('flow editor', () => {
@@ -283,7 +283,6 @@ test.describe('flow editor', () => {
     await editor.click();
     await page.keyboard.press('Control+a');
     await page.keyboard.type('msg.payload = 42; return msg;');
-    await page.getByTestId('config-tab-appearance').click();
     await page.getByLabel('Enabled').uncheck();
     await page.getByTestId('config-done').click();
     await waitForSaved(page);
@@ -299,7 +298,7 @@ test.describe('flow editor', () => {
     await page.locator('.react-flow__node[data-id="n2"]').dblclick();
     const tray = page.getByTestId('node-config');
     await expect(tray).toBeVisible();
-    await tray.getByPlaceholder('Optional display name').fill('Renamed');
+    await tray.locator('#node-name').fill('Renamed');
     await tray.getByRole('button', { name: 'Done' }).click();
     await waitForSaved(page);
     expect((await flowFromServer(request)).nodes.n2.name).toBe('Renamed');
@@ -316,7 +315,7 @@ test.describe('flow editor', () => {
     const tray = page.getByTestId('node-config');
     const password = tray.getByPlaceholder('Stored - type to replace');
     await expect(password).toHaveValue('');
-    await tray.getByPlaceholder('Optional display name').fill('Local broker');
+    await tray.locator('#node-name').fill('Local broker');
     await tray.getByRole('button', { name: 'Done' }).click();
     await waitForSaved(page);
 

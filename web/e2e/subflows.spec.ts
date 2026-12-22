@@ -56,7 +56,7 @@ test.describe('subflows and groups', () => {
     expect(flow.connections).toHaveLength(2);
 
     await page.getByTestId('deploy-button').click();
-    await page.getByRole('button', { name: 'Debug', exact: true }).click();
+    await page.getByTestId('sidebar-tab-debug').click();
     await expect(page.getByTestId('debug-message').first()).toContainText('tick-sub', { timeout: 10_000 });
 
     // Open the subflow from the instance: ports bar, inner node, no deploy.

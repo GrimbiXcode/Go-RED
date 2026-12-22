@@ -27,7 +27,16 @@ export function SubflowPropertiesTray({ subflow, onClose }: SubflowPropertiesTra
   };
 
   return (
-    <SideTray title={subflow.name} subtitle={subflow.id} swatch={color} testId="subflow-properties" onClose={onClose} onDone={done} doneDisabled={!env.valid}>
+    <SideTray
+      title={subflow.name}
+      subtitle={subflow.id}
+      swatch={color}
+      testId="subflow-properties"
+      onClose={onClose}
+      onDone={done}
+      doneDisabled={!env.valid}
+      dirty={env.dirty || description !== (subflow.description || '') || category !== (subflow.category || '') || color !== (subflow.color || '')}
+    >
       <div>
         <label htmlFor="subflow-description" className="block text-xs font-medium text-muted mb-1">
           {t('subflow.description')}

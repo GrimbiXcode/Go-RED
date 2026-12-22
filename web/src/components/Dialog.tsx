@@ -1,6 +1,7 @@
-import { useEffect, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
+import { useEscape } from '../hooks/useEscape';
 
 export interface DialogProps {
   title: string;
@@ -8,22 +9,23 @@ export interface DialogProps {
   children: ReactNode;
   footer?: ReactNode;
   testId?: string;
-  wide?: boolean;
+  size?: 'small' | 'medium' | 'wide';
+  /** Something was entered: Escape and a click outside no longer close the dialog. */
+  dirty?: boolean;
 }
 
-/** Modal frame: title bar, scrolling body, optional footer; Escape and a click outside close it. */
-export function Dialog({ title, onClose, children, footer, testId, wide }: DialogProps) {
+const SIZES = { small: 'max-w-md', medium: 'max-w-2xl', wide: 'max-w-4xl' };
+
+/** Modal frame: title bar, scrolling body, optional footer; Escape and a click outside close it while nothing was entered. */
+export function Dialog({ title, onClose, children, footer, testId, size = 'medium', dirty = false }: DialogProps) {
   const { t } = useTranslation();
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  const dismiss = () => {
+    if (!dirty) onClose();
+  };
+  useEscape(dismiss);
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-start justify-center z-50 p-4 pt-16" role="dialog" aria-modal="true" aria-label={title} onClick={onClose}>
-      <div className={`bg-panel rounded-md shadow-float w-full ${wide ? 'max-w-4xl' : 'max-w-2xl'} max-h-[80vh] flex flex-col`} onClick={(event) => event.stopPropagation()} data-testid={testId}>
+    <div className="fixed inset-0 bg-black/40 flex items-start justify-center z-50 p-4 pt-16" role="dialog" aria-modal="true" aria-label={title} onClick={dismiss}>
+      <div className={`bg-panel rounded-md shadow-float w-full ${SIZES[size]} max-h-[80vh] flex flex-col`} onClick={(event) => event.stopPropagation()} data-testid={testId}>
         <div className="flex items-center justify-between px-4 py-3 border-b border-line">
           <h3 className="font-semibold text-sm text-fg">{title}</h3>
           <button className="text-faint hover:text-muted" onClick={onClose} aria-label={t('common.close')}>

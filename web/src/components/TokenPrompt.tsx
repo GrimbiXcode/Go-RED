@@ -1,7 +1,7 @@
 import { useEffect, useState, type ComponentType, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { KeyRound } from 'lucide-react';
-import { clearToken, fetchLoginMethod, login, LoginFailed, setToken, useAuthStore, type LoginMethod } from '../lib/auth';
+import { checkToken, clearToken, fetchLoginMethod, login, LoginFailed, setToken, useAuthStore, type LoginMethod } from '../lib/auth';
 
 interface TokenPromptProps {
   /** Runs after a token was stored; defaults to reloading the page so every request and the socket use it. */
@@ -25,6 +25,8 @@ export function TokenPrompt({ onDone = () => window.location.reload(), pairing: 
   const optional = useAuthStore((state) => state.optional);
   const setRequired = useAuthStore((state) => state.setRequired);
   const [method, setMethod] = useState<LoginMethod | null>(null);
+  /** The server has users; without any, only the token opens it. */
+  const [users, setUsers] = useState(false);
   const [pair, setPair] = useState(false);
   const [value, setValue] = useState('');
   const [username, setUsername] = useState('');
@@ -36,7 +38,9 @@ export function TokenPrompt({ onDone = () => window.location.reload(), pairing: 
     if (!required || method !== null) return;
     let cancelled = false;
     fetchLoginMethod().then((m) => {
-      if (!cancelled) setMethod(m);
+      if (cancelled) return;
+      setMethod(m);
+      setUsers(m === 'credentials');
     });
     return () => {
       cancelled = true;
@@ -56,9 +60,19 @@ export function TokenPrompt({ onDone = () => window.location.reload(), pairing: 
     finish();
   };
 
-  const submitToken = (event: FormEvent) => {
+  const submitToken = async (event: FormEvent) => {
     event.preventDefault();
-    if (value.trim()) enter(value.trim());
+    const token = value.trim();
+    if (!token || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      if (await checkToken(token)) enter(token);
+      else setError(t('auth.tokenFailed'));
+    } catch {
+      setError(t('auth.loginError'));
+    }
+    setBusy(false);
   };
 
   const submitLogin = async (event: FormEvent) => {
@@ -76,7 +90,7 @@ export function TokenPrompt({ onDone = () => window.location.reload(), pairing: 
   };
 
   const credentials = method === 'credentials';
-  const canSubmit = credentials ? !!username.trim() && !!password && !busy : !!value.trim();
+  const canSubmit = credentials ? !!username.trim() && !!password && !busy : !!value.trim() && !busy;
 
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" role="dialog" aria-label={t('auth.title')}>
@@ -90,7 +104,6 @@ export function TokenPrompt({ onDone = () => window.location.reload(), pairing: 
             <Pairing onToken={enter} />
           ) : credentials ? (
             <>
-              <p className="text-sm text-muted">{t('auth.loginText')}</p>
               <input
                 type="text"
                 autoFocus
@@ -112,11 +125,6 @@ export function TokenPrompt({ onDone = () => window.location.reload(), pairing: 
                 className={inputClass}
                 data-testid="login-password"
               />
-              {error && (
-                <p className="text-sm text-danger" role="alert" data-testid="login-error">
-                  {error}
-                </p>
-              )}
             </>
           ) : (
             <>
@@ -134,21 +142,28 @@ export function TokenPrompt({ onDone = () => window.location.reload(), pairing: 
               />
             </>
           )}
+          {error && !pair && (
+            <p className="text-sm text-danger" role="alert" data-testid="login-error">
+              {error}
+            </p>
+          )}
         </div>
         <div className="flex items-center justify-between gap-2 px-4 py-3 border-t border-line">
           <span className="flex flex-wrap gap-x-4 gap-y-1">
-            <button
-              type="button"
-              className={linkClass}
-              onClick={() => {
-                setError('');
-                if (pair) setPair(false);
-                else setMethod(credentials ? 'token' : 'credentials');
-              }}
-              data-testid="login-switch"
-            >
-              {pair ? t('auth.back') : credentials ? t('auth.useToken') : t('auth.useLogin')}
-            </button>
+            {(pair || users) && (
+              <button
+                type="button"
+                className={linkClass}
+                onClick={() => {
+                  setError('');
+                  if (pair) setPair(false);
+                  else setMethod(credentials ? 'token' : 'credentials');
+                }}
+                data-testid="login-switch"
+              >
+                {pair ? t('auth.back') : credentials ? t('auth.useToken') : t('auth.useLogin')}
+              </button>
+            )}
             {Pairing && !pair && (
               <button type="button" className={linkClass} onClick={() => setPair(true)} data-testid="login-pair">
                 {t('auth.pair')}

@@ -14,6 +14,7 @@ import { create } from 'zustand';
 const TOKEN_KEY = 'go-red.token';
 const USER_KEY = 'go-red.user';
 const AUTH_BASE_URL = (import.meta as any).env?.VITE_AUTH_BASE_URL || '/auth';
+const API_BASE_URL = (import.meta as any).env?.VITE_API_BASE_URL || '/api';
 export const WS_PROTOCOL = 'gored';
 export const WS_TOKEN_PROTOCOL_PREFIX = 'gored.token.';
 
@@ -80,6 +81,13 @@ export async function fetchLoginMethod(): Promise<LoginMethod> {
   } catch {
     return 'token';
   }
+}
+
+/** Whether the server knows the token. What it may do does not matter here: only a 401 means no. */
+export async function checkToken(token: string): Promise<boolean> {
+  const response = await fetch(`${API_BASE_URL}/me`, { headers: { Authorization: `Bearer ${token}` } });
+  if (response.status >= 500) throw new Error(`checking the token failed with status ${response.status}`);
+  return response.status !== 401;
 }
 
 /** Thrown by login for a wrong user name or password. */

@@ -20,7 +20,8 @@ export function useEnvForm(initial: EnvVar[] | undefined) {
       return { ...prev, [key]: message };
     });
   }, []);
-  return { config, onChange, setInvalid, valid: Object.keys(invalid).length === 0 };
+  const valid = Object.keys(invalid).length === 0;
+  return { config, onChange, setInvalid, valid, dirty: !valid || JSON.stringify(config.env) !== JSON.stringify(initial || []) };
 }
 
 export interface EnvFieldsProps {

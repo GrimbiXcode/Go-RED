@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MonitorSmartphone } from 'lucide-react';
 import { ApiError, approveDevice, fetchDashboards, fetchDevices, revokeDevice, updateDevice } from '../utils/api';
+import { HOME_DASHBOARD } from '../lib/points';
 import { errorMessage } from '../utils/errors';
 import type { DashboardRight, DashboardSummary, Device } from '../types/generated';
 import { inputClass } from './config/types';
@@ -14,17 +15,30 @@ const quiet = 'px-3 py-1.5 border border-line rounded text-xs font-medium text-f
 
 const rightsOf = (list: DashboardRight[]): Record<string, Right> => Object.fromEntries(list.map((d) => [d.id, d.operate ? 'operate' : 'view']));
 
-/** Name and rights of a device; a new one also needs the code it shows. */
-function DeviceForm({ device, dashboards, onSaved, onCancel }: { device: Device | null; dashboards: DashboardSummary[]; onSaved: () => void; onCancel: () => void }) {
+function useDashboardName() {
   const { t } = useTranslation();
+  return (d: { id: string; name?: string }) => d.name || (d.id === HOME_DASHBOARD ? t('pointsPanel.home') : d.id);
+}
+
+/** Name and rights of a device; a new one also needs the code it shows. */
+function DeviceForm({ device, dashboards, onDirty, onSaved, onCancel }: { device: Device | null; dashboards: DashboardSummary[]; onDirty: (dirty: boolean) => void; onSaved: () => void; onCancel: () => void }) {
+  const { t } = useTranslation();
+  const dashboardName = useDashboardName();
+  const [initialRights] = useState<Record<string, Right>>(() => (device ? rightsOf(device.dashboards) : dashboards.length > 0 ? { [dashboards[0].id]: 'view' } : {}));
   const [code, setCode] = useState('');
   const [name, setName] = useState(device?.name ?? '');
-  const [rights, setRights] = useState<Record<string, Right>>(() => rightsOf(device?.dashboards ?? []));
+  const [rights, setRights] = useState<Record<string, Right>>(() => initialRights);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
   const chosen = dashboards.filter((d) => (rights[d.id] ?? 'none') !== 'none').map((d) => ({ id: d.id, operate: rights[d.id] === 'operate' }));
   const complete = !!name.trim() && chosen.length > 0 && (!!device || !!code.trim());
+
+  const dirty = !!code || name !== (device?.name ?? '') || dashboards.some((d) => (rights[d.id] ?? 'none') !== (initialRights[d.id] ?? 'none'));
+  useEffect(() => {
+    onDirty(dirty);
+    return () => onDirty(false);
+  }, [dirty, onDirty]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -59,7 +73,7 @@ function DeviceForm({ device, dashboards, onSaved, onCancel }: { device: Device 
         <legend className="text-sm text-fg mb-1">{t('devices.rights')}</legend>
         {dashboards.map((d) => (
           <label key={d.id} className="flex items-center justify-between gap-3 text-sm text-fg">
-            <span className="min-w-0 truncate">{d.name || d.id}</span>
+            <span className="min-w-0 truncate">{dashboardName(d)}</span>
             <select className={`${inputClass} !w-44 shrink-0`} value={rights[d.id] ?? 'none'} onChange={(event) => setRights({ ...rights, [d.id]: event.target.value as Right })}>
               <option value="none">{t('devices.right.none')}</option>
               <option value="view">{t('devices.right.view')}</option>
@@ -94,6 +108,8 @@ export function DevicesDialog({ onClose }: { onClose: () => void }) {
   const [editing, setEditing] = useState<Device | 'new' | null>(null);
   const [asked, setAsked] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [dirty, setDirty] = useState(false);
+  const dashboardName = useDashboardName();
 
   const load = useCallback(async () => {
     try {
@@ -123,13 +139,14 @@ export function DevicesDialog({ onClose }: { onClose: () => void }) {
     device.lastSeen ? t('devices.seen', { time: new Date(device.lastSeen).toLocaleString(i18n.language, { dateStyle: 'medium', timeStyle: 'short' }) }) : t('devices.neverSeen');
 
   return (
-    <Dialog title={t('devices.title')} onClose={onClose} testId="devices-dialog">
+    <Dialog title={t('devices.title')} onClose={onClose} testId="devices-dialog" dirty={dirty}>
       {open ? (
         <p className="p-4 text-sm text-muted">{t('devices.noLogins')}</p>
       ) : editing ? (
         <DeviceForm
           device={editing === 'new' ? null : editing}
           dashboards={dashboards}
+          onDirty={setDirty}
           onCancel={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
@@ -138,7 +155,6 @@ export function DevicesDialog({ onClose }: { onClose: () => void }) {
         />
       ) : (
         <div className="p-4 space-y-4">
-          <p className="text-sm text-muted">{t('devices.text')}</p>
           {error && (
             <p className="text-sm text-danger" role="alert">
               {error}
@@ -152,7 +168,7 @@ export function DevicesDialog({ onClose }: { onClose: () => void }) {
                   <div className="flex-1 min-w-0 text-sm text-fg">
                     <div className="font-medium truncate">{device.name}</div>
                     <div className="text-xs text-muted">
-                      {device.dashboards.map((d) => `${d.name || d.id}: ${t(`devices.right.${d.operate ? 'operate' : 'view'}`)}`).join(', ') || t('devices.noRights')}
+                      {device.dashboards.map((d) => `${dashboardName(d)}: ${t(`devices.right.${d.operate ? 'operate' : 'view'}`)}`).join(', ') || t('devices.noRights')}
                     </div>
                     <div className="text-xs text-muted">{seen(device)}</div>
                   </div>
