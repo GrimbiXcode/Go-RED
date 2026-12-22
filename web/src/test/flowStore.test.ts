@@ -277,6 +277,14 @@ describe('flowStore save and deploy', () => {
     expect(api.updateFlow).toHaveBeenCalledTimes(3);
   });
 
+  it('saves once when several callers flush at the same time', async () => {
+    await openFlow();
+    store().addNode('debug', { x: 0, y: 0 });
+    await Promise.all([store().flushSave(), store().flushSave()]);
+    expect(api.updateFlow).toHaveBeenCalledTimes(1);
+    expect(store().saveState).toBe('idle');
+  });
+
   it('switching flows flushes the previous flow first', async () => {
     await openFlow();
     store().addNode('debug', { x: 0, y: 0 });

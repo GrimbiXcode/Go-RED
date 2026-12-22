@@ -131,7 +131,10 @@ keep them stable:
 `debug-pause`, `debug-paused`, `json-node`, `import-preview`,
 `import-unsupported`, `shortcut-help`, `token-prompt`, `token-input`,
 `login-username`, `login-password`, `login-error`, `login-switch`,
-`ws-status`.
+`ws-status`,
+`project-status`, `project-dialog`, `project-branch`, `project-sync`,
+`project-merge`, `project-merge-done`, `conflict`, `conflict-ours`,
+`conflict-theirs`, `project-stops`, `project-leave`, `version`, `version-item`.
 
 The suite also selects by role and English label (`getByRole('button',
 { name: 'Stop' })`, `getByRole('tab', ...)`, `getByRole('menuitem', ...)`,

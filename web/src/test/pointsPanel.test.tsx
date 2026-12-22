@@ -107,6 +107,6 @@ describe('PointsPanel', () => {
   });
 
   it('has the same strings in both languages', () => {
-    for (const part of ['pointsPanel', 'versions', 'point'] as const) expect(Object.keys(de[part]).sort()).toEqual(Object.keys(en[part]).sort());
+    for (const part of ['pointsPanel', 'versions', 'project', 'point'] as const) expect(Object.keys(de[part]).sort()).toEqual(Object.keys(en[part]).sort());
   });
 });

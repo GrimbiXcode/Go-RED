@@ -444,7 +444,9 @@ export const useFlowStore = create<FlowState>((set, get) => {
 
     flushSave: async (options = {}) => {
       autosave.cancel();
-      await autosave.idle();
+      // Of several callers waiting together only one saves; the others wait for that save, too.
+      do await autosave.idle();
+      while (autosave.isSaving());
       const { flow, editVersion, savedVersion, subflow } = get();
       if (get().conflict) return;
       if (!flow || editVersion === savedVersion) {

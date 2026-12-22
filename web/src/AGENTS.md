@@ -140,6 +140,12 @@ Context values, library entries and saved versions, loaded when their panel
 or dialog opens. `projectStore.restore` saves pending edits and
 then a version of the current state first (without one it restores nothing),
 and afterwards reloads the open flow (`flowStore.reloadDocument`).
+`projectStore` also holds the project's status, branches and Git server.
+`merge` and `sync` show what is open through a `Decide` callback and change
+nothing when it answers null; `sync` saves a version, fetches, merges and
+pushes, once more when the push is rejected. An operation that replaced the
+drafts reloads the flows and bumps `drafts`; `FlowEditor` then leaves a flow
+that is gone.
 
 ### `pointStore.ts`
 

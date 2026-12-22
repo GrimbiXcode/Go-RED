@@ -20,6 +20,8 @@ export interface Autosave {
   run<T>(task: () => Promise<T>): Promise<T>;
   /** Resolves once no save is in flight, whatever the outcome of the last one. */
   idle(): Promise<void>;
+  /** True while a save is on the wire. */
+  isSaving(): boolean;
   /** Cancels the timer and forgets the in-flight save (tests). */
   reset(): void;
 }
@@ -61,6 +63,7 @@ export function createAutosave(onFire: () => void, delayMs: number = AUTOSAVE_DE
     async idle() {
       while (inFlight) await inFlight;
     },
+    isSaving: () => inFlight !== null,
     reset() {
       cancel();
       inFlight = null;

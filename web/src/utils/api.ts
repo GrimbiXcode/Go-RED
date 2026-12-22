@@ -7,7 +7,7 @@ import type {
   NodeMetadata,
   DeployResponse,
 } from '../types/api';
-import type { AddTileRequest, ConfigNode, Dashboard, DashboardSummary, DeployAllResponse, DeployedFlow, Device, DeviceRequest, LibraryEntry, LibraryItem, LinkTarget, PointDefinition, PointState, PointUsage, ProjectContent, ProjectVersion, RestoreRequest, SaveVersionRequest, ScheduleResponse, SearchResponse, Subflow } from '../types/generated';
+import type { AddTileRequest, ConfigNode, Dashboard, DashboardSummary, DeployAllResponse, DeployedFlow, Device, DeviceRequest, LibraryEntry, LibraryItem, LinkTarget, PointDefinition, PointState, PointUsage, ProjectBranchRequest, ProjectContent, ProjectMergeRequest, ProjectMergeResult, ProjectRemoteRequest, ProjectStatus, ProjectVersion, RestoreRequest, SaveVersionRequest, ScheduleResponse, SearchResponse, Subflow } from '../types/generated';
 
 import { authHeaders, authRequired } from '../lib/auth';
 import { OfflineError } from './errors';
@@ -16,11 +16,12 @@ const API_BASE_URL = (import.meta as any).env?.VITE_API_BASE_URL || '/api';
 /** The context endpoints are Node-RED's admin API, at the root. */
 const CONTEXT_BASE_URL = (import.meta as any).env?.VITE_CONTEXT_BASE_URL || '/context';
 
-/** A failed request; status is the HTTP status (409: the flow changed meanwhile). */
+/** A failed request; status is the HTTP status (409: the flow changed meanwhile), code the server's name for the reason where it has one. */
 export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly code?: string,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -60,7 +61,7 @@ async function apiRequest<T, U = undefined>(
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({}));
     const detail = errorData.error || errorData.message || response.statusText;
-    throw new ApiError(detail ? String(detail) : `Request failed with status ${response.status}`, response.status);
+    throw new ApiError(detail ? String(detail) : `Request failed with status ${response.status}`, response.status, typeof errorData.code === 'string' ? errorData.code : undefined);
   }
   if (response.status === 204) {
     return undefined as T;
@@ -226,15 +227,52 @@ export const fetchPointUsage = (): Promise<PointUsage[]> => apiRequest<PointUsag
 export const addTile = (dashboardId: string, tile: AddTileRequest): Promise<Dashboard> =>
   apiRequest<Dashboard, AddTileRequest>('POST', `/dashboards/${encodeURIComponent(dashboardId)}/tiles`, tile);
 
-/** Saved versions, newest first; `after` continues behind a version. */
-export const fetchVersions = (after = ''): Promise<ProjectVersion[]> => apiRequest<ProjectVersion[]>('GET', `/project/versions${after ? `?after=${after}` : ''}`);
+/** Which saved versions: those behind one (`after`), of another branch (`head`), that changed a file. */
+export interface VersionFilter {
+  after?: string;
+  head?: string;
+  file?: string;
+}
+
+/** Saved versions, newest first. */
+export const fetchVersions = (filter: VersionFilter = {}): Promise<ProjectVersion[]> => {
+  const query = new URLSearchParams(Object.entries(filter).filter(([, value]) => value)).toString();
+  return apiRequest<ProjectVersion[]>('GET', `/project/versions${query ? `?${query}` : ''}`);
+};
 
 /** The flows and subflows of a version, or of the current drafts ("current"). */
 export const fetchVersion = (version: string): Promise<ProjectContent> => apiRequest<ProjectContent>('GET', `/project/versions/${version}`);
 
-export const saveVersion = (message: string): Promise<ProjectVersion> => apiRequest<ProjectVersion, SaveVersionRequest>('POST', '/project/versions', { message });
+/** Saves a version, of everything or of some files only ("flows/<id>.json", ...). */
+export const saveVersion = (message: string, files?: string[]): Promise<ProjectVersion> =>
+  apiRequest<ProjectVersion, SaveVersionRequest & { files?: string[] }>('POST', '/project/versions', { message, files });
 
 export const restoreVersion = (request: RestoreRequest): Promise<void> => apiRequest<void, RestoreRequest>('POST', '/project/restore', request);
+
+/** Where the project stands: branch, unsaved changes, remote; ApiError 404 on a server without versions. */
+export const fetchProject = (): Promise<ProjectStatus> => apiRequest<ProjectStatus>('GET', '/project');
+
+const branchPath = (name: string) => `/project/branches/${name.split('/').map(encodeURIComponent).join('/')}`;
+
+/** Creates a branch and switches to it. */
+export const createBranch = (name: string, from?: string): Promise<ProjectStatus> => apiRequest<ProjectStatus, ProjectBranchRequest>('POST', '/project/branches', { name, from });
+
+export const switchBranch = (name: string): Promise<ProjectStatus> => apiRequest<ProjectStatus, ProjectBranchRequest>('POST', '/project/switch', { name });
+
+/** Deletes a branch; ApiError "unmerged" when that would lose versions, unless forced. */
+export const deleteBranch = (name: string, force = false): Promise<ProjectStatus> => apiRequest<ProjectStatus>('DELETE', `${branchPath(name)}${force ? '?force=1' : ''}`);
+
+/** Connects a Git server; it is asked at once, and nothing is stored when that fails. */
+export const setRemote = (remote: ProjectRemoteRequest): Promise<ProjectStatus> => apiRequest<ProjectStatus, ProjectRemoteRequest>('PUT', '/project/remote', remote);
+
+export const removeRemote = (): Promise<ProjectStatus> => apiRequest<ProjectStatus>('DELETE', '/project/remote');
+
+export const fetchRemote = (): Promise<ProjectStatus> => apiRequest<ProjectStatus>('POST', '/project/fetch');
+
+export const pushProject = (): Promise<ProjectStatus> => apiRequest<ProjectStatus>('POST', '/project/push');
+
+/** Merges, reverts, picks or resets, or says what that would do. */
+export const mergeProject = (request: ProjectMergeRequest): Promise<ProjectMergeResult> => apiRequest<ProjectMergeResult, ProjectMergeRequest>('POST', '/project/merge', request);
 
 export const getWebSocketUrl = (): string => {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';

@@ -16,7 +16,7 @@ import { SearchDialog } from './SearchDialog';
 import { ChangesDialog } from './ChangesDialog';
 import { LibraryDialog } from './LibraryDialog';
 import { DevicesDialog } from './DevicesDialog';
-import { VersionsDialog } from './VersionsDialog';
+import { ProjectDialog } from './project/ProjectDialog';
 import { SidebarTabs, InfoTabIcon, DebugTabIcon, ContextTabIcon, ConfigTabIcon, PointsTabIcon } from './SidebarTabs';
 import { StatusBar } from './StatusBar';
 import { ExportModal } from './ExportModal';
@@ -40,6 +40,7 @@ import { useNodeTypesStore } from '../store/nodeTypesStore';
 import type { NodePatch } from '../lib/flowDocument';
 import { connectionsOnMissingPorts, outputPortIds } from '../schema/ports';
 import { useEditorStore, type SidebarTab } from '../store/editorStore';
+import { useProjectStore } from '../store/projectStore';
 import { notify } from '../store/notificationStore';
 import { errorMessage } from '../utils/errors';
 import { NoFlowsState } from './EmptyStates';
@@ -143,6 +144,15 @@ export function FlowEditor() {
       navigate(`/flow/${flows[0].id}`, { replace: true });
     }
   }, [flowId, subflowId, flows, navigate]);
+
+  // A branch switch or merge can take the open flow or subflow away: go to another one.
+  const drafts = useProjectStore((state) => state.drafts);
+  useEffect(() => {
+    if (drafts === 0) return;
+    const known = subflowId ? useSubflowStore.getState().subflows : useFlowStore.getState().flows;
+    if ((subflowId || flowId) && !known.some(({ id }) => id === (subflowId ?? flowId))) navigate('/', { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drafts]);
 
   const editSubflow = useCallback((id: string) => navigate(`/subflow/${id}`), [navigate]);
 
@@ -506,7 +516,7 @@ export function FlowEditor() {
       )}
 
       {showDevices && <DevicesDialog onClose={() => setShowDevices(false)} />}
-      {showVersions && <VersionsDialog onClose={closeVersions} />}
+      {showVersions && <ProjectDialog onClose={closeVersions} />}
 
       <ShortcutHelp isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />
     </div>

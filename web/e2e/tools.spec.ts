@@ -118,8 +118,8 @@ test.describe('editor tools', () => {
     page.on('dialog', (dialog) => void dialog.accept());
     await page.goto('/flow/tools-a');
     await page.getByRole('button', { name: 'Main menu' }).click();
-    await page.getByRole('menuitem', { name: 'Versions…' }).click();
-    const dialog = page.getByTestId('versions-dialog');
+    await page.getByRole('menuitem', { name: 'Project…' }).click();
+    const dialog = page.getByTestId('project-dialog');
     await dialog.getByLabel('What changed?').fill('before the rename');
     await dialog.getByRole('button', { name: 'Save version' }).click();
     await expect(dialog.getByTestId('version').first()).toContainText('before the rename');
@@ -129,15 +129,20 @@ test.describe('editor tools', () => {
     await page.locator('#node-name').fill('Renamed');
     await page.getByTestId('config-done').click();
     await page.getByRole('button', { name: 'Main menu' }).click();
-    await page.getByRole('menuitem', { name: 'Versions…' }).click();
+    await page.getByRole('menuitem', { name: 'Project…' }).click();
     const item = dialog.getByTestId('version-item').filter({ hasText: 'Tools A' });
-    await item.getByRole('button', { name: 'Tools A' }).click();
+    // A single change is open already.
+    const expand = async () => {
+      const row = item.getByRole('button', { name: 'Tools A' });
+      if ((await row.getAttribute('aria-expanded')) === 'false') await row.click();
+    };
+    await expand();
     await expect(item).toContainText('Counter → Renamed');
     await item.getByRole('button', { name: 'Restore' }).click();
     // The renamed state became a version first, so the way back shows now.
     await expect(dialog.getByTestId('version').first()).toContainText('Before restoring "Tools A"');
     await expect(page.getByText('Restored "Tools A"')).toBeVisible();
-    await item.getByRole('button', { name: 'Tools A' }).click();
+    await expand();
     await expect(item).toContainText('Renamed → Counter');
     await dialog.getByRole('button', { name: 'Close' }).click();
     await expect(canvasNode(page, 'ta-fn')).toContainText('Counter');
