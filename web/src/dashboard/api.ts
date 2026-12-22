@@ -1,0 +1,61 @@
+import { authHeaders, authRequired } from '../lib/auth';
+import type { Dashboard, DashboardImport, DashboardRequest, DashboardSummary, PointState } from '../types/generated';
+
+/** The requests of the dashboard page besides its live connection (live.ts). */
+
+export class RequestError extends Error {
+  constructor(
+    readonly status: number,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const response = await fetch(path, {
+    method,
+    headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...authHeaders() },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (response.status === 401) authRequired();
+  if (!response.ok) throw new RequestError(response.status, response.statusText);
+  return (response.status === 204 ? undefined : await response.json()) as T;
+}
+
+const url = (id: string) => `/api/dashboards/${encodeURIComponent(id)}`;
+
+export const fetchDashboards = () => request<DashboardSummary[]>('GET', '/api/dashboards');
+export const fetchDashboard = (id: string) => request<Dashboard>('GET', url(id));
+export const fetchPoints = () => request<PointState[]>('GET', '/api/points');
+export const publishDashboard = (id: string, body: DashboardRequest) => request<Dashboard>('PUT', url(id), body);
+export const createDashboard = (name: string) => request<Dashboard>('POST', '/api/dashboards', { name, revision: 0, sections: [] } satisfies DashboardRequest);
+export const deleteDashboard = (id: string) => request<void>('DELETE', url(id));
+export const importDashboard = (content: unknown) => request<DashboardImport>('POST', '/api/dashboards/import', content);
+
+/** Saves the published dashboard and its points as a file. */
+export async function downloadDashboard(id: string): Promise<void> {
+  const content = await request<unknown>('GET', `${url(id)}/export`);
+  const file = URL.createObjectURL(new Blob([JSON.stringify(content, null, 2)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = file;
+  link.download = `dashboard-${id}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(file), 1000);
+}
+
+/** Whether the user may change dashboards. Only the server decides; this is for hiding what would be refused. */
+export async function mayEdit(): Promise<boolean> {
+  try {
+    const settings = await request<{ user?: { permissions?: string } }>('GET', '/settings');
+    return settings.user?.permissions !== 'read';
+  } catch {
+    return true;
+  }
+}
+
+export const dashboardHref = (id: string) => `/d/${encodeURIComponent(id)}`;
+
+export function openDashboard(id: string): void {
+  window.location.assign(dashboardHref(id));
+}

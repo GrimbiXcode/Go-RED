@@ -84,6 +84,10 @@
   columns: 430px 3;
   column-gap: 20px;
 }
+/* A single section has the whole width. */
+.db-sections:has(> section:only-of-type) {
+  columns: auto;
+}
 .db-sections section {
   break-inside: avoid;
   margin-bottom: 20px;
@@ -452,5 +456,300 @@
   }
   .db-wait {
     animation: none;
+  }
+}
+
+/* A number on its scale. */
+.db-meter {
+  position: relative;
+  display: block;
+  flex: none;
+  height: 12px;
+  margin: 8px 0 4px;
+  border-radius: 6px;
+  background: var(--bg-sunken);
+}
+.db-meter b {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 6px;
+  background: var(--fg-muted);
+}
+.db-meter i {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: currentColor;
+}
+.db-tile:is([data-tone='warning'], [data-tone='alarm']) .db-meter {
+  background: color-mix(in srgb, currentColor 22%, transparent);
+}
+.db-tile:is([data-tone='warning'], [data-tone='alarm']) .db-meter b {
+  background: currentColor;
+}
+.db-tile:is([data-tone='stale'], [data-tone='offline']) .db-meter {
+  opacity: 0.45;
+}
+
+.db-links,
+.db-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 18px;
+  min-width: 0;
+}
+.db-actions {
+  flex: none;
+  justify-content: flex-end;
+}
+.db-actions button {
+  min-height: 44px;
+  font-weight: 500;
+  color: var(--accent-text);
+}
+.db-links a {
+  overflow-wrap: anywhere;
+}
+.db-links [aria-current] {
+  color: var(--fg);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 6px;
+}
+
+/* Editing */
+.db-bar {
+  position: sticky;
+  top: 8px;
+  z-index: 9;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 18px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--bg-panel);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 0.2);
+}
+.db-bar strong {
+  margin-inline-end: auto;
+  font-weight: 600;
+}
+.db-bar p {
+  flex-basis: 100%;
+}
+.db-tool {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--bg-sunken);
+  color: var(--fg);
+  font-size: 15px;
+  font-weight: 600;
+}
+.db-tool:disabled {
+  opacity: 0.4;
+}
+.db-tool[aria-pressed='true'],
+.db-tool.db-primary {
+  background: var(--accent-text);
+  color: var(--bg-panel);
+}
+.db-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0;
+}
+.db-field {
+  flex: 1 1 160px;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--bg-panel);
+  color: var(--fg);
+  font-size: 16px;
+}
+.db-title {
+  margin-bottom: 18px;
+  font-size: 22px;
+  font-weight: 600;
+}
+.db-section-tools {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.db-section-tools .db-field {
+  flex: 1 1 0;
+}
+.db-add {
+  display: flex;
+  flex: 1 1 200px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  margin-top: 8px;
+  border: 2px dashed var(--line-strong);
+  border-radius: 8px;
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.db-edit [data-section][data-drop] .db-add {
+  border-color: var(--accent-text);
+  background: var(--accent-soft);
+}
+.db-edit .db-tile {
+  flex-direction: column;
+}
+.db-edit .db-tile[data-size='small'] {
+  flex-basis: 210px;
+}
+.db-edit .db-tile-in {
+  opacity: 0.6;
+}
+.db-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px;
+}
+.db-tools .db-tool {
+  background: var(--bg-sunken);
+  color: var(--fg);
+}
+.db-tools select.db-tool {
+  flex: 1 1 84px;
+  min-width: 0;
+  max-width: 150px;
+}
+.db-tools .db-tool[aria-pressed='true'] {
+  background: var(--accent-text);
+  color: var(--bg-panel);
+}
+.db-tools .db-end {
+  margin-inline-start: auto;
+}
+.db-tools .db-handle {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  cursor: grab;
+  /* The finger drags the tile, not the page. */
+  touch-action: none;
+}
+.db-tile[data-dragged] {
+  opacity: 0.45;
+}
+.db-tile[data-drop]::before {
+  content: '';
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  border: 0 solid var(--accent-text);
+  pointer-events: none;
+}
+.db-tile[data-drop='left']::before {
+  border-left-width: 5px;
+}
+.db-tile[data-drop='right']::before {
+  border-right-width: 5px;
+}
+.db-tile[data-drop='top']::before {
+  border-top-width: 5px;
+}
+.db-tile[data-drop='bottom']::before {
+  border-bottom-width: 5px;
+}
+.db-ghost {
+  position: fixed;
+  z-index: 20;
+  top: 12px;
+  left: 12px;
+  max-width: 260px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--accent-text);
+  color: var(--bg-panel);
+  font-weight: 600;
+  pointer-events: none;
+}
+.db-dialog h3 {
+  margin: 16px 0 4px;
+  color: var(--fg-muted);
+  font-weight: 600;
+}
+.db-dialog > .db-field {
+  margin-top: 14px;
+}
+.db-picks button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 6px 4px;
+  border-top: 1px solid var(--line);
+  text-align: start;
+}
+.db-picks button > span:first-of-type {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.db-picks b {
+  display: block;
+  font-weight: 500;
+}
+.db-picks small {
+  color: var(--fg-muted);
+  font-size: 14px;
+}
+.db-picks .db-icon {
+  color: var(--accent-text);
+}
+.db-pick-value {
+  max-width: 40%;
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+.db-kept {
+  margin: 10px 0;
+  padding-inline-start: 20px;
+  list-style: disc;
+  overflow-wrap: anywhere;
+}
+.db-file {
+  cursor: pointer;
+}
+.db-file:focus-within {
+  outline: 3px solid var(--accent-text);
+  outline-offset: 2px;
+}
+.db-file input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+/* In a narrow tile the choices get a row of their own. */
+@container (max-width: 345px) {
+  .db-tools select.db-tool {
+    order: 1;
+    flex: 1 1 40%;
+    max-width: none;
   }
 }

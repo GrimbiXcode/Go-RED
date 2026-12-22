@@ -1,15 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Clock, OctagonAlert, TriangleAlert, Unplug } from 'lucide-react';
 import { TokenPrompt } from '../components/TokenPrompt';
-import { DASHBOARD_URL } from '../lib/points';
-import type { DashboardTile, PointState } from '../types/generated';
-import { ageOf, conditionOf, formatAge, summarize } from './condition';
-import { Control, PendingBar, useOperation, useOperationNote } from './controls';
+import { getUser } from '../lib/auth';
+import { DASHBOARD_URL, HOME_DASHBOARD } from '../lib/points';
+import type { DashboardSummary, DashboardTile, PointState } from '../types/generated';
+import { dashboardHref, fetchDashboards, mayEdit } from './api';
+import { ageOf, formatAge, summarize } from './condition';
+import { Dialog } from './Dialog';
+import { firstOnSmall, loadDraft } from './draft';
+import type { EditorProps } from './Editor';
 import { connectDashboard, removeTile, useLiveStore } from './live';
 import { usePointTexts, Value } from './texts';
+import { StatusIcon, Tile, tileElementId, toneOf } from './Tile';
 
-const tileElementId = (tileId: string) => `tile-${tileId}`;
+/** Below this width of the page a dashboard counts as shown on a small screen. */
+export const SMALL_WIDTH = 560;
 
 /** The server's time, renewed every second so ages move on without a message. */
 function useServerTime(): number {
@@ -23,53 +28,11 @@ function useServerTime(): number {
   return Math.max(now, Date.now()) + offset;
 }
 
-function StatusIcon({ point, now }: { point: PointState; now: number }) {
-  const condition = conditionOf(point, now);
-  const Icon = condition === 'stopped' || (condition === 'empty' && !point.active) ? Unplug : condition !== 'current' ? Clock : point.level === 'alarm' ? OctagonAlert : TriangleAlert;
-  return <Icon className="db-icon" aria-hidden="true" />;
-}
-
-const toneOf = (point: PointState, now: number) => (conditionOf(point, now) !== 'current' ? 'stale' : point.level);
-
-function Tile({ tile, point, now, online, onOpen }: { tile: DashboardTile; point: PointState; now: number; online: boolean; onOpen: () => void }) {
-  const { status } = usePointTexts();
-  const tone = online ? toneOf(point, now) : 'offline';
-  const text = online ? status(point, now) : '';
-  const operation = useOperation(point.path);
-  const note = useOperationNote(point, operation, now, online);
-  const operable = !!point.definition.control;
-  return (
-    <div className="db-tile" data-size={tile.size} data-tone={tone} data-testid="tile" id={tileElementId(tile.id)}>
-      <div className="db-tile-in">
-        <button type="button" className="db-name" onClick={onOpen}>
-          {point.name}
-        </button>
-        {operable ? <Control point={point} operation={operation} online={online} /> : <Value point={point} />}
-        {text && (
-          <span className="db-status" data-testid="tile-status">
-            <StatusIcon point={point} now={now} /> {text}
-          </span>
-        )}
-        {operable && (
-          <span className="db-note" aria-live="polite" data-testid="tile-note">
-            {note}
-          </span>
-        )}
-      </div>
-      {online && point.command?.status === 'pending' && <PendingBar key={point.command.id} point={point} now={now} />}
-    </div>
-  );
-}
-
 function Details({ tile, point, dashboardId, now, online, onClose }: { tile: DashboardTile; point: PointState; dashboardId: string; now: number; online: boolean; onClose: () => void }) {
   const { t } = useTranslation();
   const { limit, status, target, language } = usePointTexts();
-  const dialog = useRef<HTMLDialogElement>(null);
   const [sure, setSure] = useState(false);
   const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    if (dialog.current && !dialog.current.open) dialog.current.showModal();
-  }, []);
 
   const { alarmLow, warnLow, warnHigh, alarmHigh } = point.definition.limits;
   const limits = [
@@ -92,13 +55,7 @@ function Details({ tile, point, dashboardId, now, online, onClose }: { tile: Das
   };
 
   return (
-    <dialog ref={dialog} className="db-dialog" onClose={onClose} onClick={(event) => event.target === dialog.current && dialog.current.close()} aria-labelledby="details-title" data-testid="tile-details">
-      <header>
-        <h2 id="details-title">{point.name}</h2>
-        <button type="button" className="db-button" onClick={() => dialog.current?.close()}>
-          {t('dashboard.close')}
-        </button>
-      </header>
+    <Dialog title={point.name} onClose={onClose} testId="tile-details">
       <Value point={point} />
       {text && (
         <p className="db-status">
@@ -149,7 +106,7 @@ function Details({ tile, point, dashboardId, now, online, onClose }: { tile: Das
         {sure ? t('dashboard.removeSure') : t('dashboard.remove')}
       </button>
       {failed && <p role="alert">{t('dashboard.removeFailed')}</p>}
-    </dialog>
+    </Dialog>
   );
 }
 
@@ -190,60 +147,150 @@ function Headline({ points, tiles, now }: { points: PointState[]; tiles: Dashboa
   );
 }
 
+/** Whether the page is narrow, whatever the device. */
+function useSmall(page: RefObject<HTMLElement>): boolean {
+  const [small, setSmall] = useState(false);
+  useLayoutEffect(() => {
+    const element = page.current!;
+    const measure = () => setSmall(element.clientWidth > 0 && element.clientWidth < SMALL_WIDTH);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [page]);
+  return small;
+}
+
+/** Every dashboard of the server, the start dashboard first; renewed with every version of the open one. */
+function useDashboards(live: boolean, revision: number | undefined): DashboardSummary[] {
+  const [list, setList] = useState<DashboardSummary[]>([]);
+  useEffect(() => {
+    if (!live) return;
+    let active = true;
+    fetchDashboards()
+      .then((all) => active && setList([...all.filter((d) => d.id === HOME_DASHBOARD), ...all.filter((d) => d.id !== HOME_DASHBOARD)]))
+      .catch(() => undefined); // The links are a convenience.
+    return () => {
+      active = false;
+    };
+  }, [live, revision]);
+  return list;
+}
+
+/** Hides editing from somebody who may only look. */
+function useMayEdit(): boolean {
+  const [may, setMay] = useState(true);
+  useEffect(() => {
+    let active = true;
+    if (getUser()) void mayEdit().then((answer) => active && setMay(answer));
+    return () => {
+      active = false;
+    };
+  }, []);
+  return may;
+}
+
 /** The dashboard page (/d/:id). */
 export function DashboardApp({ id }: { id: string }) {
   const { t } = useTranslation();
   const { status, dashboard, points } = useLiveStore();
   const now = useServerTime();
   const [open, setOpen] = useState<string | null>(null);
+  const page = useRef<HTMLElement>(null);
+  const small = useSmall(page);
+  // Editing is a chunk of its own, so the page that only shows stays small.
+  const [Editor, setEditor] = useState<ComponentType<EditorProps> | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   useEffect(() => connectDashboard(id), [id]);
 
+  const online = status === 'live';
+  const dashboards = useDashboards(online, dashboard?.revision);
+  const canEdit = useMayEdit();
   const title = dashboard?.name || t('dashboard.title');
   useEffect(() => {
     document.title = title;
   }, [title]);
 
-  const tiles = useMemo(() => (dashboard?.sections ?? []).flatMap((section) => section.tiles).filter((tile) => points[tile.point]), [dashboard, points]);
+  const sections = useMemo(() => {
+    const all = dashboard?.sections ?? [];
+    return (small ? firstOnSmall(all, t('dashboard.first')) : all).filter((section) => section.tiles.length > 0);
+  }, [dashboard, small, t]);
+  const tiles = useMemo(() => sections.flatMap((section) => section.tiles).filter((tile) => points[tile.point]), [sections, points]);
   const shown = useMemo(() => [...new Set(tiles.map((tile) => tile.point))].map((path) => points[path]), [tiles, points]);
   const openTile = tiles.find((tile) => tile.id === open);
-  const online = status === 'live';
+
+  const edit = async () => {
+    setLoadFailed(false);
+    try {
+      const chunk = await import('./Editor');
+      setEditor(() => chunk.Editor);
+      setEditing(true);
+    } catch {
+      setLoadFailed(true); // The server may have a newer version than this page.
+    }
+  };
 
   return (
-    <main className="db-page" data-status={status} data-testid="dashboard">
+    <main ref={page} className="db-page" data-status={status} data-testid="dashboard">
       <nav className="db-nav">
-        <span>{title}</span>
-        <a href="/">{t('dashboard.editor')}</a>
+        {dashboards.length > 1 ? (
+          <span className="db-links">
+            {dashboards.map((entry) => (
+              <a key={entry.id} href={dashboardHref(entry.id)} aria-current={entry.id === id ? 'page' : undefined}>
+                {(entry.id === id ? dashboard?.name : entry.name) || t('dashboard.title')}
+              </a>
+            ))}
+          </span>
+        ) : (
+          <span>{title}</span>
+        )}
+        <span className="db-actions">
+          {canEdit && online && !editing && (
+            <button type="button" onClick={() => void edit()} data-testid="dashboard-edit">
+              {loadDraft(id) ? t('dashboard.edit.continue') : t('dashboard.edit.start')}
+            </button>
+          )}
+          <a href="/">{t('dashboard.editor')}</a>
+        </span>
       </nav>
-      {status === 'missing' ? (
-        <div className="db-headline">
-          <h1>{t('dashboard.notFound')}</h1>
-          <p>
-            <a href={DASHBOARD_URL}>{t('dashboard.toHome')}</a>
-          </p>
-        </div>
-      ) : status === 'connecting' ? (
-        <div className="db-headline" role="status">
-          <p>{t('dashboard.loading')}</p>
-        </div>
-      ) : online && tiles.length === 0 ? (
-        <div className="db-headline">
-          <h1>{t('dashboard.empty')}</h1>
-          <p>{t('dashboard.emptyHint')}</p>
-        </div>
+      {loadFailed && <p role="alert">{t('dashboard.edit.loadFailed')}</p>}
+      {editing && Editor && dashboard && status !== 'missing' ? (
+        <Editor id={id} published={dashboard} now={now} online={online} onClose={() => setEditing(false)} />
       ) : (
-        <Headline points={shown} tiles={tiles} now={now} />
-      )}
-      <div className="db-sections">
-        {dashboard?.sections.map((section) => (
-          <section key={section.id} aria-label={section.name || undefined}>
-            {section.name && <h2>{section.name}</h2>}
-            <div className="db-sheet">
-              {section.tiles.map((tile) => points[tile.point] && <Tile key={tile.id} tile={tile} point={points[tile.point]} now={now} online={online} onOpen={() => setOpen(tile.id)} />)}
+        <>
+          {status === 'missing' ? (
+            <div className="db-headline">
+              <h1>{t('dashboard.notFound')}</h1>
+              <p>
+                <a href={DASHBOARD_URL}>{t('dashboard.toHome')}</a>
+              </p>
             </div>
-          </section>
-        ))}
-      </div>
-      {openTile && <Details key={openTile.id} tile={openTile} point={points[openTile.point]} dashboardId={id} now={now} online={online} onClose={() => setOpen(null)} />}
+          ) : status === 'connecting' ? (
+            <div className="db-headline" role="status">
+              <p>{t('dashboard.loading')}</p>
+            </div>
+          ) : online && tiles.length === 0 ? (
+            <div className="db-headline">
+              <h1>{t('dashboard.empty')}</h1>
+              <p>{t('dashboard.emptyHint')}</p>
+            </div>
+          ) : (
+            <Headline points={shown} tiles={tiles} now={now} />
+          )}
+          <div className="db-sections">
+            {sections.map((section) => (
+              <section key={section.id} aria-label={section.name || undefined}>
+                {section.name && <h2>{section.name}</h2>}
+                <div className="db-sheet">
+                  {section.tiles.map((tile) => points[tile.point] && <Tile key={tile.id} tile={tile} point={points[tile.point]} now={now} online={online} onOpen={() => setOpen(tile.id)} />)}
+                </div>
+              </section>
+            ))}
+          </div>
+          {openTile && <Details key={openTile.id} tile={openTile} point={points[openTile.point]} dashboardId={id} now={now} online={online} onClose={() => setOpen(null)} />}
+        </>
+      )}
       <TokenPrompt />
     </main>
   );

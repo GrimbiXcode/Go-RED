@@ -17,7 +17,7 @@ test.describe('dashboard', () => {
   });
   test.afterEach(async ({ request }) => {
     const board = await (await request.get('/api/dashboards/home')).json();
-    for (const section of board.sections) for (const t of section.tiles) await request.delete(`/api/dashboards/home/tiles/${t.id}`);
+    await request.put('/api/dashboards/home', { data: { name: '', revision: board.revision, sections: [] } });
     for (const point of await (await request.get('/api/points')).json()) await request.delete(`/api/points/${point.path}`);
     await request.delete(`/api/flows/${FLOW}`);
   });
@@ -159,6 +159,77 @@ test.describe('dashboard', () => {
     await expect(lamp).toBeEnabled();
     const point = await (await request.get('/api/points/room/lamp')).json();
     expect(point.value).toBe(true);
+  });
+
+  // The acceptance of phase D3: a dashboard with 20 tiles without typing a size, usable on a phone as it is.
+  test('building a dashboard with 20 tiles in the page, publishing and using it at 360 px', async ({ page, context, request }) => {
+    for (let n = 1; n <= 20; n++) {
+      const control = n <= 3 ? { kind: 'switch' } : undefined;
+      expect((await request.post('/api/points', { data: { path: `plant/sensor ${n}`, name: `Sensor ${n}`, kind: control ? 'boolean' : 'number', limits: {}, range: control ? undefined : { min: 0, max: 100 }, control } })).ok()).toBeTruthy();
+    }
+    const viewer = await context.newPage();
+    await viewer.setViewportSize({ width: 360, height: 740 });
+    await viewer.goto('/d/home');
+    await page.goto('/d/home');
+    await page.bringToFront(); // a page in the background draws once a second
+    await page.getByTestId('dashboard-edit').click();
+    await page.getByTestId('section-add').click();
+    await page.getByTestId('tile-add').first().click();
+    const picks = page.getByTestId('point-picker').getByTestId('pick');
+    await expect(picks).toHaveCount(20);
+    for (let n = 0; n < 20; n++) await picks.nth(n).click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('tile')).toHaveCount(20);
+    await page.getByLabel('Size of Sensor 20').selectOption('wide');
+    await page.getByLabel('View of Sensor 20').selectOption('bar');
+    await page.getByRole('button', { name: 'Show Sensor 20 first on a small screen' }).click();
+
+    // Drag with the mouse, move with the keyboard, take it back.
+    const names = () => page.getByTestId('tile').evaluateAll((tiles) => tiles.map((tile) => tile.querySelector('.db-name')?.textContent));
+    const before = await names();
+    const grip = page.getByRole('button', { name: `Move ${before[0]}`, exact: true });
+    await grip.hover(); // scrolls to the top
+    const target = (await page.getByTestId('tile').nth(3).boundingBox())!;
+    await page.mouse.down();
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 5 });
+    await page.mouse.move(target.x + target.width - 8, target.y + target.height - 8, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(async () => (await names()).indexOf(before[0])).toBeGreaterThan(0);
+    await page.keyboard.press('Control+z');
+    expect(await names()).toEqual(before);
+    await grip.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(async () => (await names())[1]).toBe(before[0]);
+
+    // Nobody sees the draft before it is published, and a reload keeps it.
+    await expect(viewer.getByTestId('tile')).toHaveCount(0);
+    await page.reload();
+    await page.getByTestId('dashboard-edit').click();
+    await expect(page.getByTestId('tile')).toHaveCount(20);
+    await page.getByTestId('draft-publish').click();
+    await expect(page.getByTestId('dashboard-editor')).toHaveCount(0);
+
+    await viewer.bringToFront();
+    await expect(viewer.getByTestId('tile')).toHaveCount(20);
+    await expect(viewer.getByTestId('tile').first()).toContainText('Sensor 20');
+    expect(await viewer.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  });
+
+  test('two people editing: nothing is overwritten without a question', async ({ page, request }) => {
+    expect((await request.post('/api/points', { data: { path: 'a', name: 'Alpha', kind: 'number', limits: {} } })).ok()).toBeTruthy();
+    expect((await request.post('/api/points', { data: { path: 'b', name: 'Beta', kind: 'number', limits: {} } })).ok()).toBeTruthy();
+    await page.goto('/d/home');
+    await page.getByTestId('dashboard-edit').click();
+    await page.getByTestId('section-add').click();
+    await page.getByTestId('tile-add').first().click();
+    await page.getByTestId('point-picker').getByTestId('pick').filter({ hasText: 'Alpha' }).click();
+    await page.keyboard.press('Escape');
+    expect((await request.post('/api/dashboards/home/tiles', { data: { point: 'b', section: 'Theirs' } })).ok()).toBeTruthy();
+    await expect(page.getByTestId('draft-conflict')).toBeVisible();
+    await page.getByTestId('draft-publish').click();
+    await page.getByRole('button', { name: 'Keep theirs, discard my draft' }).click();
+    await expect(tile(page, 'Beta')).toBeVisible();
+    await expect(page.getByTestId('tile')).toHaveCount(1);
   });
 
   test('an unknown dashboard says so', async ({ page }) => {
