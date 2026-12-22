@@ -12,7 +12,7 @@ internal/
 ├── engine/      flow definitions, per-flow runtime, routing, runtime events
 ├── extension/   node types from other processes (JSON lines over stdin/stdout)
 ├── points/      data points (definitions in points.json, values and commands in memory), implements registry.PointSink
-├── dashboard/   dashboards/<id>.json: sections of tiles that show points
+├── dashboard/   dashboards/<id>.json: sections of tiles that show points; publish under a revision check
 ├── nodered/     Node-RED flows.json import/export (engine.Flow <-> Node-RED arrays; ExportAll/AdminID for the admin API)
 ├── nodes/       one package per built-in node type, plus nodes/base helpers
 ├── registry/    the node API (Node, InputNode, Starter, Output), NodeMetadata/schema, NodeRuntime

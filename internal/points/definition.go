@@ -40,6 +40,12 @@ type Limits struct {
 	AlarmHigh *float64 `json:"alarmHigh,omitempty"`
 }
 
+// Range is where the values of a number normally are: the scale of a bar.
+type Range struct {
+	Min float64 `json:"min"`
+	Max float64 `json:"max"`
+}
+
 // Definition describes a point.
 type Definition struct {
 	// Path identifies the point, e.g. "livingroom/temperature".
@@ -55,6 +61,8 @@ type Definition struct {
 	TrueText  string `json:"trueText,omitempty"`
 	FalseText string `json:"falseText,omitempty"`
 	Limits    Limits `json:"limits"`
+	// Range is nil when it is not known.
+	Range *Range `json:"range,omitempty"`
 	// ExpectedEvery is the period in seconds in which a new value should
 	// arrive; 0 means there is none, and the value never goes stale.
 	ExpectedEvery int `json:"expectedEvery,omitempty"`
@@ -146,6 +154,11 @@ func (d *Definition) Validate() error {
 			return bad("limits must rise: alarm low, warning low, warning high, alarm high")
 		}
 		last = *l
+	}
+	if r := d.Range; r != nil {
+		if math.IsNaN(r.Min) || math.IsInf(r.Min, 0) || math.IsNaN(r.Max) || math.IsInf(r.Max, 0) || r.Min >= r.Max {
+			return bad("the range needs a minimum below its maximum")
+		}
 	}
 	return d.validateControl(bad)
 }

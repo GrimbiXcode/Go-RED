@@ -211,3 +211,24 @@ func BenchmarkWritePoint(b *testing.B) {
 		_ = m.WritePoint("p", float64(i), src)
 	}
 }
+
+func TestImportNeverChangesAPoint(t *testing.T) {
+	m := NewManager()
+	require.NoError(t, m.Put(Definition{Path: "a", Name: "Mine"}))
+	require.NoError(t, m.Put(Definition{Path: "same", Unit: "W"}))
+	require.NoError(t, m.WritePoint("new", "5", src))
+	created, kept, err := m.Import([]Definition{{Path: "a", Name: "Theirs"}, {Path: "same", Unit: "W"}, {Path: "new", Kind: KindNumber, Range: &Range{Max: 10}}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"new"}, created)
+	assert.Equal(t, []string{"a"}, kept)
+	a, _ := m.Get("a")
+	assert.Equal(t, "Mine", a.Name)
+	assert.Len(t, m.Definitions([]string{"a", "new"}), 2)
+	assert.Empty(t, m.Definitions([]string{}))
+	assert.Len(t, m.Definitions(nil), 3)
+
+	_, _, err = m.Import([]Definition{{Path: "ok"}, {Path: "bad", Range: &Range{Min: 1, Max: 1}}})
+	assert.ErrorIs(t, err, ErrInvalid)
+	_, ok := m.Get("ok")
+	assert.False(t, ok, "all or nothing")
+}

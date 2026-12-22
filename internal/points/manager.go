@@ -23,7 +23,8 @@ import (
 //	1: definitions without controls
 //	2: Definition.Control; version 1 files are valid as they are, the number
 //	   keeps an older build from dropping the controls
-const schemaVersion = 2
+//	3: Definition.Range, likewise
+const schemaVersion = 3
 
 type file struct {
 	SchemaVersion int          `json:"schemaVersion"`
@@ -272,6 +273,46 @@ func (m *Manager) Create(d Definition) error { return m.define(d, false) }
 // Put defines a point or replaces its definition.
 func (m *Manager) Put(d Definition) error { return m.define(d, true) }
 
+// Import defines the points that are not defined yet, all at once. kept are
+// those that exist with another definition; an import never changes them.
+func (m *Manager) Import(defs []Definition) (created, kept []string, err error) {
+	created, kept = []string{}, []string{}
+	for i := range defs {
+		if err := defs[i].Validate(); err != nil {
+			return nil, nil, err
+		}
+	}
+	m.defMu.Lock()
+	defer m.defMu.Unlock()
+	all := m.definitions()
+	var added []Definition
+	for _, d := range defs {
+		if i := slices.IndexFunc(all, func(o Definition) bool { return o.Path == d.Path }); i < 0 {
+			all, added, created = append(all, d), append(added, d), append(created, d.Path)
+		} else if !reflect.DeepEqual(all[i], d) {
+			kept = append(kept, d.Path)
+		}
+	}
+	if len(added) == 0 {
+		return created, kept, nil
+	}
+	if err := m.save(all); err != nil {
+		return nil, nil, err
+	}
+	for _, d := range added {
+		m.apply(d)
+	}
+	return created, kept, nil
+}
+
+// Definitions returns the definitions of these points, by path; of all
+// points when paths is nil.
+func (m *Manager) Definitions(paths []string) []Definition {
+	m.defMu.Lock()
+	defer m.defMu.Unlock()
+	return slices.DeleteFunc(m.definitions(), func(d Definition) bool { return paths != nil && !slices.Contains(paths, d.Path) })
+}
+
 func (m *Manager) define(d Definition, replace bool) error {
 	if err := d.Validate(); err != nil {
 		return err
@@ -291,6 +332,12 @@ func (m *Manager) define(d Definition, replace bool) error {
 	if err := m.save(defs); err != nil {
 		return err
 	}
+	m.apply(d)
+	return nil
+}
+
+// apply puts a saved definition to use.
+func (m *Manager) apply(d Definition) {
 	e := m.find(d.Path, true)
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -307,7 +354,6 @@ func (m *Manager) define(d Definition, replace bool) error {
 		}
 	}
 	e.changed()
-	return nil
 }
 
 // Delete removes a definition and the last value. A node that still writes

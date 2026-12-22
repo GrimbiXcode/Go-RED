@@ -430,7 +430,13 @@ func newRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket.W
 	mux.HandleFunc("PUT /api/points/{path...}", s.handlePutPoint)
 	mux.HandleFunc("DELETE /api/points/{path...}", s.handleDeletePoint)
 	mux.HandleFunc("GET /api/dashboards", s.handleListDashboards)
+	mux.HandleFunc("GET /api/point-usage", s.handlePointUsage)
+	mux.HandleFunc("POST /api/dashboards", s.handleCreateDashboard)
+	mux.HandleFunc("POST /api/dashboards/import", limiter.limit(s.handleImportDashboard))
 	mux.HandleFunc("GET /api/dashboards/{id}", s.handleGetDashboard)
+	mux.HandleFunc("PUT /api/dashboards/{id}", s.handlePublishDashboard)
+	mux.HandleFunc("DELETE /api/dashboards/{id}", s.handleDeleteDashboard)
+	mux.HandleFunc("GET /api/dashboards/{id}/export", s.handleExportDashboard)
 	mux.HandleFunc("GET /api/dashboards/{id}/live", s.handleLive)
 	mux.HandleFunc("POST /api/dashboards/{id}/commands", s.handleCommand)
 	mux.HandleFunc("POST /api/dashboards/{id}/tiles", s.handleAddTile)
@@ -854,21 +860,25 @@ func (s *server) handleExportFlow(w http.ResponseWriter, r *http.Request) {
 	// The subflows the flow uses travel with it.
 	used := s.engine.SubflowsUsedBy(flow.Nodes)
 	subflows := make([]dto.Subflow, len(used))
+	groups := []map[string]*engine.Node{flow.Nodes}
 	for i, sf := range used {
 		subflows[i] = dto.SubflowToWire(sf)
+		groups = append(groups, sf.Nodes)
 	}
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=flow-%s.json", flowID))
 	writeJSON(w, http.StatusOK, struct {
 		SchemaVersion int `json:"schemaVersion"`
 		goREDExport
-	}{state.CurrentSchemaVersion(), goREDExport{Flow: dto.ToWire(flow), Subflows: subflows}})
+	}{state.CurrentSchemaVersion(), goREDExport{Flow: dto.ToWire(flow), Subflows: subflows, Points: s.pointDefinitions(pointsOfNodes(groups...))}})
 }
 
 // goREDExport is the body of a Go-RED export (besides schemaVersion): the
-// flow and the subflows it uses.
+// flow, the subflows it uses and their data points.
 type goREDExport struct {
 	dto.Flow
 	Subflows []dto.Subflow `json:"subflows,omitempty"`
+	// Points are the definitions of the data points the nodes use.
+	Points []dto.PointDefinition `json:"points,omitempty"`
 }
 
 func (s *server) handleImportFlow(w http.ResponseWriter, r *http.Request) {
@@ -933,7 +943,17 @@ func (s *server) handleImportFlow(w http.ResponseWriter, r *http.Request) {
 	}
 	s.notify.FlowChanged(flow.ID)
 
+	// The flow is in already, so points that are not valid only warn.
+	warnings := []string{}
+	created, kept, err := s.importPoints(export.Points)
+	if err != nil {
+		slog.Warn("data points of an imported flow refused", "flow", flow.ID, "err", err)
+		warnings = append(warnings, "the settings of the data points could not be imported")
+		created, kept = []string{}, []string{}
+	}
+
 	writeJSON(w, http.StatusCreated, map[string]interface{}{
+		"points":     map[string]any{"created": created, "kept": kept},
 		"status":     "imported",
 		"format":     "go-red",
 		"flowId":     flow.ID,
@@ -941,7 +961,7 @@ func (s *server) handleImportFlow(w http.ResponseWriter, r *http.Request) {
 		"name":       flow.Name,
 		"flows":      []map[string]interface{}{{"flowId": flow.ID, "originalId": originalID, "name": flow.Name}},
 		"subflows":   importedSubflows,
-		"warnings":   []string{},
+		"warnings":   warnings,
 		"message":    "Flow imported successfully",
 	})
 }

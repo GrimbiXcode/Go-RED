@@ -15,6 +15,12 @@ type PointLimits struct {
 	AlarmHigh *float64 `json:"alarmHigh,omitempty"`
 }
 
+// PointRange is the scale of a number.
+type PointRange struct {
+	Min float64 `json:"min"`
+	Max float64 `json:"max"`
+}
+
 // PointDefinition describes a data point (POST /api/points,
 // PUT /api/points/{path}).
 type PointDefinition struct {
@@ -26,6 +32,7 @@ type PointDefinition struct {
 	TrueText      string      `json:"trueText,omitempty"`
 	FalseText     string      `json:"falseText,omitempty"`
 	Limits        PointLimits `json:"limits"`
+	Range         *PointRange `json:"range,omitempty"`
 	ExpectedEvery int         `json:"expectedEvery,omitempty"`
 	// Control makes the point operable.
 	Control *PointControl `json:"control,omitempty"`
@@ -121,6 +128,10 @@ type DashboardTile struct {
 	ID    string         `json:"id"`
 	Point string         `json:"point"`
 	Size  dashboard.Size `json:"size"`
+	// View is how the point is shown: "" is its control, or else its value.
+	View dashboard.View `json:"view,omitempty"`
+	// First moves the tile to the top on a small screen.
+	First bool `json:"first,omitempty"`
 }
 
 // DashboardSection is a titled group of tiles.
@@ -143,6 +154,55 @@ type DashboardSummary struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Tiles int    `json:"tiles"`
+}
+
+// DashboardRequest publishes a dashboard as a whole
+// (PUT /api/dashboards/{id}) or creates one (POST /api/dashboards, where
+// only Name is needed).
+type DashboardRequest struct {
+	Name string `json:"name"`
+	// Revision is the one the changes are based on; another one on the
+	// server is answered with 409.
+	Revision int                `json:"revision"`
+	Sections []DashboardSection `json:"sections"`
+}
+
+// DashboardExport is a dashboard with the definitions of its points
+// (GET /api/dashboards/{id}/export, POST /api/dashboards/import).
+type DashboardExport struct {
+	// Type is always "go-red-dashboard".
+	Type          string            `json:"type"`
+	SchemaVersion int               `json:"schemaVersion"`
+	Dashboard     Dashboard         `json:"dashboard"`
+	Points        []PointDefinition `json:"points"`
+}
+
+// DashboardImport answers POST /api/dashboards/import. An import never
+// changes a point that is defined already.
+type DashboardImport struct {
+	Dashboard Dashboard `json:"dashboard"`
+	// Created are the points that were defined by the import.
+	Created []string `json:"created"`
+	// Kept are the points that exist with another definition.
+	Kept []string `json:"kept"`
+}
+
+// PointNode is a node that writes to a point or takes its commands.
+type PointNode struct {
+	FlowID   string `json:"flowId"`
+	FlowName string `json:"flowName"`
+	// Subflow says that FlowID is a subflow.
+	Subflow  bool   `json:"subflow,omitempty"`
+	NodeID   string `json:"nodeId"`
+	NodeName string `json:"nodeName"`
+	NodeType string `json:"nodeType"`
+}
+
+// PointUsage says where a point is used (GET /api/point-usage).
+type PointUsage struct {
+	Path       string             `json:"path"`
+	Nodes      []PointNode        `json:"nodes"`
+	Dashboards []DashboardSummary `json:"dashboards"`
 }
 
 // AddTileRequest puts a data point on a dashboard
@@ -192,32 +252,31 @@ func DashboardToWire(d dashboard.Dashboard) Dashboard {
 	return out
 }
 
+// SectionsFromWire converts the sections of a dashboard.
+func SectionsFromWire(in []DashboardSection) []dashboard.Section {
+	out := make([]dashboard.Section, len(in))
+	for i, s := range in {
+		tiles := make([]dashboard.Tile, len(s.Tiles))
+		for j, t := range s.Tiles {
+			tiles[j] = dashboard.Tile(t)
+		}
+		out[i] = dashboard.Section{ID: s.ID, Name: s.Name, Tiles: tiles}
+	}
+	return out
+}
+
 // PointToWire converts a point; flowName resolves the name of its flow.
 func PointToWire(p points.Point, flowName func(id string) (string, bool)) PointState {
 	d := p.Definition
 	out := PointState{
 		Path: p.Path, Name: d.Label(), Kind: p.Shows, Value: p.Value, StaleAfter: d.StaleAfter(),
 		Active: p.Active, Defined: p.Defined,
-		Definition: PointDefinition{
-			Path: d.Path, Name: d.Name, Kind: d.Kind, Unit: d.Unit, Decimals: d.Decimals, TrueText: d.TrueText,
-			FalseText: d.FalseText, Limits: PointLimits(d.Limits), ExpectedEvery: d.ExpectedEvery,
-		},
+		Definition: DefinitionToWire(d), Listening: p.Listening,
 	}
-	out.Listening = p.Listening
-	if c := d.Control; c != nil {
-		w := PointControl{
-			Kind: c.Kind, Label: c.Label, Min: c.Min, Max: c.Max, Step: c.Step,
-			NoFeedback: c.NoFeedback, Timeout: c.Timeout, Guard: c.Guard,
-		}
-		for _, o := range c.Options {
-			w.Options = append(w.Options, PointOption(o))
-		}
-		out.Definition.Control = &w
-		if cmd := p.Command; cmd != nil {
-			out.Command = &PointCommand{
-				ID: cmd.ID, Value: cmd.Value, User: cmd.User, At: cmd.At.Format(timeMillis),
-				Status: cmd.Status, Timeout: int(c.Wait() / time.Second),
-			}
+	if cmd := p.Command; cmd != nil && d.Control != nil {
+		out.Command = &PointCommand{
+			ID: cmd.ID, Value: cmd.Value, User: cmd.User, At: cmd.At.Format(timeMillis),
+			Status: cmd.Status, Timeout: int(d.Control.Wait() / time.Second),
 		}
 	}
 	out.Level, out.Limit, out.LimitHigh = d.Limits.Judge(p.Value)
@@ -227,6 +286,28 @@ func PointToWire(p points.Point, flowName func(id string) (string, bool)) PointS
 	if p.Source.FlowID != "" {
 		out.Source = &PointSource{FlowID: p.Source.FlowID, NodeID: p.Source.NodeID, NodeName: p.Source.NodeName}
 		out.Source.FlowName, _ = flowName(p.Source.FlowID)
+	}
+	return out
+}
+
+// DefinitionToWire converts a definition.
+func DefinitionToWire(d points.Definition) PointDefinition {
+	out := PointDefinition{
+		Path: d.Path, Name: d.Name, Kind: d.Kind, Unit: d.Unit, Decimals: d.Decimals, TrueText: d.TrueText,
+		FalseText: d.FalseText, Limits: PointLimits(d.Limits), ExpectedEvery: d.ExpectedEvery,
+	}
+	if d.Range != nil {
+		out.Range = &PointRange{Min: d.Range.Min, Max: d.Range.Max}
+	}
+	if c := d.Control; c != nil {
+		w := PointControl{
+			Kind: c.Kind, Label: c.Label, Min: c.Min, Max: c.Max, Step: c.Step,
+			NoFeedback: c.NoFeedback, Timeout: c.Timeout, Guard: c.Guard,
+		}
+		for _, o := range c.Options {
+			w.Options = append(w.Options, PointOption(o))
+		}
+		out.Control = &w
 	}
 	return out
 }
@@ -245,6 +326,9 @@ func PointFromWire(d PointDefinition) points.Definition {
 		for _, o := range c.Options {
 			def.Control.Options = append(def.Control.Options, points.Option(o))
 		}
+	}
+	if d.Range != nil {
+		def.Range = &points.Range{Min: d.Range.Min, Max: d.Range.Max}
 	}
 	return def
 }

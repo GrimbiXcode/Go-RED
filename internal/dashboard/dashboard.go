@@ -26,10 +26,18 @@ import (
 // HomeID is the dashboard every server has, empty until a tile is added.
 const HomeID = "home"
 
+// SchemaVersion of a dashboard file and of an exported dashboard.
+//
+//	1: tiles without view and first
+//	2: Tile.View, Tile.First; version 1 files are valid as they are, the
+//	   number keeps an older build from dropping them
+const SchemaVersion = 2
+
 const (
-	schemaVersion = 1
-	maxTiles      = 500
-	maxName       = 120
+	maxTiles    = 500
+	maxName     = 120
+	maxSections = 100
+	maxBoards   = 200
 )
 
 // Size is how much room a tile takes.
@@ -45,11 +53,30 @@ const (
 // Sizes are all sizes, for the generated wire types.
 var Sizes = []string{string(SizeSmall), string(SizeWide), string(SizeLarge)}
 
+// View is how a tile shows its point.
+type View string
+
+// The views. What does not fit the point is shown like ViewAuto.
+const (
+	// ViewAuto is the control of a point that has one, else its value.
+	ViewAuto View = ""
+	// ViewValue is the value alone, also for a point with a control.
+	ViewValue View = "value"
+	// ViewBar is a number on the scale of its range.
+	ViewBar View = "bar"
+)
+
+// Views are all views, for the generated wire types.
+var Views = []string{string(ViewAuto), string(ViewValue), string(ViewBar)}
+
 // Tile shows one point.
 type Tile struct {
 	ID    string `json:"id"`
 	Point string `json:"point"`
 	Size  Size   `json:"size"`
+	View  View   `json:"view,omitempty"`
+	// First moves the tile to the top on a small screen.
+	First bool `json:"first,omitempty"`
 }
 
 // Section is a titled group of tiles.
@@ -87,10 +114,15 @@ var (
 	ErrNotFound = errors.New("dashboard not found")
 	ErrTile     = errors.New("tile not found")
 	ErrInvalid  = errors.New("invalid dashboard")
+	ErrConflict = errors.New("the dashboard was changed meanwhile")
+	ErrHome     = errors.New("the start dashboard cannot be deleted")
 	ErrFull     = fmt.Errorf("a dashboard holds at most %d tiles", maxTiles)
 )
 
 var validID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+
+// validPartID checks the ID of a section or tile, which the browser chooses.
+func validPartID(id string) bool { return len(id) <= 64 && validID.MatchString(id) }
 
 type file struct {
 	SchemaVersion int `json:"schemaVersion"`
@@ -143,7 +175,7 @@ func parse(id string, raw []byte) (*Dashboard, error) {
 	if err := json.Unmarshal(raw, &f); err != nil {
 		return nil, err
 	}
-	if f.SchemaVersion != schemaVersion {
+	if f.SchemaVersion < 1 || f.SchemaVersion > SchemaVersion {
 		return nil, fmt.Errorf("schema version %d is not supported", f.SchemaVersion)
 	}
 	if f.ID != id {
@@ -154,10 +186,16 @@ func parse(id string, raw []byte) (*Dashboard, error) {
 }
 
 func (d *Dashboard) validate() error {
+	if utf8.RuneCountInString(d.Name) > maxName {
+		return fmt.Errorf("%w: a name may have at most %d characters", ErrInvalid, maxName)
+	}
+	if len(d.Sections) > maxSections {
+		return fmt.Errorf("%w: at most %d sections", ErrInvalid, maxSections)
+	}
 	tiles, ids := 0, map[string]bool{}
 	for i := range d.Sections {
 		sec := &d.Sections[i]
-		if sec.ID == "" || ids[sec.ID] || utf8.RuneCountInString(sec.Name) > maxName {
+		if !validPartID(sec.ID) || ids[sec.ID] || utf8.RuneCountInString(sec.Name) > maxName {
 			return fmt.Errorf("%w: section %d", ErrInvalid, i)
 		}
 		ids[sec.ID] = true
@@ -165,7 +203,8 @@ func (d *Dashboard) validate() error {
 			sec.Tiles = []Tile{}
 		}
 		for _, t := range sec.Tiles {
-			if t.ID == "" || ids[t.ID] || points.ValidPath(t.Point) != nil || !slices.Contains(Sizes, string(t.Size)) {
+			if !validPartID(t.ID) || ids[t.ID] || points.ValidPath(t.Point) != nil ||
+				!slices.Contains(Sizes, string(t.Size)) || !slices.Contains(Views, string(t.View)) {
 				return fmt.Errorf("%w: tile %q", ErrInvalid, t.ID)
 			}
 			ids[t.ID] = true
@@ -179,6 +218,13 @@ func (d *Dashboard) validate() error {
 		d.Sections = []Section{}
 	}
 	return nil
+}
+
+// Check reports whether a dashboard with this name and these sections is
+// valid.
+func Check(name string, sections []Section) error {
+	d := (&Dashboard{Name: name, Sections: sections}).clone()
+	return d.validate()
 }
 
 func (d *Dashboard) clone() Dashboard {
@@ -268,6 +314,105 @@ func (s *Store) RemoveTile(id, tile string) (Dashboard, error) {
 	})
 }
 
+// Create stores a new dashboard. Its ID comes from the name, so the address
+// can be read, or is the wanted one if that is free.
+func (s *Store) Create(wanted, name string, sections []Section) (Dashboard, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.boards) >= maxBoards {
+		return Dashboard{}, fmt.Errorf("%w: at most %d dashboards", ErrInvalid, maxBoards)
+	}
+	base := wanted
+	if !validID.MatchString(base) || len(base) > 100 {
+		base = slug(name)
+	}
+	id := base
+	for n := 2; s.taken(id); n++ {
+		id = fmt.Sprintf("%s-%d", base, n)
+	}
+	return s.store(Dashboard{ID: id, Name: name, Revision: 1, Sections: sections})
+}
+
+// taken compares without case: some file systems do.
+func (s *Store) taken(id string) bool {
+	if strings.EqualFold(id, HomeID) {
+		return true
+	}
+	for other := range s.boards {
+		if strings.EqualFold(id, other) {
+			return true
+		}
+	}
+	return false
+}
+
+var umlauts = strings.NewReplacer("ä", "ae", "ö", "oe", "ü", "ue", "ß", "ss")
+
+func slug(name string) string {
+	var b strings.Builder
+	for _, r := range umlauts.Replace(strings.ToLower(name)) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case b.Len() > 0 && !strings.HasSuffix(b.String(), "-"):
+			b.WriteByte('-')
+		}
+		if b.Len() >= 60 {
+			break
+		}
+	}
+	if id := strings.Trim(b.String(), "-"); id != "" {
+		return id
+	}
+	return "dashboard"
+}
+
+// Publish replaces the name and the sections. revision is the one the
+// changes are based on; ErrConflict when somebody else was faster.
+func (s *Store) Publish(id string, revision int, name string, sections []Section) (Dashboard, error) {
+	return s.change(id, func(d *Dashboard) error {
+		if d.Revision != revision {
+			return ErrConflict
+		}
+		d.Name, d.Sections = name, sections
+		return nil
+	})
+}
+
+// Restore brings back a dashboard as it was, whatever is there now.
+func (s *Store) Restore(old Dashboard) (Dashboard, error) {
+	if !validID.MatchString(old.ID) {
+		return Dashboard{}, ErrNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.get(old.ID)
+	if err != nil {
+		d = Dashboard{ID: old.ID}
+	}
+	d.Name, d.Sections = old.Name, old.Sections
+	d.Revision++
+	return s.store(d)
+}
+
+// Delete removes a dashboard; open pages are told that it is gone.
+func (s *Store) Delete(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id == HomeID {
+		return ErrHome
+	}
+	if s.boards[id] == nil {
+		return ErrNotFound
+	}
+	if err := os.Remove(filepath.Join(s.data.Dashboards(), id+".json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("delete dashboard: %w", err)
+	}
+	delete(s.boards, id)
+	s.wake(id)
+	return nil
+}
+
 var errUnchanged = errors.New("unchanged")
 
 func (s *Store) change(id string, f func(*Dashboard) error) (Dashboard, error) {
@@ -283,28 +428,39 @@ func (s *Store) change(id string, f func(*Dashboard) error) (Dashboard, error) {
 		return Dashboard{}, err
 	}
 	d.Revision++
+	return s.store(d)
+}
+
+// store validates and saves d and tells the watchers. The caller holds s.mu.
+func (s *Store) store(d Dashboard) (Dashboard, error) {
+	d = d.clone()
 	if err := d.validate(); err != nil {
 		return Dashboard{}, err
 	}
-	raw, err := json.MarshalIndent(file{SchemaVersion: schemaVersion, Dashboard: d}, "", "  ")
+	raw, err := json.MarshalIndent(file{SchemaVersion: SchemaVersion, Dashboard: d}, "", "  ")
 	if err != nil {
 		return Dashboard{}, err
 	}
 	if err := os.MkdirAll(s.data.Dashboards(), 0o755); err != nil {
 		return Dashboard{}, fmt.Errorf("save dashboard: %w", err)
 	}
-	if err := state.WriteFileAtomic(filepath.Join(s.data.Dashboards(), id+".json"), raw, 0o644); err != nil {
+	if err := state.WriteFileAtomic(filepath.Join(s.data.Dashboards(), d.ID+".json"), raw, 0o644); err != nil {
 		return Dashboard{}, fmt.Errorf("save dashboard: %w", err)
 	}
 	stored := d.clone()
-	s.boards[id] = &stored
+	s.boards[d.ID] = &stored
+	s.wake(d.ID)
+	return d, nil
+}
+
+// wake tells the watchers. The caller holds s.mu.
+func (s *Store) wake(id string) {
 	for c := range s.watchers[id] {
 		select {
 		case c <- struct{}{}:
 		default:
 		}
 	}
-	return d, nil
 }
 
 // Watch returns a channel that receives after a dashboard changed, until

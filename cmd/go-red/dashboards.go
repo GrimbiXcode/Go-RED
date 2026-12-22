@@ -31,9 +31,9 @@ func writeDashboardError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, points.ErrNotFound), errors.Is(err, dashboard.ErrNotFound), errors.Is(err, dashboard.ErrTile):
 		writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, points.ErrExists), errors.Is(err, points.ErrNoListener), errors.Is(err, points.ErrPending):
+	case errors.Is(err, points.ErrExists), errors.Is(err, points.ErrNoListener), errors.Is(err, points.ErrPending), errors.Is(err, dashboard.ErrConflict):
 		writeError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, points.ErrPath), errors.Is(err, points.ErrInvalid), errors.Is(err, points.ErrNoControl), errors.Is(err, points.ErrValue), errors.Is(err, dashboard.ErrInvalid), errors.Is(err, dashboard.ErrFull):
+	case errors.Is(err, points.ErrPath), errors.Is(err, points.ErrInvalid), errors.Is(err, points.ErrNoControl), errors.Is(err, points.ErrValue), errors.Is(err, dashboard.ErrInvalid), errors.Is(err, dashboard.ErrHome), errors.Is(err, dashboard.ErrFull):
 		writeError(w, http.StatusBadRequest, err.Error())
 	default:
 		slog.Error("dashboard request failed", "err", err)
@@ -74,17 +74,22 @@ func decodePoint(w http.ResponseWriter, r *http.Request) (points.Definition, boo
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return points.Definition{}, false
 	}
-	for _, f := range []*string{&body.Name, &body.Unit, &body.TrueText, &body.FalseText} {
-		*f = strings.TrimSpace(sanitizeString(*f))
+	cleanPoint(&body)
+	return dto.PointFromWire(body), true
+}
+
+// cleanPoint sanitizes the texts of a definition.
+func cleanPoint(d *dto.PointDefinition) {
+	for _, f := range []*string{&d.Name, &d.Unit, &d.TrueText, &d.FalseText} {
+		*f = cleanText(*f)
 	}
-	if c := body.Control; c != nil {
-		c.Label = strings.TrimSpace(sanitizeString(c.Label))
+	if c := d.Control; c != nil {
+		c.Label = cleanText(c.Label)
 		for i := range c.Options {
-			c.Options[i].Value = strings.TrimSpace(sanitizeString(c.Options[i].Value))
-			c.Options[i].Label = strings.TrimSpace(sanitizeString(c.Options[i].Label))
+			c.Options[i].Value = cleanText(c.Options[i].Value)
+			c.Options[i].Label = cleanText(c.Options[i].Label)
 		}
 	}
-	return dto.PointFromWire(body), true
 }
 
 // handleCreatePoint defines a new point and never replaces one.
@@ -139,10 +144,7 @@ func (s *server) handleListDashboards(w http.ResponseWriter, _ *http.Request) {
 	list := s.dashboards.List()
 	out := make([]dto.DashboardSummary, len(list))
 	for i, d := range list {
-		out[i] = dto.DashboardSummary{ID: d.ID, Name: d.Name}
-		for _, sec := range d.Sections {
-			out[i].Tiles += len(sec.Tiles)
-		}
+		out[i] = summaryOf(d)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

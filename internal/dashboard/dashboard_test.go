@@ -82,3 +82,76 @@ func TestDamagedFileGoesToQuarantine(t *testing.T) {
 	kept, _ := filepath.Glob(filepath.Join(data.Quarantine(), "dashboard-home.*.json"))
 	assert.Len(t, kept, 1)
 }
+
+func section(id string, tiles ...Tile) Section { return Section{ID: id, Name: id, Tiles: tiles} }
+
+func TestPublish(t *testing.T) {
+	s, data := open(t)
+	changed, stop := s.Watch(HomeID)
+	defer stop()
+	tile := Tile{ID: "t1", Point: "a", Size: SizeWide, View: ViewBar, First: true}
+	d, err := s.Publish(HomeID, 0, "Home", []Section{section("s1", tile), section("s2")})
+	require.NoError(t, err)
+	assert.Equal(t, 1, d.Revision)
+	<-changed
+
+	_, err = s.Publish(HomeID, 0, "Late", nil)
+	assert.ErrorIs(t, err, ErrConflict)
+	for name, sections := range map[string][]Section{
+		"same id twice": {section("s1", tile), section("s2", tile)},
+		"bad id":        {section("../x")},
+		"bad view":      {section("s", Tile{ID: "t", Point: "a", Size: SizeSmall, View: "gauge"})},
+		"bad point":     {section("s", Tile{ID: "t", Point: "", Size: SizeSmall})},
+	} {
+		_, err = s.Publish(HomeID, 1, "", sections)
+		assert.ErrorIs(t, err, ErrInvalid, name)
+	}
+	reopened, err := Open(data)
+	require.NoError(t, err)
+	got, _ := reopened.Get(HomeID)
+	assert.Equal(t, d, got, "nothing refused was stored")
+}
+
+func TestCreateAndDelete(t *testing.T) {
+	s, data := open(t)
+	for want, name := range map[string]string{"kueche-bad": " Küche & Bad ", "dashboard": "温室", "home-2": "Home"} {
+		d, err := s.Create("", name, nil)
+		require.NoError(t, err)
+		assert.Equal(t, want, d.ID)
+	}
+	d, err := s.Create("KUECHE-bad", "x", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "KUECHE-bad-2", d.ID, "file systems may ignore case")
+	d, err = s.Create("../../etc", "Plan", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "plan", d.ID)
+
+	changed, stop := s.Watch("plan")
+	defer stop()
+	require.NoError(t, s.Delete("plan"))
+	<-changed
+	assert.ErrorIs(t, s.Delete("plan"), ErrNotFound)
+	assert.ErrorIs(t, s.Delete(HomeID), ErrHome)
+	reopened, err := Open(data)
+	require.NoError(t, err)
+	assert.Len(t, reopened.List(), 5)
+
+	d, err = s.Restore(Dashboard{ID: "plan", Name: "Plan", Sections: []Section{section("s")}})
+	require.NoError(t, err)
+	assert.Equal(t, 1, d.Revision)
+	d, err = s.Restore(d)
+	require.NoError(t, err)
+	assert.Equal(t, 2, d.Revision, "open pages see a new revision")
+}
+
+func TestReadsVersion1(t *testing.T) {
+	_, data := open(t)
+	require.NoError(t, os.MkdirAll(data.Dashboards(), 0o755))
+	raw := `{"schemaVersion":1,"id":"home","name":"","revision":3,"sections":[{"id":"s","name":"S","tiles":[{"id":"t","point":"a","size":"small"}]}]}`
+	require.NoError(t, os.WriteFile(filepath.Join(data.Dashboards(), "home.json"), []byte(raw), 0o644))
+	s, err := Open(data)
+	require.NoError(t, err)
+	d, err := s.Publish(HomeID, 3, "", nil)
+	require.NoError(t, err)
+	assert.Equal(t, 4, d.Revision)
+}

@@ -389,6 +389,11 @@ dashboard" (`showOnDashboard` in `store/editorActions.ts`) creates point,
 node, wire and tile, and deploys the new node only if the flow ran without
 open changes.
 
+Dashboards are edited in that page (a chunk of its own, loaded on demand).
+The draft lives in the browser with undo; publishing replaces the dashboard
+as a whole under a revision check (`Store.Publish`), and `Watch` sends the
+result to every open page.
+
 ### Import and export
 
 The export dialog offers Go-RED's own JSON or a Node-RED `flows.json`; the

@@ -16,6 +16,8 @@ export type ControlGuard = '' | 'confirm' | 'hold';
 
 export type CommandStatus = 'pending' | 'confirmed' | 'unconfirmed' | 'sent';
 
+export type TileView = '' | 'value' | 'bar';
+
 export type TileSize = 'small' | 'wide' | 'large';
 
 export type LiveMessageType = 'snapshot' | 'points' | 'alive';
@@ -203,26 +205,12 @@ export interface ProjectVersion {
   time: string;
 }
 
-export interface ProjectContent {
-  version?: ProjectVersion;
-  flows: Flow[];
-  subflows: Subflow[];
-}
-
-export interface SaveVersionRequest {
-  message: string;
-}
-
-export interface RestoreRequest {
-  version: string;
-  kind: string;
-  id: string;
-}
-
 export interface DashboardTile {
   id: string;
   point: string;
   size: TileSize;
+  view?: TileView;
+  first?: boolean;
 }
 
 export interface DashboardSection {
@@ -238,18 +226,16 @@ export interface Dashboard {
   sections: DashboardSection[];
 }
 
-export interface PointSource {
-  flowId: string;
-  flowName: string;
-  nodeId: string;
-  nodeName?: string;
-}
-
 export interface PointLimits {
   alarmLow?: number;
   warnLow?: number;
   warnHigh?: number;
   alarmHigh?: number;
+}
+
+export interface PointRange {
+  min: number;
+  max: number;
 }
 
 export interface PointOption {
@@ -278,8 +264,34 @@ export interface PointDefinition {
   trueText?: string;
   falseText?: string;
   limits: PointLimits;
+  range?: PointRange;
   expectedEvery?: number;
   control?: PointControl;
+}
+
+export interface ProjectContent {
+  version?: ProjectVersion;
+  flows: Flow[];
+  subflows: Subflow[];
+  dashboards: Dashboard[];
+  points: PointDefinition[];
+}
+
+export interface SaveVersionRequest {
+  message: string;
+}
+
+export interface RestoreRequest {
+  version: string;
+  kind: string;
+  id: string;
+}
+
+export interface PointSource {
+  flowId: string;
+  flowName: string;
+  nodeId: string;
+  nodeName?: string;
 }
 
 export interface PointCommand {
@@ -332,6 +344,40 @@ export interface CommandRequest {
   point: string;
   value?: any;
   issuedAt?: string;
+}
+
+export interface DashboardRequest {
+  name: string;
+  revision: number;
+  sections: DashboardSection[];
+}
+
+export interface DashboardExport {
+  type: string;
+  schemaVersion: number;
+  dashboard: Dashboard;
+  points: PointDefinition[];
+}
+
+export interface DashboardImport {
+  dashboard: Dashboard;
+  created: string[];
+  kept: string[];
+}
+
+export interface PointNode {
+  flowId: string;
+  flowName: string;
+  subflow?: boolean;
+  nodeId: string;
+  nodeName: string;
+  nodeType: string;
+}
+
+export interface PointUsage {
+  path: string;
+  nodes: PointNode[];
+  dashboards: DashboardSummary[];
 }
 
 export interface DeployResponse {

@@ -15,12 +15,15 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/history"
 )
 
-// The project (docs/PROTOCOL.md, "Versions"): versions of all flows and
-// subflows in a Git repository in the data directory.
+// The project (docs/PROTOCOL.md, "Versions"): versions of all flows,
+// subflows, dashboards and data point definitions in a Git repository in the data directory.
 
 const (
 	projectFlows      = "flows"
 	projectSubflows   = "subflows"
+	projectDashboards = "dashboards"
+	projectPoints     = "points"
+	projectPointsFile = projectPoints + "/definitions.json"
 	projectPageSize   = 50
 	projectMaxMessage = 2000
 	currentVersion    = "current"
@@ -30,7 +33,7 @@ const (
 var volatileFields = []string{"status", "createdAt", "updatedAt", "deployedAt", "revision"}
 
 func newProject(dir string) *history.Repo {
-	return history.New(dir, projectFlows, projectSubflows)
+	return history.New(dir, projectFlows, projectSubflows, projectDashboards, projectPoints)
 }
 
 func (s *server) hasProject(w http.ResponseWriter) bool {
@@ -96,13 +99,35 @@ func (s *server) projectSnapshot() (history.Snapshot, error) {
 			return nil, err
 		}
 	}
+	if s.dashboards == nil || s.points == nil {
+		return files, nil
+	}
+	for _, d := range s.dashboards.List() {
+		if d.Revision == 0 {
+			continue // the start dashboard nobody has touched
+		}
+		if err := add(projectDashboards, d.ID, dto.DashboardToWire(d)); err != nil {
+			return nil, err
+		}
+	}
+	if defs := s.pointDefinitions(nil); len(defs) > 0 {
+		data, err := projectFile(projectPointList{defs})
+		if err != nil {
+			return nil, err
+		}
+		files[projectPointsFile] = data
+	}
 	return files, nil
+}
+
+type projectPointList struct {
+	Points []dto.PointDefinition `json:"points"`
 }
 
 // readProject parses the files of a version. A file that is not a flow (the
 // repository can be edited elsewhere) is left out with a warning.
 func readProject(files history.Snapshot) dto.ProjectContent {
-	content := dto.ProjectContent{Flows: []dto.Flow{}, Subflows: []dto.Subflow{}}
+	content := dto.ProjectContent{Flows: []dto.Flow{}, Subflows: []dto.Subflow{}, Dashboards: []dto.Dashboard{}, Points: []dto.PointDefinition{}}
 	for _, change := range history.Diff(nil, files) { // sorted by path
 		folder, name, _ := strings.Cut(change.Path, "/")
 		id, ok := strings.CutSuffix(name, ".json")
@@ -110,17 +135,32 @@ func readProject(files history.Snapshot) dto.ProjectContent {
 			continue
 		}
 		var err error
-		if folder == projectFlows {
+		switch folder {
+		case projectFlows:
 			flow := dto.Flow{}
 			if err = json.Unmarshal(files[change.Path], &flow); err == nil {
 				flow.ID = id
 				content.Flows = append(content.Flows, flow)
 			}
-		} else {
+		case projectSubflows:
 			subflow := dto.Subflow{}
 			if err = json.Unmarshal(files[change.Path], &subflow); err == nil {
 				subflow.ID = id
 				content.Subflows = append(content.Subflows, subflow)
+			}
+		case projectDashboards:
+			d := dto.Dashboard{}
+			if err = json.Unmarshal(files[change.Path], &d); err == nil {
+				d.ID = id
+				if d.Sections == nil {
+					d.Sections = []dto.DashboardSection{}
+				}
+				content.Dashboards = append(content.Dashboards, d)
+			}
+		case projectPoints:
+			list := projectPointList{}
+			if err = json.Unmarshal(files[change.Path], &list); err == nil && change.Path == projectPointsFile && list.Points != nil {
+				content.Points = list.Points
 			}
 		}
 		if err != nil {
@@ -207,8 +247,8 @@ func (s *server) handleSaveVersion(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, versionToWire(version))
 }
 
-// handleRestoreVersion makes the draft of one flow or subflow what it was in
-// a version, creating it if it was deleted. Nodes that still exist keep
+// handleRestoreVersion makes the draft of one flow or subflow (or a
+// dashboard, which has no draft on the server) what it was in a version, creating it if it was deleted. Nodes that still exist keep
 // their secrets; what runs changes with the next deploy.
 func (s *server) handleRestoreVersion(w http.ResponseWriter, r *http.Request) {
 	if !s.hasProject(w) {
@@ -240,8 +280,15 @@ func (s *server) handleRestoreVersion(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+	case "dashboard":
+		for _, d := range content.Dashboards {
+			if d.ID == request.ID {
+				s.restoreDashboard(w, d, content.Points)
+				return
+			}
+		}
 	default:
-		writeError(w, http.StatusBadRequest, "kind must be flow or subflow")
+		writeError(w, http.StatusBadRequest, "kind must be flow, subflow or dashboard")
 		return
 	}
 	writeError(w, http.StatusNotFound, "the version does not have this "+request.Kind)

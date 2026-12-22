@@ -18,6 +18,9 @@ type ProjectContent struct {
 	Version  *ProjectVersion `json:"version,omitempty"`
 	Flows    []Flow          `json:"flows"`
 	Subflows []Subflow       `json:"subflows"`
+	// Dashboards have no revision here. Points are all definitions.
+	Dashboards []Dashboard       `json:"dashboards"`
+	Points     []PointDefinition `json:"points"`
 }
 
 // SaveVersionRequest is the body of POST /api/project/versions.
@@ -29,6 +32,6 @@ type SaveVersionRequest struct {
 // subflow to bring back as it was in a version.
 type RestoreRequest struct {
 	Version string `json:"version"`
-	Kind    string `json:"kind"` // "flow" or "subflow"
+	Kind    string `json:"kind"` // "flow", "subflow" or "dashboard"
 	ID      string `json:"id"`
 }

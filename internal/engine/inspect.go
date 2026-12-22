@@ -260,6 +260,28 @@ func (e *FlowEngine) ConfigNodes() []ConfigNodeInfo {
 	return out
 }
 
+// NodeIn is a node, with secrets masked, and where it is.
+type NodeIn struct {
+	Container Container
+	Node      *Node
+}
+
+// NodesOfType lists the nodes of these types in all flows and subflows.
+func (e *FlowEngine) NodesOfType(types ...string) []NodeIn {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	var out []NodeIn
+	e.eachContainerLocked(func(c Container, nodes []*Node) bool {
+		for _, n := range nodes {
+			if slices.Contains(types, n.Type) {
+				out = append(out, NodeIn{Container: c, Node: n})
+			}
+		}
+		return true
+	})
+	return out
+}
+
 // DeployedFlow is what a running flow was deployed with.
 type DeployedFlow struct {
 	// Flow is the deployed definition, secrets masked.

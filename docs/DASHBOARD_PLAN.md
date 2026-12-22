@@ -1,6 +1,6 @@
 # Go-RED: Plan für das Dashboard
 
-Stand: 2026-12-22, Basis `63180e2`. **Status: D0 freigegeben, D1 und D2 fertig.**
+Stand: 2026-12-22, Basis `63180e2`. **Status: D0 freigegeben, D1 bis D3 fertig.**
 Alles unter „Konzept“ beschreibt Absichten; was gebaut ist, steht bei den Phasen und in
 `docs/PROTOCOL.md`.
 
@@ -280,6 +280,21 @@ Entscheidungen und Abweichungen vom Konzept:
   Punkte-Verwaltung, Versionen, Export/Import.
 - **Abnahme:** ein Dashboard mit 20 Kacheln ohne Tastatureingabe von Maßen bauen; auf 360 px
   Breite ohne Nacharbeit benutzbar.
+
+**Stand:** fertig. Die Abnahme mit 20 Kacheln und 360 px steht in `web/e2e/dashboard.spec.ts`.
+
+Entscheidungen und Abweichungen vom Konzept:
+- Der Entwurf liegt im Browser (mit Undo, übersteht ein Neuladen), nicht auf dem Server. Auf
+  einem anderen Gerät weiterzubauen geht erst nach dem Veröffentlichen.
+- Veröffentlicht jemand anderes zuerst, wird nichts still überschrieben: Man wählt zwischen
+  dem eigenen und dem fremden Stand. Zusammengeführt wird nicht.
+- Darstellungen: Bedienelement, Wert und Balken. Der Balken braucht einen Bereich
+  (neu am Datenpunkt). Verlauf und Diagramm folgen in D4.
+- Versionen enthalten jetzt auch Dashboards und Punkte. Ein zurückgeholtes Dashboard gilt
+  sofort; fehlende Punkte kommen mit, vorhandene bleiben, wie sie sind.
+- Import von Flow und Dashboard legt fehlende Punkte an und nennt die, die schon anders
+  definiert sind. Überschreiben auf Rückfrage gibt es nicht.
+- Datenpunkte lassen sich nicht umbenennen: Nodes und Dashboards verweisen über den Pfad.
 
 ### D4 — Verlauf und Diagramme
 - SQLite-Verlauf, Verdichtung, kleiner Verlauf in der Wertkachel, Diagramm, Zustandsband.

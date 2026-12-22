@@ -33,14 +33,14 @@ the server log).
 | `GET /metrics` | – | Prometheus text format | see *Operations*; guarded by the token like the API |
 | `GET /api/flows` | – | `FlowSummary[]` | every known flow, running or not |
 | `POST /api/flows` | `FlowCreateRequest {id?, name, description?}` | `201 Flow` | `id` is optional; it must be a safe file name |
-| `POST /api/flows/import` | `Flow` (a Go-RED export) **or** a Node-RED `flows.json` array **or** `{flows: <flows.json array>, credentials?: <flows_cred.json>, credentialSecret?: string}` | `201 {status: "imported", format, flowId?, originalId?, name?, flows: [{flowId, originalId, name}], subflows: [{subflowId, originalId, name}], warnings: string[], message}` | `format` is `go-red` or `node-red`; every imported flow gets a fresh id, `originalId` echoes the file's; a Node-RED array yields one flow per tab (`flows`, first one in `flowId`) and `warnings` lists what could not be mapped (see *Node-RED import and export*). Rate limited (`429`, see *Authentication and origins*) |
+| `POST /api/flows/import` | `Flow` (a Go-RED export) **or** a Node-RED `flows.json` array **or** `{flows: <flows.json array>, credentials?: <flows_cred.json>, credentialSecret?: string}` | `201 {status: "imported", format, flowId?, originalId?, name?, flows: [{flowId, originalId, name}], subflows: [{subflowId, originalId, name}], points?: {created, kept}, warnings: string[], message}` | `format` is `go-red` or `node-red`; every imported flow gets a fresh id, `originalId` echoes the file's; a Node-RED array yields one flow per tab (`flows`, first one in `flowId`) and `warnings` lists what could not be mapped (see *Node-RED import and export*). Data points in a Go-RED export are defined if they are missing (`points.created`); one that exists with another definition stays as it is (`points.kept`). Rate limited (`429`, see *Authentication and origins*) |
 | `GET /api/flows/{id}` | – | `Flow` | the **draft definition**, including `deployedAt` |
 | `PUT /api/flows/{id}` | `FlowUpdateRequest {name?, description?, nodes?, connections?, groups?, config?, order?, baseRevision?}` | `Flow` | saves the draft only; a running instance is untouched until the next deploy. A body with only `order` moves the tab and does not count as an edit (`updatedAt` and `revision` stay). With `baseRevision` (the `revision` of the `Flow` the change was made on) an update of a flow changed since is refused with `409`; without it there is no check |
 | `DELETE /api/flows/{id}` | – | `{status: "deleted", flowId}` | stops the flow first |
 | `POST /api/flows/{id}/deploy[?mode=nodes]` | – | `DeployResponse {flowId, status, updatedAt?, deployedAt?, message?}` | runs a snapshot of the draft; `422` with the reason when it cannot run (or for an unknown `mode`); rate limited (`429`). `mode=nodes` restarts only the modified nodes of a running flow, see *Deploy modes* |
 | `POST /api/deploy` | `DeployRequest {mode}` | `DeployAllResponse {mode, results: DeployResponse[]}` | across flows, for the flows meant to run (status `running` or `error`): `full` restarts all of them, `flows` only those changed since their last deploy (and failed ones), `nodes` those with only their modified nodes. One result per flow; a failed one carries `message` and the flow's status; `400` for another mode; rate limited |
 | `POST /api/flows/{id}/undeploy` | – | `DeployResponse` | the definition stays, status becomes `draft` |
-| `GET /api/flows/{id}/export` | – | `Flow` plus `schemaVersion` and `subflows` (every subflow it uses) as a download | the import runs the flow-file migrations on it (an export without `schemaVersion` counts as version 1, a newer one is refused with `400`); `?format=node-red` returns the flow as a Node-RED `flows.json` array instead |
+| `GET /api/flows/{id}/export` | – | `Flow` plus `schemaVersion` `subflows` (every subflow it uses) and `points` (the definitions of the data points its nodes use) as a download | the import runs the flow-file migrations on it (an export without `schemaVersion` counts as version 1, a newer one is refused with `400`); `?format=node-red` returns the flow as a Node-RED `flows.json` array instead |
 | `GET /api/subflows` | – | `Subflow[]` | every subflow definition, sorted by name |
 | `POST /api/subflows` | `Subflow` (`id` optional) | `201 Subflow` | a body without nodes, inputs and outputs gets one input and one output; `409` if the id exists, `422` if it is invalid (no name, more than one input, a connection to a missing node or output, a group listing missing members, an instance of itself, directly or through other subflows) |
 | `GET /api/subflows/{id}` | – | `Subflow` | |
@@ -52,9 +52,9 @@ the server log).
 | `GET /api/flows/{id}/deployed` | – | `DeployedFlow` | the definition a running flow was deployed with, to compare it with the draft. Secrets are masked, so `changedSecrets` lists per node the secret properties that differ; `changedSubflows` are subflows edited since. `409` when the flow does not run |
 | `GET /api/nodes/inject/schedule` | – | `ScheduleResponse` | the next five times an inject node fires. The query holds its schedule properties (`repeat`, `at`, `days`, `crontab`, `betweenEvery`, `betweenStart`, `betweenEnd`); times are RFC 3339 in the server's time zone. An invalid schedule answers `200` with `error` |
 | `GET /api/project/versions?after=` | – | `ProjectVersion[]` | saved versions, newest first, 50 at a time; `after` is the hash to continue behind. See [Versions](#versions) |
-| `POST /api/project/versions` | `{message}` | `201` `ProjectVersion` | saves all flows and subflows; `409` when nothing changed |
-| `GET /api/project/versions/{hash}` | – | `ProjectContent` | the flows and subflows of a version; `current` for the drafts in the same form |
-| `POST /api/project/restore` | `{version, kind, id}` | `204` | makes the draft of one `flow` or `subflow` what it was in a version |
+| `POST /api/project/versions` | `{message}` | `201` `ProjectVersion` | saves all flows, subflows, dashboards and point definitions; `409` when nothing changed |
+| `GET /api/project/versions/{hash}` | – | `ProjectContent` | the flows, subflows, dashboards and points of a version; `current` for the drafts in the same form |
+| `POST /api/project/restore` | `{version, kind, id}` | `204` | makes the draft of one `flow` or `subflow` what it was in a version; a `dashboard` is published at once |
 | `GET /api/library/{kind}` | – | `LibraryEntry[]` | see [Library](#library) |
 | `GET /api/library/{kind}/{path}` | – | `LibraryItem` | |
 | `PUT /api/library/{kind}/{path}` | `LibraryItem` | `204` | saves an entry, replacing one with the same path |
@@ -65,7 +65,13 @@ the server log).
 | `PUT /api/points/{path}` | `PointDefinition` | `PointState` | defines a point or replaces its definition |
 | `DELETE /api/points/{path}` | – | `204` | removes definition and value |
 | `GET /api/dashboards` | – | `DashboardSummary[]` | |
+| `GET /api/point-usage` | – | `PointUsage[]` | the nodes (drafts of flows and subflows) and dashboards that use each point |
+| `POST /api/dashboards` | `DashboardRequest` | `201 Dashboard` | the id comes from the name |
 | `GET /api/dashboards/{id}` | – | `Dashboard` | |
+| `PUT /api/dashboards/{id}` | `DashboardRequest` | `Dashboard` | publishes name and sections, see [Editing dashboards](#editing-dashboards) |
+| `DELETE /api/dashboards/{id}` | – | `204` | `400` for `home` |
+| `GET /api/dashboards/{id}/export` | – | `DashboardExport` | with the definitions of its points |
+| `POST /api/dashboards/import` | `DashboardExport` | `201 DashboardImport` | always a new dashboard. Rate limited |
 | `POST /api/dashboards/{id}/tiles` | `AddTileRequest` | `Dashboard` | a point the dashboard shows already gets no second tile |
 | `DELETE /api/dashboards/{id}/tiles/{tile}` | – | `204` | |
 | `POST /api/dashboards/{id}/commands` | `CommandRequest` | `202 PointState` | operates a point the dashboard shows, see [Commands](#commands) |
@@ -156,12 +162,15 @@ nodes when they are saved. This is Go-RED's own format; Node-RED's
 ### Versions
 
 `<dataDir>/project` is a Git repository with a worktree: one file per flow
-(`flows/<id>.json`) and subflow (`subflows/<id>.json`). The first saved
+(`flows/<id>.json`), subflow (`subflows/<id>.json`) and dashboard
+(`dashboards/<id>.json`), and `points/definitions.json`. The first saved
 version creates it. A version holds the drafts, not what runs, without
 secrets and without what changes without an edit (status, times,
 revision). The author is the logged-in user, else `Go-RED`. Restoring
 replaces a draft, or creates the flow again if it was deleted; nodes that
-still exist keep their secrets, and the next deploy makes it run.
+still exist keep their secrets, and the next deploy makes it run. A
+restored dashboard is visible at once; points it shows that are gone are
+defined again, existing ones do not change.
 
 The server needs no git installation and knows neither branches nor
 remotes. It commits to whatever branch is checked out, so the git command
@@ -175,7 +184,7 @@ A **data point** is a named value on the server, for example
 show it. Paths have up to six parts and 160 characters.
 
 - The definition (`PointDefinition`: name, kind, unit, decimals, texts for
-  true and false, limits, `expectedEvery` in seconds, `control`) is in
+  true and false, limits, `range` (the scale of a number), `expectedEvery` in seconds, `control`) is in
   `<dataDir>/points.json` and applies at once, without a deploy. A point
   that a node writes without a definition exists too (`defined: false`).
 - The **value** is a number, a boolean or a text and lives in memory only.
@@ -190,13 +199,25 @@ show it. Paths have up to six parts and 160 characters.
   1.5 × `expectedEvery`; an older value is stale. 0 means never.
 
 A **dashboard** is one file `<dataDir>/dashboards/<id>.json`: sections of
-tiles, each showing one point as `small`, `wide` or `large`. `home` always
+tiles, each showing one point as `small`, `wide` or `large`. `view` is `""`
+(the control, or else the value), `value` or `bar` (a number on its
+`range`); a view that does not fit is shown like `""`. `first` moves a tile
+to the top on a small screen. `home` always
 exists. The page is `/d/<id>`, a small bundle of its own. A damaged file
 goes to `quarantine/`, as with flows.
 
 There are no rights per dashboard yet: whoever may read the API may see
 every dashboard, and the other way round. Do not hand out a dashboard to
 someone who must not see the editor.
+
+#### Editing dashboards
+
+A dashboard is edited in the page itself. The draft stays in that browser;
+`PUT /api/dashboards/{id}` publishes it as a whole, and every open page gets
+a new snapshot. `revision` is the one the draft started from: if somebody
+published meanwhile, the answer is `409` and nothing changes. The browser
+chooses the ids of sections and tiles (letters, digits, `-`, `_`, at most 64
+characters, unique in the dashboard). No flow and no deploy is involved.
 
 #### Commands
 
