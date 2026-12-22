@@ -8,6 +8,8 @@ vi.mock('../utils/api', () => ({
   fetchFlow: vi.fn(),
   createFlow: vi.fn(),
   updateFlow: vi.fn(),
+  mergeFlow: vi.fn(),
+  mergeSubflow: vi.fn(),
   deleteFlow: vi.fn(),
   deployFlow: vi.fn(),
   deployAllFlows: vi.fn(),
@@ -22,6 +24,7 @@ vi.mock('../utils/api', () => ({
 }));
 
 import * as api from '../utils/api';
+import { useEditorStore } from '../store/editorStore';
 import { useNodeTypesStore } from '../store/nodeTypesStore';
 import {
   useFlowStore,
@@ -472,55 +475,169 @@ describe('subflows and groups in the flow store', () => {
   });
 });
 
-describe('flowStore save conflicts', () => {
-  const conflictError = Object.assign(new Error('the flow was changed meanwhile; reload it'), { status: 409 });
+describe('flowStore with others editing', () => {
+  const overtaken = Object.assign(new Error('it was changed meanwhile; reload it'), { status: 409 });
+  const at = (id: string, x: number, name = id) => ({ id, type: 'debug', name, position: { x, y: 0 }, config: {}, disabled: false });
+  const doc = (...nodes: ReturnType<typeof at>[]) => Object.fromEntries(nodes.map((node) => [node.id, node]));
+  const conflict = { key: 'flows/f1.json#/name', kind: 'flow', id: 'f1', name: 'Flow', property: 'name', ours: 'Mine', theirs: 'Theirs' };
+  /** The server saves on r2 only. */
+  const serverAt = (revision: string) =>
+    vi.mocked(api.updateFlow).mockImplementation(async (id, data) => {
+      if (data.baseRevision !== revision) throw overtaken;
+      return { ...makeFlow(), ...(data as Partial<Flow>), id, revision: 'saved' };
+    });
 
-  it('sends the base revision, keeps the new one and stops saving after a conflict', async () => {
+  beforeEach(() => {
+    vi.mocked(api.mergeFlow).mockReset();
+    useEditorStore.getState().resetForFlow();
+  });
+
+  it('merges an overtaken save and saves the result without asking', async () => {
+    await openFlow(makeFlow({ revision: 'r1', nodes: doc(at('a', 0), at('b', 0)) }));
+    store().moveNodes([{ id: 'a', position: { x: 50, y: 0 } }]);
+    serverAt('r2');
+    const current = makeFlow({ revision: 'r2', nodes: doc(at('a', 0), at('b', 0, 'Theirs')) });
+    vi.mocked(api.mergeFlow).mockResolvedValue({ merged: { ...current, nodes: doc(at('a', 50), at('b', 0, 'Theirs')) }, current, conflicts: [] });
+    await store().flushSave();
+
+    const { base, ours } = vi.mocked(api.mergeFlow).mock.calls[0][1];
+    expect([base.nodes.a.position.x, ours.nodes.a.position.x]).toEqual([0, 50]);
+    expect(store()).toMatchObject({ saveState: 'idle', conflict: null, flow: { revision: 'saved', nodes: { b: { name: 'Theirs' } } } });
+    expect(vi.mocked(api.updateFlow).mock.calls[1][1].nodes).toEqual(doc(at('a', 50), at('b', 0, 'Theirs')));
+
+    // Undo takes back the own change only.
+    store().undo();
+    expect(store().flow!.nodes).toEqual(doc(at('a', 0), at('b', 0, 'Theirs')));
+  });
+
+  it('asks about what both changed, and saves with the decision', async () => {
     await openFlow(makeFlow({ revision: 'r1' }));
-    vi.mocked(api.updateFlow).mockImplementationOnce(async (id, data) => ({ ...makeFlow(), ...(data as Partial<Flow>), id, revision: 'r2' }));
-    store().addNode('inject', { x: 0, y: 0 });
+    store().renameFlow('Mine');
+    serverAt('r2');
+    const current = makeFlow({ revision: 'r2', name: 'Theirs' });
+    vi.mocked(api.mergeFlow).mockResolvedValueOnce({ merged: makeFlow({ revision: 'r2', name: 'Mine' }), current, conflicts: [conflict] });
     await store().flushSave();
-    expect(vi.mocked(api.updateFlow).mock.calls[0][1].baseRevision).toBe('r1');
-    expect(store().flow?.revision).toBe('r2');
-
-    vi.mocked(api.updateFlow).mockRejectedValueOnce(conflictError);
-    store().addNode('debug', { x: 100, y: 0 });
-    await store().flushSave();
-    expect(store().saveError).toBe('The flow was changed elsewhere');
-    expect(store().conflict).toBe(true);
+    expect(store()).toMatchObject({ saveState: 'error', conflict: { revision: 'r2', items: [conflict] } });
 
     vi.mocked(api.updateFlow).mockClear();
-    store().addNode('debug', { x: 200, y: 0 });
     await store().flushSave();
     expect(api.updateFlow).not.toHaveBeenCalled();
+
+    const resolutions = { [conflict.key]: { use: 'theirs' } };
+    vi.mocked(api.mergeFlow).mockResolvedValueOnce({ merged: current, current, conflicts: [] });
+    await store().resolveConflict(resolutions);
+    expect(vi.mocked(api.mergeFlow).mock.calls[1][1].resolutions).toEqual(resolutions);
+    expect(store()).toMatchObject({ saveState: 'idle', conflict: null, flow: { name: 'Theirs', revision: 'saved' } });
   });
 
-  it('reload replaces the local document with the server version', async () => {
+  it('asks again when the other side changed once more before the decision', async () => {
     await openFlow(makeFlow({ revision: 'r1' }));
-    vi.mocked(api.updateFlow).mockRejectedValueOnce(conflictError);
-    store().addNode('inject', { x: 0, y: 0 });
+    store().renameFlow('Mine');
+    serverAt('r3');
+    const result = (revision: string, theirs: string, conflicts = [{ ...conflict, theirs }]) => ({
+      merged: makeFlow({ revision, name: 'Mine' }),
+      current: makeFlow({ revision, name: theirs }),
+      conflicts,
+    });
+    vi.mocked(api.mergeFlow).mockResolvedValueOnce(result('r2', 'Theirs')).mockResolvedValueOnce(result('r3', 'Newer', [])).mockResolvedValueOnce(result('r3', 'Newer'));
     await store().flushSave();
-
-    vi.mocked(api.fetchFlow).mockResolvedValue(makeFlow({ revision: 'r9', name: 'Theirs' }));
-    await store().resolveConflict('reload');
-    expect(store().conflict).toBe(false);
-    expect(store().flow?.name).toBe('Theirs');
-    expect(Object.keys(store().flow!.nodes)).toHaveLength(0);
-    expect(store().saveState).toBe('idle');
+    await store().resolveConflict({ [conflict.key]: { use: 'ours' } });
+    expect(store().conflict).toMatchObject({ revision: 'r3', items: [{ theirs: 'Newer' }] });
   });
 
-  it('overwrite saves the local document on the server revision', async () => {
-    await openFlow(makeFlow({ revision: 'r1' }));
-    vi.mocked(api.updateFlow).mockRejectedValueOnce(conflictError);
-    store().addNode('inject', { x: 0, y: 0 });
+  it('merges again when it was edited during the merge', async () => {
+    await openFlow(makeFlow({ revision: 'r1', nodes: doc(at('a', 0)) }));
+    store().moveNodes([{ id: 'a', position: { x: 1, y: 0 } }]);
+    serverAt('r2');
+    vi.mocked(api.mergeFlow).mockImplementation(async (_, { ours }) => {
+      if (vi.mocked(api.mergeFlow).mock.calls.length === 1) store().moveNodes([{ id: 'a', position: { x: 2, y: 0 } }]);
+      return { merged: { ...ours, revision: 'r2' }, current: makeFlow({ revision: 'r2', nodes: doc(at('a', 0)) }), conflicts: [] };
+    });
     await store().flushSave();
+    expect(api.mergeFlow).toHaveBeenCalledTimes(2);
+    expect(store()).toMatchObject({ saveState: 'idle', flow: { nodes: { a: { position: { x: 2 } } } } });
+  });
 
-    vi.mocked(api.fetchFlow).mockResolvedValue(makeFlow({ revision: 'r9' }));
+  it('follows others while nothing is unsaved, and undo does not take their change back', async () => {
+    await openFlow(makeFlow({ revision: 'r1', nodes: doc(at('a', 0), at('b', 0)) }));
+    store().moveNodes([{ id: 'a', position: { x: 50, y: 0 } }]);
+    vi.mocked(api.updateFlow).mockImplementation(async (id, data) => ({ ...makeFlow(), ...(data as Partial<Flow>), id, revision: 'r2' }));
+    await store().flushSave();
+    vi.mocked(api.fetchFlow).mockClear();
+    await store().syncDocument('r2');
+    expect(api.fetchFlow, 'the echo of the own save').not.toHaveBeenCalled();
+
     vi.mocked(api.updateFlow).mockClear();
-    await store().resolveConflict('overwrite');
-    expect(store().conflict).toBe(false);
-    const sent = vi.mocked(api.updateFlow).mock.calls[0][1];
-    expect(sent.baseRevision).toBe('r9');
-    expect(Object.keys(sent.nodes || {})).toHaveLength(1);
+    vi.mocked(api.fetchFlow).mockResolvedValue(makeFlow({ revision: 'r3', nodes: doc(at('a', 50), at('c', 9)) }));
+    await store().syncDocument('r3');
+    expect(Object.keys(store().flow!.nodes)).toEqual(['a', 'c']);
+    expect(hasUndeployedChanges(store())).toBe(true);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS * 2);
+    expect(api.updateFlow).not.toHaveBeenCalled();
+    store().undo();
+    expect(store().flow!.nodes).toEqual(doc(at('a', 0), at('c', 9)));
+  });
+
+  it('waits with both while an edit tray is open', async () => {
+    await openFlow(makeFlow({ revision: 'r1', nodes: doc(at('a', 0)) }));
+    vi.mocked(api.fetchFlow).mockClear();
+    useEditorStore.getState().openConfig('a');
+    await store().syncDocument('r2');
+    expect(api.fetchFlow).not.toHaveBeenCalled();
+
+    store().moveNodes([{ id: 'a', position: { x: 50, y: 0 } }]);
+    serverAt('r2');
+    await store().flushSave();
+    expect(api.mergeFlow).not.toHaveBeenCalled();
+    expect(store().saveState).toBe('pending');
+    await expect(store().deploy()).rejects.toThrow('Close the settings');
+
+    useEditorStore.getState().closeConfig();
+    const current = makeFlow({ revision: 'r2', nodes: doc(at('a', 0)) });
+    vi.mocked(api.mergeFlow).mockResolvedValue({ merged: { ...current, nodes: doc(at('a', 50)) }, current, conflicts: [] });
+    await store().syncDocument();
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS);
+    expect(store()).toMatchObject({ saveState: 'idle', flow: { revision: 'saved' } });
+  });
+
+  it('opens another flow only after the decision', async () => {
+    await openFlow(makeFlow({ revision: 'r1' }));
+    store().renameFlow('Mine');
+    serverAt('r2');
+    const current = makeFlow({ revision: 'r2', name: 'Theirs' });
+    vi.mocked(api.mergeFlow).mockResolvedValueOnce({ merged: current, current, conflicts: [conflict] }).mockResolvedValue({ merged: makeFlow({ revision: 'r2', name: 'Mine' }), current, conflicts: [] });
+    vi.mocked(api.fetchFlow).mockResolvedValue(makeFlow({ id: 'f2' }));
+    const leaving = store().selectFlow('f2');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store().selectedFlowId).toBe('f1');
+    await store().resolveConflict({ [conflict.key]: { use: 'ours' } });
+    await leaving;
+    expect(vi.mocked(api.updateFlow).mock.lastCall![1].name).toBe('Mine');
+    expect(store().flow?.id).toBe('f2');
+  });
+
+  it('knows that somebody else deployed what is open', async () => {
+    await openFlow(makeFlow({ revision: 'r1' }));
+    vi.mocked(api.updateFlow).mockImplementation(async (id, data) => ({ ...makeFlow(), ...(data as Partial<Flow>), id, revision: 'r2' }));
+    store().addNode('debug', { x: 0, y: 0 });
+    await store().flushSave();
+    expect(hasUndeployedChanges(store())).toBe(true);
+    store().applyFlowStatus({ flowId: 'f1', status: 'running', deployedAt: '2026-01-01T00:01:00Z', revision: 'r2' });
+    expect(hasUndeployedChanges(store())).toBe(false);
+  });
+
+  it('merges subflows, too', async () => {
+    const sub: Subflow = { id: 's1', name: 'Sub', nodes: {}, connections: [], inputs: [], outputs: [], revision: 'r1' };
+    vi.mocked(api.fetchSubflow).mockResolvedValue(sub);
+    await store().selectSubflow('s1');
+    store().updateSubflowMeta({ name: 'Mine' });
+    vi.mocked(api.updateSubflow).mockImplementation(async (_, body) => {
+      if (body.revision !== 'r2') throw overtaken;
+      return { ...body, revision: 'r3' };
+    });
+    const current = { ...sub, category: 'theirs', revision: 'r2' };
+    vi.mocked(api.mergeSubflow).mockResolvedValue({ merged: { ...current, name: 'Mine' }, current, conflicts: [] });
+    await store().flushSave();
+    expect(store()).toMatchObject({ saveState: 'idle', subflow: { name: 'Mine', category: 'theirs', revision: 'r3' }, flow: { name: 'Mine' } });
   });
 });

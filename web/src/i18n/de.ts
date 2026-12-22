@@ -40,11 +40,9 @@ const de: TranslationResource = {
     deployMode: { full: 'Alle Nodes neu starten', nodes: 'Nur geänderte Nodes neu starten' },
   },
   conflict: {
-    compareHint: 'Andere → deine',
-    title: 'Der Flow wurde anderswo geändert',
-    text: 'Deine letzten Änderungen sind noch nicht gespeichert.',
-    reload: 'Meine verwerfen, andere laden',
-    overwrite: 'Andere überschreiben',
+    title: 'Gleichzeitig geändert',
+    save: 'Speichern',
+    tray: 'Der Flow wurde anderswo geändert. Schließe zuerst die Einstellungen.',
     failed: 'Der Konflikt ließ sich nicht lösen: {{message}}',
   },
   context: {

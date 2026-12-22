@@ -41,7 +41,8 @@ The flow list, the open document and deploy; the only write path.
   `flowError`, `history` (`past`/`future`, `HISTORY_LIMIT` 100, in
   `history.ts`), `saveState` (`idle | pending | saving | error`),
   `saveError`, and three counters: `editVersion` (bumped per edit),
-  `savedVersion`, `deployedVersion`.
+  `savedVersion`, `deployedVersion`. `base` is the version the working copy
+  started from, `conflict` what waits for a decision.
 - Loading: `loadFlows`, `selectFlow(id)`, `selectSubflow(id)`.
 - Subflows: while one is open, `subflow` holds its definition and `flow`
   its flow-shaped working copy (`lib/subflows.ts`: input pseudo node `$in`,
@@ -81,6 +82,15 @@ Autosave: every document edit schedules a debounced (`AUTOSAVE_DELAY_MS` =
 server stores that as the draft; the running instance changes only on
 `deploy`, which flushes a pending save first. "Modified" therefore means
 "draft differs from what runs", never "unsaved".
+
+Others edit too. `syncDocument(revision?)` takes over what they saved while
+nothing here is unsaved (called for `flow:status`, `subflow:list`, after a
+reconnect and when an edit tray closes). A save answered with `409` is merged
+through `api.mergeFlow`/`mergeSubflow` and saved again; open conflicts stop
+saving until `resolveConflict(resolutions)`. Both wait while an edit tray is
+open, which holds its node as it was. What is taken over goes into every
+document of `history` as well (`lib/rebase.ts`), so undo does not take
+others' changes back. Opening another flow waits for the decision.
 `__resetFlowStoreForTests()` clears the autosave and the state.
 
 ### `autosave.ts`

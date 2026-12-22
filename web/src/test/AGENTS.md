@@ -133,7 +133,7 @@ keep them stable:
 `login-username`, `login-password`, `login-error`, `login-switch`,
 `ws-status`,
 `project-status`, `project-dialog`, `project-branch`, `project-sync`,
-`project-merge`, `project-merge-done`, `conflict`, `conflict-ours`,
+`conflict-dialog`, `conflict-save`, `project-merge`, `project-merge-done`, `conflict`, `conflict-ours`,
 `conflict-theirs`, `project-stops`, `project-leave`, `version`, `version-item`.
 
 The suite also selects by role and English label (`getByRole('button',

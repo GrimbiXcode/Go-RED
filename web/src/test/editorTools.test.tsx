@@ -63,7 +63,7 @@ const injectType = {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(window, 'confirm').mockReturnValue(true);
-  useFlowStore.setState({ flow, subflow: null, selectedFlowId: 'f1', editVersion: 0, savedVersion: 0, saveState: 'idle', conflict: false });
+  useFlowStore.setState({ flow, subflow: null, selectedFlowId: 'f1', editVersion: 0, savedVersion: 0, saveState: 'idle', conflict: null });
   useEditorStore.setState({ selectedNodeIds: [], searchQuery: null, pendingReveal: null });
   useContextStore.setState({ contexts: {} });
   useLibraryStore.setState({ entries: {} });
