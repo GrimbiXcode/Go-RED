@@ -3,6 +3,7 @@ package websocketlistener
 import (
 	"context"
 	"encoding/base64"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -121,7 +122,9 @@ func TestSendTo_OnlyWhoIsMeant(t *testing.T) {
 	client := <-from
 	msg := client.Msg()
 	assert.Equal(t, "press-07", msg["auth"].(map[string]any)["subject"])
-	assert.Equal(t, map[string]any{"url": "/ws/to/7?a=1", "query": map[string]any{"a": "1"}, "params": map[string]any{"id": "7"}, "ip": "127.0.0.1"}, msg["req"])
+	ip, _, err := net.SplitHostPort(seven.LocalAddr().String()) // IPv4 or IPv6, as the machine has it
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"url": "/ws/to/7?a=1", "query": map[string]any{"a": "1"}, "params": map[string]any{"id": "7"}, "ip": ip}, msg["req"])
 	assert.NotContains(t, msg, "headers")
 	id, ours := n.Session(msg)
 	assert.True(t, ours)
