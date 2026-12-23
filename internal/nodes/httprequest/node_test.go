@@ -77,6 +77,23 @@ func TestNode_Receive_POST_SendsBody(t *testing.T) {
 	assert.Equal(t, float64(201), out["statusCode"])
 }
 
+func TestNode_Receive_RefusalAsError(t *testing.T) {
+	status := http.StatusServiceUnavailable
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) }))
+	defer srv.Close()
+
+	n := &Node{}
+	require.NoError(t, n.SetConfig(map[string]interface{}{"url": map[string]interface{}{"type": "str", "value": srv.URL}, "senderr": true}))
+	out, err := nodetest.Single(t, context.Background(), n, registry.Msg{})
+	assert.EqualError(t, err, "http request: the server answered 503 Service Unavailable")
+	assert.Nil(t, out)
+
+	status = http.StatusAccepted
+	out, err = nodetest.Single(t, context.Background(), n, registry.Msg{})
+	require.NoError(t, err)
+	assert.Equal(t, float64(202), out["statusCode"])
+}
+
 func TestNode_Receive_MsgResolvedURL(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
