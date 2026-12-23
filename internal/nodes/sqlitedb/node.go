@@ -10,13 +10,13 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"time"
 
 	"modernc.org/sqlite"
 
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
+	"github.com/GrimbiXcode/Go-RED/internal/sqldb"
 )
 
 // Database is implemented by sqlitedb nodes (this package's Node).
@@ -85,7 +85,7 @@ func (n *Node) Mode() string { return n.mode }
 
 // Exec implements Database.
 func (n *Node) Exec(ctx context.Context, script string) error {
-	conn, err := n.conn(ctx, script)
+	conn, err := n.Conn(ctx, script)
 	if err != nil {
 		return err
 	}
@@ -102,10 +102,13 @@ const (
 	defaultAttached = 10
 )
 
-// conn returns the connection to run query on. Where flows only reach some
+// Dialect implements sqldb.Database.
+func (n *Node) Dialect() sqldb.Dialect { return sqldb.SQLite }
+
+// Conn implements sqldb.Database. Where flows only reach some
 // files, SQL must not open others: ATTACH and VACUUM INTO are off. A plain
 // VACUUM attaches a temporary database itself, so it is let through.
-func (n *Node) conn(ctx context.Context, query string) (*sql.Conn, error) {
+func (n *Node) Conn(ctx context.Context, query string) (*sql.Conn, error) {
 	if n.refused != nil {
 		return nil, n.refused
 	}
@@ -126,7 +129,7 @@ func (n *Node) conn(ctx context.Context, query string) (*sql.Conn, error) {
 
 // Query implements Database.
 func (n *Node) Query(ctx context.Context, query string, args ...any) ([]any, error) {
-	conn, err := n.conn(ctx, query)
+	conn, err := n.Conn(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -136,48 +139,7 @@ func (n *Node) Query(ctx context.Context, query string, args ...any) ([]any, err
 		return nil, err
 	}
 	defer rows.Close()
-	types, err := rows.ColumnTypes()
-	if err != nil {
-		return nil, err
-	}
-	out := []any{}
-	values := make([]any, len(types))
-	targets := make([]any, len(types))
-	for i := range values {
-		targets[i] = &values[i]
-	}
-	for rows.Next() {
-		if err := rows.Scan(targets...); err != nil {
-			return nil, err
-		}
-		row := make(map[string]any, len(types))
-		for i, t := range types {
-			row[t.Name()] = fromSQL(values[i], t.DatabaseTypeName())
-		}
-		out = append(out, row)
-	}
-	return out, rows.Err()
-}
-
-// fromSQL turns a column value into a message value. The driver reads the
-// text of DATE, DATETIME and TIMESTAMP columns as a time; it becomes text
-// again, in SQLite's own format.
-func fromSQL(v any, declared string) any {
-	switch v := v.(type) {
-	case int64:
-		return float64(v)
-	case time.Time:
-		layout := "2006-01-02 15:04:05.999999999"
-		if declared == "DATE" && v.Equal(v.Truncate(24*time.Hour)) {
-			layout = "2006-01-02"
-		}
-		if _, offset := v.Zone(); offset != 0 {
-			layout += "-07:00"
-		}
-		return v.Format(layout)
-	default:
-		return v
-	}
+	return sqldb.SQLite.Rows(rows, 0)
 }
 
 // Close implements registry.Closeable.
@@ -193,7 +155,7 @@ func init() {
 		ID:          "sqlitedb",
 		Type:        "sqlitedb",
 		Name:        "SQLite Database",
-		Description: "A SQLite database file, shared by sqlite nodes",
+		Description: "A SQLite database file for sqlite and SQL nodes",
 		Category:    "config",
 		Icon:        "database",
 		Tags:        []string{"storage", "sql"},
