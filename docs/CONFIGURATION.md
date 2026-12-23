@@ -150,7 +150,7 @@ flows:
 
 | Setting | Applies to | Written as |
 |---|---|---|
-| `files` | `file`, `file in`, `watch`, SQLite databases, certificate files of `tls-config` | directories with all they contain, or single files. A relative name in a flow starts at the first entry. Links are followed: what they point to must be released as well. `[]` releases nothing |
+| `files` | `file`, `file in`, `watch`, SQLite databases, certificate and PKCS#12 files of `tls-config` | directories with all they contain, or single files. A relative name in a flow starts at the first entry. Links are followed: what they point to must be released as well. `[]` releases nothing |
 | `env` | the value type `env`, `env.get`, certificates from variables, commands of `exec` | names, with `*` at the end for any rest |
 | `commands` | `exec` | a name looked up in `PATH`, a path, or a directory with `/*` for the programs in it |
 | `denyNodes` | every node type, of extensions too | types as in the flow file, with `*` at the end for any rest. They leave the palette; nodes already in a flow are marked and drop their messages, the rest of the flow runs |

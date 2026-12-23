@@ -11,6 +11,7 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
 )
 
 // handleVersion answers GET /api/version.
@@ -72,6 +73,11 @@ func (s *server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	header("gored_http_requests_refused_total", "Requests refused before they reached a flow, per endpoint and reason.", "counter")
 	for _, r := range httpserver.RefusedRequests() {
 		fmt.Fprintf(&b, "gored_http_requests_refused_total{flow=%s,node=%s,type=%s,reason=%s} %d\n", quoteLabel(r.FlowID), quoteLabel(r.NodeID), quoteLabel(r.NodeType), quoteLabel(string(r.Reason)), r.Count)
+	}
+
+	header("gored_certificate_expiry_timestamp_seconds", "When the certificates of running tls-config nodes end, since unix epoch in seconds.", "gauge")
+	for _, c := range tlsconfig.Expiries() {
+		fmt.Fprintf(&b, "gored_certificate_expiry_timestamp_seconds{flow=%s,node=%s,kind=%s} %d\n", quoteLabel(c.FlowID), quoteLabel(c.NodeID), quoteLabel(c.Kind), c.Ends.Unix())
 	}
 
 	if counter, ok := s.notify.(interface{ ClientCount() int }); ok {

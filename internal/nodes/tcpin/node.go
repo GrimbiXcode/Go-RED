@@ -17,15 +17,23 @@ package tcpin
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
+
+// handshakeTimeout is how long a client may take to agree on TLS.
+const handshakeTimeout = 10 * time.Second
 
 // Node holds a TCP-in node's configuration.
 type Node struct {
@@ -37,6 +45,10 @@ type Node struct {
 	// Datatype is "buffer" (default: msg.payload is []byte) or "utf8"
 	// (msg.payload is a string).
 	Datatype string
+	// TLS is the ID of a tls-config node; empty: not encrypted. In server
+	// mode ClientCerts is one of the httpserver.ClientCerts* modes.
+	TLS         string
+	ClientCerts string
 
 	mu       sync.Mutex
 	listener net.Listener
@@ -58,6 +70,10 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 }
 
 func (n *Node) runServer(ctx context.Context, out registry.Output) error {
+	secure, err := n.serverTLS(ctx)
+	if err != nil {
+		return fmt.Errorf("tcp in: %w", err)
+	}
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", n.Port))
 	if err != nil {
 		return fmt.Errorf("tcp in: %w", err)
@@ -65,9 +81,13 @@ func (n *Node) runServer(ctx context.Context, out registry.Output) error {
 	n.mu.Lock()
 	n.listener = ln
 	n.mu.Unlock()
+	kind := "listening "
+	if secure != nil {
+		kind = "listening (TLS) "
+	}
 
 	if rt, ok := registry.RuntimeFromContext(ctx); ok {
-		rt.Status(registry.Status{Fill: "green", Shape: "dot", Text: "listening " + ln.Addr().String()})
+		rt.Status(registry.Status{Fill: "green", Shape: "dot", Text: kind + ln.Addr().String()})
 	}
 
 	// Closing the listener (closeAll, below) makes Accept return, which
@@ -82,7 +102,11 @@ func (n *Node) runServer(ctx context.Context, out registry.Output) error {
 				conn.Close()
 				return
 			}
-			go n.readConn(ctx, conn, out)
+			if secure != nil {
+				go n.readSecure(ctx, tls.Server(conn, secure), conn, out)
+				continue
+			}
+			go func() { _ = n.readConn(ctx, conn, out) }()
 		}
 	}()
 
@@ -91,8 +115,44 @@ func (n *Node) runServer(ctx context.Context, out registry.Output) error {
 	return nil
 }
 
+// serverTLS is the TLS configuration for listening, nil without one.
+func (n *Node) serverTLS(ctx context.Context) (*tls.Config, error) {
+	if n.TLS == "" {
+		return nil, nil
+	}
+	rt, _ := registry.RuntimeFromContext(ctx)
+	provider, err := tlsconfig.Find(rt, n.TLS)
+	if err != nil {
+		return nil, err
+	}
+	return httpserver.TLS{Load: provider.TLSConfig, ClientCerts: n.ClientCerts}.ServerConfig()
+}
+
+// readSecure reads from a client once it has proved what it must. raw is the
+// tracked connection below.
+func (n *Node) readSecure(ctx context.Context, conn *tls.Conn, raw net.Conn, out registry.Output) {
+	limited, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	err := conn.HandshakeContext(limited)
+	cancel()
+	if err != nil {
+		slog.Debug("tcp in: TLS handshake failed", "client", raw.RemoteAddr().String(), "err", err) // anyone can cause it
+		n.dropConn(raw)
+		return
+	}
+	defer n.dropConn(raw)
+	_ = n.readConn(ctx, conn, out)
+}
+
+func (n *Node) dropConn(conn net.Conn) {
+	n.mu.Lock()
+	delete(n.conns, conn)
+	n.mu.Unlock()
+	conn.Close()
+}
+
 func (n *Node) runClient(ctx context.Context, out registry.Output) error {
-	conn, err := hostguard.Dial(ctx, net.Dialer{}, "tcp", base.Address(n.Host, n.Port))
+	rt, _ := registry.RuntimeFromContext(ctx)
+	conn, err := tlsconfig.Dial(ctx, rt, n.TLS, net.Dialer{}, base.Address(n.Host, n.Port))
 	if err != nil {
 		if rt, ok := base.Runtime(ctx); ok && errors.Is(err, hostguard.ErrTargetNotReleased) {
 			rt.Status(base.NotReleased)
@@ -104,16 +164,16 @@ func (n *Node) runClient(ctx context.Context, out registry.Output) error {
 		return nil
 	}
 
-	done := make(chan struct{})
-	go func() {
-		n.readConn(ctx, conn, out)
-		close(done)
-	}()
+	done := make(chan error, 1)
+	go func() { done <- n.readConn(ctx, conn, out) }()
 
 	select {
 	case <-ctx.Done():
 		n.closeAll()
-	case <-done:
+	case err := <-done:
+		if tlsconfig.Failed(err) && ctx.Err() == nil {
+			return fmt.Errorf("tcp in: %w", err)
+		}
 	}
 	return nil
 }
@@ -144,24 +204,19 @@ func (n *Node) closeAll() {
 }
 
 // readConn sends what it reads. While the flow is full it does not read on,
-// which makes the peer wait (TCP flow control).
-func (n *Node) readConn(ctx context.Context, conn net.Conn, out registry.Output) {
-	defer func() {
-		n.mu.Lock()
-		delete(n.conns, conn)
-		n.mu.Unlock()
-		conn.Close()
-	}()
+// which makes the peer wait (TCP flow control). It returns why it ended.
+func (n *Node) readConn(ctx context.Context, conn net.Conn, out registry.Output) error {
+	defer n.dropConn(conn)
 
 	remote := conn.RemoteAddr().String()
 	if n.SplitLines {
 		scanner := bufio.NewScanner(conn)
 		for scanner.Scan() {
 			if registry.SendWait(ctx, out, 0, n.buildMessage(scanner.Bytes(), remote)) != nil && ctx.Err() != nil {
-				return
+				return ctx.Err()
 			}
 		}
-		return
+		return scanner.Err()
 	}
 
 	buf := make([]byte, 4096)
@@ -169,11 +224,11 @@ func (n *Node) readConn(ctx context.Context, conn net.Conn, out registry.Output)
 		nRead, err := conn.Read(buf)
 		if nRead > 0 {
 			if registry.SendWait(ctx, out, 0, n.buildMessage(buf[:nRead], remote)) != nil && ctx.Err() != nil {
-				return
+				return ctx.Err()
 			}
 		}
 		if err != nil {
-			return
+			return err
 		}
 	}
 }
@@ -193,6 +248,15 @@ func (n *Node) Validate() error {
 	}
 	if !n.Server && n.Host == "" {
 		return fmt.Errorf("tcp in: host is required in client mode")
+	}
+	switch n.ClientCerts {
+	case httpserver.ClientCertsOff:
+	case httpserver.ClientCertsOptional, httpserver.ClientCertsRequired:
+		if n.TLS == "" {
+			return fmt.Errorf("tcp in: client certificates need a TLS configuration")
+		}
+	default:
+		return fmt.Errorf("tcp in: unknown client certificate mode %q", n.ClientCerts)
 	}
 	switch n.Datatype {
 	case "", "buffer", "utf8":
@@ -219,6 +283,11 @@ func (n *Node) SetConfig(config map[string]any) error {
 	n.Datatype = "buffer"
 	if v, ok := config["datatype"].(string); ok && v != "" {
 		n.Datatype = v
+	}
+	n.TLS, _ = config["tls"].(string)
+	n.ClientCerts = httpserver.ClientCertsOff
+	if v, ok := config["clientCerts"].(string); ok && v != "off" && n.Server {
+		n.ClientCerts = v
 	}
 	return n.Validate()
 }
@@ -278,10 +347,14 @@ func init() {
 					Widget:      "boolean",
 					VisibleWhen: &registry.Condition{Property: "datatype", Values: []string{"utf8"}},
 				},
+				"tls": tlsconfig.Property(6),
+				"clientCerts": {Type: "string", Default: "off", Label: "Client certificates", Order: 7, Widget: registry.WidgetSelect,
+					Options:     []registry.Option{{Value: "off", Label: "Not asked for"}, {Value: "optional", Label: "Checked if sent"}, {Value: "required", Label: "Required"}},
+					VisibleWhen: &registry.Condition{Property: "server", Values: []string{"true"}}, Description: "Checked with the CA of the TLS configuration"},
 			},
 			Required: []string{"port"},
 		},
-		Help: "**Receives data over TCP**, either by listening on a port or by connecting to a host. Emits one message per line or per chunk received.\n\n" + base.NetworkHelp,
+		Help: "**Receives data over TCP**, either by listening on a port or by connecting to a host. Emits one message per line or per chunk received.\n\nWith a *TLS configuration* the connection is encrypted. A listening node needs a certificate in it; *Client certificates: required* lets only clients in that have one of its CA. Without that, everyone who reaches the port can send.\n\n" + base.NetworkHelp,
 		Icon: "cable",
 		Tags: []string{"network", "tcp", "server"},
 	})

@@ -1,12 +1,15 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -157,4 +160,33 @@ func TestSharedNodesInTheProject(t *testing.T) {
 	creds, _, err := openFlowStore(p.config, registry.GetGlobalRegistry())
 	require.NoError(t, err)
 	assert.Equal(t, "hunter2", creds.Credentials().Flow("_shared")["b"]["password"])
+}
+
+// Nobody opens a config node to look at it: the list and /metrics say when
+// its certificates end.
+func TestConfigNodesShowTheirStatus(t *testing.T) {
+	e, h := newTestServer(t)
+	end := time.Now().AddDate(0, 0, 10)
+	ca := nodetest.NewAuthority(t, end)
+	require.Equal(t, http.StatusCreated, do(t, h, http.MethodPost, "/api/flows", dto.FlowCreateRequest{ID: "one", Name: "One"}).Code)
+	putFlow(t, h, "one", map[string]any{"certs": map[string]any{"id": "certs", "type": "tls-config", "config": map[string]any{"certType": "pem", "ca": ca.PEM}}})
+	list := func() dto.ConfigNode {
+		var nodes []dto.ConfigNode
+		decodeBody(t, do(t, h, http.MethodGet, "/api/config-nodes", nil), &nodes)
+		require.Len(t, nodes, 1)
+		return nodes[0]
+	}
+	assert.Nil(t, list().Status, "it does not run")
+	require.Equal(t, http.StatusOK, do(t, h, http.MethodPost, "/api/flows/one/deploy", nil).Code)
+	t.Cleanup(func() { _ = e.Undeploy("one") })
+	status := list().Status
+	require.NotNil(t, status)
+	assert.Equal(t, "yellow", status.Fill)
+	assert.Equal(t, "CA expires on "+end.UTC().Format(time.DateOnly), status.Text)
+	assert.Contains(t, do(t, h, http.MethodGet, "/metrics", nil).Body.String(),
+		fmt.Sprintf(`gored_certificate_expiry_timestamp_seconds{flow="one",node="certs",kind="ca"} %d`, end.Unix()))
+
+	require.NoError(t, e.Undeploy("one"))
+	assert.Nil(t, list().Status)
+	assert.NotContains(t, do(t, h, http.MethodGet, "/metrics", nil).Body.String(), `node="certs"`)
 }

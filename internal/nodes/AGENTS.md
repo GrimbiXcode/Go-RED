@@ -33,7 +33,7 @@ Registered type, package and interfaces (`I` = `InputNode`, `S` = `Starter`,
 | `storage` | `file` (I), `file in` → `filein` (I), `watch` (S), `sqlite` → `sqlitenode` (I) |
 | `network` | `http in` → `httpin` (S), `http response` → `httpresponse` (I), `http request` → `httprequest` (I), `mqtt in` → `mqttin` (S), `mqtt out` → `mqttout` (I), `websocket in` → `websocketin` (S), `websocket out` → `websocketout` (I), `tcp in` → `tcpin` (S), `tcp out` → `tcpout` (I), `tcp request` → `tcprequest` (I), `udp in` → `udpin` (S), `udp out` → `udpout` (I), `e-mail` → `emailout` (I), `e-mail in` → `emailin` (I S), `serial in` → `serialin` (S), `serial out` → `serialout` (I S), `serial request` → `serialrequest` (I S), `feedparse` (S) |
 | `dashboard` | `point` (I S), `command` (S), `notify` (I S), `ask` (I C) |
-| `config` | `http-listener` → `httplistener`, `http-auth` → `httpauth`, `http-login` → `httplogin` (O), `tls-config` → `tlsconfig`, `http proxy` → `httpproxy`, `mqtt-broker` → `mqttbroker` (C), `websocket-listener` → `websocketlistener` (O C), `websocket-client` → `websocketclient` (C), `sqlitedb` (C), `serial-port` → `serialport` (C) |
+| `config` | `http-listener` → `httplistener`, `http-auth` → `httpauth`, `http-login` → `httplogin` (O), `tls-config` → `tlsconfig` (O C), `http proxy` → `httpproxy`, `mqtt-broker` → `mqttbroker` (C), `websocket-listener` → `websocketlistener` (O C), `websocket-client` → `websocketclient` (C), `sqlitedb` (C), `serial-port` → `serialport` (C) |
 
 Package names differ from the registered type where the type is a Go keyword
 (`switch`, `range`) or would shadow an import (`exec`, `json`, `yaml`, `csv`, `xml`,
@@ -160,12 +160,17 @@ fake clock instead of sleeping.
   (hostguard, TLS, proxy) and `Login`. Whoever sends a `Login` calls `Authorize` for each
   request, `Answer` after it, `Redirect` in `CheckRedirect` and `Redact` on errors, so that no
   other server and no log gets the secret. A new method goes there, `httplogin` only configures it.
+- A node that connects by TCP takes `tlsconfig.Property` and dials with `tlsconfig.Dial`; one
+  whose library makes the connection calls `tlsconfig.Load` for each attempt, never once, so
+  that renewed certificates are used. `tlsconfig.Failed(err)` tells what stays wrong until
+  somebody acts from a peer that is just not there: show the first at the node. With TLS 1.3 a
+  refused client certificate shows only after the handshake (`Conn.Confirm`).
 - `httpin.KeyResponseHandle` carries a `*httpin.ResponseHandle`
   on the message so `httpresponse` can answer the pending request.
 - Paths, variables and commands a flow names go through `internal/hostguard` (`File`,
   `LookupEnv`, `Command`); `release_test.go` has the nodes that take a path. `sqlitedb` also
   turns `ATTACH` off, because SQL would open files past it.
-- Every outgoing connection goes through `hostguard.Dial`, `Transport` or `Proxy`
+- Every outgoing connection goes through `hostguard.Dial` (or `tlsconfig.Dial`), `Transport` or `Proxy`
   (`flows.network`), never `net.Dial` or `http.DefaultClient`; `network_test.go` has the
   nodes. `mqttbroker/dial.go` replaces the dialing of the client library for that.
 - `execnode` runs only released commands (`flows.commands`), argv-based, never a shell. `httprequest` enforces timeouts, a response-size cap and a redirect cap.

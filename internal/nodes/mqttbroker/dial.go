@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
 	mqtt "github.com/eclipse/paho.mqtt.golang"
+	"github.com/eclipse/paho.mqtt.golang/packets"
 	"github.com/gorilla/websocket"
 	"golang.org/x/net/proxy"
 )
@@ -22,13 +24,71 @@ import (
 // open connects to a broker like the client library does, but only to what
 // the server releases to flows.
 func (n *Node) open(broker *url.URL, options mqtt.ClientOptions) (net.Conn, error) {
-	conn, err := dialBroker(broker, options.TLSConfig, options.ConnectTimeout)
-	if errors.Is(err, hostguard.ErrTargetNotReleased) || errors.Is(err, hostguard.ErrFileNotReleased) {
-		if n.subs.refuse(err) {
-			slog.Warn("mqtt-broker: not released to flows", "broker", broker.Redacted(), "err", err)
-		}
+	config, err := n.tlsConfig()
+	if err != nil {
+		return nil, err
 	}
-	return conn, err
+	if n.UseTLS {
+		broker = encrypted(broker)
+	}
+	return dialBroker(broker, config, options.ConnectTimeout)
+}
+
+// encrypted is the address of the broker with TLS, whatever its protocol
+// says: with "Use TLS" on nothing may go out readable.
+func encrypted(broker *url.URL) *url.URL {
+	secure := *broker
+	switch broker.Scheme {
+	case "tcp", "mqtt":
+		secure.Scheme = "mqtts"
+	case "ws":
+		secure.Scheme = "wss"
+	}
+	return &secure
+}
+
+// tlsConfig is read for every connection, so that a renewed certificate
+// needs no deploy.
+func (n *Node) tlsConfig() (*tls.Config, error) {
+	if !n.UseTLS {
+		return nil, nil
+	}
+	if n.TLS == "" {
+		return &tls.Config{InsecureSkipVerify: n.InsecureSkipVerify}, nil
+	}
+	return tlsconfig.Load(n.rt, n.TLS)
+}
+
+// notify is told by the client library how its attempts to connect go.
+func (n *Node) notify(_ mqtt.Client, event mqtt.ConnectionNotification) {
+	failed, ok := event.(mqtt.ConnectionNotificationFailed)
+	if !ok {
+		return
+	}
+	if lasting(failed.Reason) {
+		if n.subs.refuse(failed.Reason) {
+			slog.Warn("mqtt-broker: cannot connect", "broker", n.address(), "err", failed.Reason)
+		}
+	} else {
+		n.subs.absent()
+		slog.Debug("mqtt-broker: cannot connect", "broker", n.address(), "err", failed.Reason)
+	}
+}
+
+func (n *Node) address() string {
+	u, err := url.Parse(n.URL)
+	if err != nil {
+		return ""
+	}
+	return u.Redacted()
+}
+
+// lasting reports whether err will come again until somebody changes
+// something, unlike a broker that is not there at the moment.
+func lasting(err error) bool {
+	return tlsconfig.Failed(err) ||
+		errors.Is(err, hostguard.ErrTargetNotReleased) || errors.Is(err, hostguard.ErrFileNotReleased) ||
+		errors.Is(err, packets.ErrorRefusedBadUsernameOrPassword) || errors.Is(err, packets.ErrorRefusedNotAuthorised) || errors.Is(err, packets.ErrorRefusedIDRejected)
 }
 
 // target is the host and port of a broker's address, "" for a socket file.
@@ -89,10 +149,9 @@ func dialBroker(broker *url.URL, config *tls.Config, timeout time.Duration) (net
 		config = config.Clone()
 		config.ServerName, _, _ = net.SplitHostPort(address)
 	}
-	secure := tls.Client(conn, config)
-	if err := secure.HandshakeContext(ctx); err != nil {
-		_ = conn.Close()
-		return nil, err
+	secure, err := tlsconfig.Handshake(ctx, conn, config)
+	if err != nil {
+		return nil, err // not secure, which would be a nil in an interface
 	}
 	return secure, nil
 }

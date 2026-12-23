@@ -10,6 +10,7 @@ import { deploySharedNodes, removeSharedNode } from '../store/editorActions';
 import { selectSharedModified, SHARED_FLOW_ID, useSharedStore } from '../store/sharedStore';
 import { containerName } from '../lib/configNodes';
 import { useNodeTypesStore } from '../store/nodeTypesStore';
+import { useRuntimeStore } from '../store/runtimeStore';
 import type { ConfigNode, NodeContainer } from '../types/generated';
 
 export interface ConfigNodesPanelProps {
@@ -36,6 +37,8 @@ export function ConfigNodesPanel({ onOpen }: ConfigNodesPanelProps) {
   // The list is the server's: reload it after every save.
   const savedVersion = useFlowStore((state) => state.savedVersion);
   const flushSave = useFlowStore((state) => state.flushSave);
+  // The open flow reports its status live; the list has that of the others.
+  const liveStatus = useRuntimeStore((state) => (openId ? state.nodeStatus[openId] : undefined));
   const shared = useSharedStore((state) => state.flow);
   const sharedModified = useSharedStore(selectSharedModified);
   const openSharedConfig = useEditorStore((state) => state.openSharedConfig);
@@ -127,6 +130,7 @@ export function ConfigNodesPanel({ onOpen }: ConfigNodesPanelProps) {
           <ul>
             {list.map((node) => {
               const typeName = nodeTypes.find((type) => type.type === node.type)?.name || node.type;
+              const status = container.kind === 'flow' && container.id === openId ? liveStatus?.[node.nodeId] : node.status;
               return (
                 <li key={node.nodeId} className="flex items-center gap-2 px-3 py-1" data-testid="config-node">
                   <button className="flex-1 min-w-0 text-left rounded hover:text-accent-text" onClick={() => onOpen(container, node.nodeId)}>
@@ -135,6 +139,11 @@ export function ConfigNodesPanel({ onOpen }: ConfigNodesPanelProps) {
                       {typeName}
                       {node.changed && <span className="text-warn-text"> · {t('configNodes.changed')}</span>}
                     </div>
+                    {status?.text && (
+                      <div className={`text-2xs truncate ${status.fill === 'red' ? 'text-danger-text' : status.fill === 'yellow' ? 'text-warn-text' : 'text-muted'}`} title={status.text} data-testid="config-node-status">
+                        {status.text}
+                      </div>
+                    )}
                   </button>
                   {node.usedBy.length > 0 ? (
                     <button className="text-2xs text-accent-text hover:underline shrink-0" onClick={() => openSearch(`uses:${node.nodeId}`)} title={node.usedIn?.map((use) => containerName(use.container)).join(', ')}>

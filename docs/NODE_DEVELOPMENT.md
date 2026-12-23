@@ -263,7 +263,9 @@ but no commands.
 
 A node that connects to another computer calls `hostguard.Dial` in place of
 `net.Dialer.DialContext`, or uses `hostguard.Transport` for HTTP; a library that
-dials itself needs a hook for it, and must not be used without one. Put
+dials itself needs a hook for it, and must not be used without one. For TLS give
+the node the property `tlsconfig.Property` and call `tlsconfig.Dial`, or
+`tlsconfig.Load` before each connection a library makes. Put
 `base.NetworkHelp` into its help, and call `base.WarnTarget` in `Start` if the
 target is part of the configuration. `internal/nodes/network_test.go` lists these
 nodes.

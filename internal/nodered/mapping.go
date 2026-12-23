@@ -2,6 +2,7 @@ package nodered
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -467,22 +468,32 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		host := str(raw["broker"])
 		port := firstNonEmpty(str(raw["port"]), "1883")
 		if !strings.Contains(host, "://") {
-			host = "tcp://" + host
+			scheme := "tcp://"
+			if boolean(raw["usetls"]) {
+				scheme = "mqtts://"
+			}
+			host = scheme + host
 		}
 		c["url"] = host + ":" + port
 		c["clientId"] = str(raw["clientid"])
 		c["keepAliveSec"] = firstPositive(num(raw["keepalive"]), 60)
 		c["cleanSession"] = str(raw["cleansession"]) != "false"
 		c["useTLS"] = boolean(raw["usetls"])
+		if boolean(raw["usetls"]) { // Node-RED keeps an unused one
+			c["tls"] = str(raw["tls"])
+		}
 	case "tcp in":
 		c["server"] = str(raw["server"]) != "client"
 		c["host"] = str(raw["host"])
 		c["port"] = num(raw["port"])
 		c["datatype"] = bufferType(str(raw["datatype"]))
 		c["splitLines"] = str(raw["newline"]) != ""
+		c["tls"] = str(raw["tls"])
+		c["clientCerts"] = firstNonEmpty(str(raw["clientCerts"]), "off")
 	case "tcp out":
 		c["host"] = str(raw["host"])
 		c["port"] = num(raw["port"])
+		c["tls"] = str(raw["tls"])
 	case "tcp request":
 		c["host"] = str(raw["server"])
 		c["port"] = num(raw["port"])
@@ -490,6 +501,7 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		if tout := num(raw["tout"]); tout > 0 {
 			c["timeoutMs"] = tout
 		}
+		c["tls"] = str(raw["tls"])
 	case "udp in":
 		c["port"] = num(raw["port"])
 		c["datatype"] = bufferType(str(raw["datatype"]))
@@ -503,6 +515,7 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		copyProperties(endpointProperties, raw, c)
 	case "websocket-client":
 		c["url"] = str(raw["path"])
+		c["tls"] = str(raw["tls"])
 	case "tls-config":
 		c["certType"] = "files"
 		c["cert"] = str(raw["cert"])
@@ -517,6 +530,17 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 			c["certType"] = "pem"
 			c["cert"], c["ca"] = "", ""
 			delete(c, "key")
+		}
+		switch str(raw["certType"]) {
+		case "pfx":
+			c["certType"], c["cert"], c["ca"] = "p12", "", ""
+			delete(c, "key")
+			c["p12"] = str(raw["p12"])
+			if str(raw["p12"]) == "" {
+				w.add("tls-config: an uploaded PKCS#12 file cannot be imported; put the file on the server and enter its path")
+			}
+		case "env":
+			c["certType"], c["cert"], c["key"], c["ca"] = "env", envName(raw["certEnv"]), envName(raw["keyEnv"]), envName(raw["caEnv"])
 		}
 		c["servername"] = str(raw["servername"])
 		c["verifyServerCert"] = str(raw["verifyservercert"]) != "false"
@@ -828,7 +852,11 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		out["clientid"] = str(c["clientId"])
 		out["keepalive"] = str(num(c["keepAliveSec"]))
 		out["cleansession"] = c["cleanSession"] != false
-		out["usetls"] = boolean(c["useTLS"])
+		scheme, _, _ := strings.Cut(str(c["url"]), "://")
+		out["usetls"] = boolean(c["useTLS"]) || slices.Contains([]string{"mqtts", "ssl", "tls", "tcps", "mqtt+ssl", "wss"}, scheme)
+		if boolean(c["useTLS"]) {
+			out["tls"] = str(c["tls"])
+		}
 		out["protocolVersion"] = "4"
 		if user := str(c["username"]); user != "" {
 			// Node-RED keeps the user name with the credentials; the
@@ -850,15 +878,21 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 			out["newline"] = ""
 		}
 		out["datamode"] = "stream"
+		out["tls"] = str(c["tls"])
+		if mode := str(c["clientCerts"]); mode != "" && mode != "off" {
+			out["clientCerts"] = mode // only Go-RED asks for them; kept for the way back
+		}
 	case "tcp out":
 		out["host"] = str(c["host"])
 		out["port"] = str(num(c["port"]))
 		out["beserver"] = "client"
+		out["tls"] = str(c["tls"])
 	case "tcp request":
 		out["server"] = str(c["host"])
 		out["port"] = str(num(c["port"]))
 		out["tout"] = str(num(c["timeoutMs"]))
 		out["out"] = "time"
+		out["tls"] = str(c["tls"])
 	case "udp in":
 		out["port"] = str(num(c["port"]))
 		out["datatype"] = str(c["datatype"])
@@ -872,8 +906,17 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		copyProperties(endpointProperties, c, out)
 	case "websocket-client":
 		out["path"] = str(c["url"])
+		out["tls"] = str(c["tls"])
 	case "tls-config":
-		if c["certType"] == "pem" {
+		switch c["certType"] {
+		case "p12":
+			out["certType"], out["p12"] = "pfx", str(c["p12"])
+			out["cert"], out["key"], out["ca"] = "", "", ""
+		case "env":
+			out["certType"] = "env"
+			out["certEnv"], out["keyEnv"], out["caEnv"] = str(c["cert"]), str(c["key"]), str(c["ca"])
+			out["cert"], out["key"], out["ca"] = "", "", ""
+		case "pem":
 			// Node-RED keeps inline material as uploaded files; the key is
 			// a secret and never part of an export.
 			creds := map[string]interface{}{}
@@ -887,7 +930,7 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 			if len(creds) > 0 {
 				out["credentials"] = creds
 			}
-		} else {
+		default:
 			out["cert"] = str(c["cert"])
 			out["key"] = str(c["key"])
 			out["ca"] = str(c["ca"])
@@ -1149,6 +1192,11 @@ func splitCSVList(s string) []string {
 		}
 	}
 	return out
+}
+
+// envName is the variable in "NAME" or "${NAME}".
+func envName(value interface{}) string {
+	return strings.TrimSuffix(strings.TrimPrefix(str(value), "${"), "}")
 }
 
 func splitHostPort(url string) (string, string) {

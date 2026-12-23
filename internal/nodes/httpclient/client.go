@@ -34,7 +34,7 @@ func (c Connection) Transport(rt *registry.NodeRuntime) (*http.Transport, error)
 		return hostguard.Dial(ctx, net.Dialer{}, network, address)
 	}}
 	if c.TLS != "" {
-		provider, err := lookup[tlsconfig.Provider](rt, c.TLS, "tls-config")
+		provider, err := tlsconfig.Find(rt, c.TLS)
 		if err != nil {
 			return nil, err
 		}
