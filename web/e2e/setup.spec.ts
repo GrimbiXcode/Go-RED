@@ -11,7 +11,8 @@ import path from 'node:path';
  * only answers this computer and gets its first user from the status bar.
  */
 
-const port = Number(process.env.GO_RED_E2E_PORT || 8081) + 2;
+// After those of playwright.config.ts and oidcProvider.ts.
+const port = Number(process.env.GO_RED_E2E_PORT || 8081) + 4;
 const base = `http://localhost:${port}`;
 const PASSWORD = 'a long password';
 
