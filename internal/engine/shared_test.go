@@ -360,13 +360,14 @@ func TestShared_UsageAcrossFlows(t *testing.T) {
 // Several flows deploy, the shared node changes and messages keep coming: no
 // message is lost, and none meets a connection that is closed.
 func TestShared_ChangesUnderLoad(t *testing.T) {
+	const perFlow = 300
 	e, sink, _ := sharedEngine(t)
+	e.config.MessageBufferSize = perFlow // a slow computer must not fill it up, that is refused
 	setShared(t, e, conn("c", "0"))
 	flows := []string{"f", "g", "h"}
 	for _, id := range flows {
 		require.NoError(t, e.Deploy(userFlow(id, "c")))
 	}
-	const perFlow = 300
 	var wg sync.WaitGroup
 	for _, id := range flows {
 		wg.Add(1)
