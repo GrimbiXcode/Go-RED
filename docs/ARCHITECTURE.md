@@ -141,7 +141,8 @@ instance map and each instance's wires are atomic pointers that senders
 read without a lock; a replaced instance is retired (no new executions,
 its own context cancelled, Start and running executions awaited, event
 subscriptions removed, Close) before the new wiring is stored and the new
-instances start. Anything outside the nodes themselves (environment,
+instances start. The scheduler holds messages for a replaced instance
+meanwhile and hands them to its successor in order. Anything outside the nodes themselves (environment,
 groups, concurrency, subflow scopes) changing means a full redeploy.
 
 ### Subflows and scopes

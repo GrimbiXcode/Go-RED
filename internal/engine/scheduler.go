@@ -180,8 +180,15 @@ func (s *scheduler) pushWithin(d delivery) (ok, full bool) {
 }
 
 func (s *scheduler) pushLocked(d delivery) {
+	for d.target.next != nil {
+		d.target = d.target.next // replaced by a deploy of modified nodes
+	}
 	s.queued++
 	d.target.queued++
+	if d.target.held {
+		d.target.backlog = append(d.target.backlog, d.msg)
+		return
+	}
 	l := d.target.laneFor(d.msg)
 	if l == nil {
 		s.readyLocked(task{delivery: d})
@@ -231,6 +238,7 @@ func (s *scheduler) work() {
 		}
 		s.queued--
 		d.target.queued--
+		d.entered = d.target.enter()
 		s.grantLocked()
 		s.mu.Unlock()
 
@@ -311,28 +319,105 @@ func (s *scheduler) discard(inst *nodeInstance) int {
 	if n == 0 {
 		return 0
 	}
+	s.drainLocked(inst)
+	inst.backlog = nil
+	inst.queued = 0
+	s.queued -= n
+	s.grantLocked()
+	return n
+}
+
+// drainLocked takes the messages waiting for inst out of its lanes and the
+// ready queue, in order. They still count as queued.
+func (s *scheduler) drainLocked(inst *nodeInstance) []registry.Msg {
+	var out []registry.Msg
 	var keep fifo[task]
 	for s.ready.len() > 0 {
 		t := s.ready.pop()
 		switch {
 		case t.lane == nil && t.target == inst:
+			out = append(out, t.msg)
 		case t.lane != nil && t.lane.inst == inst:
 			t.lane.busy = false
-			delete(inst.topics, t.lane.topic)
 		default:
 			keep.push(t)
 		}
 	}
 	s.ready = keep
 	// Lanes whose message is running stay busy until it is through.
-	inst.lane.queue = fifo[registry.Msg]{}
-	for _, l := range inst.topics {
-		l.queue = fifo[registry.Msg]{}
+	for inst.lane.queue.len() > 0 {
+		out = append(out, inst.lane.queue.pop())
 	}
-	inst.queued = 0
-	s.queued -= n
-	s.grantLocked()
-	return n
+	for topic, l := range inst.topics {
+		for l.queue.len() > 0 {
+			out = append(out, l.queue.pop())
+		}
+		if !l.busy {
+			delete(inst.topics, topic)
+		}
+	}
+	return out
+}
+
+// hold keeps the messages for inst, those waiting and those still to come,
+// until release or replace: a deploy is about to replace or start it.
+func (s *scheduler) hold(inst *nodeInstance) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !inst.held {
+		inst.held = true
+		inst.backlog = s.drainLocked(inst)
+	}
+}
+
+// replace hands what inst holds, and every later message for it, to next,
+// which holds it until release.
+func (s *scheduler) replace(inst, next *nodeInstance) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next.held = true
+	next.backlog = append(next.backlog, inst.backlog...)
+	next.queued += len(inst.backlog)
+	inst.queued -= len(inst.backlog)
+	inst.backlog, inst.held, inst.next = nil, false, next
+}
+
+// release lets inst handle what it holds.
+func (s *scheduler) release(inst *nodeInstance) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	backlog := inst.backlog
+	inst.backlog, inst.held = nil, false
+	inst.queued -= len(backlog)
+	s.queued -= len(backlog)
+	if s.stopped {
+		return
+	}
+	for _, msg := range backlog {
+		s.pushLocked(delivery{target: inst, msg: msg})
+	}
+}
+
+// giveBack returns a message that a worker had taken when its node was
+// replaced. It reports false when nobody takes the node's place.
+func (s *scheduler) giveBack(d delivery) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	inst := d.target
+	for inst.next != nil {
+		inst = inst.next
+	}
+	if s.stopped || inst == d.target && !inst.held {
+		return false
+	}
+	if !inst.held {
+		s.pushLocked(delivery{target: inst, msg: d.msg})
+		return true
+	}
+	inst.backlog = append([]registry.Msg{d.msg}, inst.backlog...) // it was first
+	inst.queued++
+	s.queued++
+	return true
 }
 
 // length is how many messages wait in the flow.

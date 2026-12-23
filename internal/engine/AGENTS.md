@@ -13,7 +13,8 @@ only in `_test.go` files).
 | `context.go` | `ContextScope` aliases, named context stores: default, lookup, clean, flush, close |
 | `engine.go` | `EngineConfig`, `FlowStore`, `SubflowStore`, `FlowEngine`, sentinel errors (incl. `ErrSubflow*`), `ValidateFlowID`, definition API, deploy/undeploy (context of removed nodes, also inside subflow instances, is deleted), `InjectMessage` |
 | `runtime.go` | `flowRuntime`, `nodeInstance`, wiring, `send`/`sendWait`/`deliver`/`enqueue`, `execute`/`completion`, `lose`/`reportLosses`, `stop` |
-| `scheduler.go` | order and limits of a flow's messages: lanes, ready queue, workers, waiting sources |
+| `scheduler.go` | order and limits of a flow's messages: lanes, ready queue, workers, waiting sources; `hold`/`replace`/`release` keep messages for a node a deploy replaces |
+| `partial.go` | deploy of modified nodes: `changedNodes`, `nodeSwap` (prepare, retire, install), `DeployFlows` |
 | `flow.go` | `Flow`, `Node`, `NodeConnection`, `FlowConfig`, `FlowStatus`, `NewFlow`, `AddNode`/`RemoveNode`/`AddConnection`/`RemoveConnection`, `Validate` (incl. groups), `Clone`, `Groups` |
 | `subflow.go` | `Subflow`, `Group`, `EnvVar`, `SubflowPort`, `SubflowTypePrefix`, `$in`/`$out` pseudo nodes, `SubflowID`, `NewSubflow`, `Validate`, `Clone`, `validateGroups` |
 | `scope.go` | scopes (event bus, flow context per instance `<flowID>/<instance>`, env chain, NR_* built-ins, error escalation), `plan`/`planner` with subflow expansion, `collectSubflowsLocked`, `contextIDs` |

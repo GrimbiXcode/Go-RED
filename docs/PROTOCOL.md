@@ -999,8 +999,8 @@ changed since the last deploy are replaced: new and removed nodes, nodes
 whose type, name or config changed, and nodes whose config refers to such a
 node (a broker config node, for example), transitively. Moving a node or
 changing wires restarts nothing; wires are swapped in place. A replaced
-node stops taking messages (those on their way to it are dropped, as in a
-full deploy), its context ends, its event subscriptions are removed and it
+node stops taking messages (those waiting for it go to the new node, those
+for a removed node are lost and counted), its context ends, its event subscriptions are removed and it
 is closed; its node context stays, a removed node's is deleted. If a new
 node cannot be created nothing changes and the flow keeps running the
 previous version (`422`). A change that every node sees (the flow's name,

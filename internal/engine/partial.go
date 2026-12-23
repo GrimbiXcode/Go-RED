@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"reflect"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -95,53 +96,15 @@ func (e *FlowEngine) redeployNodesLocked(fr *flowRuntime, def *Flow) error {
 		node, err := errPlan(err)
 		return fmt.Errorf("%w %s: %v", ErrNodeInit, node, err)
 	}
-
-	old := fr.nodes()
-	changed := changedNodes(fr.def, snapshot, g.nodes, old)
-	next := make(map[string]*nodeInstance, len(g.nodes))
-	fresh := make(map[string]*nodeInstance, len(changed))
-	for i := range g.nodes {
-		spec := &g.nodes[i]
-		spec.sc = fr.root // the root scope is unchanged (canRedeployNodesLocked)
-		if inst, ok := old[spec.id]; ok && !changed[spec.id] {
-			next[spec.id] = inst
-			continue
-		}
-		inst, err := fr.newInstance(snapshot, spec)
-		if err != nil {
-			for _, created := range fresh {
-				created.cancel()
-				closeNode(fr.id, created)
-			}
-			slog.Warn("deploy of modified nodes failed, flow unchanged", "flow", fr.id, "node", spec.id, "err", err)
-			return fmt.Errorf("%w %s: %v", ErrNodeInit, spec.id, err)
-		}
-		next[spec.id] = inst
-		fresh[spec.id] = inst
+	sw, err := fr.prepareSwap(snapshot, g, changedNodes(fr.def, snapshot, g.nodes, fr.nodes()))
+	if err != nil {
+		slog.Warn("deploy of modified nodes failed, flow unchanged", "flow", fr.id, "err", err)
+		return err
 	}
-
-	// Retire what is replaced or gone first, so no old instance sends into
-	// the new wiring; messages meanwhile on their way to it are lost
-	// (and counted), as in a full redeploy.
-	timeout := e.stopTimeout()
-	var removed int
-	for id, inst := range old {
-		if next[id] == inst {
-			continue
-		}
-		fr.retire(inst, timeout)
-		fr.discardQueuedFor(inst, "the node was replaced before they had their turn")
-		e.clearNodeStatusOf(fr.id, id)
-		if _, kept := next[id]; !kept {
-			removed++
-		}
-	}
+	sw.retire(e.stopTimeout())
 	nodes, flows := contextIDs(snapshot, nil)
 	e.cleanContexts(fr.id, nodes, flows)
-	fr.wire(next, g.nodes, g.wires)
-	fr.nodeSet.Store(&next)
-	fr.startNodes(fresh)
-	fr.def = snapshot
+	sw.install()
 
 	def.Status = FlowStatusActive
 	def.DeployedAt = time.Now().UTC()
@@ -149,8 +112,104 @@ func (e *FlowEngine) redeployNodesLocked(fr *flowRuntime, def *Flow) error {
 	snapshot.DeployedAt = def.DeployedAt
 	e.persistLocked(def)
 	e.publishFlowStatus(def, "")
-	slog.Info("flow nodes redeployed", "flow", fr.id, "restarted", len(fresh), "removed", removed, "kept", len(next)-len(fresh))
 	return nil
+}
+
+// nodeSwap replaces nodes of a running flow while the others go on. It has
+// three steps, so that a deploy can take them for several flows together:
+// prepareSwap creates the new nodes and may fail without a trace, retire
+// ends the old ones, install starts the new ones. Messages that arrive
+// between the last two, or wait for a node, are kept for its successor.
+type nodeSwap struct {
+	fr       *flowRuntime
+	snapshot *Flow
+	graph    planned
+	// next are all nodes after the swap, fresh the new ones among them, gone
+	// the old ones that end.
+	next, fresh map[string]*nodeInstance
+	gone        []*nodeInstance
+}
+
+// prepareSwap creates new instances of the nodes in changed. g is the plan of
+// snapshot; its scopes are those the flow runs with.
+func (fr *flowRuntime) prepareSwap(snapshot *Flow, g planned, changed map[string]bool) (*nodeSwap, error) {
+	old := fr.nodes()
+	sw := &nodeSwap{fr: fr, snapshot: snapshot, graph: g, next: make(map[string]*nodeInstance, len(g.nodes)), fresh: make(map[string]*nodeInstance, len(changed))}
+	for i := range g.nodes {
+		spec := &g.nodes[i]
+		spec.sc = fr.scopes[spec.sc.prefix]
+		if inst, ok := old[spec.id]; ok && !changed[spec.id] {
+			sw.next[spec.id] = inst
+			continue
+		}
+		inst, err := fr.newInstance(snapshot, spec)
+		if err != nil {
+			sw.abandon()
+			return nil, fmt.Errorf("%w %s: %v", ErrNodeInit, spec.id, err)
+		}
+		sw.next[spec.id], sw.fresh[spec.id] = inst, inst
+	}
+	for id, inst := range old {
+		if sw.next[id] != inst {
+			sw.gone = append(sw.gone, inst)
+		}
+	}
+	return sw, nil
+}
+
+// abandon drops the prepared instances: the flow stays as it is.
+func (sw *nodeSwap) abandon() {
+	for _, inst := range sw.fresh {
+		inst.cancel()
+		closeNode(sw.fr.id, inst)
+	}
+}
+
+// retire ends the instances that are replaced or gone, all at once and
+// before any new one starts: a new one may need what an old one holds (a
+// port, a connection).
+func (sw *nodeSwap) retire(timeout time.Duration) {
+	var wg sync.WaitGroup
+	for _, inst := range sw.gone {
+		sw.fr.sched.hold(inst)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sw.fr.retire(inst, timeout)
+		}()
+	}
+	wg.Wait()
+}
+
+// install puts the new instances in place, starts them and lets them handle
+// what waited for their predecessors.
+func (sw *nodeSwap) install() {
+	fr := sw.fr
+	for _, inst := range sw.fresh {
+		fr.sched.hold(inst)
+	}
+	var removed int
+	for _, inst := range sw.gone {
+		fr.engine.clearNodeStatusOf(fr.id, inst.id)
+		next, kept := sw.next[inst.id]
+		if !kept {
+			removed++
+		}
+		if kept && next.input != nil {
+			fr.sched.replace(inst, next)
+			continue
+		}
+		fr.discardQueuedFor(inst, "the node was removed before they had their turn")
+		fr.sched.release(inst)
+	}
+	fr.wire(sw.next, sw.graph.nodes, sw.graph.wires)
+	fr.nodeSet.Store(&sw.next)
+	fr.startNodes(sw.fresh)
+	for _, inst := range sw.fresh {
+		fr.sched.release(inst)
+	}
+	fr.def = sw.snapshot
+	slog.Info("flow nodes redeployed", "flow", fr.id, "restarted", len(sw.fresh), "removed", removed, "kept", len(sw.next)-len(sw.fresh))
 }
 
 // changedNodes returns the IDs among specs that need a new instance: nodes
