@@ -156,6 +156,8 @@ fake clock instead of sleeping.
   Nothing is open without `httpserver.SetPolicy`, in tests too.
 - `httpauth` implements `httpserver.Profile`. A new method needs its secrets in
   `SecretHeaders`, errors that name no secret, and comparisons in constant time.
+  Return `NoCredentials` when there are none and `Denied` when they are wrong (only that counts
+  against the rate limit), and add it to `BrowserCredentials` if browsers send it by themselves.
 - `httpin.KeyResponseHandle` carries a `*httpin.ResponseHandle`
   on the message so `httpresponse` can answer the pending request.
 - Paths, variables and commands a flow names go through `internal/hostguard` (`File`,

@@ -1,14 +1,21 @@
 package httpserver
 
 import (
+	"cmp"
+	"crypto/sha256"
 	"math"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 )
 
-// maxBuckets bounds the memory of a Limiter.
-const maxBuckets = 10000
+// maxBuckets and maxKeyLength bound the memory of a Limiter: clients choose
+// parts of the keys. A longer key is kept as its hash.
+const (
+	maxBuckets   = 10000
+	maxKeyLength = 64
+)
 
 // Limiter is a token bucket per key: rate requests per second, and as many
 // at once.
@@ -42,6 +49,10 @@ func (l *Limiter) take(key string, n float64) bool {
 	if l == nil {
 		return true
 	}
+	if len(key) > maxKeyLength {
+		sum := sha256.Sum256([]byte(key))
+		key = string(sum[:])
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
@@ -66,18 +77,29 @@ func (l *Limiter) take(key string, n float64) bool {
 }
 
 // pruneLocked forgets the keys whose bucket is full again: they lose
-// nothing. If everyone is busy, some lose their count.
+// nothing. If too many are busy, those with the most tokens left lose their
+// count: nobody gets rid of an empty bucket by filling the table.
 func (l *Limiter) pruneLocked(now time.Time) {
 	for key, b := range l.buckets {
 		if b.tokens+now.Sub(b.last).Seconds()*l.rate >= l.burst {
 			delete(l.buckets, key)
 		}
 	}
-	for key := range l.buckets {
-		if len(l.buckets) < maxBuckets*9/10 {
-			return
-		}
-		delete(l.buckets, key)
+	excess := len(l.buckets) - maxBuckets*9/10
+	if excess <= 0 {
+		return
+	}
+	type entry struct {
+		key    string
+		tokens float64
+	}
+	busy := make([]entry, 0, len(l.buckets))
+	for key, b := range l.buckets {
+		busy = append(busy, entry{key, b.tokens + now.Sub(b.last).Seconds()*l.rate})
+	}
+	slices.SortFunc(busy, func(a, b entry) int { return cmp.Compare(b.tokens, a.tokens) })
+	for _, e := range busy[:excess] {
+		delete(l.buckets, e.key)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 )
 
 // segment is one part of an endpoint's path: a literal, a parameter
@@ -193,6 +194,11 @@ func pathParts(u *url.URL) ([]string, bool) {
 
 // ServeHTTP hands the request to its endpoint.
 func (rt *routes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Body != nil && r.Body != http.NoBody {
+		// net/http reads what is left of a body before it answers; Body
+		// gives those that are wanted their own time.
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(unreadTimeout))
+	}
 	parts, ok := pathParts(r.URL)
 	if !ok {
 		http.Error(w, "bad path", http.StatusBadRequest)

@@ -12,6 +12,7 @@ package websocketlistener
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -114,11 +115,12 @@ func (n *Node) dispatch(data []byte, isText bool) {
 	}
 }
 
-func (n *Node) handleUpgrade(w http.ResponseWriter, r *http.Request) {
-	conn, err := upgrader.Upgrade(w, r, nil)
+func (n *Node) handleUpgrade(w http.ResponseWriter, r *httpserver.Request) {
+	conn, err := upgrader.Upgrade(w, r.Request, nil)
 	if err != nil {
 		return
 	}
+	conn.SetReadLimit(r.MaxBody())
 	n.mu.Lock()
 	if n.closed {
 		// Close raced with this upgrade (the route is unmounted just
@@ -142,6 +144,9 @@ func (n *Node) handleUpgrade(w http.ResponseWriter, r *http.Request) {
 	for {
 		msgType, data, err := conn.ReadMessage()
 		if err != nil {
+			if errors.Is(err, websocket.ErrReadLimit) {
+				r.CountRefusal(fmt.Sprintf("message over %d bytes", r.MaxBody()))
+			}
 			return
 		}
 		n.dispatch(data, msgType == websocket.TextMessage)
@@ -200,7 +205,7 @@ func (n *Node) Open(rt *registry.NodeRuntime) error {
 		Profile:  profile,
 		Roles:    n.Roles,
 		Upgrade:  true,
-		Handler:  func(w http.ResponseWriter, r *httpserver.Request) { n.handleUpgrade(w, r.Request) },
+		Handler:  func(w http.ResponseWriter, r *httpserver.Request) { n.handleUpgrade(w, r) },
 	}
 	if rt != nil {
 		ep.FlowID, ep.NodeID = rt.FlowID, rt.NodeID
@@ -250,7 +255,7 @@ func init() {
 			},
 			Required: []string{"path"},
 		},
-		Help: "**WebSocket endpoint** served by Go-RED. `websocket in` receives what clients send, `websocket out` broadcasts to them.\n\nThe listener sets port and TLS, the access profile who may connect; both work as for `http in`. Browsers cannot send a key or token when they open a WebSocket, only a user name and password. Pages of other websites may connect only if the listener names them.",
+		Help: "**WebSocket endpoint** served by Go-RED. `websocket in` receives what clients send, `websocket out` broadcasts to them.\n\nThe listener sets port and TLS, the access profile who may connect; both work as for `http in`. Browsers cannot send a key or token when they open a WebSocket, only a user name and password. Pages of other websites may connect only if the listener names them. A message larger than the listener's largest body ends the connection.",
 		Icon: "server",
 		Tags: []string{"config", "websocket", "server"},
 	})
