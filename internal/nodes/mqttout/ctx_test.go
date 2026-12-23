@@ -31,10 +31,11 @@ func (c *blockingClient) Publish(string, byte, bool, interface{}) mqtt.Token { r
 // blockingBroker is a fakeBroker that hands out a blockingClient.
 type blockingBroker struct{ client *blockingClient }
 
-func (b *blockingBroker) Client() mqtt.Client                      { return b.client }
-func (b *blockingBroker) Refused() error                           { return nil }
-func (b *blockingBroker) Subscribe(mqttbroker.Subscription) func() { return func() {} }
-func (b *blockingBroker) SetConfig(map[string]any) error           { return nil }
+func (b *blockingBroker) Client() mqtt.Client                           { return b.client }
+func (b *blockingBroker) Refused() error                                { return nil }
+func (b *blockingBroker) Reserve(context.Context, byte) (func(), error) { return func() {}, nil }
+func (b *blockingBroker) Subscribe(mqttbroker.Subscription) func()      { return func() {} }
+func (b *blockingBroker) SetConfig(map[string]any) error                { return nil }
 
 // A publish that the broker never acknowledges must not hold Receive for
 // the full publishTimeout (10s) once the per-message context is cancelled:

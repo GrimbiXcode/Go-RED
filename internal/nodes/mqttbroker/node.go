@@ -11,6 +11,7 @@
 package mqttbroker
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"sync"
@@ -27,6 +28,9 @@ type Broker interface {
 	// Client returns the shared paho client, for publishing. Callers should
 	// not change its options and never subscribe on it.
 	Client() mqtt.Client
+	// Reserve waits until another message may be published with qos; call the
+	// returned function once the broker has confirmed it.
+	Reserve(ctx context.Context, qos byte) (release func(), err error)
 	// Subscribe delivers messages until the returned function is called,
 	// across reconnects.
 	Subscribe(sub Subscription) (cancel func())
@@ -34,6 +38,11 @@ type Broker interface {
 	// if that is not known yet.
 	Refused() error
 }
+
+// maxUnconfirmed is how many messages with QoS 2 are under way at a time.
+// Brokers limit them, Mosquitto to 20 unless configured otherwise, and stop
+// answering when there are more; the client library does not hold back.
+const maxUnconfirmed = 10
 
 // Node holds an MQTT-broker node's configuration and shared client.
 type Node struct {
@@ -45,10 +54,25 @@ type Node struct {
 	KeepAliveSec       int
 	UseTLS             bool
 	InsecureSkipVerify bool
+	// unconfirmed has an entry for each message with QoS 2 under way.
+	unconfirmed chan struct{}
 
 	mu     sync.Mutex
 	client mqtt.Client
 	subs   subscriptions
+}
+
+// Reserve implements Broker.
+func (n *Node) Reserve(ctx context.Context, qos byte) (release func(), err error) {
+	if qos < 2 {
+		return func() {}, nil
+	}
+	select {
+	case n.unconfirmed <- struct{}{}:
+		return func() { <-n.unconfirmed }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // Client implements Broker.
@@ -66,6 +90,7 @@ func (n *Node) Refused() error { return n.subs.refusal() }
 
 // newClient creates the client from the configuration; Open connects it.
 func (n *Node) newClient() {
+	n.unconfirmed = make(chan struct{}, maxUnconfirmed)
 	opts := mqtt.NewClientOptions()
 	opts.AddBroker(n.URL)
 	opts.SetClientID(n.ClientID)

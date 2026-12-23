@@ -75,6 +75,11 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 	if err := broker.Refused(); err != nil {
 		return fmt.Errorf("mqtt out: %w", err)
 	}
+	release, err := broker.Reserve(ctx, n.QoS)
+	if err != nil {
+		return fmt.Errorf("mqtt out: %w", err)
+	}
+	defer release()
 	token := client.Publish(topic, n.QoS, n.Retain, payload)
 	registry.AllowNext(ctx) // the messages are on their way in order
 	if err := awaitToken(ctx, token, publishTimeout); err != nil {
