@@ -232,7 +232,8 @@ each deploy calls `ContextStorage.Clean` with the node IDs of the new
 definition, and `localfilesystem` looks at its files too, so context of
 nodes removed while the server was down goes as well.
 Nodes pick a store per access: `flow.get(key, "file")` in the Function node,
-`#:(file)::key` in typed values (Change, Switch, ...).
+`#:(file)::key` in typed values (Change, Switch, ...). Both copy values on
+the way in and out, so changing a message never changes the context.
 
 ---
 

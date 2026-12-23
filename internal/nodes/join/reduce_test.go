@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -79,4 +80,12 @@ func TestReduceReportsEvaluationErrors(t *testing.T) {
 	require.NoError(t, n.SetConfig(map[string]interface{}{"mode": "reduce", "reduceExp": `$number("x")`}))
 	_, err := nodetest.Ports(context.Background(), n, part(0, 1, 1.0))
 	assert.Error(t, err)
+}
+
+func TestReduceToTheWholeMessage(t *testing.T) {
+	n := &Node{}
+	require.NoError(t, n.SetConfig(map[string]interface{}{"mode": "reduce", "reduceExp": "$"}))
+	out := feed(t, n, part(0, 2, 1.0), part(1, 2, 2.0))
+	inner := registry.CloneMsg(out)["payload"].(map[string]interface{}) // endless if out contained itself
+	assert.Equal(t, 2.0, inner["payload"])
 }

@@ -130,3 +130,20 @@ func TestNode_Receive_ConcurrentSchedulingIsSafe(t *testing.T) {
 	rec.WaitFor(t, 100, time.Second)
 	require.NoError(t, n.Close())
 }
+
+func TestPayloadsTakenFromTheMessage(t *testing.T) {
+	n := &Node{
+		FirstPayload:  typedvalue.Value{Type: typedvalue.TypeMsg, Value: ""},
+		SecondPayload: typedvalue.Value{Type: typedvalue.TypeMsg, Value: "payload"},
+		DelayMs:       1,
+	}
+	rec, err := nodetest.Run(context.Background(), n, registry.Msg{"payload": map[string]any{"n": 1.0}})
+	require.NoError(t, err)
+	defer n.Close()
+	all := rec.WaitFor(t, 2, time.Second)
+
+	first := registry.CloneMsg(all[0].Msg) // endless if it contained itself
+	assert.Equal(t, registry.Msg{"payload": map[string]any{"payload": map[string]any{"n": 1.0}}}, first)
+	all[0].Msg["payload"].(map[string]any)["payload"].(map[string]any)["n"] = 2.0
+	assert.Equal(t, registry.Msg{"payload": map[string]any{"n": 1.0}}, all[1].Msg, "the messages share nothing")
+}
