@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
@@ -72,17 +73,19 @@ func (a Account) TLS() *tls.Config {
 // Dial connects to the server, with TLS from the start if implicitTLS. The
 // connection is closed when ctx ends; release stops that and closes it.
 func (a Account) Dial(ctx context.Context, implicitTLS bool) (conn net.Conn, release func(), err error) {
-	dialer := &net.Dialer{Timeout: dialExpiry}
-	address := net.JoinHostPort(a.Host, strconv.Itoa(a.Port))
-	if implicitTLS {
-		dialCtx, cancel := context.WithTimeout(ctx, dialExpiry)
-		defer cancel()
-		conn, err = (&tls.Dialer{NetDialer: dialer, Config: a.TLS()}).DialContext(dialCtx, "tcp", address)
-	} else {
-		conn, err = dialer.DialContext(ctx, "tcp", address)
-	}
+	dialCtx, cancel := context.WithTimeout(ctx, dialExpiry)
+	defer cancel()
+	conn, err = hostguard.Dial(dialCtx, net.Dialer{}, "tcp", net.JoinHostPort(a.Host, strconv.Itoa(a.Port)))
 	if err != nil {
 		return nil, nil, err
+	}
+	if implicitTLS {
+		secure := tls.Client(conn, a.TLS())
+		if err := secure.HandshakeContext(dialCtx); err != nil {
+			_ = conn.Close()
+			return nil, nil, err
+		}
+		conn = secure
 	}
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	return conn, func() { stop(); _ = conn.Close() }, nil

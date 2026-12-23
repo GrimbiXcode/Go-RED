@@ -34,6 +34,13 @@ func (n *Node) SetConfig(config map[string]any) error {
 	return nil
 }
 
+// Start implements registry.Starter: a target flows may not connect to
+// shows on the node at once.
+func (n *Node) Start(ctx context.Context, _ registry.Output) error {
+	base.WarnTarget(ctx, base.Address(n.account.Host, n.account.Port))
+	return nil
+}
+
 // Receive implements registry.InputNode.
 func (n *Node) Receive(ctx context.Context, msg registry.Msg, _ registry.Output) error {
 	rt, ok := base.Runtime(ctx)
@@ -179,7 +186,7 @@ func init() {
 			"- A buffer is sent as an attachment named `msg.filename`, with `msg.description` as the text.\n" +
 			"- `msg.attachments`: `{filename, content, contentType, cid}` or an array of them. `content` is text or a buffer; `encoding: \"base64\"` decodes text. Files are not read from a `path`.\n" +
 			"- `msg.from`, `msg.inReplyTo`, `msg.references`, `msg.priority` (`high`, `low`) and `msg.headers` set the mail's headers.\n\n" +
-			"The password is only sent over an encrypted connection (or to localhost).",
+			"The password is only sent over an encrypted connection (or to localhost).\n\n" + base.NetworkHelp,
 	})
 	if err != nil {
 		panic(err)

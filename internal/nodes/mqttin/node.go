@@ -6,9 +6,11 @@ package mqttin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/mqttbroker"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
@@ -72,7 +74,11 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 		},
 		Failed: func(err error) {
 			if ctx.Err() == nil {
-				rt.Status(registry.Status{Fill: "red", Shape: "ring", Text: "not subscribed"})
+				status := registry.Status{Fill: "red", Shape: "ring", Text: "not subscribed"}
+				if errors.Is(err, hostguard.ErrTargetNotReleased) {
+					status = base.NotReleased
+				}
+				rt.Status(status)
 				rt.Error(fmt.Errorf("mqtt in: subscribe to %q: %w", n.Topic, err), nil)
 			}
 		},

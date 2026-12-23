@@ -156,6 +156,7 @@ func main() {
 
 	// Before any flow runs.
 	hostguard.Protect(config.secretFiles()...)
+	hostguard.ProtectPort(config.Port)
 	if err := releaseToFlows(config); err != nil {
 		slog.Error("invalid flows settings", "err", err)
 		os.Exit(1)
@@ -344,7 +345,8 @@ func releaseToFlows(config Config) error {
 	if _, err := hostguard.SetPolicy(policy); err != nil {
 		return err
 	}
-	slog.Info("released to flows", "files", policy.Files, "env", policy.Env, "commands", policy.Commands, "deniedNodes", config.Flows.DenyNodes)
+	slog.Info("released to flows", "files", policy.Files, "env", policy.Env, "commands", policy.Commands,
+		"network", policy.Network, "deniedNetwork", policy.DenyNetwork, "deniedNodes", config.Flows.DenyNodes)
 	return nil
 }
 

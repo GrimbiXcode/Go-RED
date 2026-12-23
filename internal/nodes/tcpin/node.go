@@ -17,11 +17,12 @@ package tcpin
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"net"
-	"strconv"
 	"sync"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
@@ -91,9 +92,11 @@ func (n *Node) runServer(ctx context.Context, out registry.Output) error {
 }
 
 func (n *Node) runClient(ctx context.Context, out registry.Output) error {
-	dialer := &net.Dialer{}
-	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(n.Host, strconv.Itoa(n.Port)))
+	conn, err := hostguard.Dial(ctx, net.Dialer{}, "tcp", base.Address(n.Host, n.Port))
 	if err != nil {
+		if rt, ok := base.Runtime(ctx); ok && errors.Is(err, hostguard.ErrTargetNotReleased) {
+			rt.Status(base.NotReleased)
+		}
 		return fmt.Errorf("tcp in: %w", err)
 	}
 	if !n.trackConn(conn) {
@@ -278,7 +281,7 @@ func init() {
 			},
 			Required: []string{"port"},
 		},
-		Help: "**Receives data over TCP**, either by listening on a port or by connecting to a host. Emits one message per line or per chunk received.",
+		Help: "**Receives data over TCP**, either by listening on a port or by connecting to a host. Emits one message per line or per chunk received.\n\n" + base.NetworkHelp,
 		Icon: "cable",
 		Tags: []string{"network", "tcp", "server"},
 	})

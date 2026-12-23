@@ -19,6 +19,7 @@ the file are an error.
 | `-max-inflight` | `GORED_MAX_INFLIGHT` | `1024` | concurrent node executions per flow (a flow's `maxConcurrency` overrides it) |
 | `-max-messages` | `GORED_MAX_MESSAGES` | `1000` | messages that may wait in a flow before its sources wait, or lose messages if the flow is set to that |
 | `-flow-files`, `-flow-env`, `-flow-commands`, `-deny-nodes` | `GORED_FLOW_FILES`, `GORED_FLOW_ENV`, `GORED_FLOW_COMMANDS`, `GORED_DENY_NODES` | `<dataDir>/files`, –, –, – | what flows may use of this computer, comma-separated. See [What flows may use](#what-flows-may-use) |
+| `-flow-network`, `-deny-network` | `GORED_FLOW_NETWORK`, `GORED_DENY_NETWORK` | `*`, – | where flows may connect to, comma-separated. See [Where flows may connect to](#where-flows-may-connect-to) |
 | `-backup-keep`, `-backup-interval` | `GORED_BACKUP_KEEP`, `GORED_BACKUP_INTERVAL` | `5`, `10m` | backups kept per flow and the minimum time between two |
 | `-credential-secret` | `GORED_CREDENTIAL_SECRET` | generated | key that encrypts node credentials in `<dataDir>/credentials.json`; without it a random key is kept in `<dataDir>/.credential-secret` (with a warning) |
 | – | `GORED_OIDC_CLIENT_SECRET` | – | client secret of the sign-in provider (YAML: `adminAuth.oidc.clientSecret`) |
@@ -143,6 +144,8 @@ flows:
   env: [PLANT_*, MQTT_HOST]             # default: none
   commands: [uptime, /opt/plant/bin/*]  # default: none
   denyNodes: [exec, "tcp*"]             # default: none
+  network: [10.20.0.0/16]               # default: "*", see the next section
+  denyNetwork: [10.20.0.1]              # default: none
 ```
 
 | Setting | Applies to | Written as |
@@ -178,6 +181,56 @@ the directories and variables they use, or set `files: ["*"]` and
 `env: ["*"]` to have it as before. Relative file names started at the
 server's working directory. `GORED_ENABLE_EXEC=1` still releases every
 command, unless there is a list.
+
+## Where flows may connect to
+
+`flows.network` lists the targets flows may connect to, `flows.denyNetwork`
+takes some away again. By default flows reach everything but two kinds of
+targets: the metadata services of cloud providers, which hand out credentials
+of the computer (`169.254.169.254` and the like), and the port of the editor
+on this computer. To close the network down to what a plant needs:
+
+```yaml
+flows:
+  network:
+    - 10.20.0.0/16:502          # Modbus in the machine network
+    - broker.plant.example:8883
+    - "*.example.com:443"
+  denyNetwork:
+    - 10.20.0.1                 # the router
+```
+
+| Written as | Releases |
+|---|---|
+| `10.20.0.5`, `fd00::5` | one address |
+| `10.20.0.0/16`, `fd00::/8` | a range of addresses |
+| `broker.plant.example` | the name, whatever address it has |
+| `*.example.com` | every name below `example.com`, but not `example.com` itself |
+| `*` | everything but the two exceptions |
+| `…:502`, `…:4840-4850`, `[fd00::/8]:502` | the same for one port or a range of ports only |
+
+- `denyNetwork` always wins, and `network: []` lets flows connect to nothing.
+- A name is resolved first and every address it has is checked when it is
+  used, those of redirects too. So an address range also covers names that lead
+  into it. A name in `denyNetwork` only closes that name; deny the address to
+  close the target.
+- The exceptions need an entry of their own: a metadata service its exact
+  address, the editor's port an entry with that port, such as
+  `127.0.0.1:8080`, next to `"*"`.
+- What goes through a proxy (`http proxy`, or `HTTP_PROXY` and `ALL_PROXY` of
+  the server) needs both the proxy and the target released. The proxy resolves
+  the name, so only an entry for the name, or `"*"`, releases it.
+- A refused connection is an error of the node that names the settings. Nodes
+  with a fixed target that can never work show it in red after the deploy.
+- This holds for all built-in nodes that connect to others: HTTP, MQTT,
+  WebSocket, TCP, UDP, e-mail, feeds and the keys of `http-auth`. It does not hold
+  for released commands, extensions, the sign-in provider and the Git remote.
+  Ports that flows open themselves (`tcp in`, `udp in`, `http-listener`) are not
+  covered either; `denyNodes` turns such nodes off.
+- An MQTT broker given as a socket file (`unix://`) needs its path in `files`.
+
+**Coming from an older version**: flows that read cloud metadata, or that call
+the API of their own server, need the entries above.
 
 ## Other sites and probes
 

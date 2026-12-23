@@ -258,8 +258,15 @@ through `internal/hostguard`, which knows what the administrator releases
 `hostguard.File` for a path (open the path it returns, not the one the flow
 gave), `hostguard.Command` and `hostguard.CommandEnviron` for a program. Put
 `base.FilesHelp` into the help of a node that takes a path. Tests set limits
-with `nodetest.Release`; without it they reach files and variables, but no
-commands.
+with `nodetest.Release`; without it they reach files, variables and the network,
+but no commands.
+
+A node that connects to another computer calls `hostguard.Dial` in place of
+`net.Dialer.DialContext`, or uses `hostguard.Transport` for HTTP; a library that
+dials itself needs a hook for it, and must not be used without one. Put
+`base.NetworkHelp` into its help, and call `base.WarnTarget` in `Start` if the
+target is part of the configuration. `internal/nodes/network_test.go` lists these
+nodes.
 
 ## Context cancellation
 

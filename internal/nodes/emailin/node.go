@@ -237,7 +237,7 @@ func init() {
 		ConfigSchema: registry.Schema{Properties: properties, Required: []string{"server", "port"}},
 		Help: "**Reads mail** and sends one message for each: `msg.payload` (text), `msg.topic` (subject), `msg.html`, `msg.from`, `msg.to`, `msg.cc`, `msg.date`, `msg.header` (all headers, names in lower case) and `msg.attachments` (`{filename, contentType, content, size, cid}`).\n\n" +
 			"*As msg.criteria says* takes an IMAP search as an array: `[\"UNSEEN\", [\"FROM\", \"shop@example.org\"], [\"SINCE\", \"2026-01-31\"]]`; `!` before a word negates it. Without `msg.criteria` unread mail is fetched.\n\n" +
-			"POP3 deletes every mail it has fetched. With OAuth, mail is only checked when a message with the token arrives.",
+			"POP3 deletes every mail it has fetched. With OAuth, mail is only checked when a message with the token arrives.\n\n" + base.NetworkHelp,
 	})
 	if err != nil {
 		panic(err)

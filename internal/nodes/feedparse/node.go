@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
@@ -120,7 +121,7 @@ func fetch(ctx context.Context, address string) (map[string]any, error) {
 	}
 	req.Header.Set("User-Agent", "Go-RED")
 	req.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := (&http.Client{Transport: hostguard.Transport()}).Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +164,7 @@ func init() {
 			Required: []string{"url"},
 		},
 		Help: "**Reads an RSS or Atom feed** at an interval and sends one message for every new or changed article: `msg.topic` (title), `msg.payload` (description), `msg.link` and `msg.article` with everything the feed says.\n\n" +
-			"*Send the whole feed* sends the feed each time instead, with the articles in `msg.items`.\n\nWhat was seen is forgotten at the next deploy.",
+			"*Send the whole feed* sends the feed each time instead, with the articles in `msg.items`.\n\nWhat was seen is forgotten at the next deploy.\n\n" + base.NetworkHelp,
 	})
 	if err != nil {
 		panic(err)

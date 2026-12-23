@@ -15,9 +15,9 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"strconv"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
@@ -28,6 +28,13 @@ const dialTimeout = 10 * time.Second
 type Node struct {
 	Host string
 	Port int
+}
+
+// Start implements registry.Starter: a target flows may not connect to
+// shows on the node at once.
+func (n *Node) Start(ctx context.Context, _ registry.Output) error {
+	base.WarnTarget(ctx, base.Address(n.Host, n.Port))
+	return nil
 }
 
 // Receive implements registry.InputNode: it dials Host:Port, writes
@@ -41,9 +48,7 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 		return fmt.Errorf("tcp out: %w", err)
 	}
 
-	addr := net.JoinHostPort(n.Host, strconv.Itoa(n.Port))
-	dialer := &net.Dialer{Timeout: dialTimeout}
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	conn, err := hostguard.Dial(ctx, net.Dialer{Timeout: dialTimeout}, "tcp", base.Address(n.Host, n.Port))
 	if err != nil {
 		return fmt.Errorf("tcp out: %w", wrapCtxErr(ctx, err))
 	}
@@ -130,7 +135,7 @@ func init() {
 			},
 			Required: []string{"host", "port"},
 		},
-		Help: "**Sends `msg.payload` over a TCP connection** to the given host and port.",
+		Help: "**Sends `msg.payload` over a TCP connection** to the given host and port.\n\n" + base.NetworkHelp,
 		Icon: "cable",
 		Tags: []string{"network", "tcp", "client"},
 	})

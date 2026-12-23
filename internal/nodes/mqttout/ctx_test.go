@@ -32,6 +32,7 @@ func (c *blockingClient) Publish(string, byte, bool, interface{}) mqtt.Token { r
 type blockingBroker struct{ client *blockingClient }
 
 func (b *blockingBroker) Client() mqtt.Client                      { return b.client }
+func (b *blockingBroker) Refused() error                           { return nil }
 func (b *blockingBroker) Subscribe(mqttbroker.Subscription) func() { return func() {} }
 func (b *blockingBroker) SetConfig(map[string]any) error           { return nil }
 

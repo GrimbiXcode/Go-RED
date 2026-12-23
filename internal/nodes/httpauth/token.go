@@ -22,6 +22,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 )
 
@@ -112,6 +113,7 @@ func newServiceTokens(issuer, jwksURL, audience string) (*tokenChecker, error) {
 		return nil, errors.New("the issuer of the tokens is not set")
 	}
 	keys := &serviceKeys{url: jwksURL, client: &http.Client{
+		Transport:     hostguard.Transport(),
 		Timeout:       fetchTimeout,
 		CheckRedirect: func(r *http.Request, _ []*http.Request) error { return checkKeysURL(r.URL.String()) },
 	}, now: time.Now}
