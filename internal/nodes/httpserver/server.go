@@ -28,6 +28,9 @@ const (
 	idleTimeout       = 120 * time.Second
 	// DefaultReadTimeout is how long a client may take to send its body.
 	DefaultReadTimeout = 60 * time.Second
+	// unreadTimeout is how long a connection waits for a body nobody reads,
+	// that of a refused request.
+	unreadTimeout = 5 * time.Second
 	// lingerTime keeps a port open after its last endpoint went, so that a
 	// redeploy does not cut the connections of every client.
 	lingerTime = 2 * time.Second

@@ -157,6 +157,8 @@ fake clock instead of sleeping.
   Nothing is open without `httpserver.SetPolicy`, in tests too.
 - `httpauth` implements `httpserver.Profile`. A new method needs its secrets in
   `SecretHeaders`, errors that name no secret, and comparisons in constant time.
+  Return `NoCredentials` when there are none and `Denied` when they are wrong (only that counts
+  against the rate limit), and add it to `BrowserCredentials` if browsers send it by themselves.
 - `httpclient` (no node) is what nodes that send HTTP requests share: `Connection.Transport`
   (hostguard, TLS, proxy) and `Login`. Whoever sends a `Login` calls `Authorize` for each
   request, `Answer` after it, `Redirect` in `CheckRedirect` and `Redact` on errors, so that no

@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -19,9 +20,12 @@ const (
 	ReasonRole        Reason = "role"        // known, but may not call this endpoint
 	ReasonRate        Reason = "rate"        // too many requests
 	ReasonBody        Reason = "body"        // too large, too slow, or not what the endpoint takes
-	ReasonOrigin      Reason = "origin"      // a web page of another site
+	ReasonOrigin      Reason = "origin"      // a web page of another site, not allowed by the listener
 	ReasonUnavailable Reason = "unavailable" // the login service cannot be reached
 )
+
+// maxDetail bounds what a refusal logs; parts of it come from the client.
+const maxDetail = 200
 
 // logEvery is how often a refusal of the same kind is logged.
 const logEvery = time.Minute
@@ -62,6 +66,9 @@ func (m *Mounted) refused(reason Reason, client netip.Addr, detail string) {
 	}
 	refusals.Unlock()
 	if show {
+		if len(detail) > maxDetail {
+			detail = strings.ToValidUTF8(detail[:maxDetail], "") + "..."
+		}
 		slog.Warn("http endpoint refused a request", "flow", key.flow, "node", key.node, "endpoint", m.ep.Method+" "+m.fullPath,
 			"reason", string(reason), "detail", detail, "client", client.String(), "count", count)
 	}

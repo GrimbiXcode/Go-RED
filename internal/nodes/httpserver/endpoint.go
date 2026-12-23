@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -60,11 +61,21 @@ type Refusal struct {
 	Reason Reason
 	// Detail is for the log only.
 	Detail string
+	// Missing says that the request came without credentials. That is how
+	// browsers begin, not an attempt to guess some.
+	Missing bool
 }
 
 func (r *Refusal) Error() string { return r.Detail }
 
-// Denied refuses a request for missing or wrong credentials.
+// NoCredentials refuses a request that brings none.
+func NoCredentials(detail string) *Refusal {
+	r := Denied(detail)
+	r.Missing = true
+	return r
+}
+
+// Denied refuses a request for wrong credentials.
 func Denied(detail string) *Refusal {
 	return &Refusal{Status: http.StatusUnauthorized, Reason: ReasonCredentials, Detail: detail}
 }
@@ -89,6 +100,13 @@ type Profile interface {
 	Recheck(ctx context.Context, r *Request) error
 	// Allow counts the request against the profile's rate limit.
 	Allow(key string) bool
+	// Failed counts wrong credentials of a client against the rate limit,
+	// Blocked reports whether it sent too many of them.
+	Failed(client string)
+	Blocked(client string) bool
+	// BrowserCredentials reports that browsers send the credentials by
+	// themselves, also for requests that pages of other sites make.
+	BrowserCredentials() bool
 	// Challenge is the WWW-Authenticate header of a 401, or empty.
 	Challenge() string
 	// SecretHeaders must not reach the flow.
@@ -115,8 +133,8 @@ type Endpoint struct {
 	// SubjectParam names a path parameter that must equal the caller's name.
 	SubjectParam string
 	// Upgrade is set for WebSockets: no body is read, and pages of other
-	// sites are refused unless the listener allows them. Browsers do not
-	// apply CORS to them.
+	// sites are always refused unless the listener allows them. Browsers do
+	// not apply CORS to them.
 	Upgrade bool
 	// Handler gets the requests that passed.
 	Handler func(w http.ResponseWriter, r *Request)
@@ -249,20 +267,27 @@ func (m *Mounted) check(r *Request) *Refusal {
 	if m.closed {
 		return &Refusal{Status: http.StatusForbidden, Reason: ReasonClosed, Detail: "no access profile"}
 	}
-	if m.ep.Upgrade && !m.originAllowed(r.Request) {
-		return &Refusal{Status: http.StatusForbidden, Reason: ReasonOrigin, Detail: "origin " + r.Header.Get("Origin")}
+	if !m.siteAllowed(r.Request) {
+		return &Refusal{Status: http.StatusForbidden, Reason: ReasonOrigin, Detail: "a page of another website, origin " + strconv.Quote(r.Header.Get("Origin"))}
 	}
-	key := "client " + ClientKey(r.Client)
+	client := ClientKey(r.Client)
+	key := "client " + client
 	if p := m.ep.Profile; p != nil {
 		if !p.AllowsAddress(r.Client) {
 			return &Refusal{Status: http.StatusForbidden, Reason: ReasonAddress, Detail: "address not allowed"}
 		}
 		if !p.Anonymous() {
+			if p.Blocked(client) {
+				return &Refusal{Status: http.StatusTooManyRequests, Reason: ReasonRate, Detail: "too many wrong credentials"}
+			}
 			id, err := p.Authenticate(r.Context(), r)
 			if err != nil {
 				var refusal *Refusal
 				if !errors.As(err, &refusal) {
 					refusal = Denied(err.Error())
+				}
+				if refusal.Reason == ReasonCredentials && !refusal.Missing {
+					p.Failed(client)
 				}
 				return refusal
 			}
@@ -317,9 +342,6 @@ func (r *Request) Recheck(ctx context.Context) *Refusal {
 	return refusal
 }
 
-// MaxBody is how much a client may send at once.
-func (r *Request) MaxBody() int64 { return r.m.maxBody }
-
 // Body returns the whole body. The error is always a *Refusal.
 func (r *Request) Body() ([]byte, error) {
 	if r.read || r.Request.Body == nil || r.Request.Body == http.NoBody {
@@ -348,6 +370,10 @@ func (r *Request) Body() ([]byte, error) {
 	return body, nil
 }
 
+// MaxBody is the most bytes a client may send at once: the body, or one
+// message of a WebSocket.
+func (r *Request) MaxBody() int64 { return r.m.maxBody }
+
 // FlowHeaders returns the request's headers without its credentials.
 func (r *Request) FlowHeaders() http.Header {
 	p := r.m.ep.Profile
@@ -363,7 +389,8 @@ func (r *Request) FlowHeaders() http.Header {
 	return h
 }
 
-// CountRefusal records that the endpoint itself refused the body.
+// CountRefusal records that the endpoint itself refused the body or a
+// message.
 func (r *Request) CountRefusal(detail string) { r.m.refused(ReasonBody, r.Client, detail) }
 
 // CountEnd records that the endpoint ended an open connection.
@@ -426,6 +453,33 @@ func (m *Mounted) originAllowed(r *http.Request) bool {
 	}
 	u, err := url.Parse(origin)
 	return err == nil && strings.EqualFold(u.Host, r.Host)
+}
+
+// siteAllowed refuses what a page of another site makes a browser send,
+// unless the listener allows that site. A page needs no permission to send
+// a form or to load an image, and the browser adds passwords and client
+// certificates it knows. Clients that are no browsers name no site.
+func (m *Mounted) siteAllowed(r *http.Request) bool {
+	if m.ep.Upgrade {
+		return m.originAllowed(r)
+	}
+	site := r.Header.Get("Sec-Fetch-Site")
+	if site == "same-origin" || site == "none" {
+		return true
+	}
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		// Links from elsewhere work. What a page loads by itself does not
+		// if it would come with the user's credentials.
+		p := m.ep.Profile
+		if site == "" || r.Header.Get("Sec-Fetch-Mode") == "navigate" && r.Header.Get("Sec-Fetch-Dest") == "document" || p == nil || !p.BrowserCredentials() {
+			return true
+		}
+		if r.Header.Get("Origin") == "" { // images and the like do not say who loads them
+			return m.listener.allowsOrigin("*")
+		}
+	}
+	return m.originAllowed(r)
 }
 
 // allowOrigin lets a page of an allowed site read the answer.

@@ -305,11 +305,11 @@ func TestRecheck(t *testing.T) {
 
 func TestSignatures(t *testing.T) {
 	mac := func(text string) []byte {
-		h := hmac.New(sha256.New, []byte("shared"))
+		h := hmac.New(sha256.New, []byte("shared-0123456789"))
 		h.Write([]byte(text))
 		return h.Sum(nil)
 	}
-	call := serve(t, config{"method": "hmac", "secret": "shared", "signatureHeader": "X-Hub-Signature-256"})
+	call := serve(t, config{"method": "hmac", "secret": "shared-0123456789", "signatureHeader": "X-Hub-Signature-256"})
 	for name, tt := range map[string]struct {
 		signature, body string
 		want            int
@@ -327,7 +327,7 @@ func TestSignatures(t *testing.T) {
 		assert.Equal(t, tt.want, status, name)
 	}
 
-	call = serve(t, config{"method": "hmac", "secret": "shared", "timestampHeader": "X-Time", "tolerance": 60.0})
+	call = serve(t, config{"method": "hmac", "secret": "shared-0123456789", "timestampHeader": "X-Time", "tolerance": 60.0})
 	stamped := func(at time.Time, signed string) int {
 		stamp := strconv.FormatInt(at.Unix(), 10)
 		status, _ := call(map[string]string{"X-Time": stamp, "X-Signature": hex.EncodeToString(mac(signed + "hello"))}, "hello")
@@ -339,6 +339,31 @@ func TestSignatures(t *testing.T) {
 	old := now.Add(-2 * time.Minute)
 	assert.Equal(t, 401, stamped(old, strconv.FormatInt(old.Unix(), 10)+"."), "a replay")
 	assert.Equal(t, 401, stamped(now, strconv.FormatInt(old.Unix(), 10)+"."), "a replay with a new timestamp")
+}
+
+func TestSignatureOfTheWholeRequest(t *testing.T) {
+	call := serve(t, config{"method": "hmac", "secret": "shared-0123456789", "signedContent": "request"})
+	sign := func(text string) map[string]string {
+		h := hmac.New(sha256.New, []byte("shared-0123456789"))
+		h.Write([]byte(text))
+		return map[string]string{"X-Signature": hex.EncodeToString(h.Sum(nil))}
+	}
+	for text, want := range map[string]int{"POST /x\nhello": 200, "hello": 401, "POST /y\nhello": 401, "POST /x?n=1\nhello": 401, "GET /x\nhello": 401} {
+		status, _ := call(sign(text), "hello")
+		assert.Equal(t, want, status, text)
+	}
+	assert.Error(t, (&httpauth.Node{}).SetConfig(config{"method": "hmac", "secret": "too short"}))
+	assert.Error(t, (&httpauth.Node{}).SetConfig(config{"method": "hmac", "secret": "shared-0123456789", "signedContent": "all"}))
+}
+
+func TestTheRateLimitCountsWrongKeys(t *testing.T) {
+	call := serve(t, config{"method": "apikey", "keys": "erp:0123456789abcdef", "rateLimit": 0.01})
+	for range 10 {
+		status, _ := call(map[string]string{"X-API-Key": "wrong"}, "")
+		assert.Equal(t, 401, status)
+	}
+	status, _ := call(map[string]string{"X-API-Key": "0123456789abcdef"}, "")
+	assert.Equal(t, 429, status)
 }
 
 // authority issues certificates for the TLS tests.

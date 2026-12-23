@@ -119,7 +119,7 @@ func init() {
 				"clientCerts": {Type: "string", Default: "off", Label: "Client certificates", Group: "TLS", Order: 5, Widget: registry.WidgetSelect,
 					Options:     []registry.Option{{Value: "off", Label: "Not asked for"}, {Value: "optional", Label: "Checked if sent"}, {Value: "required", Label: "Required"}},
 					Description: "Checked with the CA of the TLS configuration"},
-				"origins": {Type: "array", Default: []interface{}{}, Label: "Websites that may call (CORS)", Placeholder: "https://intranet.example", Group: "Access", Order: 6, Widget: registry.WidgetStringList},
+				"origins": {Type: "array", Default: []interface{}{}, Label: "Websites that may call", Placeholder: "https://intranet.example", Group: "Access", Order: 6, Widget: registry.WidgetStringList},
 				"trustedProxies": {Type: "array", Default: []interface{}{}, Label: "Trusted proxies", Placeholder: "10.0.0.5 or 10.0.0.0/24", Group: "Access", Order: 7, Widget: registry.WidgetStringList,
 					Description: "Their X-Forwarded-For names the client"},
 				"maxBodyMB": {Type: "number", Default: float64(0), Min: base.FloatPtr(0), Label: "Largest body (MiB)", Group: "Limits", Order: 8, Widget: registry.WidgetNumber,
@@ -130,7 +130,7 @@ func init() {
 		},
 		Help: "**Where endpoints listen.** `http in` and `websocket-listener` nodes choose a listener; without one they use the server's own port (1880, not encrypted).\n\n" +
 			"Listeners of several flows can use the same port as long as their address, TLS configuration and client certificate setting are the same. The certificate is read again every minute, so a renewed one needs no deploy.\n\n" +
-			"*Trusted proxies*: name your reverse proxy here, otherwise address lists and rate limits see the proxy instead of the client. The server's administrator can set a lower limit for the body and a higher TLS version, and decides which paths may do without an access profile (`http-auth`).",
+			"*Websites that may call*: pages of other sites, `https://host[:port]`, may only send requests if they are named here (`*`: all of them).\n\n*Trusted proxies*: name your reverse proxy here, otherwise address lists and rate limits see the proxy instead of the client. The server's administrator can set a lower limit for the body and a higher TLS version, and decides which paths may do without an access profile (`http-auth`).",
 		Icon: "server",
 		Tags: []string{"config", "http", "https", "tls", "port", "server", "cors"},
 	})

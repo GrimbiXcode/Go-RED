@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"strings"
@@ -137,6 +138,9 @@ func (c *Client) read(handle func(data []byte, isText bool)) string {
 		alive()
 		msgType, data, err := c.conn.ReadMessage()
 		if err != nil {
+			if errors.Is(err, websocket.ErrReadLimit) {
+				c.request.CountRefusal(fmt.Sprintf("message over %d bytes", c.request.MaxBody()))
+			}
 			return c.why(err)
 		}
 		if reason := c.ended(); reason != "" {

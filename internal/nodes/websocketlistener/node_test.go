@@ -89,3 +89,24 @@ func TestNode_Send_BroadcastsToClient(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "from-server", string(data))
 }
+
+func TestNode_LargeMessageEndsTheConnection(t *testing.T) {
+	require.NoError(t, httpserver.SetPolicy(httpserver.Policy{AllowAnonymous: []string{"*"}, MaxBodyBytes: 1000}))
+	defer func() { _ = httpserver.SetPolicy(httpserver.Policy{AllowAnonymous: []string{"*"}}) }()
+	n := &Node{}
+	require.NoError(t, n.SetConfig(map[string]interface{}{"path": "/ws/large"}))
+	require.NoError(t, n.Open(nil))
+	defer n.Close()
+	got := make(chan int, 2)
+	n.OnMessage(func(_ *Client, data []byte, _ bool) { got <- len(data) })
+
+	conn := dialTestClient(t, "/ws/large")
+	defer conn.Close()
+	require.NoError(t, conn.WriteMessage(websocket.BinaryMessage, make([]byte, 1000)))
+	require.NoError(t, conn.WriteMessage(websocket.BinaryMessage, make([]byte, 1001)))
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, _, err := conn.ReadMessage()
+	assert.True(t, websocket.IsCloseError(err, websocket.CloseMessageTooBig), "%v", err)
+	assert.Equal(t, 1000, <-got)
+	assert.Empty(t, got)
+}

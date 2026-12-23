@@ -32,7 +32,8 @@ const (
 	MethodCert   = "cert"
 )
 
-// minKeyLength is the shortest API key or shared secret for tokens. They
+// minKeyLength is the shortest API key or secret for signatures; secrets for
+// tokens need twice as much. They
 // must resist guessing: nothing slows an attacker down but the network.
 const minKeyLength = 16
 
@@ -59,7 +60,8 @@ type Node struct {
 	names     []string // certificates; empty: every one of the CA
 	addresses []netip.Prefix
 	limit     *httpserver.Limiter
-	failures  *httpserver.Limiter
+	refused   *httpserver.Limiter // wrong credentials per client, with a rate limit
+	failures  *httpserver.Limiter // wrong passwords per client and user
 
 	tokens    *tokenChecker
 	signature *signatureChecker
@@ -86,6 +88,17 @@ func (n *Node) AllowsAddress(addr netip.Addr) bool {
 
 // Allow implements httpserver.Profile.
 func (n *Node) Allow(key string) bool { return n.limit.Allow(key) }
+
+// Failed implements httpserver.Profile.
+func (n *Node) Failed(client string) { n.refused.Allow(client) }
+
+// Blocked implements httpserver.Profile.
+func (n *Node) Blocked(client string) bool { return !n.refused.Has(client) }
+
+// BrowserCredentials implements httpserver.Profile.
+func (n *Node) BrowserCredentials() bool {
+	return n.method == MethodBasic || n.method == MethodCert
+}
 
 // Challenge implements httpserver.Profile.
 func (n *Node) Challenge() string {
@@ -118,7 +131,7 @@ func (n *Node) Authenticate(ctx context.Context, r *httpserver.Request) (*httpse
 	case MethodJWT, MethodJWTKey:
 		token := bearer(r.Request)
 		if token == "" {
-			return nil, httpserver.Denied("no token")
+			return nil, httpserver.NoCredentials("no token")
 		}
 		id, err := n.tokens.check(ctx, token)
 		if err != nil {
@@ -127,11 +140,16 @@ func (n *Node) Authenticate(ctx context.Context, r *httpserver.Request) (*httpse
 		id.Method = n.method
 		return id, nil
 	case MethodHMAC:
+		// Nobody gets a large body read without a signature.
+		signed, err := n.signature.begin(r.Request)
+		if err != nil {
+			return nil, err
+		}
 		body, err := r.Body()
 		if err != nil {
 			return nil, err
 		}
-		if err := n.signature.check(r.Header, body); err != nil {
+		if err := signed.check(body); err != nil {
 			return nil, httpserver.Denied(err.Error())
 		}
 		return &httpserver.Identity{Method: n.method}, nil
@@ -163,7 +181,7 @@ func bearer(r *http.Request) string {
 func (n *Node) password(r *httpserver.Request) (*httpserver.Identity, error) {
 	name, password, ok := r.BasicAuth()
 	if !ok {
-		return nil, httpserver.Denied("no user name and password")
+		return nil, httpserver.NoCredentials("no user name and password")
 	}
 	guesser := httpserver.ClientKey(r.Client) + " " + name
 	if !n.failures.Has(guesser) {
@@ -185,7 +203,7 @@ func (n *Node) password(r *httpserver.Request) (*httpserver.Identity, error) {
 
 func (n *Node) key(given string) (*httpserver.Identity, error) {
 	if given == "" {
-		return nil, httpserver.Denied("no key")
+		return nil, httpserver.NoCredentials("no key")
 	}
 	sum, name, found := sha256.Sum256([]byte(given)), "", false
 	for _, c := range n.callers {
@@ -205,7 +223,7 @@ func (n *Node) identity(name string) *httpserver.Identity {
 
 func (n *Node) certificate(r *http.Request) (*httpserver.Identity, error) {
 	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
-		return nil, httpserver.Denied("no client certificate")
+		return nil, httpserver.NoCredentials("no client certificate")
 	}
 	cert := r.TLS.PeerCertificates[0]
 	var names []string
@@ -254,6 +272,7 @@ type settings struct {
 	JWTKey        string   `json:"jwtKey"`
 	Secret        string   `json:"secret"`
 	SigHeader     string   `json:"signatureHeader"`
+	Signed        string   `json:"signedContent"`
 	Algorithm     string   `json:"algorithm"`
 	TimeHeader    string   `json:"timestampHeader"`
 	ToleranceSec  float64  `json:"tolerance"`
@@ -289,6 +308,7 @@ func (n *Node) configure(c settings) error {
 	}
 	if c.RatePerSecond > 0 {
 		n.limit = httpserver.NewLimiter(c.RatePerSecond, c.RatePerSecond)
+		n.refused = httpserver.NewLimiter(c.RatePerSecond, max(c.RatePerSecond, failureBurst))
 	}
 	for _, r := range c.Roles {
 		if name := strings.TrimSpace(r.Name); name != "" {

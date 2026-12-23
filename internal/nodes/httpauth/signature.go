@@ -14,17 +14,26 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 )
 
 const defaultTolerance = 5 * time.Minute
 
+// What a signature covers.
+const (
+	signedBody    = "body"    // <body>, as webhooks do
+	signedRequest = "request" // <METHOD> <path?query>\n<body>
+)
+
 // signatureChecker checks the signature of webhooks: an HMAC of the body
-// or, with a timestamp header, of "<timestamp>.<body>".
+// or the whole request; with a timestamp header, "<timestamp>." goes first.
 type signatureChecker struct {
 	secret     []byte
 	header     string
 	timeHeader string
 	tolerance  time.Duration
+	request    bool // method and address are signed, too
 	hash       func() hash.Hash
 	now        func() time.Time
 }
@@ -37,8 +46,19 @@ func newSignatureChecker(c settings) (*signatureChecker, error) {
 		tolerance:  time.Duration(c.ToleranceSec * float64(time.Second)),
 		now:        time.Now,
 	}
-	if len(s.secret) == 0 {
+	switch {
+	case len(s.secret) == 0:
 		return nil, errors.New("the secret for the signature is not set")
+	case len(s.secret) < minKeyLength:
+		// Whoever sees one signed request can guess offline.
+		return nil, fmt.Errorf("the secret for the signature needs at least %d characters", minKeyLength)
+	}
+	switch c.Signed {
+	case "", signedBody:
+	case signedRequest:
+		s.request = true
+	default:
+		return nil, fmt.Errorf("unknown signed content %q", c.Signed)
 	}
 	if s.header == "" {
 		s.header = "X-Signature"
@@ -59,24 +79,42 @@ func newSignatureChecker(c settings) (*signatureChecker, error) {
 	return s, nil
 }
 
-func (s *signatureChecker) check(h http.Header, body []byte) error {
-	given := h.Get(s.header)
+// signedMessage is a request whose signature waits for the body.
+type signedMessage struct {
+	mac   hash.Hash
+	given string
+	empty bool // an empty body is fine
+}
+
+// begin checks what can be checked without the body.
+func (s *signatureChecker) begin(r *http.Request) (*signedMessage, error) {
+	given := r.Header.Get(s.header)
 	if given == "" {
-		return errors.New("no signature")
+		return nil, httpserver.NoCredentials("no signature")
 	}
-	mac := hmac.New(s.hash, s.secret)
+	m := &signedMessage{mac: hmac.New(s.hash, s.secret), given: given}
 	if s.timeHeader != "" {
-		stamp := h.Get(s.timeHeader)
+		stamp := r.Header.Get(s.timeHeader)
 		at, err := parseTimestamp(stamp)
 		if err != nil {
-			return err
+			return nil, httpserver.Denied(err.Error())
 		}
 		if age := s.now().Sub(at); age > s.tolerance || age < -s.tolerance {
-			return errors.New("the timestamp is too far from this server's time")
+			return nil, httpserver.Denied("the timestamp is too far from this server's time")
 		}
-		mac.Write([]byte(stamp + "."))
-	} else if len(body) == 0 {
-		// The same signature for ever, on every endpoint of the profile.
+		m.empty = true
+		m.mac.Write([]byte(stamp + "."))
+	}
+	if s.request {
+		m.mac.Write([]byte(r.Method + " " + r.URL.RequestURI() + "\n"))
+	}
+	return m, nil
+}
+
+func (m *signedMessage) check(body []byte) error {
+	mac, given := m.mac, m.given
+	if len(body) == 0 && !m.empty {
+		// The same signature for ever.
 		return errors.New("an empty body needs a signed timestamp")
 	}
 	mac.Write(body)
