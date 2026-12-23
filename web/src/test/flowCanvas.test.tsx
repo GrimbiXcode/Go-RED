@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { flowNodeToCanvasNode, connectionToEdge, mergeCanvasNodes, lostPorts } from '../components/FlowCanvas';
 import { freePosition } from '../lib/layout';
 import type { InternalNode } from '@xyflow/react';
+import { portLayoutKey } from '../components/NodeHandles';
 import type { CanvasNode } from '../components/canvasTypes';
 import type { FlowNode, NodeRegistry } from '../types/flow';
 
@@ -120,5 +121,17 @@ describe('freePosition', () => {
     expect(taken[0]).toEqual({ x: 340, y: 280 });
     expect(taken[1]).toEqual({ x: 520, y: 280 });
     for (const a of taken) for (const b of taken) if (a !== b) expect(Math.abs(a.x - b.x) >= 140 || Math.abs(a.y - b.y) >= 36).toBe(true);
+  });
+});
+
+describe('portLayoutKey', () => {
+  const port = (id: string) => ({ id, name: id, description: '', required: false });
+
+  it('changes when a port is added, removed or reordered, not when a label changes', () => {
+    const base = portLayoutKey([port('input')], [port('0'), port('1')]);
+    expect(portLayoutKey([port('input')], [port('0'), port('1'), port('2')])).not.toBe(base);
+    expect(portLayoutKey([port('input')], [port('0')])).not.toBe(base);
+    expect(portLayoutKey([port('input')], [port('1'), port('0')])).not.toBe(base);
+    expect(portLayoutKey([port('input')], [{ ...port('0'), name: 'renamed' }, port('1')])).toBe(base);
   });
 });

@@ -150,6 +150,20 @@ func (a *AdminAuthConfig) sessionExpiry() time.Duration {
 	return time.Duration(a.SessionExpiryTime) * time.Second
 }
 
+// flagOutput receives flag errors and the -help text (tests replace it).
+var flagOutput io.Writer = os.Stderr
+
+// secretFlag registers a flag for a secret. Unlike the other flags it does
+// not show the value so far (from the config file or environment) as its
+// default, so -help and the usage text printed on a mistyped flag, which
+// often end up in service logs, never contain the secret.
+func secretFlag(fs *flag.FlagSet, dst *string, name, usage string) {
+	fs.Func(name, usage, func(v string) error {
+		*dst = v
+		return nil
+	})
+}
+
 // defaultConfig is the configuration without any file, env or flag.
 func defaultConfig() Config {
 	return Config{
@@ -191,7 +205,7 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	// 3. Flags, whose defaults are the values so far, so an unset flag
 	// keeps what file and environment said.
 	fs := flag.NewFlagSet("go-red", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
+	fs.SetOutput(flagOutput)
 	fs.String("config", file, "YAML config file (keys: port, dataDir, webDir, maxInflight, maxMessages, logLevel, authToken, allowedOrigins, rateLimit, backupKeep, backupInterval, credentialSecret, contextStorage, contextFlushInterval, adminAuth, extensions)")
 	fs.IntVar(&cfg.Port, "port", cfg.Port, "Port to listen on")
 	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "Directory for flow data")
@@ -199,12 +213,12 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	fs.IntVar(&cfg.MaxInflight, "max-inflight", cfg.MaxInflight, "Maximum concurrent node executions per flow (a flow's maxConcurrency overrides it)")
 	fs.IntVar(&cfg.MaxMessages, "max-messages", cfg.MaxMessages, "Message queue size per flow")
 	fs.StringVar(&cfg.LogLevel, "log-level", cfg.LogLevel, "Log level: debug, info, warn, error")
-	fs.StringVar(&cfg.AuthToken, "auth-token", cfg.AuthToken, "Bearer token required on /api/*, /ws and /metrics (empty: no authentication)")
+	secretFlag(fs, &cfg.AuthToken, "auth-token", "Bearer token required on /api/*, /ws and /metrics (prefer GORED_AUTH_TOKEN or the config file; empty: no authentication)")
 	origins := fs.String("allowed-origins", strings.Join(cfg.AllowedOrigins, ","), "Comma-separated browser origins allowed to use the API cross-site, or * (the editor's own origin is always allowed)")
 	fs.IntVar(&cfg.RateLimit, "rate-limit", cfg.RateLimit, "Import and deploy requests allowed per client and minute (0 disables)")
 	fs.IntVar(&cfg.BackupKeep, "backup-keep", cfg.BackupKeep, "Backups to keep per flow file (0 disables)")
 	fs.DurationVar(&cfg.BackupInterval, "backup-interval", cfg.BackupInterval, "Minimum time between two backups of the same flow")
-	fs.StringVar(&cfg.CredentialSecret, "credential-secret", cfg.CredentialSecret, "Key that encrypts node credentials in credentials.json (empty: a generated key kept in the data directory)")
+	secretFlag(fs, &cfg.CredentialSecret, "credential-secret", "Key that encrypts node credentials in credentials.json (prefer GORED_CREDENTIAL_SECRET or the config file; empty: a generated key kept in the data directory)")
 	contextStorage := fs.String("context-storage", formatContextStorage(cfg.ContextStorage), "Context stores as name=module pairs (memory, localfilesystem), e.g. default=memory,file=localfilesystem; default=<name> makes another store the default")
 	fs.DurationVar(&cfg.ContextFlushInterval, "context-flush-interval", cfg.ContextFlushInterval, "How often localfilesystem context stores write changes")
 	fs.StringVar(&cfg.ImportContext, "import-context", "", "Copy a Node-RED localfilesystem context directory (<userDir>/context) into a context store and exit; run it with the server stopped, after importing the flows")
