@@ -195,7 +195,7 @@ from `utils/id.generateId`.
   singleton `wsClient`. `ConnectionState` is
   `{ connected, connecting, error, attempts }`.
 - `auth.ts`: `getToken`/`setToken`/`clearToken` (`localStorage`
-  `go-red.token`), `checkToken()`, `authHeaders()`, `wsProtocols()`, `useAuthStore`
+  `go-red.token`), `checkToken()`, `goToProvider()`/`finishSignIn()`, `signOut()`, `authHeaders()`, `wsProtocols()`, `useAuthStore`
   (`required`), `authRequired()`.
 - `theme.ts`: `useThemeStore`, `initTheme()`, `applyTheme`; preference
   `system | light | dark` in `localStorage` `go-red.theme`, written as

@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { wsClient, type ConnectionState } from '../lib/wsClient';
+import { useAuthStore } from '../lib/auth';
 import { bindServerEvents } from '../store/bindServerEvents';
 import { useFlowStore } from '../store/flowStore';
 
@@ -30,4 +31,26 @@ it('saves again when the connection is back and the last save had failed', () =>
 
   stop();
   useFlowStore.setState(before, true);
+});
+
+it('asks whether the login still holds while the connection does not come back', async () => {
+  let changed: (state: ConnectionState) => void = () => undefined;
+  vi.spyOn(wsClient, 'connect').mockImplementation(() => undefined);
+  vi.spyOn(wsClient, 'onStateChange').mockImplementation((listener) => {
+    changed = listener;
+    return () => undefined;
+  });
+  const fetchMock = vi.fn(async () => ({ ok: false, status: 401 }));
+  vi.stubGlobal('fetch', fetchMock);
+  const stop = bindServerEvents();
+  const state = (attempts: number): ConnectionState => ({ connected: false, connecting: true, error: null, attempts });
+
+  changed(state(1));
+  await vi.waitFor(() => expect(useAuthStore.getState().required).toBe(true));
+  changed(state(2));
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+
+  stop();
+  useAuthStore.setState({ required: false });
+  vi.unstubAllGlobals();
 });

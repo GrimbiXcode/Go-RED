@@ -51,7 +51,7 @@ Loaded before every file:
 | `flowCanvas.test.tsx` | `flowNodeToCanvasNode`, `connectionToEdge`, `mergeCanvasNodes` |
 | `dashboard.test.tsx` | the dashboard page: conditions, connection (silence, reconnect), tiles, headline |
 | `showOnDashboard.test.tsx` | the quick action and `PointSettings` in the tray |
-| `auth.test.tsx` | token storage, headers and subprotocols; `TokenPrompt` with a token and with user name and password (wrong password, switch, sign out) |
+| `auth.test.tsx` | token storage, headers and subprotocols; `TokenPrompt` with a token and with user name and password (wrong password, switch, sign out) and through a provider |
 
 ## Patterns
 
@@ -103,7 +103,8 @@ or use `npm run e2e:full`. Playwright needs its own Chromium build for the
 installed `@playwright/test` version (`npx playwright install chromium`). Chromium only, one
 worker, traces kept on failure. A second server with users
 (`e2e/fixtures/users.yaml`, password `e2e-password`) runs on the next port
-for `auth.spec.ts`: login, wrong password, sign out, a viewer's 403.
+for `auth.spec.ts`: login, wrong password, sign out, a viewer's 403. A third one
+signs in through the fake provider of `oidc.spec.ts`.
 `editor.spec.ts` seeds a flow through the
 REST API (`seedFlow`) and covers: SPA fallback on reload; autosave, deploy,
 stop, redeploy and reload; live node status and errors; dynamic output

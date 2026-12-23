@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentTy
 import { useTranslation } from 'react-i18next';
 import { TokenPrompt } from '../components/TokenPrompt';
 import { fetchAccess } from '../lib/access';
-import { logout, offerLogin } from '../lib/auth';
+import { signOut, offerLogin } from '../lib/auth';
 import { DASHBOARD_URL, HOME_DASHBOARD } from '../lib/points';
 import type { Access, DashboardTile, PointState } from '../types/generated';
 import { dashboardHref } from './api';
@@ -259,7 +259,7 @@ export function DashboardApp({ id }: { id: string }) {
             </button>
           )}
           {access?.user && !access.device && (
-            <button type="button" title={t('auth.signedInAs', { user: access.user })} onClick={() => void logout().then(() => window.location.reload())}>
+            <button type="button" title={t('auth.signedInAs', { user: access.user })} onClick={() => void signOut()}>
               {t('auth.signOut')}
             </button>
           )}
