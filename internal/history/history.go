@@ -81,7 +81,8 @@ func (r *Repo) open() (*git.Repository, error) {
 	return repo, err
 }
 
-var fileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.json$`)
+// _shared.json holds the shared config nodes (engine.SharedFlowID).
+var fileName = regexp.MustCompile(`^(_shared|[A-Za-z0-9][A-Za-z0-9_-]{0,127})\.json$`)
 
 // Owns says whether path is a file of the project. The others in the
 // repository, a README for example, are kept as they are.

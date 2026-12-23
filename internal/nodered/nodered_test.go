@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/GrimbiXcode/Go-RED/internal/engine"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -33,7 +34,7 @@ func TestImport_MapsTabsNodesWiresAndConfig(t *testing.T) {
 	main := result.Flows[0]
 	assert.Equal(t, "Main", main.Name)
 	assert.Equal(t, "Demo", main.Description)
-	assert.Len(t, main.Nodes, 8, "seven tab nodes plus the referenced broker")
+	assert.Len(t, main.Nodes, 7, "the broker belongs to no tab")
 
 	inject := main.Nodes["n1"]
 	assert.Equal(t, "inject", inject.Type)
@@ -70,8 +71,9 @@ func TestImport_MapsTabsNodesWiresAndConfig(t *testing.T) {
 	assert.Equal(t, float64(1), out.Config["qos"])
 	assert.Equal(t, true, out.Config["retain"])
 
-	broker := main.Nodes["broker1"]
-	require.NotNil(t, broker, "the referenced config node is copied into the flow")
+	broker := result.Shared["broker1"]
+	require.NotNil(t, broker, "a config node of no tab is there for every flow")
+	assert.NotContains(t, main.Nodes, "broker1")
 	assert.Equal(t, "tcp://localhost:1883", broker.Config["url"])
 	assert.Equal(t, float64(60), broker.Config["keepAliveSec"])
 
@@ -132,12 +134,12 @@ func TestExport_RoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	main := result.Flows[0]
 
-	exported := Export(main, nil)
-	require.Equal(t, "tab", exported[0]["type"])
-	assert.Equal(t, "Main", exported[0]["label"])
+	exported := Export(main, nil, []*engine.Node{result.Shared["broker1"]})
+	require.Equal(t, "tab", exported[1]["type"])
+	assert.Equal(t, "Main", exported[1]["label"])
 
 	byID := map[string]Raw{}
-	for _, raw := range exported[1:] {
+	for _, raw := range exported {
 		byID[str(raw["id"])] = raw
 	}
 	assert.Equal(t, [][]string{{"n4"}, {"n5"}, {}, {"n5"}}, byID["n3"]["wires"])
@@ -145,7 +147,7 @@ func TestExport_RoundTrip(t *testing.T) {
 	assert.Equal(t, "tab1", byID["n1"]["z"])
 	assert.Equal(t, float64(110), byID["n1"]["x"])
 	_, brokerHasZ := byID["broker1"]["z"]
-	assert.False(t, brokerHasZ, "config nodes have no tab")
+	assert.False(t, brokerHasZ, "shared config nodes have no tab")
 	assert.Equal(t, "localhost", byID["broker1"]["broker"])
 	assert.Equal(t, "1883", byID["broker1"]["port"])
 	assert.Equal(t, "true", byID["n4"]["complete"])
@@ -189,7 +191,7 @@ func TestFunctionNode_OutputsStartStopAndLibs(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{"fn:0->a", "fn:2->a", "fn:2->b"}, pairs)
 
-	exported := Export(flow, nil)
+	exported := Export(flow, nil, nil)
 	var fn Raw
 	for _, raw := range exported {
 		if raw["id"] == "fn" {
@@ -223,7 +225,7 @@ func TestImportExport_SplitProperty(t *testing.T) {
 	assert.Equal(t, map[string]interface{}{"type": "msg", "path": "payload"}, nodes["s2"].Config["property"], "a flow from before Node-RED had the field splits msg.payload")
 
 	byID := map[string]Raw{}
-	for _, raw := range Export(result.Flows[0], nil)[1:] {
+	for _, raw := range Export(result.Flows[0], nil, nil)[1:] {
 		byID[str(raw["id"])] = raw
 	}
 	assert.Equal(t, "payload.items", byID["s1"]["property"])

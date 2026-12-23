@@ -36,7 +36,7 @@ func adminFlows() ([]*engine.Flow, []*engine.Subflow) {
 
 func TestExportAll(t *testing.T) {
 	flows, subflows := adminFlows()
-	raws := ExportAll(flows, subflows, func(id string) bool { return id == "f2" })
+	raws := ExportAll(flows, subflows, nil, func(id string) bool { return id == "f2" })
 	ids := []string{}
 	for _, raw := range raws {
 		ids = append(ids, str(raw["id"]))
@@ -46,9 +46,9 @@ func TestExportAll(t *testing.T) {
 	assert.Equal(t, true, raws[4]["disabled"], "a stopped flow is a disabled tab")
 	assert.Equal(t, []interface{}{[]string{}}, toInterfaceWires(raws[6]["wires"]), "subflow outputs known")
 
-	assert.Equal(t, Revision(raws), Revision(ExportAll(flows, subflows, func(id string) bool { return id == "f2" })))
-	assert.NotEqual(t, Revision(raws), Revision(ExportAll(flows, subflows, nil)))
-	assert.Equal(t, []Raw{}, ExportAll(nil, nil, nil))
+	assert.Equal(t, Revision(raws), Revision(ExportAll(flows, subflows, nil, func(id string) bool { return id == "f2" })))
+	assert.NotEqual(t, Revision(raws), Revision(ExportAll(flows, subflows, nil, nil)))
+	assert.Equal(t, []Raw{}, ExportAll(nil, nil, nil, nil))
 }
 
 // toInterfaceWires normalizes wires through JSON for comparison.
@@ -91,7 +91,7 @@ func TestImportStopsDisabledTabsAndIgnoresMarkers(t *testing.T) {
 	assert.False(t, flow.Nodes["n1"].Disabled, "the tab stops, the node stays enabled")
 	assert.True(t, flow.Nodes["n2"].Disabled)
 	assert.Empty(t, result.Warnings, "has_password is no unknown credential")
-	assert.NotContains(t, flow.Nodes["b"].Config, "password")
+	assert.NotContains(t, result.Shared["b"].Config, "password")
 
 	plain, err := Import([]byte(data))
 	require.NoError(t, err)
@@ -123,4 +123,33 @@ func TestRenameIDs(t *testing.T) {
 	assert.Equal(t, "subflow:s-1", result.Flows[0].Nodes["i"].Type)
 	assert.Equal(t, map[string]bool{"1a-2b": true}, result.Stopped)
 	assert.Equal(t, []interface{}{"t2:li"}, result.Flows[0].Nodes["lo"].Config["links"])
+}
+
+// A config node of a tab stays there on the way through Node-RED's format,
+// one of no tab stays shared, and one that several tabs have becomes shared,
+// because Node-RED cannot say anything else.
+func TestConfigNodesKeepTheirScope(t *testing.T) {
+	node := func(id string) *engine.Node {
+		return &engine.Node{ID: id, Type: "mqtt-broker", Disabled: id == "own", Config: map[string]any{"url": "tcp://" + id + ":1883"}}
+	}
+	one, two := engine.NewFlow("one", "One"), engine.NewFlow("two", "Two")
+	one.Nodes = map[string]*engine.Node{"own": node("own"), "both": node("both")}
+	two.Nodes = map[string]*engine.Node{"both": node("both")}
+	data, err := json.Marshal(ExportAll([]*engine.Flow{one, two}, nil, []*engine.Node{node("shared")}, nil))
+	require.NoError(t, err)
+	result, err := Import(data)
+	require.NoError(t, err)
+	require.Len(t, result.Flows, 2)
+	assert.Equal(t, []string{"own"}, sortedNodeIDsOf(result.Flows[0].Nodes))
+	assert.True(t, result.Flows[0].Nodes["own"].Disabled)
+	assert.Empty(t, result.Flows[1].Nodes)
+	assert.Equal(t, []string{"both", "shared"}, sortedNodeIDsOf(result.Shared))
+}
+
+func TestImportGlobalConfigNode(t *testing.T) {
+	result, err := Import([]byte(`[{"id":"g","type":"global-config","env":[{"name":"A","value":"1","type":"str"}]},{"id":"b","type":"mqtt-broker"}]`))
+	require.NoError(t, err)
+	assert.Empty(t, result.Flows)
+	assert.Equal(t, []string{"b"}, sortedNodeIDsOf(result.Shared))
+	assert.Len(t, result.Warnings, 1)
 }

@@ -14,11 +14,15 @@ import (
 // other nodes refer to by ID.
 const ConfigCategory = "config"
 
-// Container says where a node lives: a flow, or a subflow definition.
+// Container says where a node lives: a flow, a subflow definition, or among
+// the shared config nodes (ID is SharedFlowID then).
 type Container struct {
 	Subflow  bool
 	ID, Name string
 }
+
+// Shared reports whether c holds the shared config nodes.
+func (c Container) Shared() bool { return !c.Subflow && c.ID == SharedFlowID }
 
 // NodeHit is one result of SearchNodes. Node is a copy with secrets
 // masked; Property and Value show the config value that matched, when
@@ -29,12 +33,22 @@ type NodeHit struct {
 	Property, Value string
 }
 
-// ConfigNodeInfo is a config node and the IDs of the nodes in the same
-// flow or subflow that refer to it.
+// ConfigNodeInfo is a config node and the IDs of the nodes that refer to it:
+// in the same flow or subflow, for a shared one anywhere.
 type ConfigNodeInfo struct {
 	Container Container
 	Node      *Node
 	UsedBy    []string
+	// UsedIn says for a shared node how many of them are where.
+	UsedIn []ContainerUse
+	// Changed is set for a shared node whose changes do not run yet.
+	Changed bool
+}
+
+// ContainerUse counts the nodes of a container that use a config node.
+type ContainerUse struct {
+	Container Container
+	Nodes     int
 }
 
 // eachContainerLocked calls fn for every flow and subflow, sorted by name
@@ -242,7 +256,19 @@ func (e *FlowEngine) ConfigNodes() []ConfigNodeInfo {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	var out []ConfigNodeInfo
+	changed := e.changedSharedLocked()
 	e.eachContainerLocked(func(c Container, nodes []*Node) bool {
+		if c.Shared() {
+			for _, n := range nodes {
+				info := ConfigNodeInfo{Container: c, Node: n, Changed: changed[n.ID]}
+				for _, use := range e.sharedUsesLocked(n.ID) {
+					info.UsedBy = append(info.UsedBy, use.ids...)
+					info.UsedIn = append(info.UsedIn, ContainerUse{use.Container, len(use.ids)})
+				}
+				out = append(out, info)
+			}
+			return true
+		}
 		for _, n := range nodes {
 			if meta, err := e.registry.GetMetadata(n.Type); err != nil || meta.Category != ConfigCategory {
 				continue
@@ -340,7 +366,10 @@ func (e *FlowEngine) ExportAll() ([]*Flow, []*Subflow) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	flows := make([]*Flow, 0, len(e.flows))
-	for _, def := range e.flows {
+	for id, def := range e.flows {
+		if id == SharedFlowID && len(def.Nodes) == 0 {
+			continue
+		}
 		c := def.Clone()
 		e.stripSecrets(c)
 		flows = append(flows, c)

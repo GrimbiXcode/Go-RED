@@ -30,7 +30,7 @@ func TestEndpointsKeepTheirAccess(t *testing.T) {
 		"erp":    node("erp", "http-auth", map[string]any{"method": "apikey", "keys": "__PWRD__"}),
 		"users":  node("users", "http-auth", map[string]any{"method": "basic", "users": "__PWRD__"}),
 	}}
-	data, err := json.Marshal(Export(flow, nil))
+	data, err := json.Marshal(Export(flow, nil, nil))
 	require.NoError(t, err)
 	result, err := Import(data)
 	require.NoError(t, err)

@@ -11,6 +11,7 @@ import (
 // store in this package keeps its files in its own part of it:
 //
 //	flows/<flowID>.json                  FlowStore: the live flows
+//	flows/_shared.json                   FlowStore: the config nodes shared by all flows
 //	backups/<flowID>.<UTC stamp>.json    FlowStore: earlier versions
 //	quarantine/<flowID>.<UTC stamp>.json FlowStore: files that did not parse
 //	subflows/<subflowID>.json            SubflowStore: subflow definitions

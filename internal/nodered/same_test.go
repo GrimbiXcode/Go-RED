@@ -2,6 +2,8 @@ package nodered
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -40,8 +42,8 @@ func TestContribNodesThatAreBuiltIn(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, result.Warnings, 2, "%v", result.Warnings) // ext, cts
 	flow := result.Flows[0]
-	require.Contains(t, flow.Nodes, "db")
-	require.Contains(t, flow.Nodes, "sp")
+	require.Contains(t, result.Shared, "db")
+	require.Contains(t, result.Shared, "sp")
 	assert.Equal(t, "Notify", flow.Nodes["mail"].Name)
 	mail := flow.Nodes["mail"].Config
 	assert.Equal(t, "to@x.org", mail["to"])
@@ -50,8 +52,8 @@ func TestContribNodesThatAreBuiltIn(t *testing.T) {
 	assert.Equal(t, "pw", mail["password"])
 	assert.Equal(t, "input", flow.Nodes["in"].Config["checkOn"])
 	assert.Equal(t, 60.0, flow.Nodes["in"].Config["repeat"])
-	assert.Equal(t, 9600.0, flow.Nodes["sp"].Config["serialbaud"])
-	assert.Equal(t, `\n`, flow.Nodes["sp"].Config["newline"])
+	assert.Equal(t, 9600.0, result.Shared["sp"].Config["serialbaud"])
+	assert.Equal(t, `\n`, result.Shared["sp"].Config["newline"])
 
 	// The config of every node is one its schema accepts.
 	for _, node := range flow.Nodes {
@@ -60,7 +62,7 @@ func TestContribNodesThatAreBuiltIn(t *testing.T) {
 		assert.Empty(t, meta.ConfigSchema.Validate(node.Config), node.Type)
 	}
 
-	data, err := json.Marshal(Export(flow, nil))
+	data, err := json.Marshal(Export(flow, nil, slices.Collect(maps.Values(result.Shared))))
 	require.NoError(t, err)
 	assert.NotContains(t, string(data), "pw")
 	var raws []map[string]any

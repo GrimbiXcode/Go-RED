@@ -307,6 +307,9 @@ func (e *FlowEngine) QueuedMessages() map[string]int {
 	defer e.mu.RUnlock()
 	out := make(map[string]int, len(e.active))
 	for id, fr := range e.active {
+		if id == SharedFlowID {
+			continue // config nodes get no messages
+		}
 		out[id] = fr.sched.length()
 	}
 	return out
@@ -343,8 +346,10 @@ func (e *FlowEngine) FlowCounts() map[FlowStatus]int {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	counts := make(map[FlowStatus]int)
-	for _, def := range e.flows {
-		counts[def.Status]++
+	for id, def := range e.flows {
+		if id != SharedFlowID {
+			counts[def.Status]++
+		}
 	}
 	return counts
 }

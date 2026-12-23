@@ -20,23 +20,33 @@ import (
 // then each flow's tab, groups and nodes, in the given order. A config
 // node used by several flows (Go-RED keeps a copy in each) appears once.
 // A flow for which stopped returns true is a disabled tab.
-func ExportAll(flows []*engine.Flow, subflows []*engine.Subflow, stopped func(flowID string) bool) []Raw {
+func ExportAll(flows []*engine.Flow, subflows []*engine.Subflow, shared []*engine.Node, stopped func(flowID string) bool) []Raw {
 	outputs := map[string]int{}
 	for _, sf := range subflows {
 		outputs[engine.SubflowTypePrefix+sf.ID] = len(sf.Outputs)
 	}
 	var out []Raw
-	seen := map[string]bool{}
+	seen := map[string]Raw{}
 	add := func(raws ...Raw) {
 		for _, raw := range raws {
 			id := str(raw["id"])
-			if seen[id] {
+			if first := seen[id]; first != nil {
+				if _, hasWires := raw["wires"]; !hasWires {
+					// Several tabs have it: in Node-RED only a config node of
+					// no tab is there for all of them.
+					delete(first, "z")
+				}
 				continue
 			}
-			seen[id] = true
+			seen[id] = raw
 			out = append(out, raw)
 		}
 	}
+	global := map[string]*engine.Node{}
+	for _, n := range shared {
+		global[n.ID] = n
+	}
+	add(exportNodes("", global, nil, nil, nil)...)
 	for _, sf := range subflows {
 		add(exportSubflow(sf))
 		add(exportGroups(sf.ID, sf.Groups)...)

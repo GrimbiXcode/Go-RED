@@ -57,7 +57,7 @@ func TestImportEnvelopeFromNodeRED4(t *testing.T) {
 	require.Len(t, result.Flows, 1)
 	assert.Empty(t, result.Warnings)
 	nodes := result.Flows[0].Nodes
-	broker := nodes["b0b0b0b0b0b0b0b0"].Config
+	broker := result.Shared["b0b0b0b0b0b0b0b0"].Config
 	assert.Equal(t, "mqtt-user", broker["username"])
 	assert.Equal(t, "mqtt-pass", broker["password"])
 	http := nodes["d2d2d2d2d2d2d2d2"].Config
@@ -70,7 +70,7 @@ func TestImportEnvelopeFromNodeRED4(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, result.Warnings)
 	assert.Contains(t, result.Warnings[0], "does not decrypt")
-	assert.NotContains(t, result.Flows[0].Nodes["b0b0b0b0b0b0b0b0"].Config, "password")
+	assert.NotContains(t, result.Shared["b0b0b0b0b0b0b0b0"].Config, "password")
 }
 
 func TestParseEnvelopeIgnoresOtherBodies(t *testing.T) {

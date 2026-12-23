@@ -119,10 +119,8 @@ func broker(password string) map[string]any {
 }
 
 func (p *projectServer) password(flow, node string) any {
-	for _, f := range p.e.GetAllFlows() {
-		if f.ID == flow && f.Nodes[node] != nil {
-			return f.Nodes[node].Config["password"]
-		}
+	if f, err := p.e.GetFlow(flow); err == nil && f.Nodes[node] != nil {
+		return f.Nodes[node].Config["password"]
 	}
 	return "no node"
 }

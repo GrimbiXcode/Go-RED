@@ -15,6 +15,7 @@ only in `_test.go` files).
 | `runtime.go` | `flowRuntime`, `nodeInstance`, wiring, `send`/`sendWait`/`deliver`/`enqueue`, `execute`/`completion`, `lose`/`reportLosses`, `stop` |
 | `scheduler.go` | order and limits of a flow's messages: lanes, ready queue, workers, waiting sources; `hold`/`replace`/`release` keep messages for a node a deploy replaces |
 | `partial.go` | deploy of modified nodes: `changedNodes`, `nodeSwap` (prepare, retire, install), `DeployFlows` |
+| `shared.go` | config nodes shared by all flows (the flow `SharedFlowID`): their deploy together with their users, `getNode`/`lookups`, `ShareNode`/`UnshareNode`, `SharedUsedBy` |
 | `flow.go` | `Flow`, `Node`, `NodeConnection`, `FlowConfig`, `FlowStatus`, `NewFlow`, `AddNode`/`RemoveNode`/`AddConnection`/`RemoveConnection`, `Validate` (incl. groups), `Clone`, `Groups` |
 | `subflow.go` | `Subflow`, `Group`, `EnvVar`, `SubflowPort`, `SubflowTypePrefix`, `$in`/`$out` pseudo nodes, `SubflowID`, `NewSubflow`, `Validate`, `Clone`, `validateGroups` |
 | `scope.go` | scopes (event bus, flow context per instance `<flowID>/<instance>`, env chain, NR_* built-ins, error escalation), `plan`/`planner` with subflow expansion, `collectSubflowsLocked`, `contextIDs` |
@@ -59,6 +60,10 @@ The flow store receives the real values; `internal/state` encrypts them.
   `DeleteFlow`, `GetFlow`, `GetAllFlows` (sorted by `Order`, `CreatedAt`,
   ID), `LoadAllFlows` (redeploys flows that were `FlowStatusActive` when
   saved; failures become `FlowStatusError`).
+- Shared config nodes: `GetFlow`/`UpdateFlow`/`DeployFlow(SharedFlowID)`;
+  `ShareNode`, `UnshareNode` (`ErrNodeInUse`, `ErrNodeExists`),
+  `SharedUsedBy` (exports). `e.flows` and `e.active` always hold this flow:
+  leave it out wherever flows are listed or counted.
 - Runtime: `Deploy(flow)`, `DeployFlow(id)`, `Undeploy(id)`, `IsDeployed`,
   `InjectMessage(flowID, nodeID, msg)` (hands `msg` to the node's input),
   `GlobalContext`.
@@ -98,7 +103,7 @@ Sentinel errors: `ErrFlowNotFound`, `ErrFlowExists`, `ErrFlowNotDeployed`,
 wrapped (`fmt.Errorf("%w: %s", ErrFlowNotFound, id)`); `cmd/go-red` maps them
 to status codes. `ErrPersist` may wrap file-system details and is never
 echoed to clients. `ValidateFlowID` enforces
-`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`.
+`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$` and lets `SharedFlowID` pass.
 
 ## Locking
 

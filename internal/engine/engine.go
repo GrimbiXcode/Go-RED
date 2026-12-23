@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -70,7 +71,7 @@ var flowIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
 // ValidateFlowID reports whether id is a well-formed flow ID.
 func ValidateFlowID(id string) error {
-	if !flowIDPattern.MatchString(id) {
+	if !flowIDPattern.MatchString(id) && id != SharedFlowID {
 		return fmt.Errorf("%w: %q", ErrInvalidFlowID, id)
 	}
 	return nil
@@ -225,6 +226,7 @@ func NewFlowEngine(config EngineConfig, nodeRegistry *registry.NodeRegistry) *Fl
 		nodeStatus: make(map[string]map[string]NodeStatus),
 	}
 	e.initContexts()
+	e.initShared()
 	return e
 }
 
@@ -266,8 +268,13 @@ func (e *FlowEngine) Stop() error {
 
 	e.cancel()
 	e.mu.Lock()
-	for _, fr := range e.active {
-		e.stopRuntimeLocked(fr)
+	for id, fr := range e.active {
+		if id != SharedFlowID {
+			e.stopRuntimeLocked(fr)
+		}
+	}
+	if shared := e.active[SharedFlowID]; shared != nil { // last: the others use it
+		e.stopRuntimeLocked(shared)
 	}
 	e.mu.Unlock()
 	e.wg.Wait()
@@ -301,7 +308,7 @@ func (e *FlowEngine) Deploy(flow *Flow) error {
 	if flow == nil {
 		return errors.New("flow is nil")
 	}
-	if err := ValidateFlowID(flow.ID); err != nil {
+	if err := errors.Join(ValidateFlowID(flow.ID), notShared(flow.ID)); err != nil {
 		return err
 	}
 
@@ -330,6 +337,9 @@ func (e *FlowEngine) DeployFlow(flowID string) error {
 	if !ok {
 		return fmt.Errorf("%w: %s", ErrFlowNotFound, flowID)
 	}
+	if flowID == SharedFlowID {
+		return e.deploySharedLocked(false)
+	}
 	return e.deployLocked(def)
 }
 
@@ -342,11 +352,16 @@ func (e *FlowEngine) deployLocked(def *Flow) error {
 	if err := def.Validate(); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidFlow, err)
 	}
+	shared, err := e.prepareSharedLocked(e.sharedForLocked(def), false, def.ID)
+	if err != nil {
+		return err
+	}
 
 	if old, running := e.active[def.ID]; running {
 		slog.Info("redeploying flow", "flow", def.ID)
 		e.stopRuntimeLocked(old)
 	}
+	shared.apply()
 	// Context lives on across a redeploy, except that of nodes that are
 	// gone, as Node-RED cleans it on every deploy: inside subflow
 	// instances that means full IDs, and the flow context of instances
@@ -433,6 +448,9 @@ func (e *FlowEngine) persistLocked(def *Flow) error {
 // with status FlowStatusInactive. Undeploying a known flow that is not
 // running is a no-op; an unknown flow returns ErrFlowNotFound.
 func (e *FlowEngine) Undeploy(flowID string) error {
+	if err := notShared(flowID); err != nil {
+		return err
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -522,14 +540,17 @@ func (e *FlowEngine) FlowName(flowID string) (string, bool) {
 }
 
 // GetAllFlows returns copies of every known flow definition, deployed or
-// not, in a stable order (Order, then creation time, then ID).
+// not, in a stable order (Order, then creation time, then ID). The shared
+// config nodes are not among them; GetFlow(SharedFlowID) returns those.
 func (e *FlowEngine) GetAllFlows() []*Flow {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
 	flows := make([]*Flow, 0, len(e.flows))
-	for _, def := range e.flows {
-		flows = append(flows, e.maskedClone(def))
+	for id, def := range e.flows {
+		if id != SharedFlowID {
+			flows = append(flows, e.maskedClone(def))
+		}
 	}
 	sort.Slice(flows, func(i, j int) bool {
 		if flows[i].Order != flows[j].Order {
@@ -547,8 +568,8 @@ func (e *FlowEngine) GetAllFlows() []*Flow {
 // existing one. Must be called with e.mu held.
 func (e *FlowEngine) nextOrderLocked() int {
 	next := 0
-	for _, def := range e.flows {
-		if def.Order >= next {
+	for id, def := range e.flows {
+		if id != SharedFlowID && def.Order >= next {
 			next = def.Order + 1
 		}
 	}
@@ -629,11 +650,22 @@ func (e *FlowEngine) UpdateFlow(flowID string, mutate func(*Flow) error) (*Flow,
 	}
 
 	secrets := e.secretsOf(def)
+	var before *Flow
+	if flowID == SharedFlowID {
+		before = def.Clone()
+	}
 	if err := mutate(def); err != nil {
 		e.restoreSecrets(def, secrets)
 		return nil, err
 	}
 	e.restoreSecrets(def, secrets)
+	if before != nil {
+		if err := e.checkShared(def); err != nil {
+			*def = *before
+			return nil, err
+		}
+		def.Name, def.Order, def.Status, def.DeployedAt = before.Name, before.Order, before.Status, before.DeployedAt
+	}
 	def.ID = flowID
 	def.UpdatedAt = time.Now().UTC()
 
@@ -646,6 +678,9 @@ func (e *FlowEngine) UpdateFlow(flowID string, mutate func(*Flow) error) (*Flow,
 // SetFlowOrder moves a flow's tab. It is not an edit of the definition:
 // UpdatedAt (and so the revision and the modified state) stays as it is.
 func (e *FlowEngine) SetFlowOrder(flowID string, order int) error {
+	if err := notShared(flowID); err != nil {
+		return err
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	def, exists := e.flows[flowID]
@@ -659,6 +694,9 @@ func (e *FlowEngine) SetFlowOrder(flowID string, order int) error {
 // DeleteFlow stops the flow if it is running and removes its definition
 // from the engine and from persistent storage.
 func (e *FlowEngine) DeleteFlow(flowID string) error {
+	if err := notShared(flowID); err != nil {
+		return err
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -704,6 +742,15 @@ func (e *FlowEngine) LoadAllFlows() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
+	for i, flow := range flows {
+		if flow.ID == SharedFlowID { // before the flows that use them
+			flow.Status = FlowStatusActive
+			e.flows[SharedFlowID] = flow
+			e.startSharedLocked()
+			flows = slices.Delete(flows, i, i+1)
+			break
+		}
+	}
 	deployed := 0
 	for _, flow := range flows {
 		if err := ValidateFlowID(flow.ID); err != nil {
@@ -727,6 +774,6 @@ func (e *FlowEngine) LoadAllFlows() error {
 		deployed++
 	}
 
-	slog.Info("flows loaded", "known", len(e.flows), "deployed", deployed)
+	slog.Info("flows loaded", "known", len(flows), "deployed", deployed)
 	return nil
 }

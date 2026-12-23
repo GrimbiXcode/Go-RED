@@ -71,6 +71,7 @@ type flowRuntime struct {
 type nodeInstance struct {
 	id, local, typ, name string
 	sc                   *scope
+	config               map[string]any // as deployed
 
 	node  registry.Node
 	input registry.InputNode // nil for nodes without Receive
@@ -113,6 +114,10 @@ type nodeInstance struct {
 	held    bool
 	backlog []registry.Msg
 	next    *nodeInstance
+
+	// lookups are the config nodes the node asked for: lookup ->
+	// *nodeInstance, nil if there was none (shared.go).
+	lookups sync.Map
 
 	fr *flowRuntime
 }
@@ -193,7 +198,7 @@ func (fr *flowRuntime) newInstance(def *Flow, spec *nodeSpec) (*nodeInstance, er
 	if err != nil {
 		return nil, err
 	}
-	inst := &nodeInstance{id: spec.id, local: spec.local, typ: spec.typ, name: spec.name, sc: spec.sc, node: node, processing: spec.processing, fr: fr}
+	inst := &nodeInstance{id: spec.id, local: spec.local, typ: spec.typ, name: spec.name, sc: spec.sc, config: spec.config, node: node, processing: spec.processing, fr: fr}
 	inst.lane.inst = inst
 	inst.input, _ = node.(registry.InputNode)
 	inst.ctx, inst.cancel = context.WithCancel(fr.ctx)
@@ -253,8 +258,9 @@ func portIndex(ids []string, port string) int {
 
 // newNodeRuntime builds the registry.NodeRuntime of one instance.
 // The node sees its scope: its local ID, the scope's event bus and flow
-// context, Deliver within the scope, GetNode in the scope and then in the
-// enclosing ones (config nodes of the flow are usable inside a subflow).
+// context, Deliver within the scope, GetNode in the scope, then in the
+// enclosing ones (config nodes of the flow are usable inside a subflow) and
+// then among the shared nodes.
 func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, builtins map[string]string) *registry.NodeRuntime {
 	sc := inst.sc
 	return registry.NewNodeRuntime(registry.RuntimeOptions{
@@ -283,14 +289,7 @@ func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, builtin
 		Lost:     func(n int) { fr.lose(inst, n) },
 		Deliver:  func(target string, msg registry.Msg) bool { return e.deliverLink(fr, sc, target, msg) },
 		FindLink: func(nameOrID string) (string, error) { return e.findLink(fr, sc, nameOrID) },
-		GetNode: func(nodeID string) (registry.Node, bool) {
-			for s := sc; s != nil; s = s.parent {
-				if target, ok := fr.nodes()[s.prefix+nodeID]; ok {
-					return target.node, true
-				}
-			}
-			return nil, false
-		},
+		GetNode:  inst.getNode,
 		Debug: func(out registry.DebugOutput) {
 			e.recordDebug(DebugEvent{
 				FlowID:   fr.id,

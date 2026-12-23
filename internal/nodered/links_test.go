@@ -42,7 +42,7 @@ func TestExportLinksDropsTheFlow(t *testing.T) {
 	flow.Nodes["out"] = &engine.Node{ID: "out", Type: "link out", Config: map[string]interface{}{"links": []interface{}{"x", "b:y"}, "mode": "return"}}
 	flow.Nodes["call"] = &engine.Node{ID: "call", Type: "link call", Config: map[string]interface{}{"links": "b:y", "linkType": "static", "timeout": 2.5}}
 	byID := map[string]Raw{}
-	for _, raw := range Export(flow, nil) {
+	for _, raw := range Export(flow, nil, nil) {
 		byID[str(raw["id"])] = raw
 	}
 	assert.Equal(t, []interface{}{"x", "y"}, byID["out"]["links"])

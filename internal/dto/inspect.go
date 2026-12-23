@@ -4,7 +4,8 @@ import "github.com/GrimbiXcode/Go-RED/internal/engine"
 
 // NodeContainer is the flow or subflow a node lives in.
 type NodeContainer struct {
-	// Kind is "flow" or "subflow".
+	// Kind is "flow", "subflow" or "shared" (the config nodes of all flows;
+	// ID is "_shared").
 	Kind string `json:"kind"`
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -31,7 +32,9 @@ type SearchResponse struct {
 }
 
 // ConfigNode is one config node (GET /api/config-nodes) with the IDs of
-// the nodes in the same flow or subflow that use it.
+// the nodes that use it: in the same flow or subflow, for a shared one
+// anywhere (UsedIn says where). Changed means that a shared one was edited
+// since it was deployed.
 type ConfigNode struct {
 	Container NodeContainer `json:"container"`
 	NodeID    string        `json:"nodeId"`
@@ -39,6 +42,23 @@ type ConfigNode struct {
 	Name      string        `json:"name,omitempty"`
 	Disabled  bool          `json:"disabled,omitempty"`
 	UsedBy    []string      `json:"usedBy"`
+
+	UsedIn  []ConfigNodeUse `json:"usedIn,omitempty"`
+	Changed bool            `json:"changed,omitempty"`
+}
+
+// ConfigNodeUse counts the nodes in a flow or subflow, or among the shared
+// config nodes, that use a shared config node.
+type ConfigNodeUse struct {
+	Container NodeContainer `json:"container"`
+	Nodes     int           `json:"nodes"`
+}
+
+// MoveConfigNodeResponse answers POST and DELETE
+// /api/flows/{id}/nodes/{node}/shared: both drafts after the move.
+type MoveConfigNodeResponse struct {
+	Flow   Flow `json:"flow"`
+	Shared Flow `json:"shared"`
 }
 
 // DeployedFlow answers GET /api/flows/{id}/deployed: the definition the
@@ -64,8 +84,11 @@ type ScheduleResponse struct {
 // ContainerToWire converts an engine container.
 func ContainerToWire(c engine.Container) NodeContainer {
 	kind := "flow"
-	if c.Subflow {
+	switch {
+	case c.Subflow:
 		kind = "subflow"
+	case c.Shared():
+		kind = "shared"
 	}
 	return NodeContainer{Kind: kind, ID: c.ID, Name: c.Name}
 }
@@ -88,7 +111,10 @@ func ConfigNodesToWire(nodes []engine.ConfigNodeInfo) []ConfigNode {
 	for i, n := range nodes {
 		out[i] = ConfigNode{
 			Container: ContainerToWire(n.Container), NodeID: n.Node.ID, Type: n.Node.Type, Name: n.Node.Name,
-			Disabled: n.Node.Disabled, UsedBy: append([]string{}, n.UsedBy...),
+			Disabled: n.Node.Disabled, UsedBy: append([]string{}, n.UsedBy...), Changed: n.Changed,
+		}
+		for _, use := range n.UsedIn {
+			out[i].UsedIn = append(out[i].UsedIn, ConfigNodeUse{Container: ContainerToWire(use.Container), Nodes: use.Nodes})
 		}
 	}
 	return out

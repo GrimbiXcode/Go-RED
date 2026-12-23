@@ -216,7 +216,7 @@ Blank-import the package in `cmd/go-red/main.go` and in
   `OutputsFrom` on a number property gives that many ports (Function's
   `outputs`).
 - Use `WidgetNodeSelect` with `NodeTypes` to reference a config node of the
-  same flow (`mqtt-broker`, `tls-config`, ...), `WidgetDuration` with `Unit`
+  same flow or a shared one (`mqtt-broker`, `tls-config`, ...), `WidgetDuration` with `Unit`
   for times, `WidgetCode` with `Language` for code and templates.
 - `VisibleWhen` hides a property until another one has a matching value.
 - Add a `Help` text in Markdown; the tray and the Info sidebar show it.

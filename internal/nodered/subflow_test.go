@@ -68,7 +68,7 @@ func TestExport_SubflowsRoundTrip(t *testing.T) {
 	result, err := Import([]byte(subflowSample))
 	require.NoError(t, err)
 
-	exported := Export(result.Flows[0], result.Subflows)
+	exported := Export(result.Flows[0], result.Subflows, nil)
 	data, err := json.Marshal(exported)
 	require.NoError(t, err)
 	assert.Equal(t, "subflow", exported[0]["type"], "subflow definitions come first")

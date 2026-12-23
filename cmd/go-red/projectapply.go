@@ -152,11 +152,20 @@ func (s *server) applyChanges(before, files history.Snapshot) error {
 		if err := s.putFlow(flow); err != nil {
 			return invalidProjectError{projectFlows + "/" + flow.ID + ".json", err}
 		}
+		if flow.ID == engine.SharedFlowID {
+			continue // no tab
+		}
 		if err := s.engine.SetFlowOrder(flow.ID, flow.Order); err != nil {
 			return err
 		}
 	}
 	for _, id := range gone[projectFlows] {
+		if id == engine.SharedFlowID { // a version without shared config nodes
+			if err := s.putFlow(dto.Flow{ID: id, Nodes: map[string]dto.Node{}, Connections: []dto.Connection{}}); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := s.engine.DeleteFlow(id); err != nil {
 			return err
 		}

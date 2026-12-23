@@ -544,6 +544,8 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	handle("POST /api/flows/{id}/undeploy", s.handleUndeployFlow)
 	handle("POST /api/deploy", limiter.limit(s.handleDeployAll))
 	handle("GET /api/flows/{id}/export", s.handleExportFlow)
+	handle("POST /api/flows/{id}/nodes/{node}/shared", s.handleShareNode)
+	handle("DELETE /api/flows/{id}/nodes/{node}/shared", s.handleUnshareNode)
 	handle("GET /api/subflows", s.handleGetSubflows)
 	handle("POST /api/subflows", s.handleCreateSubflow)
 	handle("GET /api/subflows/{id}", s.handleGetSubflow)
@@ -768,7 +770,8 @@ func statusForError(err error) int {
 	case errors.Is(err, engine.ErrFlowExists), errors.Is(err, engine.ErrSubflowExists),
 		errors.Is(err, engine.ErrSubflowInUse):
 		return http.StatusConflict
-	case errors.Is(err, engine.ErrFlowNotDeployed), errors.Is(err, engine.ErrConflict):
+	case errors.Is(err, engine.ErrFlowNotDeployed), errors.Is(err, engine.ErrConflict),
+		errors.Is(err, engine.ErrNodeInUse), errors.Is(err, engine.ErrNodeExists):
 		return http.StatusConflict
 	case errors.Is(err, engine.ErrInvalidFlowID), errors.Is(err, engine.ErrUnknownContextStore):
 		return http.StatusBadRequest
@@ -1026,13 +1029,14 @@ func (s *server) handleExportFlow(w http.ResponseWriter, r *http.Request) {
 
 	if r.URL.Query().Get("format") == "node-red" {
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=flow-%s.node-red.json", flowID))
-		writeJSON(w, http.StatusOK, nodered.Export(flow, s.engine.SubflowsUsedBy(flow.Nodes)))
+		used := s.engine.SubflowsUsedBy(flow.Nodes)
+		writeJSON(w, http.StatusOK, nodered.Export(flow, used, s.engine.SharedUsedBy(flow, used)))
 		return
 	}
 
 	// The export carries the schema version so an import by a later build
 	// can run the same migrations as a flow file.
-	// The subflows the flow uses travel with it.
+	// The subflows and shared config nodes the flow uses travel with it.
 	used := s.engine.SubflowsUsedBy(flow.Nodes)
 	subflows := make([]dto.Subflow, len(used))
 	groups := []map[string]*engine.Node{flow.Nodes}
@@ -1040,18 +1044,24 @@ func (s *server) handleExportFlow(w http.ResponseWriter, r *http.Request) {
 		subflows[i] = dto.SubflowToWire(sf)
 		groups = append(groups, sf.Nodes)
 	}
+	var shared []dto.Node
+	for _, n := range s.engine.SharedUsedBy(flow, used) {
+		shared = append(shared, dto.NodeToWire(n))
+	}
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=flow-%s.json", flowID))
 	writeJSON(w, http.StatusOK, struct {
 		SchemaVersion int `json:"schemaVersion"`
 		goREDExport
-	}{state.CurrentSchemaVersion(), goREDExport{Flow: dto.ToWire(flow), Subflows: subflows, Points: s.pointDefinitions(pointsOfNodes(groups...))}})
+	}{state.CurrentSchemaVersion(), goREDExport{Flow: dto.ToWire(flow), Subflows: subflows, SharedNodes: shared, Points: s.pointDefinitions(pointsOfNodes(groups...))}})
 }
 
 // goREDExport is the body of a Go-RED export (besides schemaVersion): the
-// flow, the subflows it uses and their data points.
+// flow, the subflows and shared config nodes it uses and their data points.
 type goREDExport struct {
 	dto.Flow
 	Subflows []dto.Subflow `json:"subflows,omitempty"`
+	// SharedNodes are the shared config nodes, without secrets.
+	SharedNodes []dto.Node `json:"sharedNodes,omitempty"`
 	// Points are the definitions of the data points the nodes use.
 	Points []dto.PointDefinition `json:"points,omitempty"`
 }
@@ -1106,6 +1116,17 @@ func (s *server) handleImportFlow(w http.ResponseWriter, r *http.Request) {
 	for i, sf := range export.Subflows {
 		subflows[i] = dto.SubflowFromWire(sf)
 	}
+	sharedNodes := map[string]*engine.Node{}
+	for _, n := range export.SharedNodes {
+		if n.ID != "" {
+			sharedNodes[n.ID] = dto.NodeFromWire(n.ID, n)
+		}
+	}
+	shared, warnings, err := s.importShared(sharedNodes, []*engine.Flow{flow}, subflows)
+	if err != nil {
+		writeEngineError(w, err)
+		return
+	}
 	importedSubflows, err := s.importSubflows(subflows, []*engine.Flow{flow})
 	if err != nil {
 		writeEngineError(w, err)
@@ -1119,7 +1140,9 @@ func (s *server) handleImportFlow(w http.ResponseWriter, r *http.Request) {
 	s.notify.FlowChanged(flow.ID)
 
 	// The flow is in already, so points that are not valid only warn.
-	warnings := []string{}
+	if warnings == nil {
+		warnings = []string{}
+	}
 	created, kept, err := s.importPoints(export.Points)
 	if err != nil {
 		slog.Warn("data points of an imported flow refused", "flow", flow.ID, "err", err)
@@ -1136,6 +1159,7 @@ func (s *server) handleImportFlow(w http.ResponseWriter, r *http.Request) {
 		"name":       flow.Name,
 		"flows":      []map[string]interface{}{{"flowId": flow.ID, "originalId": originalID, "name": flow.Name}},
 		"subflows":   importedSubflows,
+		"shared":     shared,
 		"warnings":   warnings,
 		"message":    "Flow imported successfully",
 	})
@@ -1180,7 +1204,7 @@ func (s *server) importNodeRED(w http.ResponseWriter, result *nodered.ImportResu
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if len(result.Flows) == 0 && len(result.Subflows) == 0 {
+	if len(result.Flows) == 0 && len(result.Subflows) == 0 && len(result.Shared) == 0 {
 		writeError(w, http.StatusBadRequest, "the export contains no flows")
 		return
 	}
@@ -1201,6 +1225,11 @@ func (s *server) importNodeRED(w http.ResponseWriter, result *nodered.ImportResu
 		nodered.RenameLinkFlows(sf.Nodes, rename)
 	}
 
+	shared, sharedWarnings, err := s.importShared(result.Shared, result.Flows, result.Subflows)
+	if err != nil {
+		writeEngineError(w, err)
+		return
+	}
 	importedSubflows, err := s.importSubflows(result.Subflows, result.Flows)
 	if err != nil {
 		writeEngineError(w, err)
@@ -1223,7 +1252,7 @@ func (s *server) importNodeRED(w http.ResponseWriter, result *nodered.ImportResu
 		s.notify.FlowChanged(flow.ID)
 		imported = append(imported, map[string]interface{}{"flowId": flow.ID, "originalId": originalID, "name": flow.Name})
 	}
-	warnings := result.Warnings
+	warnings := append(result.Warnings, sharedWarnings...)
 	if warnings == nil {
 		warnings = []string{}
 	}
@@ -1232,6 +1261,7 @@ func (s *server) importNodeRED(w http.ResponseWriter, result *nodered.ImportResu
 		"format":   "node-red",
 		"flows":    imported,
 		"subflows": importedSubflows,
+		"shared":   shared,
 		"warnings": warnings,
 		"message":  fmt.Sprintf("%d flow(s) and %d subflow(s) imported from Node-RED", len(imported), len(importedSubflows)),
 	}

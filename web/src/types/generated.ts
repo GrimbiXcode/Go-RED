@@ -175,6 +175,11 @@ export interface SearchResponse {
   more: boolean;
 }
 
+export interface ConfigNodeUse {
+  container: NodeContainer;
+  nodes: number;
+}
+
 export interface ConfigNode {
   container: NodeContainer;
   nodeId: string;
@@ -182,6 +187,8 @@ export interface ConfigNode {
   name?: string;
   disabled?: boolean;
   usedBy: string[];
+  usedIn?: ConfigNodeUse[];
+  changed?: boolean;
 }
 
 export interface DeployedFlow {

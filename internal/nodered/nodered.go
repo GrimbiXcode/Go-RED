@@ -30,6 +30,8 @@ type Raw = map[string]interface{}
 type ImportResult struct {
 	Flows    []*engine.Flow
 	Subflows []*engine.Subflow
+	// Shared are the config nodes of no tab, which every flow can use.
+	Shared   map[string]*engine.Node
 	Warnings []string
 	// Stopped holds the IDs of disabled tabs when the import ran with
 	// Options.StopDisabledTabs; their nodes keep their own disabled flag.
@@ -121,8 +123,8 @@ func (w *warnings) list() []string {
 
 // Import parses a Node-RED export. Every tab becomes a flow and every
 // subflow definition a subflow; nodes become their nodes, "wires" become
-// connections, groups become groups, config nodes are copied into each
-// flow or subflow that references them.
+// connections, groups become groups. Config nodes without a tab are shared by
+// every flow; one of a tab goes there and into whatever else references it.
 func Import(data []byte) (*ImportResult, error) {
 	return ImportWithCredentials(data, nil)
 }
@@ -187,6 +189,12 @@ func ImportWithOptions(data []byte, opts Options) (*ImportResult, error) {
 				im.w.add("subflow %q is used but not part of the export; its instances cannot run", id)
 			}
 			if _, hasWires := raw["wires"]; !hasWires || configTypes[typ] {
+				if typ == "global-config" {
+					if env, _ := raw["env"].([]interface{}); len(env) > 0 {
+						im.w.add("the global environment variables were not imported; set them for each flow or on the server")
+					}
+					continue
+				}
 				im.configs[str(raw["id"])] = raw
 				continue
 			}
@@ -214,7 +222,7 @@ func ImportWithOptions(data []byte, opts Options) (*ImportResult, error) {
 			result.Stopped[id] = true
 			disabled = false
 		}
-		flow.Nodes, flow.Connections = im.container(nodes, disabled)
+		flow.Nodes, flow.Connections = im.container(id, nodes, disabled)
 		flow.Groups = im.convertGroups(im.groups[id], flow.Nodes)
 		result.Flows = append(result.Flows, flow)
 	}
@@ -228,12 +236,11 @@ func ImportWithOptions(data []byte, opts Options) (*ImportResult, error) {
 			build(firstNonEmpty(z, "imported"), "Imported flow", "", false, byZ[z])
 		}
 	}
-	if len(result.Flows) == 0 && len(result.Subflows) == 0 && len(im.configs) > 0 {
-		var nodes []Raw
-		for _, id := range sortedKeys(im.configs) {
-			nodes = append(nodes, im.configs[id])
+	result.Shared = map[string]*engine.Node{}
+	for _, id := range sortedKeys(im.configs) {
+		if im.isShared(id) {
+			result.Shared[id] = convertNode(im.configs[id], im.w)
 		}
-		build("imported", "Imported configuration", "", false, nodes)
 	}
 
 	qualifyLinks(result, im.w)
@@ -250,9 +257,15 @@ type importer struct {
 	groups  map[string][]Raw
 }
 
-// container converts the nodes of one tab or subflow, their wires and the
-// config nodes they reference.
-func (im *importer) container(raws []Raw, disabled bool) (map[string]*engine.Node, []engine.NodeConnection) {
+// isShared reports whether id is a config node of no tab and no subflow.
+func (im *importer) isShared(id string) bool {
+	cfg, ok := im.configs[id]
+	return ok && str(cfg["z"]) == ""
+}
+
+// container converts the nodes of the tab or subflow z, their wires, its
+// config nodes and those of others that they reference.
+func (im *importer) container(z string, raws []Raw, disabled bool) (map[string]*engine.Node, []engine.NodeConnection) {
 	nodes := map[string]*engine.Node{}
 	refs := map[string]bool{}
 	for _, raw := range raws {
@@ -285,6 +298,11 @@ func (im *importer) container(raws []Raw, disabled bool) (map[string]*engine.Nod
 		}
 		im.addConfig(cfg, nodes)
 	}
+	for _, id := range sortedKeys(im.configs) {
+		if z != "" && str(im.configs[id]["z"]) == z {
+			im.addConfig(im.configs[id], nodes)
+		}
+	}
 	return nodes, conns
 }
 
@@ -292,7 +310,7 @@ func (im *importer) container(raws []Raw, disabled bool) (map[string]*engine.Nod
 // know, the config nodes it refers to in turn (a dashboard group its tab).
 func (im *importer) addConfig(cfg Raw, nodes map[string]*engine.Node) {
 	id := str(cfg["id"])
-	if _, exists := nodes[id]; exists {
+	if _, exists := nodes[id]; exists || im.isShared(id) {
 		return
 	}
 	node := convertNode(cfg, im.w)
@@ -318,30 +336,18 @@ func (im *importer) unknownRefs(config map[string]interface{}, refs map[string]b
 	}
 }
 
-// Export renders a flow as a Node-RED export: the definitions of the
-// subflows it uses (each followed by its nodes and groups), then a tab
-// element followed by the flow's groups and nodes with "wires". subflows
-// must hold every subflow the flow uses, also through other subflows.
-func Export(flow *engine.Flow, subflows []*engine.Subflow) []Raw {
-	outputs := map[string]int{}
-	for _, sf := range subflows {
-		outputs[engine.SubflowTypePrefix+sf.ID] = len(sf.Outputs)
-	}
-	var out []Raw
-	for _, sf := range subflows {
-		out = append(out, exportSubflow(sf))
-		out = append(out, exportGroups(sf.ID, sf.Groups)...)
-		out = append(out, exportNodes(sf.ID, sf.Nodes, sf.Connections, sf.Groups, outputs)...)
-	}
-	out = append(out, Raw{
-		"id":       flow.ID,
-		"type":     "tab",
-		"label":    flow.Name,
-		"disabled": false,
-		"info":     flow.Description,
-	})
-	out = append(out, exportGroups(flow.ID, flow.Groups)...)
-	return append(out, exportNodes(flow.ID, flow.Nodes, flow.Connections, flow.Groups, outputs)...)
+// Export renders a flow as a Node-RED export: the shared config nodes and the
+// definitions of the subflows it uses (each followed by its nodes and
+// groups), then a tab element followed by the flow's groups and nodes with
+// "wires". subflows and shared must hold everything the flow uses, also
+// through others.
+func Export(flow *engine.Flow, subflows []*engine.Subflow, shared []*engine.Node) []Raw {
+	return ExportAll([]*engine.Flow{flow}, subflows, shared, nil)
+}
+
+// isConfig reports whether node is a config node in Node-RED.
+func isConfig(node *engine.Node) bool {
+	return configTypes[node.Type] || boolean(node.Config[unknownConfigKey])
 }
 
 // exportNodes renders the nodes of a tab or subflow z.
@@ -366,14 +372,16 @@ func exportNodes(z string, nodes map[string]*engine.Node, conns []engine.NodeCon
 		if node.Type == "e-mail" {
 			raw["dname"] = node.Name
 		}
-		if !configTypes[node.Type] && !boolean(node.Config[unknownConfigKey]) {
+		if z != "" {
 			raw["z"] = z
+		}
+		if node.Disabled {
+			raw["d"] = true
+		}
+		if !isConfig(node) {
 			raw["x"] = node.X + offsetX
 			raw["y"] = node.Y + offsetY
 			raw["wires"] = wiresOf(node, conns, outputs)
-			if node.Disabled {
-				raw["d"] = true
-			}
 			if g, ok := groupOf[id]; ok {
 				raw["g"] = g
 			}

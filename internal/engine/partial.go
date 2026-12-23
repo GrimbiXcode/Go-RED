@@ -47,6 +47,9 @@ func (e *FlowEngine) DeployFlowMode(flowID string, mode DeployMode) error {
 	if !ok {
 		return fmt.Errorf("%w: %s", ErrFlowNotFound, flowID)
 	}
+	if flowID == SharedFlowID {
+		return e.deploySharedLocked(mode == DeployFull)
+	}
 	if mode == DeployNodes {
 		if fr, running := e.active[flowID]; running && e.canRedeployNodesLocked(fr, def) {
 			return e.redeployNodesLocked(fr, def)
@@ -96,15 +99,28 @@ func (e *FlowEngine) redeployNodesLocked(fr *flowRuntime, def *Flow) error {
 		node, err := errPlan(err)
 		return fmt.Errorf("%w %s: %v", ErrNodeInit, node, err)
 	}
-	sw, err := fr.prepareSwap(snapshot, g, changedNodes(fr.def, snapshot, g.nodes, fr.nodes()))
+	shared, err := e.prepareSharedLocked(e.sharedForLocked(def), false, fr.id)
 	if err != nil {
+		return err
+	}
+	var users map[string]bool
+	if shared != nil {
+		users = fr.dependents(shared.affected)
+	}
+	sw, err := fr.prepareSwap(snapshot, g, changedNodes(fr.def, snapshot, g.nodes, fr.nodes(), users))
+	if err != nil {
+		shared.abandon()
 		slog.Warn("deploy of modified nodes failed, flow unchanged", "flow", fr.id, "err", err)
 		return err
 	}
 	sw.retire(e.stopTimeout())
+	shared.apply()
 	nodes, flows := contextIDs(snapshot, nil)
 	e.cleanContexts(fr.id, nodes, flows)
 	sw.install()
+	if shared != nil {
+		e.renewOutdatedLocked("")
+	}
 
 	def.Status = FlowStatusActive
 	def.DeployedAt = time.Now().UTC()
@@ -145,7 +161,7 @@ func (fr *flowRuntime) prepareSwap(snapshot *Flow, g planned, changed map[string
 		inst, err := fr.newInstance(snapshot, spec)
 		if err != nil {
 			sw.abandon()
-			return nil, fmt.Errorf("%w %s: %v", ErrNodeInit, spec.id, err)
+			return nil, &initError{spec.id, err}
 		}
 		sw.next[spec.id], sw.fresh[spec.id] = inst, inst
 	}
@@ -156,6 +172,15 @@ func (fr *flowRuntime) prepareSwap(snapshot *Flow, g planned, changed map[string
 	}
 	return sw, nil
 }
+
+// initError is an ErrNodeInit that names the node (its full ID).
+type initError struct {
+	node string
+	err  error
+}
+
+func (e *initError) Error() string   { return fmt.Sprintf("%v %s: %v", ErrNodeInit, e.node, e.err) }
+func (e *initError) Is(t error) bool { return t == ErrNodeInit }
 
 // abandon drops the prepared instances: the flow stays as it is.
 func (sw *nodeSwap) abandon() {
@@ -215,14 +240,15 @@ func (sw *nodeSwap) install() {
 // changedNodes returns the IDs among specs that need a new instance: nodes
 // that did not run before, nodes whose type, name or config changed, and
 // nodes whose config refers to such a node or to one that is gone (a
-// config node such as a broker, a link target), transitively.
-func changedNodes(old, next *Flow, specs []nodeSpec, running map[string]*nodeInstance) map[string]bool {
+// config node such as a broker, a link target), transitively. users change
+// for another reason: they use a shared config node that does.
+func changedNodes(old, next *Flow, specs []nodeSpec, running map[string]*nodeInstance, users map[string]bool) map[string]bool {
 	changed := map[string]bool{}
 	for i := range specs {
 		id := specs[i].id
 		o, wasThere := old.Nodes[id]
 		n := next.Nodes[id]
-		if _, ran := running[id]; !ran || !wasThere || o.Type != n.Type || o.Name != n.Name || o.Processing != n.Processing || !reflect.DeepEqual(o.Config, n.Config) {
+		if _, ran := running[id]; !ran || !wasThere || users[id] || o.Type != n.Type || o.Name != n.Name || o.Processing != n.Processing || !reflect.DeepEqual(o.Config, n.Config) {
 			changed[id] = true
 		}
 	}
@@ -318,7 +344,8 @@ type DeployResult struct {
 // DeployFlows deploys the flows meant to run: those running and those
 // whose last deploy failed, in tab order. With changedOnly it takes only
 // those with changes since their last deploy (and the failed ones). Each
-// flow deploys in mode; a failure does not stop the others.
+// flow deploys in mode; a failure does not stop the others. The shared config
+// nodes come first, if they changed.
 func (e *FlowEngine) DeployFlows(changedOnly bool, mode DeployMode) []DeployResult {
 	var ids []string
 	for _, def := range e.GetAllFlows() {
@@ -330,6 +357,12 @@ func (e *FlowEngine) DeployFlows(changedOnly bool, mode DeployMode) []DeployResu
 			continue
 		}
 		ids = append(ids, def.ID)
+	}
+	e.mu.RLock()
+	shared := !changedOnly && len(e.flows[SharedFlowID].Nodes) > 0 || len(e.changedSharedLocked()) > 0
+	e.mu.RUnlock()
+	if shared {
+		ids = slices.Insert(ids, 0, SharedFlowID)
 	}
 	results := make([]DeployResult, 0, len(ids))
 	for _, id := range ids {
