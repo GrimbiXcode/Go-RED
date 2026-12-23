@@ -301,3 +301,35 @@ func TestDeployNodes_KeepsTheMessagesWaitingForAReplacedNode(t *testing.T) {
 		})
 	}
 }
+
+// The message a node is just handling when a deploy replaces it goes on to
+// the next node.
+func TestDeployNodes_AReplacedNodePassesOnWhatItHasInHand(t *testing.T) {
+	reg := registry.NewNodeRegistry()
+	entered, leave := make(chan struct{}), make(chan struct{})
+	register(t, reg, "slow", oneInOneOut, func() registry.Node {
+		return funcNode{receive: func(_ context.Context, msg registry.Msg, out registry.Output) error {
+			entered <- struct{}{}
+			<-leave
+			out.Send(0, msg)
+			return nil
+		}}
+	})
+	sink := &captureSinkNode{}
+	registerSink(t, reg, "sink", sink)
+	e := newTestEngine(reg)
+	t.Cleanup(func() { _ = e.Stop() })
+	f := newFlow("p", map[string]string{"a": "slow", "end": "sink"}, wire("a", "output", "end"))
+	require.NoError(t, e.Deploy(f))
+	require.NoError(t, e.InjectMessage("p", "a", registry.Msg{"n": 1}))
+	<-entered
+	old := runtimeOf(e, "p").nodes()["a"]
+	update(t, e, func(f *Flow) { f.Nodes["a"].Name = "new" })
+	done := make(chan error, 1)
+	go func() { done <- e.DeployFlowMode("p", DeployNodes) }()
+	<-old.ctx.Done()
+	close(leave)
+	require.NoError(t, <-done)
+	assert.Equal(t, 1, sink.waitFor(t, 1)[0]["n"])
+	assert.Zero(t, e.MessagesDropped())
+}

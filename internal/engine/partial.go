@@ -276,9 +276,9 @@ func refersTo(v any, ids map[string]bool) bool {
 }
 
 // retire stops one instance while its flow keeps running: it takes no
-// more messages and sends nothing, its context ends, and once Start and
-// running Receive calls returned (bounded by timeout) its event handlers
-// are removed and it is closed.
+// more messages, its context ends, and once Start and running Receive calls
+// returned (bounded by timeout), and so sent what they had to, it sends
+// nothing any more, its event handlers are removed and it is closed.
 func (fr *flowRuntime) retire(inst *nodeInstance, timeout time.Duration) {
 	inst.mu.Lock()
 	inst.retired = true
@@ -287,7 +287,6 @@ func (fr *flowRuntime) retire(inst *nodeInstance, timeout time.Duration) {
 		close(inst.idle)
 	}
 	inst.mu.Unlock()
-	inst.wires.Store(nil)
 	inst.cancel()
 
 	deadline := time.NewTimer(timeout)
@@ -305,6 +304,7 @@ wait:
 			break wait
 		}
 	}
+	inst.wires.Store(nil) // whatever it had in hand is passed on by now
 	inst.rt.Unsubscribe()
 	closeNode(fr.id, inst)
 }
