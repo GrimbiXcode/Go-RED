@@ -898,13 +898,19 @@ fails answers it; the flow never sees it:
 |---|---|---|
 | no endpoint has this method and path | `404` | – |
 | the endpoint has no profile and `httpNodes.allowAnonymous` does not cover it | `403` | `closed` |
-| browser's `Origin` (WebSocket only): same host or in the listener's list | `403` | `origin` |
+| a page of another website sends it, and the listener does not name that site (see below) | `403` | `origin` |
 | caller's address is in the profile's list | `403` | `address` |
-| credentials; too many wrong passwords; the login service cannot be reached | `401`, `429`, `503` | `credentials`, `rate`, `unavailable` |
+| credentials; too many wrong passwords, or, with a rate limit, wrong credentials; the login service cannot be reached | `401`, `429`, `503` | `credentials`, `rate`, `unavailable` |
 | `roles`, and `subjectParam`: the path parameter that must hold the caller's name | `403` | `role` |
 | the profile's requests per second, per caller | `429` | `rate` |
-| size and time of the body | `413`, `408` | `body` |
+| size and time of the body; a WebSocket message over the limit ends the connection (`1009`) | `413`, `408` | `body` |
 | content type, form or JSON, `schema` | `415`, `400`, `422` | `body` |
+
+Pages of other websites are recognized by `Origin` and `Sec-Fetch-Site`; other
+clients send neither. They are refused for WebSockets and for every method but
+`GET`, `HEAD` and `OPTIONS`. These are refused only if the profile uses
+passwords or client certificates, which browsers add by themselves, and the
+request is not a link somebody followed.
 
 `422` lists the problems: `{"error", "problems": [{"path", "message"}]}`.
 Every other refusal gives no reason away; the server's log has it.

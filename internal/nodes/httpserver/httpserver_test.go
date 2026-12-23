@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +36,8 @@ func withPolicy(t *testing.T, p Policy) {
 type fakeProfile struct {
 	anonymous bool
 	limiter   *Limiter
+	refused   *Limiter
+	browser   bool
 	addresses []netip.Prefix
 	scopes    []string
 }
@@ -52,9 +55,12 @@ func (f *fakeProfile) Authenticate(_ context.Context, r *Request) (*Identity, er
 	}
 	return &Identity{Method: "fake", Subject: user, Scopes: f.scopes}, nil
 }
-func (f *fakeProfile) Allow(key string) bool   { return f.limiter.Allow(key) }
-func (f *fakeProfile) Challenge() string       { return "Fake" }
-func (f *fakeProfile) SecretHeaders() []string { return []string{"X-User"} }
+func (f *fakeProfile) Allow(key string) bool      { return f.limiter.Allow(key) }
+func (f *fakeProfile) Failed(client string)       { f.refused.Allow(client) }
+func (f *fakeProfile) Blocked(client string) bool { return !f.refused.Has(client) }
+func (f *fakeProfile) BrowserCredentials() bool   { return f.browser }
+func (f *fakeProfile) Challenge() string          { return "Fake" }
+func (f *fakeProfile) SecretHeaders() []string    { return []string{"X-User"} }
 
 func freePort(t *testing.T) int {
 	t.Helper()
@@ -287,6 +293,7 @@ func TestCORS(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	resp, _ = call(t, m, "POST", "/cors", ask, "")
 	assert.Empty(t, resp.Header.Get("Access-Control-Allow-Origin"))
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
 }
 
 func TestAWebSocketChecksTheOrigin(t *testing.T) {
@@ -375,4 +382,107 @@ func TestLimiter(t *testing.T) {
 
 	assert.Equal(t, ClientKey(netip.MustParseAddr("2001:db8::1")), ClientKey(netip.MustParseAddr("2001:db8::ffff")))
 	assert.NotEqual(t, ClientKey(netip.MustParseAddr("192.0.2.1")), ClientKey(netip.MustParseAddr("192.0.2.2")))
+}
+
+func TestPagesOfOtherSites(t *testing.T) {
+	withPolicy(t, Policy{AllowAnonymous: []string{"*"}})
+	l := &Listener{Port: freePort(t), AllowedOrigins: []string{"https://app.example"}}
+	browser := &fakeProfile{browser: true}
+	form := mount(t, Endpoint{Method: "POST", Path: "/form", Listener: l})
+	open := mount(t, Endpoint{Path: "/open", Listener: l})
+	closed := mount(t, Endpoint{Path: "/password", Listener: l, Profile: browser})
+	key := mount(t, Endpoint{Path: "/key", Listener: l, Profile: &fakeProfile{}})
+
+	const evil, app = "https://evil.example", "https://app.example"
+	for _, tt := range []struct {
+		m                        *Mounted
+		origin, site, mode, dest string
+		want                     int
+	}{
+		{form, "", "", "", "", 200}, // not a browser
+		{form, evil, "", "", "", 403},
+		{form, evil, "cross-site", "navigate", "document", 403},
+		{form, "null", "cross-site", "navigate", "iframe", 403},
+		{form, app, "cross-site", "cors", "empty", 200},
+		{form, "http://" + form.server.addr, "", "", "", 200},
+		{form, "https://behind.a.proxy", "same-origin", "cors", "empty", 200},
+		{form, "http://other.port:1", "same-site", "cors", "empty", 403},
+		{open, "", "cross-site", "no-cors", "image", 200},
+		{closed, "", "cross-site", "no-cors", "image", 403},
+		{closed, "", "cross-site", "navigate", "iframe", 403},
+		{closed, "", "cross-site", "navigate", "document", 200}, // a link
+		{closed, "", "none", "navigate", "document", 200},
+		{closed, app, "cross-site", "cors", "empty", 200},
+		{key, "", "cross-site", "no-cors", "image", 200},
+	} {
+		header := map[string]string{"X-User": "anna", "Origin": tt.origin, "Sec-Fetch-Site": tt.site, "Sec-Fetch-Mode": tt.mode, "Sec-Fetch-Dest": tt.dest}
+		resp, _ := call(t, tt.m, tt.m.ep.Method, tt.m.fullPath, header, "")
+		assert.Equal(t, tt.want, resp.StatusCode, "%s %+v", tt.m.fullPath, header)
+	}
+}
+
+func TestWrongCredentialsCount(t *testing.T) {
+	m := mount(t, Endpoint{Path: "/guess", Profile: &guarded{fakeProfile{refused: NewLimiter(0.001, 2)}}})
+	status := func(user string) int {
+		resp, _ := call(t, m, "GET", "/guess", map[string]string{"X-User": user}, "")
+		return resp.StatusCode
+	}
+	for range 5 {
+		assert.Equal(t, 401, status(""), "no credentials are no guess")
+	}
+	assert.Equal(t, 401, status("wrong"))
+	assert.Equal(t, 200, status("anna"))
+	assert.Equal(t, 401, status("wrong"))
+	assert.Equal(t, 429, status("wrong"))
+	assert.Equal(t, 429, status("anna"), "a lucky guess does not count either")
+}
+
+// guarded tells missing from wrong credentials.
+type guarded struct{ fakeProfile }
+
+func (g *guarded) Authenticate(ctx context.Context, r *Request) (*Identity, error) {
+	switch r.Header.Get("X-User") {
+	case "":
+		return nil, NoCredentials("nobody")
+	case "wrong":
+		return nil, Denied("wrong")
+	}
+	return g.fakeProfile.Authenticate(ctx, r)
+}
+
+func TestARefusedBodyDoesNotHoldTheConnection(t *testing.T) {
+	m := mount(t, Endpoint{Method: "POST", Path: "/unread", Profile: &fakeProfile{}})
+	for _, path := range []string{"/unread", "/nowhere"} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			conn, err := net.Dial("tcp", m.server.addr)
+			require.NoError(t, err)
+			defer conn.Close()
+			_, _ = io.WriteString(conn, "POST "+path+" HTTP/1.1\r\nHost: x\r\nContent-Length: 500\r\n\r\nab")
+			_ = conn.SetReadDeadline(time.Now().Add(unreadTimeout + 5*time.Second))
+			data, err := io.ReadAll(conn)
+			assert.NoError(t, err, "the server closes it")
+			assert.Contains(t, string(data), "HTTP/1.1 40")
+		})
+	}
+}
+
+func TestLimiterKeepsWhoIsBlocked(t *testing.T) {
+	now := time.Unix(1000, 0)
+	l := NewLimiter(0.1, 10)
+	l.now = func() time.Time { return now }
+	for range 10 {
+		l.Allow("bob")
+	}
+	long := strings.Repeat("x", 1<<20)
+	for i := range 3 * maxBuckets {
+		l.Allow(strconv.Itoa(i))
+	}
+	l.Allow(long)
+	assert.False(t, l.Has("bob"), "other names do not push it out")
+	assert.LessOrEqual(t, len(l.buckets), maxBuckets)
+	for key := range l.buckets {
+		require.LessOrEqual(t, len(key), maxKeyLength)
+	}
+	assert.True(t, l.Has(long))
 }
