@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/modbusdevice"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/websocketclient"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
@@ -96,6 +97,15 @@ func TestNodesConnectOnlyToReleasedTargets(t *testing.T) {
 	defer c.Close()
 	assert.ErrorIs(t, c.Refused(), hostguard.ErrTargetNotReleased)
 	assert.ErrorIs(t, c.Send([]byte("x"), true), hostguard.ErrTargetNotReleased)
+
+	for _, connection := range []string{"tcp", "rtu-tcp"} {
+		m := &modbusdevice.Node{}
+		require.NoError(t, m.SetConfig(map[string]any{"connection": connection, "host": "127.0.0.1", "port": float64(port)}))
+		require.NoError(t, m.Open(registry.NewNodeRuntime(registry.RuntimeOptions{})))
+		_, _, err := m.ReadRange(context.Background(), modbusdevice.Range{Area: "holding", Count: 1})
+		assert.ErrorIs(t, err, hostguard.ErrTargetNotReleased)
+		require.NoError(t, m.Close())
+	}
 
 	select {
 	case what := <-reached:
