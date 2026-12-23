@@ -13,7 +13,7 @@ path. Components export only named symbols (no default exports).
 | `FlowEditor.tsx` | The page. Reads `:flowId` or `:subflowId`, selects the flow or subflow (with a subflow open: `SubflowBar` above the canvas, the deploy button deploys all modified flows, no export, back returns to the last flow), wires the palette's subflow actions (new, edit, delete with confirm; a subflow still in use is not deleted and the toast names its users), composes `Header`, `FlowTabs`, `NodePalette`, `FlowCanvas` (inside `ReactFlowProvider`), `SidebarTabs` with `Sidebar` and `DebugPanel`, `NodeEditTray`, `StatusBar`, `ExportModal`, `ImportModal`, `ShortcutHelp`, `NoFlowsState`; mounts `useEditorShortcuts`; on tray save prunes wires to removed output ports (`schema/ports`). |
 | `Header.tsx` | Top bar: deploy, deploy all, stop, undo/redo, export/import and the main menu (Escape closes it); shows the connection only while there is none. Props-driven (`HeaderProps`); `GoRedMark` is the logo. `FlowEditor` passes `modifiedFlows` (count of `selectModifiedOtherFlows`) and wires deploy all to `flowStore.deployAll`. |
 | `FlowTabs.tsx` | Flow tabs: click selects, double-click renames inline, drag reorders (`reorderFlows`), right-click menu (rename, duplicate, delete); the store's `isSummaryModified(flow)` drives the dirty dot. |
-| `StatusBar.tsx` | Bottom bar: `WebSocketStatus`, `ProjectStatusButton`, save state (`save-state` with `data-state`), node and connection counts. |
+| `StatusBar.tsx` | Bottom bar: `WebSocketStatus`, `ProjectStatusButton`, `OpenServerHint`, save state (`save-state` with `data-state`), node and connection counts. |
 | `SidebarTabs.tsx` | Right-hand icon strip plus panel; clicking the active tab collapses the panel. Exports `InfoTabIcon`, `DebugTabIcon`. |
 | `Sidebar.tsx` | The Info tab: flow details, or the selected node's details, status, counters, settings (`settingsRows`), description and help (`renderMarkdown`). |
 | `DebugPanel.tsx` | The Debug tab: live feed from `runtimeStore` with node/text filter, pause and clear; exports `formatPayload`, `filterDebug`, `DebugEntry`. |
@@ -22,6 +22,8 @@ path. Components export only named symbols (no default exports).
 | `PointsPanel.tsx` | The Data points tab: every data point with its value (read every 3 s while the tab is open) and the nodes and dashboards that use it; edits the settings in a tray, deletes after a question. |
 | `EmptyStates.tsx` | `NoFlowsState` (create or import) and the empty-flow illustration. |
 | `ToastNotification.tsx` | `ToastHost` renders `notificationStore` toasts at the bottom center, with their links (`toast-link`) and actions (`toast-action`). |
+| `SignIn.tsx` | What pages mount for a missing login: `SetupDialog` while the server is locked without users (`GET /auth/setup`), else `TokenPrompt`. |
+| `SetupDialog.tsx`, `OpenServerHint.tsx` | Creates the first user (`lib/setup.ts`), with the code from the log where the server wants it; the hint in the status bar of a server without a login opens it. |
 | `TokenPrompt.tsx` | Dialog shown while `useAuthStore.required`: user name and password when `GET /auth/login` offers credentials, else the static token (with users, a link switches); checks a token with `GET /api/me` before it stores it, then reloads. The dashboard page adds pairing (`pairing`). |
 | `WebSocketStatus.tsx` | Connection dot or label from `useConnectionState()`. |
 

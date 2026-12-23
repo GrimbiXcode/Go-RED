@@ -409,8 +409,21 @@ shows no value as current.
 
 ## Authentication and origins
 
-Without configuration the server accepts unauthenticated requests from its
-own origin only: a browser request or WebSocket handshake whose `Origin`
+Without access protection the server listens on this computer only and
+answers requests without a login if they name it `localhost` (or a loopback
+address) and carry no header of a proxy; others get `403`. Told to listen on
+the network (`-host`), it needs a login that does not exist yet:
+
+| Endpoint | Request | Response |
+|---|---|---|
+| `GET /auth/setup` | – | `SetupInfo`: `state` is `none` (a login exists, or `noAuth`), `open` (this computer only) or `required` (locked) |
+| `POST /auth/setup` | `SetupRequest`; `code` from the server's log in the state `required` | creates the first user, who may do everything, and answers like `POST /auth/token`. `403` wrong code, `409` there is a user already, `422` name or password not usable, `429` after a few attempts |
+
+Both are public. From the first user on every request needs a login; open
+WebSockets are closed. `docs/CONFIGURATION.md` (*Who can reach the server*)
+has the whole table.
+
+The server accepts browser requests from its own origin only: a browser request or WebSocket handshake whose `Origin`
 host differs from the request `Host` is refused (`403 origin not allowed`),
 which keeps a page on another site from deploying or importing anything
 with a cross-site request. `-allowed-origins` (or `GORED_ALLOWED_ORIGINS`,
@@ -437,7 +450,8 @@ it once, and sends it on every request and handshake.
 ### Users
 
 `adminAuth` in the config file (YAML only) adds users, as Node-RED's
-setting of the same name does:
+setting of the same name does. It replaces the users created with
+`POST /auth/setup` or `-set-admin` (`<dataDir>/.users.json`):
 
 ```yaml
 adminAuth:
@@ -559,11 +573,12 @@ over the limit the answer is `429` with `Retry-After: 1`.
 | `go_goroutines`, `process_start_time_seconds` | – | process health |
 
 Server configuration comes from, in rising precedence, the defaults, a YAML
-file (`-config go-red.yaml` or `GORED_CONFIG`; keys `port`, `dataDir`,
+file (`-config go-red.yaml` or `GORED_CONFIG`; keys `port`, `host`, `noAuth`, `tls`, `dataDir`,
 `webDir`, `maxInflight`, `maxMessages`, `logLevel`,
 `authToken`, `allowedOrigins`, `rateLimit`, `backupKeep`, `backupInterval`,
 `credentialSecret`, `contextStorage`, `contextFlushInterval`, `adminAuth`, `extensions` (`docs/EXTENSIONS.md`); unknown keys are an error), `GORED_*` environment variables
-(`GORED_PORT`, `GORED_DATA_DIR`, `GORED_WEB_DIR`, `GORED_MAX_INFLIGHT`,
+(`GORED_PORT`, `GORED_HOST`, `GORED_NO_AUTH`, `GORED_TLS_CERT`,
+`GORED_TLS_KEY`, `GORED_TLS_SELF_SIGNED`, `GORED_DATA_DIR`, `GORED_WEB_DIR`, `GORED_MAX_INFLIGHT`,
 `GORED_MAX_MESSAGES`, `GORED_LOG_LEVEL`,
 `GORED_AUTH_TOKEN`, `GORED_ALLOWED_ORIGINS`, `GORED_RATE_LIMIT`,
 `GORED_BACKUP_KEEP`, `GORED_BACKUP_INTERVAL`, `GORED_CREDENTIAL_SECRET`,

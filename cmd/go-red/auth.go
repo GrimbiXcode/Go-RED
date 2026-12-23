@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
@@ -73,7 +74,7 @@ func tokenFromRequest(r *http.Request) string {
 // for probes, and the endpoints to log in or pair a device.
 func isPublicPath(p string) bool {
 	switch p {
-	case "/api/health", "/api/version", "/auth/login", "/auth/token", "/auth/revoke", "/auth/device", "/auth/device/token":
+	case "/api/health", "/api/version", "/auth/login", "/auth/setup", "/auth/token", "/auth/revoke", "/auth/device", "/auth/device/token":
 		return true
 	}
 	return false
@@ -127,23 +128,27 @@ func identityOf(r *http.Request) (identity, bool) {
 // any token, with the anonymous permission (adminAuth default). What the
 // permission does not allow (allowed) is 403.
 type authenticator struct {
-	static    []byte
-	users     *adminauth.Users
+	static []byte
+	// users is empty until the first one is created (setup).
+	users     atomic.Pointer[adminauth.Users]
+	setup     *setup // nil unless the server started without protection
 	sessions  *adminauth.Sessions
 	devices   *adminauth.Devices
 	anonymous adminauth.Permission
 }
 
-// newAuthenticator returns nil when neither a token nor users are set.
+// newAuthenticator returns nil when neither a token nor users are set and
+// none can be created.
 func newAuthenticator(opts routerOptions) *authenticator {
-	if opts.AuthToken == "" && opts.Users == nil {
+	if opts.AuthToken == "" && opts.Users == nil && opts.Setup == nil {
 		return nil
 	}
-	a := &authenticator{users: opts.Users, sessions: opts.Sessions, devices: opts.Devices, anonymous: opts.AnonymousPermission}
+	a := &authenticator{setup: opts.Setup, sessions: opts.Sessions, devices: opts.Devices, anonymous: opts.AnonymousPermission}
+	a.users.Store(opts.Users)
 	if opts.AuthToken != "" {
 		a.static = []byte(opts.AuthToken)
 	}
-	if a.users != nil && a.sessions == nil {
+	if (opts.Users != nil || opts.Setup != nil) && a.sessions == nil {
 		a.sessions, _ = adminauth.OpenSessions("", 0)
 	}
 	if a.devices == nil {
@@ -223,7 +228,7 @@ func (a *authenticator) middleware(next http.Handler) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !isProtectedRequest(r) {
+		if !a.guarded() || !isProtectedRequest(r) {
 			next.ServeHTTP(w, r)
 			return
 		}

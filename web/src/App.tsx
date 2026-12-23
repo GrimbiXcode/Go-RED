@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { FlowEditor } from './components/FlowEditor';
 import { ToastHost } from './components/ToastNotification';
-import { TokenPrompt } from './components/TokenPrompt';
+import { SignIn } from './components/SignIn';
 import { StyleGuide } from './pages/StyleGuide';
 import { leaveEditorIfClosed } from './lib/access';
 import { bindServerEvents } from './store/bindServerEvents';
@@ -21,7 +21,7 @@ function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <ToastHost />
-      <TokenPrompt />
+      <SignIn />
     </div>
   );
 }

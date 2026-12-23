@@ -51,6 +51,7 @@ Loaded before every file:
 | `flowCanvas.test.tsx` | `flowNodeToCanvasNode`, `connectionToEdge`, `mergeCanvasNodes` |
 | `dashboard.test.tsx` | the dashboard page: conditions, connection (silence, reconnect), tiles, headline |
 | `showOnDashboard.test.tsx` | the quick action and `PointSettings` in the tray |
+| `setup-access.test.tsx` | `SignIn`, `SetupDialog`, `OpenServerHint` against a fake `/auth/setup` |
 | `auth.test.tsx` | token storage, headers and subprotocols; `TokenPrompt` with a token and with user name and password (wrong password, switch, sign out) |
 
 ## Patterns

@@ -256,6 +256,14 @@ func (h *Hub) removeClient(client *Client) {
 	}
 }
 
+// DisconnectAll closes every connection; clients that still may connect
+// come back.
+func (h *Hub) DisconnectAll() {
+	for _, client := range h.GetClients() {
+		h.removeClient(client)
+	}
+}
+
 // Broadcast sends a message to all connected clients
 func (h *Hub) Broadcast(messageType MessageType, data interface{}) {
 	h.enqueueBroadcast("", messageType, data)

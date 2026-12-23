@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -28,6 +29,14 @@ import (
 type Config struct {
 	// Port is the TCP port the HTTP server listens on.
 	Port int `yaml:"port"`
+	// Host is the address the server listens on. Empty means all of them if
+	// a login is needed, and this computer only if not (setup.go).
+	Host string `yaml:"host"`
+	// NoAuth leaves the server open to everybody who reaches it, for one
+	// behind a proxy that asks for a login.
+	NoAuth bool `yaml:"noAuth"`
+	// TLS encrypts the server's port.
+	TLS TLSConfig `yaml:"tls"`
 	// DataDir holds the persisted flows (and their backups and quarantine).
 	DataDir string `yaml:"dataDir"`
 	// WebUIDir, when set, serves the editor from that directory instead of
@@ -86,6 +95,9 @@ type Config struct {
 	// password from standard input, print its bcrypt hash for adminAuth and
 	// exit.
 	HashPassword bool `yaml:"-"`
+	// SetAdmin, set only on the command line, makes the server read a
+	// password from standard input, store it for this user and exit.
+	SetAdmin string `yaml:"-"`
 	// File is the config file the values came from, empty without one.
 	File string `yaml:"-"`
 }
@@ -232,14 +244,19 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	// keeps what file and environment said.
 	fs := flag.NewFlagSet("go-red", flag.ContinueOnError)
 	fs.SetOutput(flagOutput)
-	fs.String("config", file, "YAML config file (keys: port, dataDir, webDir, maxInflight, maxMessages, logLevel, authToken, allowedOrigins, rateLimit, backupKeep, backupInterval, credentialSecret, contextStorage, contextFlushInterval, adminAuth, extensions, httpNodes)")
+	fs.String("config", file, "YAML config file (keys: port, host, noAuth, tls, dataDir, webDir, maxInflight, maxMessages, logLevel, authToken, allowedOrigins, rateLimit, backupKeep, backupInterval, credentialSecret, contextStorage, contextFlushInterval, adminAuth, extensions, httpNodes)")
 	fs.IntVar(&cfg.Port, "port", cfg.Port, "Port to listen on")
+	fs.StringVar(&cfg.Host, "host", cfg.Host, "Address to listen on, e.g. 0.0.0.0 or localhost (empty: all addresses if a login is needed, otherwise this computer only)")
+	fs.BoolVar(&cfg.NoAuth, "no-auth", cfg.NoAuth, "Let everybody who reaches the server do everything; only behind a proxy that asks for a login")
+	fs.StringVar(&cfg.TLS.Cert, "tls-cert", cfg.TLS.Cert, "PEM file with the certificate (and its chain) for HTTPS")
+	fs.StringVar(&cfg.TLS.Key, "tls-key", cfg.TLS.Key, "PEM file with the private key of -tls-cert")
+	fs.BoolVar(&cfg.TLS.SelfSigned, "tls-self-signed", cfg.TLS.SelfSigned, "Use HTTPS with a certificate the server makes itself and keeps in the data directory")
 	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "Directory for flow data")
 	fs.StringVar(&cfg.WebUIDir, "web-dir", cfg.WebUIDir, "Serve the editor from this directory instead of the embedded build (development)")
 	fs.IntVar(&cfg.MaxInflight, "max-inflight", cfg.MaxInflight, "Maximum concurrent node executions per flow (a flow's maxConcurrency overrides it)")
 	fs.IntVar(&cfg.MaxMessages, "max-messages", cfg.MaxMessages, "Messages that may wait in a flow before its sources wait (or lose them, if the flow says so)")
 	fs.StringVar(&cfg.LogLevel, "log-level", cfg.LogLevel, "Log level: debug, info, warn, error")
-	secretFlag(fs, &cfg.AuthToken, "auth-token", "Bearer token required on /api/*, /ws and /metrics (prefer GORED_AUTH_TOKEN or the config file; empty: no authentication)")
+	secretFlag(fs, &cfg.AuthToken, "auth-token", "Bearer token required on /api/*, /ws and /metrics (prefer GORED_AUTH_TOKEN or the config file)")
 	origins := fs.String("allowed-origins", strings.Join(cfg.AllowedOrigins, ","), "Comma-separated browser origins allowed to use the API cross-site, or * (the editor's own origin is always allowed)")
 	fs.IntVar(&cfg.RateLimit, "rate-limit", cfg.RateLimit, "Import and deploy requests allowed per client and minute (0 disables)")
 	fs.IntVar(&cfg.BackupKeep, "backup-keep", cfg.BackupKeep, "Backups to keep per flow file (0 disables)")
@@ -252,6 +269,7 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	fs.StringVar(&cfg.ImportContextFlows, "import-context-flows", "", "The Node-RED flows.json that -import-context matches flows by (default: flows.json next to the context directory)")
 	fs.StringVar(&cfg.ImportContextStore, "import-context-store", "", "The localfilesystem context store -import-context writes to (default: default)")
 	fs.BoolVar(&cfg.HashPassword, "hash-password", false, "Read a password from standard input, print its bcrypt hash for adminAuth in the config file and exit")
+	fs.StringVar(&cfg.SetAdmin, "set-admin", "", "Read a password from standard input, store it for this user, who may do everything, and exit; the user is created if needed")
 	showVersion := fs.Bool("version", false, "Print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return cfg, false, err
@@ -277,6 +295,10 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 func (c Config) secretFiles() []string {
 	files := state.SecretFiles(c.DataDir)
 	files = append(files, filepath.Join(c.DataDir, sessionsFile), filepath.Join(c.DataDir, devicesFile))
+	files = append(files, filepath.Join(c.DataDir, usersFile), filepath.Join(c.DataDir, selfSignedKeyFile))
+	if c.TLS.Key != "" {
+		files = append(files, c.TLS.Key)
+	}
 	if c.File != "" {
 		files = append(files, c.File)
 	}
@@ -344,11 +366,26 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 			return nil
 		}
 	}
+	setBool := func(dst *bool) func(string) error {
+		return func(v string) error {
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				return err
+			}
+			*dst = b
+			return nil
+		}
+	}
 	vars := []struct {
 		key   string
 		apply func(string) error
 	}{
 		{"GORED_PORT", setInt(&cfg.Port)},
+		{"GORED_HOST", setString(&cfg.Host)},
+		{"GORED_NO_AUTH", setBool(&cfg.NoAuth)},
+		{"GORED_TLS_CERT", setString(&cfg.TLS.Cert)},
+		{"GORED_TLS_KEY", setString(&cfg.TLS.Key)},
+		{"GORED_TLS_SELF_SIGNED", setBool(&cfg.TLS.SelfSigned)},
 		{"GORED_DATA_DIR", setString(&cfg.DataDir)},
 		{"GORED_WEB_DIR", setString(&cfg.WebUIDir)},
 		{"GORED_MAX_INFLIGHT", setInt(&cfg.MaxInflight)},
@@ -398,6 +435,15 @@ func splitList(s string) []string {
 func (c Config) validate() error {
 	if c.Port < 1 || c.Port > 65535 {
 		return fmt.Errorf("port must be between 1 and 65535, got %d", c.Port)
+	}
+	if strings.ContainsAny(c.Host, "/ ") || strings.Contains(c.Host, ":") && net.ParseIP(c.Host) == nil {
+		return fmt.Errorf("host must be a name or an address without a port, got %q", c.Host)
+	}
+	if c.NoAuth && (c.AuthToken != "" || c.AdminAuth != nil) {
+		return errors.New("noAuth contradicts authToken and adminAuth")
+	}
+	if err := c.TLS.validate(); err != nil {
+		return err
 	}
 	names := map[string]bool{}
 	for _, x := range c.Extensions {

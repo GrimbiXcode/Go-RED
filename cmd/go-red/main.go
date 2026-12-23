@@ -9,13 +9,13 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -131,6 +131,14 @@ func main() {
 		fmt.Println(hash)
 		os.Exit(0)
 	}
+	if config.SetAdmin != "" {
+		if err := setAdmin(config, os.Stdin); err != nil {
+			fmt.Fprintln(os.Stderr, "go-red: set admin:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("user %q can log in with the new password; restart the server if it is running\n", config.SetAdmin)
+		os.Exit(0)
+	}
 	if config.ImportContext != "" {
 		report, err := importNodeREDContext(config)
 		if err != nil {
@@ -164,7 +172,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	users, sessions, anonymous, err := openAdminAuth(config)
+	access, err := openLogins(config)
 	if err != nil {
 		slog.Error("failed to set up the users", "err", err)
 		os.Exit(1)
@@ -236,8 +244,16 @@ func main() {
 	wsHandler := websocket.NewWebSocketHandler(wsHub, flowEngine, nodeRegistry)
 	go wsHub.Run()
 
+	if access.Setup != nil {
+		access.Setup.done = wsHub.DisconnectAll
+	}
+	tlsConfig, err := serverTLS(config)
+	if err != nil {
+		slog.Error("failed to set up TLS", "err", err)
+		os.Exit(1)
+	}
 	server := &http.Server{
-		Addr: ":" + strconv.Itoa(config.Port),
+		TLSConfig: tlsConfig,
 		Handler: newRouter(flowEngine, nodeRegistry, wsHandler, routerOptions{
 			WebDir:              config.WebUIDir,
 			Library:             state.NewLibrary(data),
@@ -250,21 +266,35 @@ func main() {
 			AuthToken:           config.AuthToken,
 			AllowedOrigins:      config.AllowedOrigins,
 			RateLimitPerMinute:  config.RateLimit,
-			Users:               users,
-			Sessions:            sessions,
-			AnonymousPermission: anonymous,
+			Users:               access.Users,
+			Sessions:            access.Sessions,
+			AnonymousPermission: access.Anonymous,
+			Setup:               access.Setup,
+			LocalOnly:           access.LocalOnly,
 			Devices:             devices,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	go func() {
-		slog.Info("server listening", "addr", server.Addr, "websocket", "/ws")
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("server error", "err", err)
-			os.Exit(1)
-		}
-	}()
+	listeners, err := listen(access.Host, config.Port)
+	if err != nil {
+		slog.Error("server error", "err", err)
+		os.Exit(1)
+	}
+	for _, ln := range listeners {
+		go func() {
+			slog.Info("server listening", "addr", ln.Addr().String(), "tls", tlsConfig != nil, "websocket", "/ws")
+			serve := server.Serve
+			if tlsConfig != nil {
+				serve = func(ln net.Listener) error { return server.ServeTLS(ln, "", "") }
+			}
+			if err := serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				slog.Error("server error", "err", err)
+				os.Exit(1)
+			}
+		}()
+	}
+	logExposure(config, access)
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
@@ -430,6 +460,11 @@ type routerOptions struct {
 	Users               *adminauth.Users
 	Sessions            *adminauth.Sessions
 	AnonymousPermission adminauth.Permission
+	// Setup lets the first user be created; nil when there is protection, or
+	// none is wanted.
+	Setup *setup
+	// LocalOnly refuses requests that did not come from this computer.
+	LocalOnly bool
 	// Devices are the paired devices; nil keeps them in memory.
 	Devices *adminauth.Devices
 }
@@ -557,13 +592,19 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	handle("POST /auth/device", pairings.limit(s.handleBeginPairing))
 	handle("POST /auth/device/token", pairings.limit(s.handleCollectPairing))
 	handle("GET /auth/login", auth.handleLogin)
+	handle("GET /auth/setup", auth.handleGetSetup)
+	handle("POST /auth/setup", newRateLimiter(setupRate).limit(auth.handleSetup))
 	handle("POST /auth/token", logins.limit(auth.handleToken))
 	handle("POST /auth/revoke", auth.handleRevoke)
 	if ws != nil {
 		handle("GET /ws", ws.ServeWebSocket)
 	}
 	mux.Handle("/", s.web)
-	return corsMiddleware(opts.AllowedOrigins, auth.middleware(mux)), patterns
+	guarded := corsMiddleware(opts.AllowedOrigins, auth.middleware(mux))
+	if opts.LocalOnly {
+		guarded = auth.localOnly(guarded)
+	}
+	return guarded, patterns
 }
 
 // webHandler serves the editor: from dir when one is configured (-web-dir,

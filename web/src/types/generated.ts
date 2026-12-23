@@ -28,6 +28,8 @@ export type TileSize = 'small' | 'wide' | 'large';
 
 export type LiveMessageType = 'snapshot' | 'points' | 'alive' | 'notices';
 
+export type SetupState = 'none' | 'open' | 'required';
+
 export interface Position {
   x: number;
   y: number;
@@ -554,6 +556,18 @@ export interface Access {
   editor: boolean;
   edit: boolean;
   dashboards: DashboardRight[];
+}
+
+export interface SetupInfo {
+  state: SetupState;
+  minPassword: number;
+  opensNetwork?: boolean;
+}
+
+export interface SetupRequest {
+  code?: string;
+  username: string;
+  password: string;
 }
 
 export interface Device {

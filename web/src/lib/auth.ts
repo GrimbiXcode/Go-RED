@@ -60,7 +60,8 @@ export function getUser(): string | null {
   }
 }
 
-function setUser(user: string): void {
+/** Remembers the name of who signed in, for display. */
+export function setUser(user: string): void {
   try {
     window.localStorage.setItem(USER_KEY, user);
   } catch {

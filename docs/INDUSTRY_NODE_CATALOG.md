@@ -1,6 +1,6 @@
 # Katalog: Nodes und Pakete für den Industrieeinsatz
 
-Stand: 2026-12-22, Basis `main` (2c4415d) mit den Korrekturen zu F1, F3, F4 und F6 sowie H1 bis H3. Dies ist ein
+Stand: 2026-12-23, Basis `main` (2c4415d) mit den Korrekturen zu F1, F3, F4, F6 und F7 sowie H1 bis H3. Dies ist ein
 Planungsdokument: Gebaut ist nur, was mit **✔** (vorhanden) oder **◐** (teilweise vorhanden)
 markiert ist.
 
@@ -52,7 +52,7 @@ laufenden Server geprüft.
 | F4 ✔ | **Reihenfolge** | Je Node wählbar: wie sie ankommen (Voreinstellung), streng nacheinander, nacheinander je `msg.topic`, gleichzeitig. Drei Hops mit 5000 Nachrichten ohne Vertauschung | Offen: nach einem Node, der auf Antworten wartet (`http request`), zählt die Reihenfolge der Antworten; wer es strenger braucht, stellt ihn um | P0 | L |
 | F5 ◐ | **Secrets-Speicher** | Verschlüsselte `credentials.json` getrennt vom Flow; Export und API ohne Werte, alte Backups bereinigt | Weitere Anbieter: Datei (Docker/K8s-Secret), später Vault | P1 | M |
 | F6 ◐ | **Grenzen für Flows** | `GORED_*` und die Dateien mit Geheimnissen des Servers sind für Flows gesperrt. Sonst liest ein Flow jede Variable und jede Datei, die der Serverbenutzer lesen darf; `exec` hat nur einen Ein/Aus-Schalter | Erlaubte Wurzelverzeichnisse, Liste freigegebener Variablen, Befehlsliste für `exec`, Node-Typen je Instanz sperrbar | P0 | M |
-| F7 | **Sicher ab Werk** | Ohne `-auth-token` oder `adminAuth` ist der Editor offen, auch wenn er im Netz lauscht. Kein TLS am Editor-Port | Ohne Zugangsschutz nur auf `localhost` lauschen; beim ersten Start Zugang anlegen; TLS eingebaut | P0 | M |
+| F7 ✔ | **Sicher ab Werk** | Erledigt: ohne Zugangsschutz nur auf diesem Computer erreichbar; im Netz gesperrt, bis der erste Benutzer mit einem Code aus dem Log angelegt ist; HTTPS am Editor-Port mit eigenem oder selbst erzeugtem Zertifikat | Offen: weitere Benutzer im Editor verwalten, Zertifikate automatisch holen (ACME) | P0 | M |
 | F8 | **Globale Config-Nodes** | Config-Nodes gelten nur im eigenen Flow; der Import kopiert sie in jeden Flow. Jeder Flow baut also eigene Verbindungen auf | Instanzweite Verbindungen mit Verwendungsnachweis, von allen Flows nutzbar | P0 | L |
 | F9 ✔ | **Persistenter Kontext** | Benannte Speicher (`memory`, `localfilesystem`), Kontext überlebt Redeploy und Neustart | Später extern, siehe M15 | – | – |
 | F10 | **Wiederholung und Fehlerablage** | Fehler erreichen `catch`, werden aber nicht aufgehoben oder wiederholt | Fehlerablage (Dead Letter) mit Ansehen und erneut Senden, Wiederholung je Flow | P1 | M |
@@ -296,7 +296,7 @@ schon genannt:
 
 | Etappe | Inhalt | Fertig, wenn |
 |---|---|---|
-| **1 – Verlässlich** | F7, Rest von F6, `join`-Zeitlimit (F1, F3 und F4 erledigt; Auslagern auf Platte kommt mit Z1) | Hängender Code blockiert nichts dauerhaft; Lasttest ohne unbemerkten Verlust und in Reihenfolge; ohne Zugangsschutz ist der Server nur lokal erreichbar |
+| **1 – Verlässlich** | Rest von F6, `join`-Zeitlimit (F1, F3, F4 und F7 erledigt; Auslagern auf Platte kommt mit Z1) | Hängender Code blockiert nichts dauerhaft; Lasttest ohne unbemerkten Verlust und in Reihenfolge; ohne Zugangsschutz ist der Server nur lokal erreichbar |
 | **2 – Absicherbar** | F8, H1–H3, H5, H6, H10, D4 (TLS) | Die vier Endpunkte aus 3.2 laufen in einer Instanz; ein Flow kann die Mindestregel nicht umgehen |
 | **3 – Erste Industrieversion** | F10, F11, F15, Reste von F2 und F5, Z1–Z3, Z5, Z7, G1, G5, D1, D2, D4 (Rest), H4, H7, A1, A2, A4, A7, B1, B3, B4, dazu P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
 | **4 – Firmentauglich** | F13, F14, M1–M3, M10, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |

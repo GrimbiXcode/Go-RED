@@ -202,8 +202,11 @@ func TestSecretFiles(t *testing.T) {
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{
 		filepath.Join("d", "credentials.json"), filepath.Join("d", ".credential-secret"),
-		filepath.Join("d", ".sessions.json"), filepath.Join("d", ".devices.json"), file,
+		filepath.Join("d", ".sessions.json"), filepath.Join("d", ".devices.json"),
+		filepath.Join("d", ".users.json"), filepath.Join("d", ".tls-key.pem"), file,
 	}, cfg.secretFiles())
+	cfg.TLS.Key = "/etc/key.pem"
+	assert.Contains(t, cfg.secretFiles(), "/etc/key.pem")
 }
 
 func TestSecretsStayOutOfUsageText(t *testing.T) {

@@ -10,7 +10,8 @@ code disagree, the code wins, and the file gets fixed.
 
 ```
 cmd/go-red/            server: main.go (wiring), config.go (flags/env/YAML),
-                       auth.go (token, origin policy, rate limit), ops.go
+                       auth.go (token, origin policy, rate limit), setup.go (first user),
+                       listen.go (address, TLS), ops.go
                        (/api/version, /metrics), websocket/ (hub, handlers)
 cmd/gentypes/          go generate: Go DTOs -> web/src/types/generated.ts
 internal/engine/       flows, per-flow dispatch, runtime events, benchmarks
@@ -71,7 +72,9 @@ docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, pl
 - **Input.** Flow IDs match `^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`, bodies are
   size-capped, user strings are sanitized, HTML rendered in the editor goes
   through DOMPurify.
-- **Security defaults.** Cross-site browser requests are refused unless the
+- **Security defaults.** Without a token or users the server listens on
+  loopback only, or is locked until the first user is created (`setup.go`).
+  Cross-site browser requests are refused unless the
   origin is allowed; an optional bearer token guards the API, the WebSocket
   and `/metrics`; import and deploy are rate limited. Keep new endpoints
   behind the same middleware (`newRouter`).

@@ -22,6 +22,37 @@ type Access struct {
 	Dashboards []DashboardRight `json:"dashboards"`
 }
 
+// SetupState says whether the server still lacks access protection.
+type SetupState string
+
+const (
+	// SetupNone: there is a token or a user, or the administrator wants none.
+	SetupNone SetupState = "none"
+	// SetupOpen: only this computer reaches the server, and it needs no login.
+	SetupOpen SetupState = "open"
+	// SetupRequired: locked until the first user is created with the code
+	// from the server's log.
+	SetupRequired SetupState = "required"
+)
+
+// SetupInfo is the answer of GET /auth/setup.
+type SetupInfo struct {
+	State SetupState `json:"state"`
+	// MinPassword is the least number of characters of a password.
+	MinPassword int `json:"minPassword"`
+	// OpensNetwork says that other computers reach the server from its next
+	// start once it has a user.
+	OpensNetwork bool `json:"opensNetwork,omitempty"`
+}
+
+// SetupRequest is the body of POST /auth/setup, which creates the first
+// user. Code is needed in the state "required".
+type SetupRequest struct {
+	Code     string `json:"code,omitempty"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
 // Device is a paired device (GET /api/devices).
 type Device struct {
 	ID       string `json:"id"`

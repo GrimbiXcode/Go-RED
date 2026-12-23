@@ -225,15 +225,35 @@ func (s *Sessions) Revoke(token string) error {
 	return s.save()
 }
 
+// RevokeUser ends every session of a user.
+func (s *Sessions) RevokeUser(username string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	before := len(s.byHash)
+	for h, sess := range s.byHash {
+		if sess.Username == username {
+			delete(s.byHash, h)
+		}
+	}
+	if len(s.byHash) == before {
+		return nil
+	}
+	return s.save()
+}
+
 // RevokeUsersExcept ends the sessions of users no longer configured, or
 // whose permission changed, so a configuration change takes effect at the
-// next start without waiting for tokens to expire.
+// next start without waiting for tokens to expire. nil users end them all.
 func (s *Sessions) RevokeUsersExcept(users *Users) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	changed := false
 	for h, sess := range s.byHash {
-		user, ok := users.Lookup(sess.Username)
+		var user User
+		ok := false
+		if users != nil {
+			user, ok = users.Lookup(sess.Username)
+		}
 		if !ok || user.Permission.Narrow(sess.Permission) != sess.Permission {
 			delete(s.byHash, h)
 			changed = true

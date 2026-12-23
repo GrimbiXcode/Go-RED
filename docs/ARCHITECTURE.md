@@ -232,7 +232,10 @@ the JavaScript function node dominates every flow that uses it.
 (`config.go`). The HTTP layer (`auth.go`) applies an origin policy to every
 request (same origin always, `-allowed-origins` for others, with CORS
 headers), an optional bearer token on the API, the WebSocket handshake and
-`/metrics`, and a per-client rate limit on import and deploy. `ops.go`
+`/metrics`, and a per-client rate limit on import and deploy. Without a
+login configured, `setup.go` keeps the server on the loopback address, or
+locked until the first user exists; `listen.go` opens the port, with TLS if
+set. `ops.go`
 serves `/api/version` and a hand-written Prometheus exposition of the
 engine's counters. `docs/PROTOCOL.md` lists every knob.
 
