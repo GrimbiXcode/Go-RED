@@ -502,7 +502,7 @@ func (fr *flowRuntime) reportLosses(now time.Time) {
 		if lost == inst.lossShown || now.Sub(inst.lossShownAt) < lossInterval {
 			continue
 		}
-		fr.showLoss(inst, lost-inst.lossShown, "the flow has too many messages waiting")
+		fr.showLoss(inst, lost-inst.lossShown, "the flow has too many messages waiting, or the node gave them up")
 		inst.lossShown, inst.lossShownAt = lost, now
 	}
 }

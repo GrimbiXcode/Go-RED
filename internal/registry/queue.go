@@ -33,8 +33,9 @@ type Queue interface {
 	// Remove deletes an entry, a moment later: after a crash it can be there
 	// once more.
 	Remove(id int64)
-	// Clear deletes every entry stored before the call.
-	Clear() error
+	// Clear deletes every entry put before the call. The functions given to
+	// Put and Clear are called in the order of the calls.
+	Clear(ctx context.Context, cleared func(error)) error
 	// Size is the number of entries and their bytes.
 	Size() (entries int, bytes int64, err error)
 }

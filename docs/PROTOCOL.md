@@ -621,6 +621,8 @@ over the limit the answer is `429` with `Retry-After: 1`.
 | `gored_node_dropped_total` | `flow`, `node`, `type` | messages lost at that node: the flow was full, or it was replaced |
 | `gored_flow_queued_messages` | `flow` | messages waiting in a running flow |
 | `gored_messages_dropped_total` | – | all lost messages since the server started, also those discarded when a flow stopped |
+| `gored_queue_messages`, `gored_queue_bytes` | `flow`, `node` | what waits on disk in a running `queue` node |
+| `gored_queue_oldest_timestamp_seconds` | `flow`, `node` | when the oldest of these messages came, in seconds since the epoch; absent for an empty queue |
 | `gored_http_requests_refused_total` | `flow`, `node`, `type`, `reason` | requests refused before they reached a flow |
 | `gored_certificate_expiry_timestamp_seconds` | `flow`, `node`, `kind` (`certificate`, `ca`) | when the certificates of a running `tls-config` end, in seconds since the epoch; alert on `… - time() < 14 * 86400` |
 | `gored_events_dropped_total` | – | runtime events dropped because the event queue was full |
@@ -1140,6 +1142,39 @@ subflow, and `changed` says that the draft does not run yet.
 Moving a config node (`POST`/`DELETE …/nodes/{node}/shared`) keeps its ID and
 its secrets. Config nodes of the flow that it refers to become shared with it.
 Both drafts change; the next deploy of the flow takes both over.
+
+## Stored messages: `queue`
+
+A `queue` node writes every message to `<dataDir>/queues.db` (SQLite, mode
+0600, not encrypted) and is through with it when the disk has it. It sends the
+oldest one on output `output` and deletes it once it is confirmed.
+
+| Property | Default | Meaning |
+|---|---|---|
+| `confirm` | `next` | `next`: every node wired to the output has completed the message without an error. `nodes`: one of `nodes` has; they find the entry by `msg._queue`, which the nodes in between must keep |
+| `parallel` | 1 | messages under way at a time (up to 100); only 1 keeps the order |
+| `timeoutMs` | 60000 | without a confirmation until then the attempt has failed |
+| `retryMs` | 1000 | pause after a failure, for the whole queue; doubles up to a minute. After a failure one message goes alone until one succeeds |
+| `attempts` | 0 | failures until a message is given up, 0: never |
+| `maxMessages`, `maxMB` | 100000, 100 | size of the queue |
+| `full` | `reject` | `reject`: the node fails for new messages. `oldest`: gives up the oldest |
+| `maxAgeMs` | 0 | age at which a message is given up, 0: never |
+
+Sent messages have `msg.queue` with `at` (ms since the epoch) and `attempts`.
+Given up messages go to output `refused`, with `reason` (`attempts`, `age`,
+`full`, `damaged`) and `error` in `msg.queue`; without a wire there they count
+as lost. `msg.reset = true` empties the queue.
+
+- Delivery is *at least once*. Deletions are written within a second, so after a
+  crash the messages confirmed last are sent again. A message is safe from the
+  moment the node has completed it; before that it waits in memory like in any
+  node.
+- Stored are values JSON knows, buffers, times and integers of 64 bits. Any
+  other property, such as the open request of `http in`, is left out with a
+  warning. Other numbers come back as floating-point numbers.
+- A queue belongs to its flow and node ID. After a deploy without the node its
+  messages stay for seven days. Undeploying a flow keeps them.
+- A damaged file is moved to `quarantine/`, and the queues start empty.
 
 ## Deploy modes and revisions
 

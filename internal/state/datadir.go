@@ -1,9 +1,12 @@
 package state
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -20,6 +23,7 @@ import (
 //	context/<store>/...                  FileContextStorage: persistent context
 //	points.json                          points.Manager: definitions of the data points
 //	history.db                           timeline.Store: history of the data points, command log
+//	queues.db                            queue.Store: the messages of queue nodes (0600)
 //	dashboards/<id>.json                 dashboard.Store: the dashboards
 //	.sessions.json, .devices.json        adminauth: logins and paired devices, hashed tokens (0600)
 //	credentials.json                     CredentialStore: encrypted secrets (0600)
@@ -73,6 +77,25 @@ func (d DataDir) Points() string { return filepath.Join(d.base, "points.json") }
 
 // History is the database with the history of the data points.
 func (d DataDir) History() string { return filepath.Join(d.base, "history.db") }
+
+// Queues is the database with the messages of queue nodes.
+func (d DataDir) Queues() string { return filepath.Join(d.base, "queues.db") }
+
+// QuarantineDatabase moves a damaged SQLite file and what belongs to it to
+// the quarantine and returns its new name.
+func (d DataDir) QuarantineDatabase(file string) (string, error) {
+	ext := filepath.Ext(file)
+	to := filepath.Join(d.Quarantine(), strings.TrimSuffix(filepath.Base(file), ext)+"."+time.Now().UTC().Format("20060102T150405.000")+ext)
+	if err := os.MkdirAll(d.Quarantine(), 0o755); err != nil {
+		return "", fmt.Errorf("quarantine: %w", err)
+	}
+	for _, suffix := range []string{"-wal", "-shm", ""} {
+		if err := os.Rename(file+suffix, to+suffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("quarantine: %w", err)
+		}
+	}
+	return to, nil
+}
 
 // Dashboards is the directory of the dashboard files.
 func (d DataDir) Dashboards() string { return filepath.Join(d.base, "dashboards") }
