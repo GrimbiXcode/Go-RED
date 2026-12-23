@@ -20,7 +20,7 @@ git clone https://github.com/GrimbiXcode/Go-RED.git && cd Go-RED
 make docker-build && make docker-run
 ```
 
-Or with Go 1.25+ and Node 22: `make start`.
+Or with Go 1.26+ and Node 22: `make start`.
 
 Open <http://localhost:8080>, wire an **Inject** to a **Debug** node, press
 **Deploy** and click the button on the inject node.

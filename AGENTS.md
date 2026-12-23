@@ -49,7 +49,7 @@ docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, pl
 | Regenerate types | `make generate-types` after changing `internal/dto`, `internal/registry` metadata or WebSocket message types; commit the result |
 | Run it | `make start` (checks Go and Node, installs, builds, runs on :8080; `PORT=` and `DATA_DIR=` override) |
 | Run for development | `make dev` (both servers, Ctrl+C stops them), which is `go run ./cmd/go-red` plus `cd web && npm run dev` (Vite proxies /api and /ws to :8080), or `go run ./cmd/go-red -web-dir internal/webui/dist` after `npm run build` |
-| One binary with the editor | `make build-all` (Node 22 builds the editor, Go 1.25 embeds it) |
+| One binary with the editor | `make build-all` (Node 22 builds the editor, Go 1.26 embeds it) |
 
 ## Rules that hold everywhere
 
@@ -107,4 +107,4 @@ docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, pl
 - `docs/NODE_RED_PARITY_PLAN.md` - what is missing for Node-RED parity, phased
 - `docs/DASHBOARD_PLAN.md` - concept and phases of the dashboard (D1 to D6 built: data points, view, controls, editor, history, rights and devices, notices, questions and custom tiles)
 
-Go 1.25+, Node 22 for building the editor (18+ runs the tests).
+Go 1.26+, Node 22 for building the editor (18+ runs the tests).

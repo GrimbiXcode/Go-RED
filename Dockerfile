@@ -10,7 +10,7 @@ COPY web/ ./
 RUN npm run build
 
 # --- Go binary with the editor embedded ---------------------------------
-FROM golang:1.25-alpine AS build
+FROM golang:1.26-alpine AS build
 WORKDIR /src
 ENV CGO_ENABLED=0
 COPY go.mod go.sum ./
