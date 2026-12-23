@@ -33,7 +33,8 @@ type Subscription struct {
 	Message func(mqtt.Message)
 	// Connected is told the state of the connection, now and on changes.
 	Connected func(bool)
-	// Failed is told when the broker refuses the subscription.
+	// Failed is told when the broker refuses the subscription, or the server
+	// does not let flows connect to the broker.
 	Failed func(error)
 }
 
@@ -63,6 +64,8 @@ type subscriptions struct {
 	list   []*subscriber
 	client mqtt.Client // nil while not connected
 	active map[string]byte
+	// refused is why flows may not connect to the broker.
+	refused error
 }
 
 // add starts a subscription; it lasts until the returned function is called.
@@ -71,9 +74,12 @@ func (s *subscriptions) add(sub Subscription) (cancel func()) {
 	s.syncMu.Lock()
 	s.mu.Lock()
 	s.list = append(s.list, n)
-	connected := s.client != nil
+	connected, refused := s.client != nil, s.refused
 	s.mu.Unlock()
 	n.Connected(connected)
+	if refused != nil {
+		n.Failed(refused)
+	}
 	s.sync(n)
 	s.syncMu.Unlock()
 
@@ -104,7 +110,7 @@ func (s *subscriptions) connected(client mqtt.Client) {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
 	s.mu.Lock()
-	s.client, s.active = client, map[string]byte{}
+	s.client, s.active, s.refused = client, map[string]byte{}, nil
 	list := append([]*subscriber(nil), s.list...)
 	for _, n := range list {
 		n.since, n.seen, n.settled = time.Time{}, nil, false
@@ -114,6 +120,30 @@ func (s *subscriptions) connected(client mqtt.Client) {
 		n.Connected(true)
 	}
 	s.sync(nil)
+}
+
+// refuse tells the nodes that flows may not connect to the broker. It
+// reports whether that is new: the client tries again and again.
+func (s *subscriptions) refuse(err error) bool {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	s.mu.Lock()
+	first := s.refused == nil
+	s.refused = err
+	list := append([]*subscriber(nil), s.list...)
+	s.mu.Unlock()
+	if first {
+		for _, n := range list {
+			n.Failed(err)
+		}
+	}
+	return first
+}
+
+func (s *subscriptions) refusal() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.refused
 }
 
 func (s *subscriptions) lost() {

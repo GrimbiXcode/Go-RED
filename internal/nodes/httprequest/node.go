@@ -6,19 +6,13 @@
 // This node lets a flow make arbitrary outgoing HTTP(S) requests - to
 // whatever URL Url resolves to, which may be a fixed string or resolved
 // from the message (msg/flow/global via typedvalue.Value, the same
-// typed-input mechanism used throughout this codebase). Node-RED's own
-// http request node has the identical property and, like it, this node
-// does not attempt to block requests to private/internal network ranges
-// (Server-Side Request Forgery, SSRF): determining what counts as
-// "internal" is inherently environment-specific (cloud metadata
-// endpoints, container-internal services, VPC-peered hosts, ...) and a
-// wrong guess either blocks legitimate integrations or gives a false
-// sense of safety. Operators who let untrusted parties author flows
-// should restrict egress at the network level (firewall/security-group
-// rules, an explicit egress proxy) rather than relying on
-// application-level URL filtering here.
+// typed-input mechanism used throughout this codebase). Where it may go is
+// the administrator's decision (hostguard.Policy, the settings flows.network
+// and flows.denyNetwork): every address is checked when it is dialed, those
+// of redirects included. By default that is everything but the metadata
+// services of cloud providers and the server's own port.
 //
-// What this node does mitigate directly:
+// Besides:
 //   - TimeoutMs bounds the whole request (headers + body), so a slow or
 //     wedged server can't hang a node indefinitely.
 //   - The response body is capped at maxResponseBytes (10 MiB); the rest
@@ -26,10 +20,7 @@
 //     very large or malicious response.
 //   - Redirects are capped at MaxRedirects (default 5) via
 //     http.Client.CheckRedirect, rather than following net/http's default
-//     unlimited-ish chain, limiting the blast radius of a redirect-based
-//     SSRF attempt (an attacker-controlled server sending a 302 to an
-//     internal address on a request whose original destination looked
-//     external) to that bound rather than an effectively unlimited chain.
+//     unlimited-ish chain.
 //   - TLS certificate verification is on by default; InsecureSkipVerify
 //     must be explicitly set (or a referenced tls-config node's own
 //     VerifyServerCert explicitly false) to disable it.
@@ -46,10 +37,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpproxy"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
@@ -90,6 +83,15 @@ type Node struct {
 	// Password is the password of basic and digest authentication and the
 	// token of bearer authentication.
 	Password string
+}
+
+// Start implements registry.Starter: a fixed URL flows may not connect to
+// shows on the node at once.
+func (n *Node) Start(ctx context.Context, _ registry.Output) error {
+	if address := base.URLAddress(n.Url.Value); n.Url.Type == typedvalue.TypeString && address != "" {
+		base.WarnTarget(ctx, address)
+	}
+	return nil
 }
 
 // Receive resolves Url, issues the request (with msg.payload as the body
@@ -192,7 +194,9 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 // reference (safe to do here: Receive always runs after Deploy completes,
 // unlike SetConfig - see registry.NodeRuntime.GetNode).
 func (n *Node) buildClient(rt *registry.NodeRuntime) (*http.Client, error) {
-	transport := &http.Transport{}
+	transport := &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+		return hostguard.Dial(ctx, net.Dialer{}, network, address)
+	}}
 
 	if n.TLS != "" {
 		if rt == nil {
@@ -227,7 +231,7 @@ func (n *Node) buildClient(rt *registry.NodeRuntime) (*http.Client, error) {
 		if !ok {
 			return nil, fmt.Errorf("node %q is not an http proxy", n.Proxy)
 		}
-		transport.Proxy = provider.ProxyFunc()
+		transport.Proxy = hostguard.Proxy(provider.ProxyFunc())
 	}
 
 	maxRedirects := n.MaxRedirects
@@ -457,7 +461,7 @@ func init() {
 			},
 			Required: []string{"url"},
 		},
-		Help: "**Sends an HTTP request** and emits the response: `msg.payload` is the body, `msg.statusCode` and `msg.headers` the rest. `msg.payload` of the incoming message is sent as the request body for POST/PUT/PATCH.\n\n*Digest* answers the challenge of the server, *Bearer token* sends the token. A chosen TLS configuration decides itself whether the certificate is checked; accept any certificate only for tests.",
+		Help: "**Sends an HTTP request** and emits the response: `msg.payload` is the body, `msg.statusCode` and `msg.headers` the rest. `msg.payload` of the incoming message is sent as the request body for POST/PUT/PATCH.\n\n*Digest* answers the challenge of the server, *Bearer token* sends the token. A chosen TLS configuration decides itself whether the certificate is checked; accept any certificate only for tests.\n\n" + base.NetworkHelp,
 		Icon: "globe",
 		Tags: []string{"network", "http", "request", "client"},
 	})

@@ -2,8 +2,9 @@
 // runs. A flow may read the environment and files of its host, but not the
 // server's settings: whoever can edit flows, or call an endpoint a flow
 // offers, must not learn the access token or the key of the credentials
-// that way. Everything else a flow finds on the host, files, variables and
-// commands, it only reaches as far as the administrator releases it (Policy).
+// that way. Everything else, files, variables and commands of the host and
+// the computers it can connect to, a flow only reaches as far as the
+// administrator releases it (Policy).
 //
 // It is not a sandbox: a command the administrator releases is not
 // restrained, and neither are extensions.

@@ -30,6 +30,9 @@ type Broker interface {
 	// Subscribe delivers messages until the returned function is called,
 	// across reconnects.
 	Subscribe(sub Subscription) (cancel func())
+	// Refused is why flows may not connect to the broker, nil if they may or
+	// if that is not known yet.
+	Refused() error
 }
 
 // Node holds an MQTT-broker node's configuration and shared client.
@@ -58,6 +61,9 @@ func (n *Node) Client() mqtt.Client {
 // Subscribe implements Broker.
 func (n *Node) Subscribe(sub Subscription) (cancel func()) { return n.subs.add(sub) }
 
+// Refused implements Broker.
+func (n *Node) Refused() error { return n.subs.refusal() }
+
 // newClient creates the client from the configuration; Open connects it.
 func (n *Node) newClient() {
 	opts := mqtt.NewClientOptions()
@@ -76,6 +82,7 @@ func (n *Node) newClient() {
 	opts.SetAutoReconnect(true)
 	opts.SetConnectRetry(true)
 	opts.SetConnectRetryInterval(5 * time.Second)
+	opts.SetCustomOpenConnectionFn(n.open)
 	opts.SetAutoAckDisabled(true) // "mqtt in" acknowledges what its flow took
 	opts.SetDefaultPublishHandler(n.subs.dispatch)
 	opts.SetOnConnectHandler(n.subs.connected)
@@ -239,7 +246,7 @@ func init() {
 			},
 			Required: []string{"url"},
 		},
-		Help: "**Connection to an MQTT broker**, shared by every `mqtt in` and `mqtt out` node that references it, also of several flows. It is opened at deploy and reconnects on its own.\n\nTurn on *Use TLS* for `mqtts://` URLs.\n\nAccept any certificate only for tests. A client ID is made up when none is given; *Clean session* off lets the broker keep subscriptions and missed messages for it.",
+		Help: "**Connection to an MQTT broker**, shared by every `mqtt in` and `mqtt out` node that references it, also of several flows. It is opened at deploy and reconnects on its own.\n\nTurn on *Use TLS* for `mqtts://` URLs.\n\nAccept any certificate only for tests. A client ID is made up when none is given; *Clean session* off lets the broker keep subscriptions and missed messages for it.\n\n" + base.NetworkHelp,
 		Icon: "server",
 		Tags: []string{"config", "mqtt", "broker"},
 	})

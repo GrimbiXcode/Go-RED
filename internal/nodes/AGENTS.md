@@ -161,8 +161,10 @@ fake clock instead of sleeping.
 - Paths, variables and commands a flow names go through `internal/hostguard` (`File`,
   `LookupEnv`, `Command`); `release_test.go` has the nodes that take a path. `sqlitedb` also
   turns `ATTACH` off, because SQL would open files past it.
-- `execnode` runs only released commands (`flows.commands`), argv-based, never a shell. `httprequest` enforces timeouts, a response-size cap and a redirect cap
-  but deliberately no URL block-list (see its package doc).
+- Every outgoing connection goes through `hostguard.Dial`, `Transport` or `Proxy`
+  (`flows.network`), never `net.Dial` or `http.DefaultClient`; `network_test.go` has the
+  nodes. `mqttbroker/dial.go` replaces the dialing of the client library for that.
+- `execnode` runs only released commands (`flows.commands`), argv-based, never a shell. `httprequest` enforces timeouts, a response-size cap and a redirect cap.
 
 ## Config schema rules (enforced by `schema_test.go`)
 

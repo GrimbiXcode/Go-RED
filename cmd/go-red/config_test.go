@@ -240,7 +240,7 @@ func TestSecretsStayOutOfUsageText(t *testing.T) {
 func TestFlowLimits(t *testing.T) {
 	cfg, _, err := loadConfig([]string{"-data-dir", "d"}, envOf(nil))
 	require.NoError(t, err)
-	assert.Equal(t, hostguard.Policy{Files: []string{filepath.Join("d", "files")}}, cfg.flowPolicy(), "closed by default")
+	assert.Equal(t, hostguard.Policy{Files: []string{filepath.Join("d", "files")}, Network: []string{"*"}}, cfg.flowPolicy(), "of this computer nothing by default")
 
 	file := filepath.Join(t.TempDir(), "c.yaml")
 	require.NoError(t, os.WriteFile(file, []byte("flows:\n  files: []\n  env: [PLANT_*]\n  commands: [uptime]\n  denyNodes: [exec]\n"), 0o600))
@@ -258,6 +258,17 @@ func TestFlowLimits(t *testing.T) {
 	cfg, _, err = loadConfig(nil, envOf(map[string]string{"GORED_ENABLE_EXEC": "1"}))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"*"}, cfg.flowPolicy().Commands)
+
+	require.NoError(t, os.WriteFile(file, []byte("flows:\n  network: []\n"), 0o600))
+	cfg, _, err = loadConfig([]string{"-config", file}, envOf(nil))
+	require.NoError(t, err)
+	assert.Empty(t, cfg.flowPolicy().Network, "an empty list releases nothing")
+	cfg, _, err = loadConfig([]string{"-config", file, "-deny-network", "10.0.0.1, 10.0.0.2"}, envOf(map[string]string{"GORED_FLOW_NETWORK": "10.0.0.0/8:502"}))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"10.0.0.0/8:502"}, cfg.flowPolicy().Network)
+	assert.Equal(t, []string{"10.0.0.1", "10.0.0.2"}, cfg.flowPolicy().DenyNetwork)
+	_, _, err = loadConfig([]string{"-flow-network", "10.0.0.0/99"}, envOf(nil))
+	assert.ErrorContains(t, err, "flows: network")
 
 	_, _, err = loadConfig([]string{"-flow-env", "A=b"}, envOf(nil))
 	assert.ErrorContains(t, err, "flows: env")

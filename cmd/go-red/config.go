@@ -113,11 +113,18 @@ type Config struct {
 //	  env: [PLANT_*, MQTT_HOST]            # default: none
 //	  commands: [uptime, /opt/plant/bin/*] # default: none
 //	  denyNodes: ["tcp*", exec]            # default: none
+//	  network: [10.20.0.0/16, "*.example.com:443"] # default: "*"
+//	  denyNetwork: [10.20.0.1]             # default: none
 type FlowsConfig struct {
 	Files     []string `yaml:"files"`
 	Env       []string `yaml:"env"`
 	Commands  []string `yaml:"commands"`
 	DenyNodes []string `yaml:"denyNodes"`
+	// Network and DenyNetwork are where flows may connect to, see
+	// hostguard.Policy. Without Network they may connect to everything but
+	// what needs an entry of its own.
+	Network     []string `yaml:"network"`
+	DenyNetwork []string `yaml:"denyNetwork"`
 }
 
 // flowFilesDir is where flows keep their files unless flows.files says
@@ -126,7 +133,11 @@ func (c Config) flowFilesDir() string { return filepath.Join(c.DataDir, "files")
 
 // flowPolicy is the part of FlowsConfig that internal/hostguard enforces.
 func (c Config) flowPolicy() hostguard.Policy {
-	p := hostguard.Policy{Files: c.Flows.Files, Env: c.Flows.Env, Commands: c.Flows.Commands}
+	p := hostguard.Policy{Files: c.Flows.Files, Env: c.Flows.Env, Commands: c.Flows.Commands,
+		Network: c.Flows.Network, DenyNetwork: c.Flows.DenyNetwork}
+	if p.Network == nil {
+		p.Network = []string{hostguard.Everything}
+	}
 	if p.Files == nil {
 		p.Files = []string{c.flowFilesDir()}
 	}
@@ -303,6 +314,8 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	listFlag(fs, &cfg.Flows.Env, "flow-env", "Comma-separated environment variables flows may read, e.g. PLANT_*,MQTT_HOST; * for all but the server's own")
 	listFlag(fs, &cfg.Flows.Commands, "flow-commands", "Comma-separated commands the exec node may run, as name, path or directory/*; * for all")
 	listFlag(fs, &cfg.Flows.DenyNodes, "deny-nodes", "Comma-separated node types that must not run on this server, e.g. exec,tcp*")
+	listFlag(fs, &cfg.Flows.Network, "flow-network", "Comma-separated addresses flows may connect to, as address, range, name or *.name, each with an optional :port or :from-to, e.g. 10.20.0.0/16,broker.example.com:8883 (default: * for all but cloud metadata and this server)")
+	listFlag(fs, &cfg.Flows.DenyNetwork, "deny-network", "Comma-separated addresses flows may not connect to, written like -flow-network")
 	secretFlag(fs, &cfg.CredentialSecret, "credential-secret", "Key that encrypts node credentials in credentials.json (prefer GORED_CREDENTIAL_SECRET or the config file; empty: a generated key kept in the data directory)")
 	contextStorage := fs.String("context-storage", formatContextStorage(cfg.ContextStorage), "Context stores as name=module pairs (memory, localfilesystem), e.g. default=memory,file=localfilesystem; default=<name> makes another store the default")
 	fs.DurationVar(&cfg.ContextFlushInterval, "context-flush-interval", cfg.ContextFlushInterval, "How often localfilesystem context stores write changes")
@@ -462,6 +475,8 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 		{"GORED_FLOW_ENV", setList(&cfg.Flows.Env)},
 		{"GORED_FLOW_COMMANDS", setList(&cfg.Flows.Commands)},
 		{"GORED_DENY_NODES", setList(&cfg.Flows.DenyNodes)},
+		{"GORED_FLOW_NETWORK", setList(&cfg.Flows.Network)},
+		{"GORED_DENY_NETWORK", setList(&cfg.Flows.DenyNetwork)},
 		{"GORED_RATE_LIMIT", setInt(&cfg.RateLimit)},
 		{"GORED_BACKUP_KEEP", setInt(&cfg.BackupKeep)},
 		{"GORED_BACKUP_INTERVAL", setDuration(&cfg.BackupInterval)},

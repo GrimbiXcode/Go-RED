@@ -55,6 +55,7 @@ func (c *fakeClient) OptionsReader() mqtt.ClientOptionsReader { return mqtt.Clie
 type fakeBroker struct{ client *fakeClient }
 
 func (b *fakeBroker) Client() mqtt.Client                      { return b.client }
+func (b *fakeBroker) Refused() error                           { return nil }
 func (b *fakeBroker) Subscribe(mqttbroker.Subscription) func() { return func() {} }
 
 func (b *fakeBroker) SetConfig(map[string]any) error { return nil }

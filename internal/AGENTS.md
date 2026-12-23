@@ -15,7 +15,7 @@ internal/
 ├── points/      data points (definitions in points.json, values and commands in memory), implements registry.PointSink
 ├── timeline/    history.db: what data points were, condensed, and who operated them; written in batches
 ├── dashboard/   dashboards/<id>.json: sections of tiles that show points; publish under a revision check
-├── hostguard/   what flows may not get from the host: GORED_* variables, the server's secret files
+├── hostguard/   what flows may use of the host and the network; never GORED_* variables and the server's secret files
 ├── nodered/     Node-RED flows.json import/export (engine.Flow <-> Node-RED arrays; ExportAll/AdminID for the admin API)
 ├── nodes/       one package per built-in node type, plus nodes/base helpers
 ├── registry/    the node API (Node, InputNode, Starter, Output), NodeMetadata/schema, NodeRuntime

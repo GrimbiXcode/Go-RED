@@ -10,9 +10,9 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"strconv"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
@@ -30,6 +30,13 @@ type Node struct {
 	// Datatype is "buffer" (default: msg.payload is []byte) or "utf8"
 	// (msg.payload is a string) for the reply.
 	Datatype string
+}
+
+// Start implements registry.Starter: a target flows may not connect to
+// shows on the node at once.
+func (n *Node) Start(ctx context.Context, _ registry.Output) error {
+	base.WarnTarget(ctx, base.Address(n.Host, n.Port))
+	return nil
 }
 
 // Receive implements registry.InputNode: it connects to Host:Port, writes
@@ -55,9 +62,7 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 	}
 
 	registry.AllowNext(ctx) // other requests need not wait for this answer
-	addr := net.JoinHostPort(n.Host, strconv.Itoa(n.Port))
-	dialer := &net.Dialer{Deadline: deadline}
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	conn, err := hostguard.Dial(ctx, net.Dialer{Deadline: deadline}, "tcp", base.Address(n.Host, n.Port))
 	if err != nil {
 		return fmt.Errorf("tcp request: %w", wrapCtxErr(ctx, err))
 	}
@@ -184,7 +189,7 @@ func init() {
 			},
 			Required: []string{"host", "port"},
 		},
-		Help: "**Sends `msg.payload` over TCP and waits for the reply**, which becomes the outgoing `msg.payload`.",
+		Help: "**Sends `msg.payload` over TCP and waits for the reply**, which becomes the outgoing `msg.payload`.\n\n" + base.NetworkHelp,
 		Icon: "arrow-left-right",
 		Tags: []string{"network", "tcp", "request"},
 	})

@@ -9,11 +9,14 @@ package websocketclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"sync"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/gorilla/websocket"
@@ -38,6 +41,8 @@ type Node struct {
 	// loopDone is closed when connectLoop has returned.
 	loopDone chan struct{}
 	closed   bool
+	// refused is why the last attempt to connect was not allowed.
+	refused error
 
 	// writeMu serializes writers: gorilla/websocket allows only one
 	// concurrent writer per connection, and several websocket-out
@@ -58,7 +63,7 @@ func (n *Node) connectLoop(ctx context.Context) {
 	dialer := websocket.Dialer{
 		HandshakeTimeout: handshakeTimeout,
 		NetDialContext: func(dialCtx context.Context, network, addr string) (net.Conn, error) {
-			c, err := (&net.Dialer{}).DialContext(dialCtx, network, addr)
+			c, err := hostguard.Dial(dialCtx, net.Dialer{}, network, addr)
 			if err != nil {
 				return nil, err
 			}
@@ -76,6 +81,7 @@ func (n *Node) connectLoop(ctx context.Context) {
 		if stopCloseOnCancel != nil {
 			stopCloseOnCancel()
 		}
+		n.setRefused(err)
 		if err != nil {
 			if !sleepCtx(ctx, reconnectInterval) {
 				return
@@ -107,6 +113,35 @@ func (n *Node) connectLoop(ctx context.Context) {
 			return
 		}
 	}
+}
+
+// setRefused remembers whether the server refused to let a flow connect,
+// and logs it when that begins.
+func (n *Node) setRefused(err error) {
+	if !errors.Is(err, hostguard.ErrTargetNotReleased) {
+		err = nil
+	}
+	n.mu.Lock()
+	before := n.refused
+	n.refused = err
+	n.mu.Unlock()
+	if err != nil && before == nil {
+		slog.Warn("websocket-client: not released to flows", "err", err)
+	}
+}
+
+// Refused is why flows may not connect to the server, nil if they may or if
+// that is not known yet.
+func (n *Node) Refused() error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.refused != nil {
+		return n.refused
+	}
+	if err := hostguard.CheckTarget(base.URLAddress(n.URL)); errors.Is(err, hostguard.ErrTargetNotReleased) {
+		return err
+	}
+	return nil
 }
 
 // sleepCtx waits for d, returning false early (without leaking the timer)
@@ -154,6 +189,9 @@ func (n *Node) SendContext(ctx context.Context, data []byte, isText bool) error 
 	n.mu.Lock()
 	conn := n.conn
 	n.mu.Unlock()
+	if err := n.Refused(); conn == nil && err != nil {
+		return fmt.Errorf("websocket-client: %w", err)
+	}
 	if conn == nil {
 		return fmt.Errorf("websocket-client: not connected")
 	}
@@ -255,7 +293,7 @@ func init() {
 			},
 			Required: []string{"url"},
 		},
-		Help: "**Outgoing WebSocket connection** shared by `websocket in` and `websocket out` nodes. The connection is kept open and re-established when it drops.",
+		Help: "**Outgoing WebSocket connection** shared by `websocket in` and `websocket out` nodes. The connection is kept open and re-established when it drops.\n\n" + base.NetworkHelp,
 		Icon: "plug",
 		Tags: []string{"config", "websocket", "client"},
 	})

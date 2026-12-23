@@ -29,6 +29,15 @@ type Policy struct {
 	// Commands are what the exec node may run: a path, a name looked up in
 	// PATH, or a directory followed by /*.
 	Commands []string
+	// Network is where flows may connect to: addresses, CIDR ranges, names
+	// or *.name, each with an optional :port or :from-to. A name releases
+	// whatever address it has. "*" leaves out the metadata services of cloud
+	// providers and the server's own port, which need an entry of their own.
+	Network []string
+	// DenyNetwork takes away from Network, in the same notation.
+	DenyNetwork []string
+
+	allow, deny []target // Network and DenyNetwork, parsed by SetPolicy
 }
 
 // Errors that name the setting to change; flows and their authors see them.
@@ -38,10 +47,12 @@ var (
 )
 
 // active is the policy in force. Without a server, as in tests of nodes,
-// flows reach files and variables but run no commands.
+// flows reach files, variables and the network but run no commands.
 var active atomic.Pointer[Policy]
 
-func init() { active.Store(&Policy{Files: []string{Everything}, Env: []string{Everything}}) }
+func init() {
+	active.Store(&Policy{Files: []string{Everything}, Env: []string{Everything}, Network: []string{Everything}, allow: []target{{all: true}}})
+}
 
 // SetPolicy puts p in force and returns the one before. The server calls it
 // at startup, before any flow runs.
@@ -49,6 +60,8 @@ func SetPolicy(p Policy) (before Policy, err error) {
 	if err := p.Check(); err != nil {
 		return *active.Load(), err
 	}
+	p.allow, _ = parseTargets("network", p.Network)
+	p.deny, _ = parseTargets("denyNetwork", p.DenyNetwork)
 	for _, entry := range p.Commands {
 		if entry == Everything || strings.HasSuffix(entry, "*") {
 			continue
@@ -66,6 +79,12 @@ func (p Policy) Check() error {
 		if i := strings.IndexByte(name, '*'); strings.Contains(name, "=") || i >= 0 && i != len(name)-1 {
 			return fmt.Errorf("env: %q is not a variable name, with a * only at its end", name)
 		}
+	}
+	if _, err := parseTargets("network", p.Network); err != nil {
+		return err
+	}
+	if _, err := parseTargets("denyNetwork", p.DenyNetwork); err != nil {
+		return err
 	}
 	if slices.Contains(p.Files, Everything) {
 		return nil

@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
@@ -39,6 +40,10 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 	provider, ok := exec.(Provider)
 	if !ok {
 		return fmt.Errorf("websocket in: node %q is not a websocket-listener/websocket-client", n.Server)
+	}
+
+	if p, ok := provider.(interface{ Refused() error }); ok && p.Refused() != nil {
+		rt.Status(base.NotReleased)
 	}
 
 	// The config node may live on, for other nodes and flows, so the handler
