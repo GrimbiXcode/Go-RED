@@ -22,11 +22,7 @@ func TestNode_SendContext_HonorsContext(t *testing.T) {
 
 	conn := dialTestClient(t, "/ws/ctx1")
 	defer conn.Close()
-	require.Eventually(t, func() bool {
-		n.mu.Lock()
-		defer n.mu.Unlock()
-		return len(n.conns) == 1
-	}, 2*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return n.Count() == 1 }, 2*time.Second, 5*time.Millisecond)
 
 	t.Run("cancelled context fails immediately", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())

@@ -510,6 +510,7 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		c["port"] = num(raw["port"])
 	case "websocket in", "websocket out":
 		c["server"] = firstNonEmpty(str(raw["server"]), str(raw["client"]))
+		copyProperties(websocketProperties, raw, c)
 	case "websocket-listener":
 		c["path"] = str(raw["path"])
 		copyProperties(endpointProperties, raw, c)
@@ -901,6 +902,7 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		out["port"] = str(num(c["port"]))
 	case "websocket in", "websocket out":
 		out["server"] = str(c["server"])
+		copyProperties(websocketProperties, c, out)
 	case "websocket-listener":
 		out["path"] = str(c["path"])
 		copyProperties(endpointProperties, c, out)

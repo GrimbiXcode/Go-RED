@@ -34,6 +34,7 @@ func withPolicy(t *testing.T, p Policy) {
 
 // fakeProfile lets in whoever sends "X-User".
 type fakeProfile struct {
+	recheck   error
 	anonymous bool
 	limiter   *Limiter
 	refused   *Limiter
@@ -55,12 +56,13 @@ func (f *fakeProfile) Authenticate(_ context.Context, r *Request) (*Identity, er
 	}
 	return &Identity{Method: "fake", Subject: user, Scopes: f.scopes}, nil
 }
-func (f *fakeProfile) Allow(key string) bool      { return f.limiter.Allow(key) }
-func (f *fakeProfile) Failed(client string)       { f.refused.Allow(client) }
-func (f *fakeProfile) Blocked(client string) bool { return !f.refused.Has(client) }
-func (f *fakeProfile) BrowserCredentials() bool   { return f.browser }
-func (f *fakeProfile) Challenge() string          { return "Fake" }
-func (f *fakeProfile) SecretHeaders() []string    { return []string{"X-User"} }
+func (f *fakeProfile) Recheck(context.Context, *Request) error { return f.recheck }
+func (f *fakeProfile) Allow(key string) bool                   { return f.limiter.Allow(key) }
+func (f *fakeProfile) Failed(client string)                    { f.refused.Allow(client) }
+func (f *fakeProfile) Blocked(client string) bool              { return !f.refused.Has(client) }
+func (f *fakeProfile) BrowserCredentials() bool                { return f.browser }
+func (f *fakeProfile) Challenge() string                       { return "Fake" }
+func (f *fakeProfile) SecretHeaders() []string                 { return []string{"X-User"} }
 
 func freePort(t *testing.T) int {
 	t.Helper()

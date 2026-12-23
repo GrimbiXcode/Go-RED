@@ -32,7 +32,9 @@ const schemaVersionKey = "schemaVersion"
 //	   secret property keyPem instead of key (see migrateV5)
 //	7  nodes may set processing and flows config.overflow; the step is empty,
 //	   the bump keeps older builds from dropping these settings
-var currentSchemaVersion = 7
+//	8  websocket out chooses who gets a message; before, everybody did (see
+//	   migrateV7)
+var currentSchemaVersion = 8
 
 // migrations maps a schema version v to the function that upgrades a raw
 // flow object (the decoded JSON, mutated in place) from v to v+1. Loading a
@@ -46,6 +48,7 @@ var migrations = map[int]func(map[string]any) error{
 	4: migrateV4,
 	5: migrateV5,
 	6: migrateV6,
+	7: migrateV7,
 }
 
 // migrateV1 upgrades a version 1 flow to version 2. Version 1 files carry
@@ -123,6 +126,28 @@ func migrateV4(map[string]any) error { return nil }
 // migrateV6 upgrades a version 6 file to version 7: files without the new
 // settings are valid as they are and mean the defaults.
 func migrateV6(map[string]any) error { return nil }
+
+// migrateV7 upgrades a version 7 flow or subflow to version 8. websocket out
+// used to send to every client and now answers the sender by default, so the
+// nodes there are keep sending to all.
+func migrateV7(raw map[string]any) error {
+	nodes, _ := raw["nodes"].(map[string]any)
+	for _, value := range nodes {
+		node, ok := value.(map[string]any)
+		if !ok || node["type"] != "websocket out" {
+			continue
+		}
+		config, ok := node["config"].(map[string]any)
+		if !ok {
+			config = map[string]any{}
+			node["config"] = config
+		}
+		if _, ok := config["to"]; !ok {
+			config["to"] = "all"
+		}
+	}
+	return nil
+}
 
 // migrateV5 upgrades a version 5 flow or subflow to version 6. A tls-config
 // node with certType "pem" held its private key as PEM text in the plain

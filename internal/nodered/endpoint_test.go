@@ -25,7 +25,8 @@ func TestEndpointsKeepTheirAccess(t *testing.T) {
 	}
 	flow := &engine.Flow{ID: "t", Name: "T", Nodes: map[string]*engine.Node{
 		"hook":   node("hook", "http in", map[string]any{"method": "POST", "path": "/x", "listener": "secure", "auth": "erp", "roles": []any{"write"}, "upload": true}),
-		"ws":     node("ws", "websocket in", map[string]any{"server": "sock"}),
+		"ws":     node("ws", "websocket in", map[string]any{"server": "sock", "output": "connections"}),
+		"reply":  node("reply", "websocket out", map[string]any{"server": "sock", "to": "subject", "subject": map[string]any{"type": "msg", "path": "who"}}),
 		"sock":   node("sock", "websocket-listener", map[string]any{"path": "/ws", "auth": "users"}),
 		"secure": node("secure", "http-listener", map[string]any{"port": 8443.0, "tls": "cert"}),
 		"cert":   node("cert", "tls-config", map[string]any{"certType": "files", "cert": "/c.pem", "key": "/k.pem"}),
@@ -45,6 +46,8 @@ func TestEndpointsKeepTheirAccess(t *testing.T) {
 		assert.Equal(t, flow.Nodes["hook"].Config[name], got["hook"].Config[name], name)
 	}
 	assert.Equal(t, "users", got["sock"].Config["auth"])
+	assert.Equal(t, "connections", got["ws"].Config["output"])
+	assert.Equal(t, flow.Nodes["reply"].Config, got["reply"].Config)
 	assert.Equal(t, "cert", got["secure"].Config["tls"])
 	assert.Equal(t, "apikey", got["erp"].Config["method"])
 }

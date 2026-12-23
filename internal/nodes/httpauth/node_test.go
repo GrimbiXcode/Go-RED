@@ -273,6 +273,34 @@ func TestTokensOfALoginService(t *testing.T) {
 	assert.Equal(t, 401, status)
 	status, _ = call(sign(t, jose.ES256, first, "", ours), "")
 	assert.Equal(t, 200, status, "a token without a key ID")
+
+	assert.WithinDuration(t, time.Now().Add(time.Hour+time.Minute), id.Expires, 5*time.Second, "with the leeway of a minute")
+}
+
+// An open connection ends when the login service takes the key back.
+func TestRecheck(t *testing.T) {
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(config{"keys": []any{jose.JSONWebKey{Key: &key.PublicKey, KeyID: "one"}}})
+	}))
+	defer service.Close()
+	n := &httpauth.Node{}
+	require.NoError(t, n.SetConfig(config{"method": "jwt", "issuer": "https://login.example", "jwksUrl": service.URL}))
+	request := func(id string) *httpserver.Request {
+		r := httptest.NewRequest("GET", "/x", nil)
+		for k, v := range sign(t, jose.ES256, key, id, claims(nil)) {
+			r.Header.Set(k, v)
+		}
+		return &httpserver.Request{Request: r}
+	}
+	assert.NoError(t, n.Recheck(t.Context(), request("one")))
+	assert.Error(t, n.Recheck(t.Context(), request("withdrawn")))
+
+	// Passwords and keys change with a deploy only, and signatures are too
+	// old by now.
+	n = &httpauth.Node{}
+	require.NoError(t, n.SetConfig(config{"method": "basic", "users": "a:b"}))
+	assert.NoError(t, n.Recheck(t.Context(), request("one")))
 }
 
 func TestSignatures(t *testing.T) {

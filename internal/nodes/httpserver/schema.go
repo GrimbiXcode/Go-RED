@@ -20,3 +20,9 @@ func RolesProperty(order int) registry.Property {
 	return registry.Property{Type: "array", Default: []interface{}{}, Label: "Required roles", Placeholder: "orders:write", Group: "Access", Order: order,
 		Widget: registry.WidgetStringList, Description: "The caller needs all of them"}
 }
+
+// SubjectProperty is the config property "subjectParam" of an endpoint node.
+func SubjectProperty(order int) registry.Property {
+	return registry.Property{Type: "string", Default: "", Label: "Caller must be", Placeholder: ":id", Group: "Access", Order: order,
+		Widget: "text", Description: "Path parameter that holds the caller's name"}
+}

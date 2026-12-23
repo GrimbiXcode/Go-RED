@@ -87,6 +87,10 @@ var endpointTypes = map[string]bool{"http in": true, "websocket-listener": true}
 // endpointProperties are those properties.
 var endpointProperties = []string{"listener", "auth", "roles", "subjectParam", "schema"}
 
+// websocketProperties are those of "websocket in" and "websocket out" that
+// only Go-RED has. Node-RED always answers the sender if there is one.
+var websocketProperties = []string{"output", "to", "subject"}
+
 // requestProperties are those of "http request" that only Go-RED has. They
 // stay in an export too; "authType" is then a value Node-RED does not know,
 // and it logs in nowhere.
