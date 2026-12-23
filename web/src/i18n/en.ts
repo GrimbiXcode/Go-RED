@@ -39,11 +39,9 @@ const en = {
     deployMode: { full: 'Restart every node', nodes: 'Restart modified nodes only' },
   },
   conflict: {
-    compareHint: 'Theirs → yours',
-    title: 'The flow was changed elsewhere',
-    text: 'Your latest changes are not saved yet.',
-    reload: 'Discard mine, load theirs',
-    overwrite: 'Overwrite theirs',
+    title: 'Changed at the same time',
+    save: 'Save',
+    tray: 'Someone else changed the flow. Close the settings first.',
     failed: 'Could not resolve the conflict: {{message}}',
   },
   context: {

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { formatValue, HOME_DASHBOARD, unitOf } from '../lib/points';
-import { useEditorStore } from '../store/editorStore';
+import { selectTrayOpen, useEditorStore } from '../store/editorStore';
 import { useFlowStore } from '../store/flowStore';
 import { notify } from '../store/notificationStore';
 import { usePointStore } from '../store/pointStore';
@@ -59,7 +59,7 @@ export function PointsPanel({ onOpen }: PointsPanelProps) {
   const [editing, setEditing] = useState<PointState | null>(null);
   // Which nodes use a point is the server's knowledge: ask again after every save.
   const savedVersion = useFlowStore((state) => state.savedVersion);
-  const otherTray = useEditorStore((state) => !!state.configNodeId || !!state.configGroupId || state.showSubflowProperties);
+  const otherTray = useEditorStore(selectTrayOpen);
 
   const load = useCallback(async () => {
     try {

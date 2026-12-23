@@ -268,9 +268,11 @@ the definition. Consequently:
   menu deploys every modified flow, restarts every running flow and
   chooses whether a running flow restarts every node or only the modified
   ones (remembered in the browser);
-- each save sends the flow's `revision`; when another window changed the
-  flow meanwhile the server answers `409` and a dialog offers to load that
-  version or to save over it (`ConflictDialog`);
+- open tabs follow each other: without unsaved edits a tab loads what
+  another one saved. Each save sends the `revision`; when somebody else was
+  faster (`409`), the server merges both versions (`internal/flowmerge`) and
+  the tab saves the result. `ConflictDialog` asks only about what both
+  changed differently. Undo takes back only one's own changes;
 - the WebSocket carries no mutations. It is an event and query channel:
   `flow:status`, `flow:list` and `flow:delete` go to every client after REST
   mutations and runtime changes; the client `subscribe`s to the open flow,
@@ -364,8 +366,8 @@ implementation:
 - **Search and config nodes** ask the server (`GET /api/search`,
   `GET /api/config-nodes`), because the editor holds only the open flow.
 - **Comparison** (`lib/flowDiff.ts`) works on two flow documents. The same
-  view shows the draft against the deployed snapshot, against the server's
-  version in a save conflict, and one saved version against another.
+  view shows the draft against the deployed snapshot and one saved version
+  against another.
 - **Library** (`internal/state/library.go`) keeps flow parts, function code
   and templates as files in the data directory.
 - **Project** (`internal/history`, `internal/flowmerge`,
