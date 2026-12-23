@@ -2,8 +2,10 @@ package typedvalue
 
 import (
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
+	"unsafe"
 )
 
 // Segment is one step of a property path: a key into an object, or an
@@ -164,6 +166,66 @@ func set(cur interface{}, segs []Segment, value interface{}) interface{} {
 	}
 	m[s.Key] = set(m[s.Key], segs[1:], value)
 	return m
+}
+
+// innermost returns the last object or array that exists on the way to
+// segs, the one set changes.
+func innermost(root interface{}, segs []Segment) interface{} {
+	last := root
+	for i := 1; i < len(segs); i++ {
+		v, _ := get(root, segs[:i])
+		if identity(v) == nil {
+			break
+		}
+		last = v
+	}
+	return last
+}
+
+// contains reports whether container is v or somewhere inside it: the same
+// object or array, not an equal one.
+func contains(v, container interface{}) bool {
+	id := identity(container)
+	return id != nil && containsIdentity(v, id)
+}
+
+func containsIdentity(v interface{}, id unsafe.Pointer) bool {
+	switch c := v.(type) {
+	case map[string]interface{}:
+		if identity(c) == id {
+			return true
+		}
+		for _, e := range c {
+			if containsIdentity(e, id) {
+				return true
+			}
+		}
+	case []interface{}:
+		if identity(c) == id {
+			return true
+		}
+		for _, e := range c {
+			if containsIdentity(e, id) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// identity returns a pointer that tells objects and arrays apart, nil for
+// other values and arrays without memory. For an array it is the end of its
+// memory, which slices of the same array share.
+func identity(v interface{}) unsafe.Pointer {
+	switch c := v.(type) {
+	case map[string]interface{}:
+		return reflect.ValueOf(c).UnsafePointer()
+	case []interface{}:
+		if n := cap(c); n > 0 {
+			return unsafe.Pointer(&c[:n][n-1])
+		}
+	}
+	return nil
 }
 
 // del removes segs below cur; a missing step is a no-op. Removing an

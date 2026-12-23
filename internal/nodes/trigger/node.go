@@ -25,6 +25,9 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
 )
 
+// payload is where both values go.
+var payload = typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}
+
 // Node holds a Trigger node's configuration and its currently pending
 // second-send timers.
 type Node struct {
@@ -71,12 +74,14 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 		if err != nil {
 			return fmt.Errorf("trigger: second payload: %w", err)
 		}
-		secondVal = val
+		secondVal = registry.CloneValue(val) // it may be part of msg, which goes out first
 		second = registry.CloneMsg(msg)
 	}
 
 	if n.FirstPayload.Type != "" {
-		msg["payload"] = firstVal
+		if err := payload.Set(typedvalue.PropertyResolver{Message: msg}, firstVal); err != nil {
+			return fmt.Errorf("trigger: first payload: %w", err)
+		}
 	}
 	out.Send(0, msg)
 	if second != nil {

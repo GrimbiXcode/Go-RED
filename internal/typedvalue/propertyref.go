@@ -2,6 +2,8 @@ package typedvalue
 
 import (
 	"fmt"
+
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
 // ContextAccessor is the read-write counterpart to ContextGetter, needed by
@@ -107,6 +109,9 @@ func (ref PropertyRef) Delete(r PropertyResolver) error {
 // setPath writes value at a property expression within msg, creating
 // objects and arrays on the way (overwriting values that are neither,
 // matching Node-RED's Change node rather than erroring).
+//
+// A value that contains the place it goes to ("set msg.payload to msg") is
+// copied first: a message that contains itself cannot be cloned or encoded.
 func setPath(msg map[string]interface{}, path string, value interface{}) error {
 	segs, err := ParsePath(path)
 	if err != nil {
@@ -114,6 +119,9 @@ func setPath(msg map[string]interface{}, path string, value interface{}) error {
 	}
 	if len(segs) == 0 || segs[0].IsIndex {
 		return fmt.Errorf("typedvalue: cannot set the whole message")
+	}
+	if contains(value, innermost(msg, segs)) {
+		value = registry.CloneValue(value)
 	}
 	set(msg, segs, value)
 	return nil

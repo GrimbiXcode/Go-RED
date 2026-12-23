@@ -77,3 +77,44 @@ func TestMessageValuesAreCopiedIntoTheContext(t *testing.T) {
 	all, _ := flow.Get("all")
 	assert.Equal(t, map[string]any{"last": map[string]any{"n": 1.0}}, all)
 }
+
+// Every engine copy of a message that contains itself would end the process
+// with a stack overflow.
+func TestAMessageNeverContainsItself(t *testing.T) {
+	move := func(from, to string) Rule {
+		return Rule{Action: "move", Target: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: from}, MoveTo: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: to}}
+	}
+	set := func(path string, typ typedvalue.Type, from string) Rule {
+		return setRule(typedvalue.TypeMsg, typ, path, from)
+	}
+	in := func() registry.Msg {
+		return registry.Msg{"payload": map[string]any{"n": 1.0}, "list": []any{1.0, 2.0}}
+	}
+	n1 := map[string]any{"n": 1.0}
+	for name, tc := range map[string]struct {
+		rules []Rule
+		want  registry.Msg
+	}{
+		"whole message":  {[]Rule{set("payload", typedvalue.TypeMsg, "")}, registry.Msg{"payload": in(), "list": in()["list"]}},
+		"jsonata $":      {[]Rule{set("payload", typedvalue.TypeJSONata, "$")}, registry.Msg{"payload": in(), "list": in()["list"]}},
+		"inside a value": {[]Rule{set("x", typedvalue.TypeJSONata, `{"a": $}`)}, registry.Msg{"payload": n1, "list": in()["list"], "x": map[string]any{"a": in()}}},
+		"own property":   {[]Rule{set("payload.original", typedvalue.TypeMsg, "payload")}, registry.Msg{"payload": map[string]any{"n": 1.0, "original": n1}, "list": in()["list"]}},
+		"new objects":    {[]Rule{set("payload.a.b", typedvalue.TypeMsg, "payload")}, registry.Msg{"payload": map[string]any{"n": 1.0, "a": map[string]any{"b": n1}}, "list": in()["list"]}},
+		"array":          {[]Rule{set("list[1]", typedvalue.TypeMsg, "list")}, registry.Msg{"payload": n1, "list": []any{1.0, []any{1.0, 2.0}}}},
+		"through a second name": {
+			[]Rule{set("copy", typedvalue.TypeMsg, "payload"), set("payload.copy", typedvalue.TypeMsg, "copy"), {Action: "delete", Target: typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "copy"}}},
+			registry.Msg{"payload": map[string]any{"n": 1.0, "copy": n1}, "list": in()["list"]},
+		},
+		"move": {
+			[]Rule{set("copy", typedvalue.TypeMsg, "payload"), move("copy", "payload.copy")},
+			registry.Msg{"payload": map[string]any{"n": 1.0, "copy": n1}, "list": in()["list"]},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := &nodetest.Recorder{}
+			n := &Node{Rules: tc.rules}
+			require.NoError(t, n.Receive(nodetest.Context(contextRuntime(registry.NewMemoryContext(), rec)), in(), rec))
+			assert.Equal(t, tc.want, registry.CloneMsg(rec.Last()))
+		})
+	}
+}
