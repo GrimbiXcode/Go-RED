@@ -16,6 +16,8 @@ route, payload and WebSocket message) is in `docs/PROTOCOL.md`.
 | `contextapi.go` | Node-RED's `/context` routes: `encodeContextValue` (`{msg, format}` as Node-RED's `util.encodeObject`), reads and deletes through `engine.OpenContext`; without a key every store of `DistinctContextStores` |
 | `adminapi.go` | Node-RED's admin API: `GET`/`POST /flows` (v1 array or v2 `{flows, rev}`, `Node-RED-Deployment-Type`), `GET`/`POST`/`PUT`/`DELETE /flow/{id}`, `GET /nodes…`, `GET /settings`; `nodeREDConfig` (all flows as `flows.json`, `has_<field>` markers), `adminImport` (IDs via `nodered.AdminID`), `applyResult` (replace or add, stored secrets kept by `keepSecrets`), `adminDeploy`; `wantsEditorPage` sends browser navigations to `/flow/{id}` to the editor; `adminMu` serializes the writes |
 | `login.go` | `GET /auth/login`, `POST /auth/token`, `POST /auth/revoke` (Node-RED's login endpoints), `openAdminAuth` (users and `.sessions.json` from `adminAuth`), `hashPasswordFromStdin` (`-hash-password`) |
+| `setup.go` | `openLogins` (users, and where to listen without protection), `setup` (`/auth/setup`, the first user, `.users.json`), `localOnly` (no DNS rebinding, no proxy, while the server is open), `logExposure`, `setAdmin` (`-set-admin`) |
+| `listen.go` | `TLSConfig`, `listen` (both loopback addresses for `localhost`), `serverTLS` (files read again every minute, or `selfSigned`) |
 | `oidc.go` | sign-in through an OpenID Connect provider: `OIDCConfig` (rules for permissions), `/auth/oidc/login`, `callback` and `token`, sessions in memory that `lookup` has the provider confirm every 5 min |
 | `devices.go` | `GET /api/me`, `/api/devices`, pairing (`/auth/device…`), `permissionOf`, `sameLogin` (a live socket ends with its login) |
 | `access_test.go` | calls every route (`buildRouter` returns them) as a dashboard user; a new route is closed unless `allowed` in `auth.go` opens it |
@@ -75,6 +77,8 @@ DELETE /context/global/{key}, /context/{flow|node}/{id}/{key}  → 204
 GET    /auth/login                public; login prompts or {}
 POST   /auth/token                public, rate limited; user name + password → access token
 POST   /auth/revoke               public; ends a token
+GET    /auth/setup                public; none, open or required
+POST   /auth/setup                public, own rate limit; creates the first user, with the code from the log
 GET    /auth/oidc/login           public; to the sign-in provider
 GET    /auth/oidc/callback        public; back from it
 POST   /auth/oidc/token           public; the access token, by cookie
@@ -107,7 +111,11 @@ the origin policy first, then the token check, then the mux. Inside the mux,
   cross-origin request (Origin host != request Host) to `/api/*`, `/ws` or
   `/metrics` is refused with 403 unless its origin is allowed (or the list
   is `*`); allowed ones get CORS headers and a 204 preflight.
-- `requireAuth`: with an empty token it returns `next` unchanged. Otherwise
+- `localOnly` (outermost, only without protection on loopback): refuses other
+  host names and proxied requests until the first user exists.
+- `authenticator.middleware`: lets everything pass while `guarded()` is false
+  (open server); that can change once at run time, when the first user is
+  created, so ask `guarded()`, never whether the authenticator is nil. Otherwise
   `isProtectedPath` (`/api/*` except health and version, `/ws`, `/metrics`)
   requires the token, compared in constant time, else 401 with
   `WWW-Authenticate`. `tokenFromRequest` reads `Authorization: Bearer`; on
@@ -128,13 +136,14 @@ levels, malformed tokens (`^[A-Za-z0-9._~-]{16,}$`) and origins that are not
 `scheme://host[:port]`. `-version` prints `main.version` (set with
 `-ldflags "-X main.version=..."`) and exits.
 
-Keys: port, dataDir, webDir, maxInflight, maxMessages, logLevel,
+Keys: port, host, noAuth, tls, dataDir, webDir, maxInflight, maxMessages, logLevel,
 authToken, allowedOrigins, rateLimit, backupKeep, backupInterval,
-credentialSecret, contextStorage, contextFlushInterval, adminAuth, extensions (table in
+credentialSecret, contextStorage, contextFlushInterval, adminAuth, extensions, flows (what flows may use, `releaseToFlows`), httpNodes (table in
 the root README; `adminAuth` is file only, checked by
 `AdminAuthConfig.users`). `-import-context`, `-import-context-flows` and
 `-import-context-store` are flags only (`yaml:"-"`): they turn the run
-into a one-off context import that exits; so does `-hash-password`. Secrets are never logged, and
+into a one-off context import that exits; so do `-hash-password` and
+`-set-admin`. Secrets are never logged, and
 secret flags are registered with `secretFlag`, so `-help` and the usage text after a mistyped flag never show
 them (`TestSecretsStayOutOfUsageText`). A new setting touches `Config`, `defaultConfig`,
 `applyEnv`, the flag list, `validate`, `config_test.go` and that table.

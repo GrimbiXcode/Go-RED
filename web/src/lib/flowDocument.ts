@@ -28,7 +28,7 @@ export interface NodeMove {
 }
 
 /** The node fields the edit tray and the selection commands change. */
-export type NodePatch = Partial<Pick<FlowNode, 'name' | 'config' | 'disabled' | 'description'>>;
+export type NodePatch = Partial<Pick<FlowNode, 'name' | 'config' | 'disabled' | 'description' | 'processing'>>;
 
 /** Side effects an edit may carry: connections that no longer have a port. */
 export interface UpdateNodeOptions {
@@ -123,19 +123,21 @@ export function nudgeNodes(doc: FlowDocument, ids: string[], dx: number, dy: num
 /**
  * Applies a patch to one node and optionally drops connections in the same
  * step (wires on output ports a config change removed). An empty
- * description is not stored.
+ * description and the default order are not stored.
  */
 export function updateNode(doc: FlowDocument, id: string, patch: NodePatch, options?: UpdateNodeOptions): FlowDocument | null {
   const node = doc.nodes[id];
   if (!node) return null;
   const next: FlowNode = { ...node, ...patch };
   if (!next.description) delete next.description;
+  if (!next.processing) delete next.processing;
   const remove = new Set(options?.removeConnections || []);
   const connections = remove.size > 0 ? doc.connections.filter((c) => !remove.has(c.id)) : doc.connections;
   if (
     next.name === node.name &&
     next.disabled === node.disabled &&
     (next.description || '') === (node.description || '') &&
+    (next.processing || '') === (node.processing || '') &&
     JSON.stringify(next.config) === JSON.stringify(node.config) &&
     connections === doc.connections
   ) {

@@ -33,6 +33,7 @@ func NodeToWire(n *engine.Node) Node {
 		Position:    Position{X: n.X, Y: n.Y},
 		Config:      n.Config,
 		Disabled:    n.Disabled,
+		Processing:  string(n.Processing),
 	}
 }
 
@@ -47,6 +48,7 @@ func NodeFromWire(id string, n Node) *engine.Node {
 		X:           n.Position.X,
 		Y:           n.Position.Y,
 		Disabled:    n.Disabled,
+		Processing:  engine.Processing(n.Processing),
 	}
 }
 
@@ -99,6 +101,7 @@ func ToWire(f *engine.Flow) Flow {
 		Config: FlowConfig{
 			MaxConcurrency: f.Config.MaxConcurrency,
 			Environment:    f.Config.Environment,
+			Overflow:       string(f.Config.Overflow),
 		},
 		CreatedAt:  f.CreatedAt.Format(time.RFC3339),
 		UpdatedAt:  f.UpdatedAt.Format(time.RFC3339),
@@ -172,6 +175,7 @@ func (req *FlowUpdateRequest) ApplyTo(f *engine.Flow) {
 	}
 	if req.Config != nil {
 		f.Config.MaxConcurrency = req.Config.MaxConcurrency
+		f.Config.Overflow = engine.Overflow(req.Config.Overflow)
 		if f.Config.Environment == nil && len(req.Config.Environment) > 0 {
 			f.Config.Environment = make(map[string]string, len(req.Config.Environment))
 		}
@@ -201,6 +205,7 @@ func PopulateFromWire(f *engine.Flow, wire Flow) {
 	f.Groups = GroupsFromWire(wire.Groups)
 
 	f.Config.MaxConcurrency = wire.Config.MaxConcurrency
+	f.Config.Overflow = engine.Overflow(wire.Config.Overflow)
 	if wire.Config.Environment != nil {
 		f.Config.Environment = wire.Config.Environment
 	}

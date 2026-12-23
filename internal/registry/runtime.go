@@ -3,9 +3,10 @@ package registry
 import (
 	"context"
 	"fmt"
-	"os"
 	"sync"
 	"time"
+
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 )
 
 // Status is a node's status indicator in the editor, Node-RED's
@@ -83,6 +84,11 @@ type RuntimeOptions struct {
 
 	// Send routes a message from one of the node's output ports.
 	Send func(port int, msg Msg)
+	// SendWait is Send for messages from outside, see the function SendWait;
+	// nil means Send.
+	SendWait func(ctx context.Context, port int, msg Msg) error
+	// Lost counts messages from outside that the node had to discard.
+	Lost func(n int)
 	// Deliver hands a message to another node's input (link nodes): a node
 	// of the same flow by ID, or a Link In of another running flow as
 	// "flowID:nodeID".
@@ -144,6 +150,24 @@ func (r *NodeRuntime) Send(port int, msg Msg) {
 		return
 	}
 	r.opts.Send(port, msg)
+}
+
+// SendWait implements the function SendWait.
+func (r *NodeRuntime) SendWait(ctx context.Context, port int, msg Msg) error {
+	if r == nil || r.opts.SendWait == nil {
+		r.Send(port, msg)
+		return nil
+	}
+	return r.opts.SendWait(ctx, port, msg)
+}
+
+// Lost counts n messages that came from outside and that the node had to
+// discard before it could send them. The editor shows them with those that
+// the flow lost.
+func (r *NodeRuntime) Lost(n int) {
+	if r != nil && r.opts.Lost != nil {
+		r.opts.Lost(n)
+	}
 }
 
 // Deliver hands msg to the input of another node, as if a wire connected
@@ -277,12 +301,13 @@ func (r *NodeRuntime) Context(scope ContextScope, store string) ContextStore {
 }
 
 // Env returns the environment variable name as the node sees it: the flow's
-// environment first, then the process environment.
+// environment first, then what the server releases of the process environment
+// (internal/hostguard).
 func (r *NodeRuntime) Env(name string) (string, bool) {
 	if r != nil && r.opts.Env != nil {
 		return r.opts.Env(name)
 	}
-	return os.LookupEnv(name)
+	return hostguard.LookupEnv(name)
 }
 
 // OnError subscribes to failed messages of every node in the flow, for the

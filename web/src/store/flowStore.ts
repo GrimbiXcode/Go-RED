@@ -112,6 +112,8 @@ export interface FlowState {
   /** Imports a Go-RED or Node-RED file and refreshes the flow list. */
   importFlow: (file: File, credentials?: ImportCredentials) => Promise<ImportResult>;
   renameFlow: (name: string, description?: string) => void;
+  /** Changes the open flow's own settings (not undoable, autosaved). */
+  updateFlowConfig: (patch: Partial<Flow['config']>) => void;
   /** Renames any flow, open or not. */
   renameFlowById: (flowId: string, name: string) => Promise<void>;
   /** Creates a copy of a flow (nodes, connections, config) next to it. */
@@ -614,6 +616,19 @@ export const useFlowStore = create<FlowState>((set, get) => {
       set((state) => ({
         flow: state.flow ? { ...state.flow, name: nextName, description: nextDescription } : state.flow,
         flows: state.flows.map((f) => (f.id === flow.id ? { ...f, name: nextName, description: nextDescription } : f)),
+        editVersion: state.editVersion + 1,
+        saveState: 'pending',
+      }));
+      autosave.schedule();
+    },
+
+    updateFlowConfig: (patch) => {
+      const { flow } = get();
+      if (!flow || get().subflow) return;
+      const config = { ...flow.config, ...patch };
+      if (JSON.stringify(config) === JSON.stringify(flow.config)) return;
+      set((state) => ({
+        flow: state.flow ? { ...state.flow, config } : state.flow,
         editVersion: state.editVersion + 1,
         saveState: 'pending',
       }));

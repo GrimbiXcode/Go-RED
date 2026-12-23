@@ -315,6 +315,17 @@ describe('flowStore save and deploy', () => {
   });
 });
 
+describe('flowStore flow settings', () => {
+  it('saves what happens when too many messages wait', async () => {
+    const before = (await openFlow()).editVersion;
+    store().updateFlowConfig({ overflow: 'drop' });
+    store().updateFlowConfig({ overflow: 'drop' });
+    expect(store().editVersion).toBe(before + 1);
+    await store().flushSave();
+    expect(vi.mocked(api.updateFlow).mock.calls[0][1].config).toMatchObject({ maxConcurrency: 100, overflow: 'drop' });
+  });
+});
+
 describe('flowStore flow list', () => {
   const running = (id: string, updatedAt: string, deployedAt?: string) => ({
     id,

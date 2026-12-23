@@ -40,6 +40,11 @@ const (
 	generatedSecretName   = ".credential-secret"
 )
 
+// SecretFiles are the files of the credential store in a data directory.
+func SecretFiles(dataDir string) []string {
+	return []string{filepath.Join(dataDir, credentialFileName), filepath.Join(dataDir, generatedSecretName)}
+}
+
 // CredentialStore keeps node secrets encrypted in credentials.json (mode
 // 0600) in the data directory, Node-RED's flows_cred.json. The key comes
 // from credentialSecret; without one a random key is generated once and

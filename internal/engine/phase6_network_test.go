@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -11,6 +13,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpin"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httprequest"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpresponse"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/tcpin"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
@@ -35,6 +38,7 @@ import (
 
 func TestMain(m *testing.M) {
 	os.Setenv("GORED_HTTP_NODE_PORT", "0")
+	_ = httpserver.SetPolicy(httpserver.Policy{AllowAnonymous: []string{"*"}})
 	os.Exit(m.Run())
 }
 
@@ -64,10 +68,10 @@ func TestPhase6_HTTPRoundtrip(t *testing.T) {
 	require.NoError(t, e.Deploy(serverFlow))
 	defer e.Undeploy(serverFlow.ID)
 
-	require.Eventually(t, func() bool { return httpin.SharedAddr() != "" }, 2*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return httpserver.DefaultAddr() != "" }, 2*time.Second, 5*time.Millisecond)
 	time.Sleep(50 * time.Millisecond) // let the route registration goroutine run
 
-	addr := strings.Replace(httpin.SharedAddr(), "0.0.0.0", "127.0.0.1", 1)
+	addr := strings.Replace(httpserver.DefaultAddr(), "0.0.0.0", "127.0.0.1", 1)
 
 	// Flow 2: an http request node that calls Flow 1's endpoint, deployed
 	// and triggered separately - demonstrating http in/http response and
@@ -136,4 +140,34 @@ func TestPhase6_TCPRoundtrip(t *testing.T) {
 	require.Eventually(t, func() bool { return resultSink.receivedCount() >= 1 }, 2*time.Second, 10*time.Millisecond,
 		"tcp in node should have emitted a message for the incoming connection's data")
 	assert.Equal(t, "ping from a real socket", resultSink.last()["payload"])
+}
+
+// opening is a config node that cannot open what it offers.
+type opening struct{ err error }
+
+func (o *opening) SetConfig(map[string]any) error      { return nil }
+func (o *opening) Open(rt *registry.NodeRuntime) error { return o.err }
+
+// A node that cannot start must be seen in the editor: the flow runs on, so
+// nothing else would tell.
+func TestANodeThatCannotStartIsReported(t *testing.T) {
+	reg := registry.NewNodeRegistry()
+	require.NoError(t, reg.RegisterFactory("opening", func() registry.Node { return &opening{err: errors.New("port in use")} }, registry.NodeMetadata{Type: "opening", Category: "config"}))
+	require.NoError(t, reg.RegisterFactory("http in", func() registry.Node { return &httpin.Node{} }, registry.NodeMetadata{Type: "http in"}))
+	e := NewFlowEngine(EngineConfig{MessageBufferSize: 10, DefaultTimeout: time.Second}, reg)
+	require.NoError(t, e.Start())
+	defer e.Stop()
+	flow := &Flow{ID: "f", Name: "f", Nodes: map[string]*Node{
+		"o": {ID: "o", Type: "opening", Config: map[string]any{}},
+		"h": {ID: "h", Type: "http in", Config: map[string]any{"path": "/x", "auth": "deleted"}},
+	}}
+	require.NoError(t, e.Deploy(flow))
+	require.Eventually(t, func() bool {
+		texts := ""
+		for _, entry := range e.GetDebugLog("f") {
+			texts += fmt.Sprint(entry.NodeID, entry.Level, entry.Payload, "\n")
+		}
+		return strings.Contains(texts, "port in use") && strings.Contains(texts, "deleted")
+	}, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, "red", e.GetNodeStatuses("f")["h"].Fill)
 }

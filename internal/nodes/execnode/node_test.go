@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
@@ -39,11 +40,25 @@ func TestNode_Receive_DisabledByDefault(t *testing.T) {
 	n := &Node{Command: "echo", TimeoutMs: 5000}
 	_, err := nodetest.Single(t, context.Background(), n, map[string]interface{}{})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), enableEnvVar)
+	assert.ErrorIs(t, err, hostguard.ErrCommandNotReleased)
+}
+
+func allowCommands(t *testing.T) {
+	t.Helper()
+	nodetest.Release(t, hostguard.Policy{Env: []string{"EXEC_TEST_*", "GORED_*"}, Commands: []string{"*"}})
+}
+
+func TestNode_Receive_OnlyReleasedCommands(t *testing.T) {
+	nodetest.Release(t, hostguard.Policy{Commands: []string{"echo"}})
+	output, err := nodetest.Single(t, context.Background(), &Node{Command: "echo", Args: []string{"hi"}, TimeoutMs: 5000}, map[string]any{})
+	require.NoError(t, err)
+	assert.Equal(t, "hi\n", output["payload"])
+	_, err = nodetest.Single(t, context.Background(), &Node{Command: "env", TimeoutMs: 5000}, map[string]any{})
+	assert.ErrorIs(t, err, hostguard.ErrCommandNotReleased)
 }
 
 func TestNode_Receive_CapturesStdout(t *testing.T) {
-	t.Setenv(enableEnvVar, "1")
+	allowCommands(t)
 	n := &Node{Command: "echo", Args: []string{"hello"}, TimeoutMs: 5000}
 
 	output, err := nodetest.Single(t, context.Background(), n, map[string]interface{}{})
@@ -54,7 +69,7 @@ func TestNode_Receive_CapturesStdout(t *testing.T) {
 }
 
 func TestNode_Receive_AppendPayload(t *testing.T) {
-	t.Setenv(enableEnvVar, "1")
+	allowCommands(t)
 
 	t.Run("string payload becomes one extra argument", func(t *testing.T) {
 		n := &Node{Command: "echo", Args: []string{"fixed"}, AppendPayload: true, TimeoutMs: 5000}
@@ -84,7 +99,7 @@ func TestNode_Receive_AppendPayload(t *testing.T) {
 }
 
 func TestNode_Receive_ShellMetacharactersAreNotInterpreted(t *testing.T) {
-	t.Setenv(enableEnvVar, "1")
+	allowCommands(t)
 	// If this were ever run through a shell (e.g. "sh -c echo "+payload),
 	// this payload would attempt command substitution/chaining. Because
 	// exec.CommandContext passes it as a single literal argv entry, echo
@@ -98,7 +113,7 @@ func TestNode_Receive_ShellMetacharactersAreNotInterpreted(t *testing.T) {
 }
 
 func TestNode_Receive_NonZeroExitCode(t *testing.T) {
-	t.Setenv(enableEnvVar, "1")
+	allowCommands(t)
 	n := &Node{Command: "false", TimeoutMs: 5000}
 
 	output, err := nodetest.Single(t, context.Background(), n, map[string]interface{}{})
@@ -107,7 +122,7 @@ func TestNode_Receive_NonZeroExitCode(t *testing.T) {
 }
 
 func TestNode_Receive_CommandNotFound(t *testing.T) {
-	t.Setenv(enableEnvVar, "1")
+	allowCommands(t)
 	n := &Node{Command: "this-binary-should-not-exist-anywhere-xyz", TimeoutMs: 5000}
 
 	_, err := nodetest.Single(t, context.Background(), n, map[string]interface{}{})
@@ -115,7 +130,7 @@ func TestNode_Receive_CommandNotFound(t *testing.T) {
 }
 
 func TestNode_Receive_Timeout(t *testing.T) {
-	t.Setenv(enableEnvVar, "1")
+	allowCommands(t)
 	n := &Node{Command: "sleep", Args: []string{"5"}, TimeoutMs: 50}
 
 	start := time.Now()
@@ -128,7 +143,7 @@ func TestNode_Receive_Timeout(t *testing.T) {
 }
 
 func TestNode_Receive_RespectsParentContextCancellation(t *testing.T) {
-	t.Setenv(enableEnvVar, "1")
+	allowCommands(t)
 	n := &Node{Command: "sleep", Args: []string{"5"}, TimeoutMs: 5000}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
@@ -143,7 +158,7 @@ func TestNode_Receive_RespectsParentContextCancellation(t *testing.T) {
 }
 
 func TestNode_Receive_NoCommandConfiguredErrors(t *testing.T) {
-	t.Setenv(enableEnvVar, "1")
+	allowCommands(t)
 	n := &Node{}
 	_, err := nodetest.Single(t, context.Background(), n, map[string]interface{}{})
 	assert.Error(t, err)
@@ -204,7 +219,7 @@ func TestPayloadArgs(t *testing.T) {
 }
 
 func TestNode_Receive_StderrCaptured(t *testing.T) {
-	t.Setenv(enableEnvVar, "1")
+	allowCommands(t)
 	// "ls" of a path that doesn't exist writes to stderr and exits non-zero
 	// - a portable (GNU/BSD) way to exercise the stderr + exitCode path
 	// without a shell.
@@ -218,12 +233,24 @@ func TestNode_Receive_StderrCaptured(t *testing.T) {
 }
 
 func TestNode_Start_ShowsThatTheServerDisabledIt(t *testing.T) {
-	for _, tt := range []struct{ enabled, want string }{{"", "disabled on the server"}, {"1", ""}} {
-		t.Setenv(enableEnvVar, tt.enabled)
+	for _, tt := range []struct{ released, want string }{{"ls", "not released on the server"}, {"echo", ""}} {
+		nodetest.Release(t, hostguard.Policy{Commands: []string{tt.released}})
 		bus, got := registry.NewEventBus(), ""
 		bus.OnStatus(func(evt registry.NodeStatusEvent) { got = evt.Status.Text })
 		rt := nodetest.Runtime(&nodetest.Recorder{}, registry.RuntimeOptions{NodeID: "x", Events: bus})
 		require.NoError(t, (&Node{Command: "echo"}).Start(nodetest.Context(rt), nil))
 		assert.Equal(t, tt.want, got)
 	}
+}
+
+func TestNode_Receive_CommandGetsNoServerSettings(t *testing.T) {
+	allowCommands(t)
+	t.Setenv("GORED_AUTH_TOKEN", "secret")
+	t.Setenv("EXEC_TEST_PLAIN", "plain")
+	t.Setenv("DB_PASSWORD", "hidden")
+	output, err := nodetest.Single(t, context.Background(), &Node{Command: "env", TimeoutMs: 5000}, map[string]any{})
+	require.NoError(t, err)
+	assert.Contains(t, output["payload"], "EXEC_TEST_PLAIN=plain")
+	assert.NotContains(t, output["payload"], "GORED_")
+	assert.NotContains(t, output["payload"], "DB_PASSWORD")
 }

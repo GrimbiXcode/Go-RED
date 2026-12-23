@@ -73,6 +73,7 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 		return fmt.Errorf("mqtt out: %w", err)
 	}
 	token := client.Publish(topic, n.QoS, n.Retain, payload)
+	registry.AllowNext(ctx) // the messages are on their way in order
 	if err := awaitToken(ctx, token, publishTimeout); err != nil {
 		return fmt.Errorf("mqtt out: publish to %q: %w", topic, err)
 	}

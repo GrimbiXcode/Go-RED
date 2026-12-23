@@ -79,3 +79,66 @@ return [{payload: 'first'}, {payload: 'second'}];`,
 
 	require.NoError(t, e.Undeploy(flow.ID))
 }
+
+// deployFunction starts an engine with one Function node and returns the
+// engine and the flow's ID. A message's timeout is short, so a stuck node
+// is given up on quickly.
+func deployFunction(t *testing.T, config map[string]any) (*engine.FlowEngine, string) {
+	t.Helper()
+	reg := registry.NewNodeRegistry()
+	meta, err := registry.GetGlobalRegistry().GetMetadata("function")
+	require.NoError(t, err)
+	require.NoError(t, reg.RegisterFactory("function", func() registry.Node { return function.New() }, meta))
+	e := engine.NewFlowEngine(engine.EngineConfig{MessageBufferSize: 8, DefaultTimeout: 100 * time.Millisecond}, reg)
+	require.NoError(t, e.Start())
+	flow := engine.NewFlow("stuck", "stuck")
+	flow.Nodes["fn"] = &engine.Node{ID: "fn", Type: "function", Config: config}
+	require.NoError(t, e.Deploy(flow))
+	return e, flow.ID
+}
+
+// requireStops fails when the flow cannot be undeployed, or the engine not
+// be stopped, within a few seconds.
+func requireStops(t *testing.T, e *engine.FlowEngine, flowID string) {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() {
+		err := e.Undeploy(flowID)
+		_ = e.Stop()
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("a stuck Function node blocks undeploy and shutdown")
+	}
+}
+
+// A regular expression that backtracks forever cannot be interrupted by
+// goja; it must not keep the flow or the server from stopping.
+func TestStuckRegularExpressionDoesNotBlockUndeploy(t *testing.T) {
+	e, id := deployFunction(t, map[string]any{
+		"code":     "return {payload: /^(?=a)(a+)+$/.test('a'.repeat(60) + 'b')};",
+		"finalize": "node.log('stopped');",
+	})
+	require.NoError(t, e.InjectMessage(id, "fn", map[string]any{"payload": 1}))
+	time.Sleep(50 * time.Millisecond)
+	requireStops(t, e, id)
+}
+
+// Code in On Start that never returns is interrupted by undeploy.
+func TestStuckOnStartDoesNotBlockUndeploy(t *testing.T) {
+	e, id := deployFunction(t, map[string]any{"initialize": "while (true) {}", "code": "return msg;"})
+	time.Sleep(50 * time.Millisecond)
+	requireStops(t, e, id)
+}
+
+// The same with a regular expression, which no interrupt reaches.
+func TestStuckRegularExpressionInOnStartDoesNotBlockUndeploy(t *testing.T) {
+	e, id := deployFunction(t, map[string]any{
+		"initialize": "/^(?=a)(a+)+$/.test('a'.repeat(60) + 'b');", "code": "return msg;",
+	})
+	time.Sleep(50 * time.Millisecond)
+	requireStops(t, e, id)
+}

@@ -10,7 +10,7 @@ COPY web/ ./
 RUN npm run build
 
 # --- Go binary with the editor embedded ---------------------------------
-FROM golang:1.25-alpine AS build
+FROM golang:1.26-alpine AS build
 WORKDIR /src
 ENV CGO_ENABLED=0
 COPY go.mod go.sum ./
@@ -33,8 +33,13 @@ EXPOSE 8080
 VOLUME ["/app/data"]
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD wget --no-verbose --tries=1 --spider http://localhost:8080/api/health || exit 1
+    CMD wget -q --tries=1 --spider http://localhost:8080/api/health || wget -q --tries=1 --no-check-certificate --spider https://localhost:8080/api/health || exit 1
 
-# Every flag is also a GORED_* environment variable (see README).
+# Every flag is also a GORED_* environment variable (docs/CONFIGURATION.md).
+# Inside the container localhost is out of reach for everybody else. Without
+# users or a token the server is locked until the first user is created with
+# the code from its log (docker logs).
+ENV GORED_HOST=0.0.0.0
+
 ENTRYPOINT ["./go-red"]
 CMD ["-port", "8080", "-data-dir", "/app/data"]

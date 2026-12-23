@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
 	"github.com/stretchr/testify/assert"
@@ -134,4 +135,18 @@ func TestNode_Receive_JSONPayload(t *testing.T) {
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"a":1}`, string(data))
+}
+
+func TestNode_Receive_RefusesFilesOfTheServer(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.key")
+	require.NoError(t, os.WriteFile(path, []byte("secret"), 0o600))
+	hostguard.Protect(path)
+	for _, action := range []string{"append", "overwrite", "delete"} {
+		n := &Node{Filename: typedvalue.Value{Type: typedvalue.TypeString, Value: path}, Action: action, Encoding: "utf8"}
+		_, err := nodetest.Ports(nil, n, map[string]any{"payload": "x"})
+		assert.ErrorIs(t, err, hostguard.ErrProtected, action)
+	}
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "secret", string(data))
 }

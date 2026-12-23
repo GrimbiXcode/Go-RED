@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
-import { TokenPrompt } from '../components/TokenPrompt';
+import { SignIn } from '../components/SignIn';
 import { fetchAccess } from '../lib/access';
 import { signOut, offerLogin } from '../lib/auth';
 import { DASHBOARD_URL, HOME_DASHBOARD } from '../lib/points';
@@ -328,7 +328,7 @@ export function DashboardApp({ id }: { id: string }) {
           {openTile && status !== 'forbidden' && <Details key={openTile.id} point={points[openTile.point]} dashboardId={id} now={now} online={online} technical={!!access?.editor} onClose={() => setOpen(null)} />}
         </>
       )}
-      <TokenPrompt pairing={Pairing} />
+      <SignIn pairing={Pairing} />
     </main>
   );
 }

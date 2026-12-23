@@ -148,6 +148,7 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 	// outlive the message until the server hangs up.
 	defer client.CloseIdleConnections()
 
+	registry.AllowNext(ctx) // other requests need not wait for this answer
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("http request: %w", err)

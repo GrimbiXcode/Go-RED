@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
+	"github.com/dlclark/regexp2/v2"
 	"github.com/dop251/goja"
 	"golang.org/x/sync/semaphore"
 )
@@ -28,6 +29,24 @@ import (
 // finalizeTimeout bounds the On Stop code when no timeout is configured,
 // so a stuck finalizer cannot block an undeploy.
 const finalizeTimeout = 10 * time.Second
+
+// closeGrace is how long Close waits for code that is still running although
+// it was interrupted.
+const closeGrace = time.Second
+
+// regexTimeout ends a regular expression that keeps backtracking. goja only
+// interrupts between JavaScript instructions, not inside a match, and turns
+// a match that timed out into "no match". The limit is therefore longer than
+// the engine's timeout for a message: the interrupt is pending by the time
+// the match ends, and the message fails instead of getting a wrong result.
+const regexTimeout = time.Minute
+
+func init() {
+	// goja compiles expressions with lookaheads or back references with
+	// regexp2 and offers no option of its own; the rest runs on Go's
+	// regexp, which does not backtrack.
+	regexp2.DefaultMatchTimeout = regexTimeout
+}
 
 // maxOutputs caps the outputs setting.
 const maxOutputs = 64
@@ -196,8 +215,10 @@ func (n *Node) compile(what, code, params string) (goja.Callable, error) {
 }
 
 // Start implements registry.Starter: it runs On Start and then holds until
-// the flow stops. Close runs On Stop.
+// the flow stops, which also interrupts On Start and timer callbacks. Close
+// runs On Stop.
 func (n *Node) Start(ctx context.Context, out registry.Output) error {
+	context.AfterFunc(ctx, n.cancelRun)
 	n.start(ctx, out)
 	<-ctx.Done()
 	return nil
@@ -535,9 +556,15 @@ func (n *Node) Close() error {
 			return
 		}
 		// Running Receive calls and timer callbacks have ended (the engine
-		// waits for them; callbacks are interrupted by cancelRun), so this
-		// does not wait long.
-		_ = n.sem.Acquire(context.Background(), 1)
+		// waits for them; callbacks are interrupted by cancelRun) unless
+		// one is stuck where no interrupt reaches it. Then the VM cannot be
+		// used, and On Stop does not run.
+		waitCtx, cancelWait := context.WithTimeout(context.Background(), closeGrace)
+		defer cancelWait()
+		if n.sem.Acquire(waitCtx, 1) != nil {
+			log.Printf("function %s: On Stop skipped: the code is still running", n.nodeID())
+			return
+		}
 		defer n.release()
 		if !n.started {
 			return

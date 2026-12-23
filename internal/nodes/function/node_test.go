@@ -168,10 +168,10 @@ func deferredCtx(base context.Context) (context.Context, chan error, *atomic.Boo
 	done := make(chan error, 1)
 	deferred := &atomic.Bool{}
 	var once sync.Once
-	ctx := registry.WithExecution(base, func() func(error) {
+	ctx := registry.WithExecution(base, registry.Execution{Defer: func() func(error) {
 		deferred.Store(true)
 		return func(err error) { once.Do(func() { done <- err }) }
-	})
+	}})
 	return ctx, done, deferred
 }
 

@@ -28,7 +28,7 @@ var loginClients = map[string]bool{"node-red-editor": true, "node-red-admin": tr
 // (Node-RED's answer for "no login needed"; a static token is then asked
 // for only when a request is refused).
 func (a *authenticator) handleLogin(w http.ResponseWriter, r *http.Request) {
-	if a == nil || a.users == nil {
+	if a == nil || a.users.Load() == nil {
 		writeJSON(w, http.StatusOK, map[string]any{})
 		return
 	}
@@ -40,7 +40,7 @@ func (a *authenticator) handleLogin(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	if a.oidc != nil {
-		if a.users.Len() == 0 {
+		if a.users.Load().Len() == 0 {
 			out["type"] = "strategy"
 			out["prompts"] = []map[string]string{{"type": "button", "label": a.oidc.cfg.Name, "url": oidcLoginPath}}
 		}
@@ -92,7 +92,7 @@ func loginForm(w http.ResponseWriter, r *http.Request) (map[string]string, bool)
 // The token's permission is the user's, narrowed to the requested scope
 // ("read" asks for less).
 func (a *authenticator) handleToken(w http.ResponseWriter, r *http.Request) {
-	if a == nil || a.users == nil || a.users.Len() == 0 {
+	if a == nil || a.users.Load() == nil || a.users.Load().Len() == 0 {
 		writeError(w, http.StatusNotFound, "no users are configured")
 		return
 	}
@@ -118,13 +118,18 @@ func (a *authenticator) handleToken(w http.ResponseWriter, r *http.Request) {
 		}
 		scope = p
 	}
-	user, ok := a.users.Authenticate(fields["username"], fields["password"])
+	user, ok := a.users.Load().Authenticate(fields["username"], fields["password"])
 	if !ok {
 		slog.Warn("login failed", "user", sanitizeString(fields["username"]), "client", clientKey(r))
 		writeError(w, http.StatusForbidden, "invalid user name or password")
 		return
 	}
-	token, expiry, err := a.sessions.Create(user.Username, user.Permission.Narrow(scope))
+	a.startSession(w, user, user.Permission.Narrow(scope))
+}
+
+// startSession answers with a new access token of user.
+func (a *authenticator) startSession(w http.ResponseWriter, user adminauth.User, p adminauth.Permission) {
+	token, expiry, err := a.sessions.Create(user.Username, p)
 	if err != nil {
 		slog.Error("failed to create a session", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
@@ -196,17 +201,31 @@ const devicesFile = ".devices.json"
 const sessionsFile = ".sessions.json"
 
 // openAdminAuth builds the users and their sessions from the adminAuth
-// configuration; all nil without one. Sessions of users removed from the
-// configuration, or whose permission shrank, end here.
+// configuration, or without one from the users created through Go-RED
+// (setup.go); all nil without either. Sessions of users that are gone, or
+// whose permission shrank, end here.
 func openAdminAuth(config Config) (*adminauth.Users, *adminauth.Sessions, adminauth.Permission, error) {
-	if config.AdminAuth == nil {
-		return nil, nil, adminauth.PermissionNone, nil
+	var users *adminauth.Users
+	anonymous, expiry := adminauth.PermissionNone, adminauth.DefaultExpiry
+	if config.AdminAuth != nil {
+		var err error
+		if users, anonymous, err = config.AdminAuth.users(); err != nil {
+			return nil, nil, "", err
+		}
+		expiry = config.AdminAuth.sessionExpiry()
+	} else {
+		stored, err := adminauth.LoadUsers(filepath.Join(config.DataDir, usersFile))
+		if err != nil {
+			return nil, nil, "", err
+		}
+		if stored == nil || config.NoAuth {
+			return nil, nil, adminauth.PermissionNone, nil
+		}
+		if users, err = adminauth.NewUsers(stored); err != nil {
+			return nil, nil, "", err
+		}
 	}
-	users, anonymous, err := config.AdminAuth.users()
-	if err != nil {
-		return nil, nil, "", err
-	}
-	sessions, err := adminauth.OpenSessions(filepath.Join(config.DataDir, sessionsFile), config.AdminAuth.sessionExpiry())
+	sessions, err := adminauth.OpenSessions(filepath.Join(config.DataDir, sessionsFile), expiry)
 	if err != nil {
 		return nil, nil, "", err
 	}

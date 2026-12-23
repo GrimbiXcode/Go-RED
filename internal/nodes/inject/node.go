@@ -186,7 +186,8 @@ func (n *InjectNode) fire(ctx context.Context, out registry.Output) {
 		}
 		return
 	}
-	out.Send(0, msg)
+	// While the flow is full this waits, and with it the schedule.
+	_ = registry.SendWait(ctx, out, 0, msg)
 }
 
 // wait sleeps for d on the node's clock and reports false when the flow

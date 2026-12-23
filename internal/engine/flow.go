@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -43,7 +44,39 @@ type Node struct {
 
 	// Disabled indicates whether this node is disabled.
 	Disabled bool `json:"disabled"`
+
+	// Processing says in which order the node handles its messages.
+	Processing Processing `json:"processing,omitempty"`
 }
+
+// Processing is the order in which a node handles its messages.
+type Processing string
+
+const (
+	// ProcessingAuto starts messages in the order they came. A node that
+	// waits for something else (an HTTP answer, a delay) starts the next
+	// one meanwhile.
+	ProcessingAuto Processing = ""
+	// ProcessingOrdered handles one message after the other: the next one
+	// starts when the current one is complete.
+	ProcessingOrdered Processing = "ordered"
+	// ProcessingTopic is ProcessingOrdered for each msg.topic; messages of
+	// different topics run at the same time.
+	ProcessingTopic Processing = "topic"
+	// ProcessingParallel runs messages at the same time, in any order.
+	ProcessingParallel Processing = "parallel"
+)
+
+// Overflow is what happens to messages from outside while a flow is full.
+type Overflow string
+
+const (
+	// OverflowWait makes the source wait, and with it the sender where the
+	// protocol allows it (TCP, MQTT from QoS 1, HTTP).
+	OverflowWait Overflow = ""
+	// OverflowDrop loses the message; it is counted and shown.
+	OverflowDrop Overflow = "drop"
+)
 
 // NodeConnection represents a connection between two nodes.
 type NodeConnection struct {
@@ -73,6 +106,10 @@ type FlowConfig struct {
 	// through registry.NodeRuntime.Env, which falls back to the process
 	// environment.
 	Environment map[string]string `json:"environment"`
+
+	// Overflow is what happens to messages from outside while the flow has
+	// more messages waiting than the server allows.
+	Overflow Overflow `json:"overflow,omitempty"`
 }
 
 // Flow represents a complete flow definition.
@@ -229,7 +266,24 @@ func (f *Flow) Validate() error {
 		}
 	}
 
+	if f.Config.Overflow != OverflowWait && f.Config.Overflow != OverflowDrop {
+		return fmt.Errorf("unknown overflow setting %q", f.Config.Overflow)
+	}
+	if err := validateProcessing(f.Nodes); err != nil {
+		return err
+	}
 	return validateGroups(f.Groups, f.Nodes)
+}
+
+func validateProcessing(nodes map[string]*Node) error {
+	for id, n := range nodes {
+		switch n.Processing {
+		case ProcessingAuto, ProcessingOrdered, ProcessingTopic, ProcessingParallel:
+		default:
+			return fmt.Errorf("node %s: unknown processing setting %q", id, n.Processing)
+		}
+	}
+	return nil
 }
 
 // Clone creates a deep copy of the flow.

@@ -37,7 +37,7 @@ func permissionOf(r *http.Request) adminauth.Permission {
 func (s *server) sameLogin(r *http.Request) bool {
 	was, ok := identityOf(r)
 	if !ok {
-		return true
+		return !s.auth.guarded() // access was set up in the meantime
 	}
 	now, ok := s.auth.identify(r)
 	return ok && now == was
@@ -59,7 +59,7 @@ func (s *server) handleMe(w http.ResponseWriter, r *http.Request) {
 
 // hasDevices answers requests on a server where everybody may do everything.
 func (s *server) hasDevices(w http.ResponseWriter) bool {
-	if s.auth == nil {
+	if !s.auth.guarded() {
 		writeError(w, http.StatusNotFound, "this server has no logins, so devices need no pairing")
 		return false
 	}
@@ -122,8 +122,8 @@ func (s *server) decodeDevice(w http.ResponseWriter, r *http.Request) (code, nam
 		return
 	}
 	// The log of commands and the flows only see the name.
-	if s.auth.users != nil {
-		if _, taken := s.auth.users.Lookup(name); taken {
+	if users := s.auth.users.Load(); users != nil {
+		if _, taken := users.Lookup(name); taken {
 			writeError(w, http.StatusBadRequest, "a user has this name")
 			return
 		}

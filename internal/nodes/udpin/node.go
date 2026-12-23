@@ -38,6 +38,18 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 		return fmt.Errorf("udp in: %w", err)
 	}
 
+	// The system throws datagrams away unseen when nobody reads them, so
+	// read on while the flow is full and count what does not fit.
+	rt, _ := registry.RuntimeFromContext(ctx)
+	inbox := base.NewInbox(rt)
+	runCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	passed := make(chan struct{})
+	go func() {
+		defer close(passed)
+		inbox.Run(runCtx, out)
+	}()
+
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -45,7 +57,7 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 		for {
 			nRead, remote, err := conn.ReadFromUDP(buf)
 			if nRead > 0 {
-				out.Send(0, n.buildMessage(buf[:nRead], remote))
+				inbox.Put(n.buildMessage(buf[:nRead], remote), nil)
 			}
 			if err != nil {
 				return
@@ -59,6 +71,8 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 		<-done
 	case <-done:
 	}
+	stop()
+	<-passed
 	return nil
 }
 

@@ -57,7 +57,7 @@ export function stoppedFlows(flows: FlowSummary[], content: Pick<ProjectContent,
   return flows.filter((flow) => flow.status === 'running' && !kept.has(flow.id)).map((flow) => flow.name);
 }
 
-const OWN = ['type', 'name', 'description', 'disabled', 'config'];
+const OWN = ['type', 'name', 'description', 'disabled', 'processing', 'config'];
 
 const text = (...keys: string[]): string | undefined => {
   for (const key of keys) {

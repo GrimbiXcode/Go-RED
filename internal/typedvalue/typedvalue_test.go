@@ -141,3 +141,13 @@ func TestEnvUsesTheResolverLookup(t *testing.T) {
 		t.Fatalf("got %v, %v", v, err)
 	}
 }
+
+// Without a lookup of its own the resolver reads the process environment,
+// but not the server's settings, neither as a value nor from JSONata.
+func TestEnvHidesServerSettings(t *testing.T) {
+	t.Setenv("GORED_AUTH_TOKEN", "secret")
+	v, _ := Value{Type: TypeEnv, Value: "GORED_AUTH_TOKEN"}.Resolve(Resolver{})
+	assert.NotEqual(t, "secret", v)
+	v, _ = Value{Type: TypeJSONata, Value: `"<" & $env("GORED_AUTH_TOKEN") & ">"`}.Resolve(Resolver{})
+	assert.Equal(t, "<>", v)
+}

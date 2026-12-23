@@ -98,6 +98,8 @@ func (e DebugEvent) EventFlowID() string { return e.FlowID }
 type NodeMetrics struct {
 	Messages uint64
 	Errors   uint64
+	// Dropped counts messages the node could not send or did not get.
+	Dropped uint64
 }
 
 // FlowMetricsEvent carries the counters of every node of a flow that
@@ -296,6 +298,18 @@ type NodeStats struct {
 	NodeType string
 	Messages uint64
 	Errors   uint64
+	Dropped  uint64
+}
+
+// QueuedMessages returns how many messages wait in every running flow.
+func (e *FlowEngine) QueuedMessages() map[string]int {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	out := make(map[string]int, len(e.active))
+	for id, fr := range e.active {
+		out[id] = fr.sched.length()
+	}
+	return out
 }
 
 // NodeStats returns the counters of every node of every running flow,
@@ -312,7 +326,7 @@ func (e *FlowEngine) NodeStats() []NodeStats {
 	var out []NodeStats
 	for _, fr := range flows {
 		for id, inst := range fr.nodes() {
-			out = append(out, NodeStats{FlowID: fr.id, NodeID: id, NodeType: inst.typ, Messages: inst.messages.Load(), Errors: inst.errors.Load()})
+			out = append(out, NodeStats{FlowID: fr.id, NodeID: id, NodeType: inst.typ, Messages: inst.messages.Load(), Errors: inst.errors.Load(), Dropped: inst.dropped.Load()})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -371,6 +385,7 @@ func (e *FlowEngine) metricsLoop() {
 			e.mu.RUnlock()
 
 			for _, fr := range flows {
+				fr.reportLosses(time.Now())
 				snapshot := fr.metricsSnapshot()
 				if metricsEqual(snapshot, fr.lastMetrics) {
 					continue

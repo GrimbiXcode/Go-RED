@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,7 +29,7 @@ func TestNode_Start_CancelCompletesPendingRequest(t *testing.T) {
 		}))
 	}()
 
-	require.Eventually(t, func() bool { return SharedAddr() != "" }, 2*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return httpserver.DefaultAddr() != "" }, 2*time.Second, 5*time.Millisecond)
 	time.Sleep(50 * time.Millisecond) // let the route registration in Start run
 
 	type result struct {
@@ -63,4 +65,23 @@ func TestNode_Start_CancelCompletesPendingRequest(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("the pending request was not completed within 1s of cancellation")
 	}
+}
+
+// A request the flow has no room for is refused after the response timeout,
+// so that clients and proxies know to come back later.
+func TestNode_AFullFlowAnswers503(t *testing.T) {
+	n := &Node{Method: "GET", Path: "/api/busy", ResponseTimeoutMs: 100}
+	nodetest.Start(t, n, nil, nodetest.NewFullFlow())
+	require.Eventually(t, func() bool { return httpserver.DefaultAddr() != "" }, 2*time.Second, 5*time.Millisecond)
+
+	var resp *http.Response
+	require.Eventually(t, func() bool {
+		var err error
+		resp, err = http.Get("http://" + testAddr() + "/api/busy")
+		require.NoError(t, err)
+		resp.Body.Close()
+		return resp.StatusCode != http.StatusNotFound // the route is up
+	}, 2*time.Second, 5*time.Millisecond)
+	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	assert.Equal(t, "1", resp.Header.Get("Retry-After"))
 }

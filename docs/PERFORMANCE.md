@@ -50,6 +50,23 @@ messages per second per core. The old README claim of "> 100,000
 messages/second" is therefore true for simple Go-node flows and false for
 flows with a function node on one core; the table is what to quote.
 
+### With the scheduler (2026-12-22)
+
+Since a node's messages run in order and sources wait instead of losing
+messages, `internal/engine/scheduler.go` replaces the dispatcher that started
+one goroutine per message. Both versions back to back on one machine (4 vCPU,
+Go 1.27, slower than the one above, so compare the columns, not the tables):
+
+| Benchmark | Before | After |
+|---|---|---|
+| `BenchmarkFunctionChain` | 64 000 – 71 000 msg/s | 77 000 – 80 000 msg/s |
+| `BenchmarkInjectFunctionDebug` | 56 000 – 60 000 msg/s | 76 000 – 79 000 msg/s |
+| `BenchmarkSwitchFanout` | 72 000 – 83 000 msg/s | 73 000 – 77 000 msg/s |
+| `BenchmarkSplitJoin` | 17 400 – 18 400 arrays/s | 21 200 – 21 700 arrays/s |
+
+A node that calculates for long uses one core now, unless its order is set to
+"at the same time" (`processing` `parallel`).
+
 ## Function node and large messages
 
 The Function node copies a message into JavaScript on demand: a property
@@ -150,20 +167,19 @@ kept for a year comes to roughly 6 MB, one kept for 30 days to 1.2 MB.
 
 ## How the engine spends its time
 
-Per delivery the engine does one queue send (a buffered channel per flow),
-one goroutine start bounded by the flow's execution slots, one context with
-timeout and the counters behind `/metrics` and `flow:metrics`. The targets of
+Per delivery the engine does two queue operations under the flow's scheduler
+lock, one context with timeout and the counters behind `/metrics` and `flow:metrics`. The targets of
 a send are precomputed at deploy; the first target gets the message itself,
 each further target a deep copy. Flows with a Catch or Complete node pay one
 extra deep copy per execution (the message as it arrived, for those nodes).
-There is no engine-wide worker pool and no lock per message on the hot path.
+There is no engine-wide worker pool and no engine-wide lock on the hot path;
+a worker goroutine goes on to the next message as long as one is ready.
 
 The benchmarks are closed-loop: the producer keeps at most 256 messages
-outstanding, because the engine drops rather than blocks when a flow queue
-(`-max-messages`, default 1000) overflows. Bursts larger than the queue lose
-messages by design (`gored_messages_dropped_total` counts them); size the
-queue and the concurrency cap (`-max-inflight`, or the flow's
-`maxConcurrency`) for the burst you expect.
+outstanding, because the editor's inject, which they use, is refused while
+the flow is full (`-max-messages`, default 1000). Sources wait then, so a
+burst larger than the queue takes longer but loses nothing, unless the flow
+is set to lose messages (`gored_node_dropped_total` counts them).
 
 ## Reading the numbers
 

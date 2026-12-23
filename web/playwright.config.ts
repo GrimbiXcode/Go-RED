@@ -52,7 +52,7 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: `cd .. && go build -o bin/go-red-e2e ./cmd/go-red && bin/go-red-e2e -port ${port} -data-dir "${dataDir}" -log-level warn`,
+      command: `cd .. && go build -o bin/go-red-e2e ./cmd/go-red && bin/go-red-e2e -port ${port} -http-allow-anonymous /e2e-hook -data-dir "${dataDir}" -log-level warn`,
       url: `http://localhost:${port}/api/health`,
       reuseExistingServer: false,
       timeout: 240_000,

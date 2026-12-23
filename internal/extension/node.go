@@ -111,6 +111,9 @@ func (n *inputInstance) Receive(ctx context.Context, msg registry.Msg, _ registr
 
 	encoded, _ := encode(map[string]any(msg), &n.refs).(map[string]any)
 	proc.send(frame{Type: "input", Node: n.key, Seq: seq, Msg: encoded})
+	// The extension gets the messages in order and decides itself what to do
+	// at the same time, as in Node-RED.
+	registry.AllowNext(ctx)
 	select {
 	case err := <-result:
 		return err

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
@@ -13,7 +14,7 @@ import (
 )
 
 // flowRuntime is a deployed flow: the node instances built from a snapshot
-// of the definition, their wiring, the flow's queue and dispatcher, and the
+// of the definition, their wiring, the flow's scheduler, and the
 // flow-scoped services (context, event bus). It is created by deploy; a
 // deploy of modified nodes (redeployNodes, partial.go) swaps instances and
 // wires in place, everything else stays; stop tears it down.
@@ -38,18 +39,19 @@ type flowRuntime struct {
 	// deploy of modified nodes publishes a new map.
 	nodeSet atomic.Pointer[map[string]*nodeInstance]
 
-	queue chan delivery
-	slots chan struct{}
+	// sched queues the messages and runs the nodes (scheduler.go).
+	sched *scheduler
 
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	// wg tracks the dispatcher and the Start goroutines; inflight tracks
-	// running Receive calls.
-	wg       sync.WaitGroup
-	inflight sync.WaitGroup
+	// wg tracks the Start goroutines; the scheduler tracks running Receive
+	// calls.
+	wg sync.WaitGroup
 
 	dropped atomic.Uint64
+	// waitLogged is set once the log said that sources wait.
+	waitLogged atomic.Bool
 
 	// root is the flow's own scope; flowContext and events are its
 	// services (subflow instances have scopes of their own).
@@ -91,6 +93,19 @@ type nodeInstance struct {
 
 	messages atomic.Uint64
 	errors   atomic.Uint64
+	dropped  atomic.Uint64
+	// lossShown and lossShownAt are what reportLosses last told; only the
+	// metrics loop touches them.
+	lossShown   uint64
+	lossShownAt time.Time
+
+	// processing is the node's order setting. lane, topics (lanes by topic)
+	// and queued (messages waiting for the node) belong to the scheduler
+	// and are guarded by its lock.
+	processing Processing
+	lane       lane
+	topics     map[string]*lane
+	queued     int
 
 	fr *flowRuntime
 }
@@ -106,6 +121,7 @@ type delivery struct {
 type nodeSpec struct {
 	id, local, typ, name string
 	config               map[string]any
+	processing           Processing
 	sc                   *scope
 }
 
@@ -127,9 +143,8 @@ func (e *FlowEngine) newFlowRuntime(def *Flow, subflows map[string]*Subflow) (*f
 		id:       def.ID,
 		def:      def,
 		subflows: subflows,
-		queue:    make(chan delivery, e.config.MessageBufferSize),
-		slots:    make(chan struct{}, e.inflightLimit(def)),
 	}
+	fr.sched = newScheduler(e.config.MessageBufferSize, e.inflightLimit(def), def.Config.Overflow == OverflowDrop, e.config.DefaultTimeout, fr.execute)
 	fr.ctx, fr.cancel = context.WithCancel(e.ctx)
 	nodes := make(map[string]*nodeInstance, len(g.nodes))
 	fr.nodeSet.Store(&nodes)
@@ -165,7 +180,8 @@ func (fr *flowRuntime) newInstance(def *Flow, spec *nodeSpec) (*nodeInstance, er
 	if err != nil {
 		return nil, err
 	}
-	inst := &nodeInstance{id: spec.id, local: spec.local, typ: spec.typ, name: spec.name, sc: spec.sc, node: node, fr: fr}
+	inst := &nodeInstance{id: spec.id, local: spec.local, typ: spec.typ, name: spec.name, sc: spec.sc, node: node, processing: spec.processing, fr: fr}
+	inst.lane.inst = inst
 	inst.input, _ = node.(registry.InputNode)
 	inst.ctx, inst.cancel = context.WithCancel(fr.ctx)
 	inst.rt = fr.engine.newNodeRuntime(fr, inst, builtinEnv(def, spec.sc, spec))
@@ -250,6 +266,8 @@ func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, builtin
 		Env:      withBuiltins(builtins, sc.nodeEnv(inst.local)),
 		Events:   sc.events,
 		Send:     inst.send,
+		SendWait: inst.sendWait,
+		Lost:     func(n int) { fr.lose(inst, n) },
 		Deliver:  func(target string, msg registry.Msg) bool { return e.deliverLink(fr, sc, target, msg) },
 		FindLink: func(nameOrID string) (string, error) { return e.findLink(fr, sc, nameOrID) },
 		GetNode: func(nodeID string) (registry.Node, bool) {
@@ -286,12 +304,46 @@ func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, builtin
 // msg itself, every further target its own deep copy, so concurrently
 // running nodes never share mutable values. A message without _msgid gets
 // one here.
+//
+// It never waits: node code sends from Receive, from timers and while
+// holding locks. Only sendWait does, for messages from outside.
 func (inst *nodeInstance) send(port int, msg registry.Msg) {
+	inst.route(inst.targets(port, msg), msg, false)
+}
+
+// sendWait is send for a message from outside the flow (registry.SendWait):
+// it waits while the flow is full, or fails if the flow drops messages then.
+func (inst *nodeInstance) sendWait(ctx context.Context, port int, msg registry.Msg) error {
+	targets := inst.targets(port, msg)
+	if len(targets) == 0 {
+		return ctx.Err()
+	}
+	fr := inst.fr
+	if fr.sched.full() && !fr.sched.refuse && !fr.waitLogged.Swap(true) {
+		slog.Info("flow is full, its sources wait", "flow", fr.id, "node", inst.id, "queue", fr.sched.limit)
+	}
+	if err := fr.sched.reserve(ctx, inst.ctx); err != nil {
+		if errors.Is(err, registry.ErrFlowFull) {
+			fr.lose(inst, 1)
+		}
+		return err
+	}
+	inst.route(targets, msg, true)
+	return nil
+}
+
+// targets returns the instances wired to one of inst's output ports.
+func (inst *nodeInstance) targets(port int, msg registry.Msg) []*nodeInstance {
 	wires := inst.wires.Load()
 	if wires == nil || port < 0 || port >= len(*wires) || msg == nil {
-		return
+		return nil
 	}
-	targets := (*wires)[port]
+	return (*wires)[port]
+}
+
+// route queues msg for every target. With reserved set the scheduler holds
+// room for the first one.
+func (inst *nodeInstance) route(targets []*nodeInstance, msg registry.Msg, reserved bool) {
 	if len(targets) == 0 {
 		return
 	}
@@ -303,7 +355,7 @@ func (inst *nodeInstance) send(port int, msg registry.Msg) {
 		if i > 0 {
 			m = registry.CloneMsg(msg)
 		}
-		inst.fr.enqueue(target, m)
+		inst.fr.enqueue(target, m, reserved && i == 0)
 	}
 }
 
@@ -315,8 +367,9 @@ func newMsgID() string {
 
 // deliver hands msg to the input of the node with the full ID nodeID. It is the
 // one place that resolves a node by ID at runtime (Link nodes, editor
-// injection); routing across flows will extend the lookup here.
-func (fr *flowRuntime) deliver(nodeID string, msg registry.Msg) bool {
+// injection); routing across flows will extend the lookup here. A message
+// from outside is refused when the flow is full.
+func (fr *flowRuntime) deliver(nodeID string, msg registry.Msg, outside bool) bool {
 	target, ok := fr.nodes()[nodeID]
 	if !ok || target.input == nil || msg == nil {
 		return false
@@ -324,32 +377,74 @@ func (fr *flowRuntime) deliver(nodeID string, msg registry.Msg) bool {
 	if _, ok := msg["_msgid"]; !ok {
 		msg["_msgid"] = newMsgID()
 	}
-	return fr.enqueue(target, msg)
+	if !outside {
+		return fr.enqueue(target, msg, false)
+	}
+	ok, full := fr.sched.pushWithin(delivery{target: target, msg: msg})
+	if full {
+		fr.lose(target, 1)
+	}
+	return ok
 }
 
-// enqueue puts a delivery on the flow queue. It never blocks: a stopped
-// flow or a full queue drops the message and counts it.
-func (fr *flowRuntime) enqueue(target *nodeInstance, msg registry.Msg) bool {
-	if fr.ctx.Err() != nil {
-		return false
+// enqueue queues a message for a node without waiting. A stopped flow
+// refuses it; beyond the scheduler's hard limit it is lost and counted.
+func (fr *flowRuntime) enqueue(target *nodeInstance, msg registry.Msg, reserved bool) bool {
+	ok, full := fr.sched.push(delivery{target: target, msg: msg}, reserved)
+	if full {
+		fr.lose(target, 1)
 	}
-	select {
-	case fr.queue <- delivery{target: target, msg: msg}:
-		return true
-	default:
-		fr.engine.droppedMessages.Add(1)
-		if n := fr.dropped.Add(1); n == 1 || n%1000 == 0 {
-			slog.Warn("flow queue full, dropping messages", "flow", fr.id, "dropped", n, "queue", cap(fr.queue))
+	return ok
+}
+
+// lose counts n messages that inst could not send or did not get. The
+// metrics loop tells the editor (reportLosses).
+func (fr *flowRuntime) lose(inst *nodeInstance, n int) {
+	if n <= 0 {
+		return
+	}
+	inst.dropped.Add(uint64(n))
+	fr.engine.droppedMessages.Add(uint64(n))
+	total := fr.dropped.Add(uint64(n))
+	if before := total - uint64(n); before == 0 || before/1000 != total/1000 {
+		slog.Warn("messages lost", "flow", fr.id, "node", inst.id, "lost", total)
+	}
+}
+
+// lossInterval is how often a node that keeps losing messages says so.
+const lossInterval = 10 * time.Second
+
+// reportLosses writes a debug entry for every node that lost messages since
+// its last one. Only the metrics loop calls it.
+func (fr *flowRuntime) reportLosses(now time.Time) {
+	for _, inst := range fr.nodes() {
+		lost := inst.dropped.Load()
+		if lost == inst.lossShown || now.Sub(inst.lossShownAt) < lossInterval {
+			continue
 		}
-		return false
+		fr.showLoss(inst, lost-inst.lossShown, "the flow has too many messages waiting")
+		inst.lossShown, inst.lossShownAt = lost, now
 	}
 }
 
-// start launches the dispatcher and every Starter, and waits until every
-// EagerlyReadyNode signalled ready (bounded by eagerReadyTimeout).
+func (fr *flowRuntime) showLoss(inst *nodeInstance, n uint64, reason string) {
+	noun := "messages"
+	if n == 1 {
+		noun = "message"
+	}
+	fr.engine.recordDebug(DebugEvent{
+		FlowID:   fr.id,
+		NodeID:   inst.id,
+		NodeName: inst.name,
+		NodeType: inst.typ,
+		Level:    DebugLevelError,
+		Payload:  fmt.Sprintf("%d %s lost: %s", n, noun, reason),
+	})
+}
+
+// start calls every Starter and waits until every EagerlyReadyNode
+// signalled ready (bounded by eagerReadyTimeout).
 func (fr *flowRuntime) start() {
-	fr.wg.Add(1)
-	go fr.dispatch()
 	fr.startNodes(fr.nodes())
 }
 
@@ -357,6 +452,13 @@ func (fr *flowRuntime) start() {
 // its own with the instance's context, and waits until every
 // EagerlyReadyNode signalled ready (bounded by eagerReadyTimeout).
 func (fr *flowRuntime) startNodes(insts map[string]*nodeInstance) {
+	for _, inst := range insts {
+		if opener, ok := inst.node.(registry.Opener); ok {
+			if err := opener.Open(inst.rt); err != nil {
+				fr.startFailed(inst, err)
+			}
+		}
+	}
 	var ready sync.WaitGroup
 	for _, inst := range insts {
 		starter, ok := inst.node.(registry.Starter)
@@ -386,46 +488,38 @@ func (fr *flowRuntime) startNodes(insts map[string]*nodeInstance) {
 			defer fr.wg.Done()
 			defer close(inst.started)
 			if err := starter.Start(ctx, inst.rt); err != nil {
-				slog.Warn("node Start returned an error", "flow", fr.id, "node", inst.id, "err", err)
+				fr.startFailed(inst, err)
 			}
 		}(inst, starter, ctx)
 	}
 	ready.Wait()
 }
 
-// dispatch is the flow's dispatcher: it takes deliveries off the queue and
-// runs each in its own goroutine, bounded by the flow's execution slots;
-// when every slot is taken it waits (and the queue fills up) instead of
-// spawning without limit.
-func (fr *flowRuntime) dispatch() {
-	defer fr.wg.Done()
-	for {
-		select {
-		case d := <-fr.queue:
-			select {
-			case fr.slots <- struct{}{}:
-			case <-fr.ctx.Done():
-				return
-			}
-			fr.inflight.Add(1)
-			go func(d delivery) {
-				defer fr.inflight.Done()
-				defer func() { <-fr.slots }()
-				fr.execute(d.target, d.msg)
-			}(d)
-		case <-fr.ctx.Done():
-			return
-		}
+// startFailed reports a node that could not start (a port in use, a missing
+// config node): the flow runs on without it, so whoever deployed it has to
+// see it in the editor.
+func (fr *flowRuntime) startFailed(inst *nodeInstance, err error) {
+	slog.Warn("node could not start", "flow", fr.id, "node", inst.id, "err", err)
+	if inst.ctx.Err() == nil {
+		inst.rt.Error(err, nil)
 	}
 }
 
 // execute runs one Receive call and reports its outcome: on return, or
-// later when the node deferred completion (registry.Defer).
-func (fr *flowRuntime) execute(inst *nodeInstance, msg registry.Msg) {
+// later when the node deferred completion (registry.Defer). t is the
+// message's turn in its lane, nil without one. It reports true when the
+// turn lasts until the deferred completion.
+func (fr *flowRuntime) execute(d delivery, t *turn) (held bool) {
+	inst, msg := d.target, d.msg
 	if !inst.enter() {
-		return // replaced by a deploy of modified nodes
+		fr.lose(inst, 1) // just replaced by a deploy of modified nodes
+		return false
 	}
 	defer inst.leave()
+	if inst.ctx.Err() != nil {
+		fr.lose(inst, 1) // the engine is stopping: the node would give up at once
+		return false
+	}
 	inst.messages.Add(1)
 
 	// Completion handlers (Catch, Complete) get the message as it arrived.
@@ -436,16 +530,27 @@ func (fr *flowRuntime) execute(inst *nodeInstance, msg registry.Msg) {
 		snapshot = registry.CloneMsg(msg)
 	}
 
+	// A strict order lasts until the message is complete; otherwise a node
+	// that waits for something may let the next message start.
+	strict := t != nil && inst.processing != ProcessingAuto
 	c := &completion{fr: fr, inst: inst, msg: snapshot}
+	var allowNext func()
+	if strict {
+		c.turn = t
+	} else if t != nil {
+		allowNext = func() { fr.sched.endTurn(t) }
+	}
 	ctx, cancel := context.WithTimeout(fr.ctx, fr.engine.config.DefaultTimeout)
 	defer cancel()
 	ctx = registry.WithRuntime(ctx, inst.rt)
-	ctx = registry.WithExecution(ctx, c.deferCompletion)
+	ctx = registry.WithExecution(ctx, registry.Execution{Defer: c.deferCompletion, AllowNext: allowNext})
 
 	err := inst.input.Receive(ctx, msg, inst.rt)
 	if err != nil || !c.deferred.Load() {
 		c.finish(err)
+		return false
 	}
+	return strict
 }
 
 // enter counts a Receive call; it reports false for a retired instance.
@@ -474,6 +579,7 @@ type completion struct {
 	fr       *flowRuntime
 	inst     *nodeInstance
 	msg      registry.Msg
+	turn     *turn // ends with the completion; nil if it does not wait for it
 	deferred atomic.Bool
 	once     sync.Once
 }
@@ -485,6 +591,7 @@ func (c *completion) deferCompletion() func(error) {
 
 func (c *completion) finish(err error) {
 	c.once.Do(func() {
+		defer c.fr.sched.endTurn(c.turn)
 		if err != nil {
 			c.fr.fail(c.inst, c.msg, err)
 			return
@@ -522,16 +629,38 @@ func (fr *flowRuntime) fail(inst *nodeInstance, msg registry.Msg, err error) {
 	})
 }
 
-// stop cancels the runtime, waits for the dispatcher and Start goroutines,
-// then (bounded) for running Receive calls, and closes every node. It always
-// terminates.
+// stop cancels the runtime, discards the messages that did not start yet,
+// waits for Start goroutines and for running Receive calls, for at most
+// timeout in all, and closes every node. It always terminates, also when a node ignores its context.
 func (fr *flowRuntime) stop(timeout time.Duration) {
+	// In this order: a message that ends because of the cancellation must not
+	// let the next one start.
+	fr.sched.stop()
 	fr.cancel()
-	fr.wg.Wait()
-	if !waitTimeout(&fr.inflight, timeout) {
+	fr.discardQueued()
+	deadline := time.Now().Add(timeout)
+	if !waitTimeout(&fr.wg, timeout) {
+		slog.Warn("nodes still starting or running after undeploy", "flow", fr.id)
+	}
+	if !waitTimeout(&fr.sched.workers, time.Until(deadline)) {
 		slog.Warn("node executions still running after undeploy", "flow", fr.id)
 	}
 	fr.closeNodes()
+}
+
+// discardQueued counts and shows the messages that were still waiting when
+// the flow stopped.
+func (fr *flowRuntime) discardQueued() {
+	for _, inst := range fr.nodes() {
+		fr.discardQueuedFor(inst, "the flow stopped before they had their turn")
+	}
+}
+
+func (fr *flowRuntime) discardQueuedFor(inst *nodeInstance, reason string) {
+	if n := fr.sched.discard(inst); n > 0 {
+		fr.lose(inst, n)
+		fr.showLoss(inst, uint64(n), reason)
+	}
 }
 
 // closeNodes calls Close on every Closeable node, best effort: a failing
@@ -585,11 +714,10 @@ func (fr *flowRuntime) onStatus(evt registry.NodeStatusEvent) {
 func (fr *flowRuntime) metricsSnapshot() map[string]NodeMetrics {
 	out := make(map[string]NodeMetrics)
 	for id, inst := range fr.nodes() {
-		messages, errors := inst.messages.Load(), inst.errors.Load()
-		if messages == 0 && errors == 0 {
-			continue
+		m := NodeMetrics{Messages: inst.messages.Load(), Errors: inst.errors.Load(), Dropped: inst.dropped.Load()}
+		if m != (NodeMetrics{}) {
+			out[id] = m
 		}
-		out[id] = NodeMetrics{Messages: messages, Errors: errors}
 	}
 	return out
 }

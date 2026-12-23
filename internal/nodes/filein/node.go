@@ -25,6 +25,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
@@ -57,7 +58,11 @@ func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Out
 		return nil
 	}
 
-	data, err := os.ReadFile(filename)
+	path, err := hostguard.File(filename)
+	if err != nil {
+		return fmt.Errorf("filein: read %s: %w", filename, err)
+	}
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("filein: read %s: %w", filename, err)
 	}
@@ -104,6 +109,13 @@ func (n *Node) sendLines(input registry.Msg, filename string, data []byte, out r
 		}
 		out.Send(0, m)
 	}
+}
+
+// Start implements registry.Starter: a fixed file name that flows may not
+// use shows on the node at once.
+func (n *Node) Start(ctx context.Context, _ registry.Output) error {
+	base.WarnFile(ctx, n.Filename)
+	return nil
 }
 
 func toFilename(v interface{}) string {
@@ -184,7 +196,7 @@ func init() {
 			},
 			Required: []string{"filename"},
 		},
-		Help: "**Reads a file** into `msg.payload`: as raw bytes, as text, or as one message per line.\n\n*One message per line* keeps `msg.topic` and the file name; the option adds the other properties too.",
+		Help: "**Reads a file** into `msg.payload`: as raw bytes, as text, or as one message per line.\n\n*One message per line* keeps `msg.topic` and the file name; the option adds the other properties too.\n\n" + base.FilesHelp,
 		Icon: "file-input",
 		Tags: []string{"storage", "file", "read"},
 	})

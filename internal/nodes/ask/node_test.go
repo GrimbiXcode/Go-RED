@@ -21,7 +21,7 @@ func setup(t *testing.T, config map[string]any) (*Node, *notices.Manager, *nodet
 	rec := &nodetest.Recorder{}
 	completed := make(chan error, 10)
 	ctx := registry.WithRuntime(context.Background(), nodetest.Runtime(rec, registry.RuntimeOptions{FlowID: "f", NodeID: "n", Notices: m}))
-	ctx = registry.WithExecution(ctx, func() func(error) { return func(err error) { completed <- err } })
+	ctx = registry.WithExecution(ctx, registry.Execution{Defer: func() func(error) { return func(err error) { completed <- err } }})
 	return n, m, rec, completed, func(msg registry.Msg) error { return n.Receive(ctx, msg, rec) }
 }
 

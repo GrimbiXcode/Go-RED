@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
@@ -66,11 +67,16 @@ func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Out
 		return nil
 	}
 
+	path, err := hostguard.File(filename)
+	if err != nil {
+		return fmt.Errorf("file: %s: %w", filename, err)
+	}
+
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
 	if n.Action == "delete" {
-		if err := os.Remove(filename); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("file: delete %s: %w", filename, err)
 		}
 		input["filename"] = filename
@@ -92,7 +98,7 @@ func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Out
 	}
 
 	if n.CreateDir {
-		if err := os.MkdirAll(filepath.Dir(filename), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return fmt.Errorf("file: create directory for %s: %w", filename, err)
 		}
 	}
@@ -101,7 +107,7 @@ func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Out
 	if n.Action == "overwrite" {
 		flags = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
 	}
-	f, err := os.OpenFile(filename, flags, 0o644)
+	f, err := os.OpenFile(path, flags, 0o644)
 	if err != nil {
 		return fmt.Errorf("file: open %s: %w", filename, err)
 	}
@@ -116,6 +122,13 @@ func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Out
 
 	input["filename"] = filename
 	out.Send(0, input)
+	return nil
+}
+
+// Start implements registry.Starter: a fixed file name that flows may not
+// use shows on the node at once.
+func (n *Node) Start(ctx context.Context, _ registry.Output) error {
+	base.WarnFile(ctx, n.Filename)
 	return nil
 }
 
@@ -257,7 +270,7 @@ func init() {
 			},
 			Required: []string{"filename", "action"},
 		},
-		Help: "**Writes `msg.payload` to a file**, appending or overwriting, or deletes the file. The file name can come from the message.\n\n*Base64* decodes the payload, a Base64 string, before writing.",
+		Help: "**Writes `msg.payload` to a file**, appending or overwriting, or deletes the file. The file name can come from the message.\n\n*Base64* decodes the payload, a Base64 string, before writing.\n\n" + base.FilesHelp,
 		Icon: "save",
 		Tags: []string{"storage", "file", "write"},
 	})

@@ -30,7 +30,9 @@ const schemaVersionKey = "schemaVersion"
 //	   keeps older builds from loading and rewriting such files without them
 //	6  a tls-config node with certType "pem" keeps its private key in the
 //	   secret property keyPem instead of key (see migrateV5)
-var currentSchemaVersion = 6
+//	7  nodes may set processing and flows config.overflow; the step is empty,
+//	   the bump keeps older builds from dropping these settings
+var currentSchemaVersion = 7
 
 // migrations maps a schema version v to the function that upgrades a raw
 // flow object (the decoded JSON, mutated in place) from v to v+1. Loading a
@@ -43,6 +45,7 @@ var migrations = map[int]func(map[string]any) error{
 	3: migrateV3,
 	4: migrateV4,
 	5: migrateV5,
+	6: migrateV6,
 }
 
 // migrateV1 upgrades a version 1 flow to version 2. Version 1 files carry
@@ -116,6 +119,10 @@ func migrateV3(raw map[string]any) error {
 // what version 4 files cannot contain (groups, subflow instances, subflow
 // files), so there is nothing to convert.
 func migrateV4(map[string]any) error { return nil }
+
+// migrateV6 upgrades a version 6 file to version 7: files without the new
+// settings are valid as they are and mean the defaults.
+func migrateV6(map[string]any) error { return nil }
 
 // migrateV5 upgrades a version 5 flow or subflow to version 6. A tls-config
 // node with certType "pem" held its private key as PEM text in the plain

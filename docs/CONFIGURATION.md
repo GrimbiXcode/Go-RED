@@ -8,18 +8,24 @@ the file are an error.
 | Flag | Environment | Default | Meaning |
 |---|---|---|---|
 | `-port` | `GORED_PORT` | `8080` | HTTP port of the editor and the API |
+| `-host` | `GORED_HOST` | automatic | address to listen on: `localhost`, `0.0.0.0` for all, or one of this computer's addresses. See [Who can reach the server](#who-can-reach-the-server) |
+| `-tls-cert`, `-tls-key` | `GORED_TLS_CERT`, `GORED_TLS_KEY` | – | PEM files for HTTPS (YAML: `tls: {cert, key}`) |
+| `-tls-self-signed` | `GORED_TLS_SELF_SIGNED` | off | HTTPS with a certificate the server makes itself (YAML: `tls: {selfSigned: true}`) |
+| `-no-auth` | `GORED_NO_AUTH` | off | let everybody who reaches the server do everything (YAML: `noAuth`); only behind a proxy that asks for a login |
 | `-data-dir` | `GORED_DATA_DIR` | `data` | where flows, backups and quarantined files are kept |
 | `-auth-token` | `GORED_AUTH_TOKEN` | – | bearer token for the API, the WebSocket and `/metrics` (at least 16 characters from `A-Z a-z 0-9 . _ ~ -`); the editor asks for it once |
 | `-allowed-origins` | `GORED_ALLOWED_ORIGINS` | – | additional browser origins (`scheme://host[:port]`, comma-separated, or `*`); the editor's own origin is always allowed |
 | `-rate-limit` | `GORED_RATE_LIMIT` | `60` | import and deploy requests per client and minute (`0` turns it off) |
 | `-max-inflight` | `GORED_MAX_INFLIGHT` | `1024` | concurrent node executions per flow (a flow's `maxConcurrency` overrides it) |
-| `-max-messages` | `GORED_MAX_MESSAGES` | `1000` | message queue size per flow; a full queue drops and counts |
+| `-max-messages` | `GORED_MAX_MESSAGES` | `1000` | messages that may wait in a flow before its sources wait, or lose messages if the flow is set to that |
+| `-flow-files`, `-flow-env`, `-flow-commands`, `-deny-nodes` | `GORED_FLOW_FILES`, `GORED_FLOW_ENV`, `GORED_FLOW_COMMANDS`, `GORED_DENY_NODES` | `<dataDir>/files`, –, –, – | what flows may use of this computer, comma-separated. See [What flows may use](#what-flows-may-use) |
 | `-backup-keep`, `-backup-interval` | `GORED_BACKUP_KEEP`, `GORED_BACKUP_INTERVAL` | `5`, `10m` | backups kept per flow and the minimum time between two |
 | `-credential-secret` | `GORED_CREDENTIAL_SECRET` | generated | key that encrypts node credentials in `<dataDir>/credentials.json`; without it a random key is kept in `<dataDir>/.credential-secret` (with a warning) |
 | – | `GORED_OIDC_CLIENT_SECRET` | – | client secret of the sign-in provider (YAML: `adminAuth.oidc.clientSecret`) |
 | `-context-storage` | `GORED_CONTEXT_STORAGE` | `default=memory` | named context stores as `name=module` (`memory`, `localfilesystem`), e.g. `default=memory,file=localfilesystem`; `default=<name>` makes another store the default (YAML: `contextStorage`, see below) |
 | `-context-flush-interval` | `GORED_CONTEXT_FLUSH_INTERVAL` | `30s` | how often `localfilesystem` stores write changed context (also on undeploy and shutdown) |
 | `-import-context <dir>` | – | – | one-off: copy a Node-RED `localfilesystem` context directory (`<userDir>/context`) into a `localfilesystem` store (`-import-context-store`, default `default`) and exit; run it with the server stopped, after importing the flows. Flows are matched by their node IDs, using the installation's `flows.json` next to the directory (or `-import-context-flows`) |
+| `-set-admin <name>` | – | – | one-off: read a password from standard input, store it for this user, who may do everything, and exit. Creates the user if needed; also the way back in after a forgotten password. Restart the server afterwards |
 | `-hash-password` | – | – | one-off: read a password from standard input, print its bcrypt hash for `adminAuth` and exit |
 | `-web-dir` | `GORED_WEB_DIR` | embedded | serve the editor from a directory (development) |
 | `-log-level` | `GORED_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
@@ -27,6 +33,8 @@ the file are an error.
 ```yaml
 # go-red.yaml
 port: 8080
+host: 0.0.0.0
+tls: { cert: /etc/go-red/cert.pem, key: /etc/go-red/key.pem }
 authToken: change-me-to-something-long
 allowedOrigins: [https://dashboard.example]
 rateLimit: 30
@@ -50,6 +58,43 @@ adminAuth:                 # like Node-RED's adminAuth (file only)
         permissions: "*"
 ```
 
+## Who can reach the server
+
+Whoever reaches the editor can run code on the server. So without access
+protection Go-RED does not serve the network:
+
+| Access protection | `host` | What happens |
+|---|---|---|
+| a user, `adminAuth` or `authToken` | – | listens on all addresses, a login is needed |
+| none | – or `localhost` | listens on this computer only, without a login. Requests under another name than `localhost`, or passed on by a proxy, get `403` |
+| none | `0.0.0.0` or another address | listens there but is **locked** until the first user exists. The log shows a setup code; the editor asks for it and for a name and a password |
+| `noAuth: true` | – | listens on all addresses, open to everybody |
+
+**The first user** is created in the editor: with *Set up access* in the
+status bar of a server that only answers this computer, or in the dialog of a
+locked one. It may do everything, and from that moment a login is needed. If
+`host` is not set, the next start opens the server to the network. Without a
+browser: `echo 'a long password' | go-red -data-dir data -set-admin ada`.
+These users are in `<dataDir>/.users.json` (mode 0600, bcrypt hashes);
+`adminAuth` in the config file takes their place, and there are more rights
+to give.
+
+The Docker image sets `GORED_HOST=0.0.0.0`, because nothing outside reaches
+`localhost` of a container. `docker logs <container>` shows the setup code; it
+changes with every start.
+
+**HTTPS**: with `-tls-cert` and `-tls-key` renewed files are picked up within
+a minute, and a file that cannot be read leaves the old certificate in use.
+`-tls-self-signed` keeps its certificate in `<dataDir>/.tls-cert.pem` and
+renews it at the start or while running, 30 days before it ends. Browsers warn
+about it; compare the fingerprint with the one in the log of the first start,
+or install the file as trusted. TLS 1.2 is the minimum. This is about the
+editor's port; endpoints of flows have their own settings (below).
+
+**Coming from an older version**: a server without token and users was open to
+the network. It now only answers on its own computer, or is locked in Docker.
+Create a user, or set `noAuth` if a proxy in front asks for a login.
+
 With `adminAuth` the editor asks for a user name and password and the API
 accepts the tokens of `POST /auth/token`; `PROTOCOL.md` (*Users*,
 *OpenID Connect*) has the details.
@@ -59,8 +104,82 @@ Function node, `#:(file)::count` as a flow/global key in Change, Switch and
 other typed inputs. `localfilesystem` keeps its files under
 `<dataDir>/context/<store>/`.
 
-`http in` nodes listen on their own port, `GORED_HTTP_NODE_PORT` (default
-1880). The `exec` node is off unless `GORED_ENABLE_EXEC` is set.
+## Endpoints of flows
+
+`http in` and `websocket-listener` nodes listen on their own port,
+`GORED_HTTP_NODE_PORT` (default 1880), or where an `http-listener` node says.
+Who may call an endpoint is set per endpoint with an `http-auth` node. The
+server's configuration holds what no flow can loosen:
+
+```yaml
+httpNodes:
+  allowAnonymous: ["/health", "/public/*"]   # default: none
+  minTLS: "1.2"                              # or "1.3"
+  maxBodyBytes: 10485760                     # a listener can only go lower
+```
+
+**An endpoint without a profile, or with one that asks nothing, is closed**
+(`403`, red in the editor) unless `allowAnonymous` covers its path; the rest
+of its flow runs. The paths are written like those of `http in`: literal,
+`:param` for one segment, `*` at the end for the rest, `*` alone for
+everything. The base path of a listener is part of the path. An entry must
+cover every request the endpoint would take: `/health` does not open an
+endpoint `/:page`.
+
+`-http-allow-anonymous` and `GORED_HTTP_ALLOW_ANONYMOUS` take the list
+separated by commas. Before this setting existed every endpoint was open;
+`-http-allow-anonymous '*'` brings that back until the endpoints have
+profiles.
+
+## What flows may use
+
+Whoever can edit flows, or send them messages, could otherwise reach
+everything the server's user can. So flows get nothing of the server's
+computer but what the configuration releases:
+
+```yaml
+flows:
+  files: [/srv/plant, /mnt/reports]     # default: <dataDir>/files
+  env: [PLANT_*, MQTT_HOST]             # default: none
+  commands: [uptime, /opt/plant/bin/*]  # default: none
+  denyNodes: [exec, "tcp*"]             # default: none
+```
+
+| Setting | Applies to | Written as |
+|---|---|---|
+| `files` | `file`, `file in`, `watch`, SQLite databases, certificate files of `tls-config` | directories with all they contain, or single files. A relative name in a flow starts at the first entry. Links are followed: what they point to must be released as well. `[]` releases nothing |
+| `env` | the value type `env`, `env.get`, certificates from variables, commands of `exec` | names, with `*` at the end for any rest |
+| `commands` | `exec` | a name looked up in `PATH`, a path, or a directory with `/*` for the programs in it |
+| `denyNodes` | every node type, of extensions too | types as in the flow file, with `*` at the end for any rest. They leave the palette; nodes already in a flow are marked and drop their messages, the rest of the flow runs |
+
+`"*"` in `files`, `env` or `commands` releases everything of its kind.
+
+- What is not released fails with an error that names the setting, and the
+  node shows it in red. **A variable that is not released reads as unset**; the
+  log has a warning with its name.
+- `PATH`, `HOME`, `USER`, `HOSTNAME`, `TZ`, `LANG` and the like are always
+  released.
+- Never released, not even with `"*"`: `GORED_*` variables, the config file,
+  `credentials.json`, `.credential-secret`, `.sessions.json`, `.devices.json`,
+  `.users.json`, the private keys of the editor's port, and `environ` and
+  `cmdline` below `/proc`.
+- SQL cannot open other databases (`ATTACH`, `VACUUM INTO`) unless `files` is
+  `"*"`.
+- A released command does whatever it can do as the server's user, with the
+  arguments the flow gives it: `cat` reads every file, a shell or `python` runs
+  everything. Release programs made for the purpose. The server refuses to
+  start with a command in a directory that `files` lets flows write to.
+- Do not release the data directory itself: flows could then rewrite the files
+  of other flows.
+- Extensions are programs you install; these limits do not apply to them.
+
+**Coming from an older version**: flows reached every file and variable. Add
+the directories and variables they use, or set `files: ["*"]` and
+`env: ["*"]` to have it as before. Relative file names started at the
+server's working directory. `GORED_ENABLE_EXEC=1` still releases every
+command, unless there is a list.
+
+## Other sites and probes
 
 Cross-site browser requests are refused unless their origin is allowed.
 `GET /api/health` and `GET /api/version` never need the token. The REST and

@@ -10,14 +10,17 @@ code disagree, the code wins, and the file gets fixed.
 
 ```
 cmd/go-red/            server: main.go (wiring), config.go (flags/env/YAML),
-                       auth.go (token, origin policy, rate limit), ops.go
+                       auth.go (token, origin policy, rate limit), setup.go (first user),
+                       listen.go (address, TLS), ops.go
                        (/api/version, /metrics), websocket/ (hub, handlers)
 cmd/gentypes/          go generate: Go DTOs -> web/src/types/generated.ts
 internal/engine/       flows, per-flow dispatch, runtime events, benchmarks
 internal/registry/     node types, schema v2, NodeRuntime, context stores
-internal/nodes/*/      61 built-in nodes, one package each; base/ = shared helpers
+internal/nodes/*/      63 built-in nodes, one package each; base/ = shared helpers,
+                       httpserver/ = ports and access of HTTP endpoints
 internal/extension/    node types from other processes (JSON lines over stdin/stdout)
 extensions/            example extension and the host for Node-RED contrib nodes (JS)
+internal/hostguard/    what flows may use of the host: files, variables, commands (setting `flows`)
 internal/nodered/      Node-RED flows.json import and export
 internal/state/        data directory layout, flow store (schemaVersion, backups, quarantine)
 internal/points/       data points: named values flows write and dashboards show
@@ -47,7 +50,7 @@ docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, pl
 | Regenerate types | `make generate-types` after changing `internal/dto`, `internal/registry` metadata or WebSocket message types; commit the result |
 | Run it | `make start` (checks Go and Node, installs, builds, runs on :8080; `PORT=` and `DATA_DIR=` override) |
 | Run for development | `make dev` (both servers, Ctrl+C stops them), which is `go run ./cmd/go-red` plus `cd web && npm run dev` (Vite proxies /api and /ws to :8080), or `go run ./cmd/go-red -web-dir internal/webui/dist` after `npm run build` |
-| One binary with the editor | `make build-all` (Node 22 builds the editor, Go 1.25 embeds it) |
+| One binary with the editor | `make build-all` (Node 22 builds the editor, Go 1.26 embeds it) |
 
 ## Rules that hold everywhere
 
@@ -69,7 +72,10 @@ docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, pl
 - **Input.** Flow IDs match `^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`, bodies are
   size-capped, user strings are sanitized, HTML rendered in the editor goes
   through DOMPurify.
-- **Security defaults.** Cross-site browser requests are refused unless the
+- **Security defaults.** Without a token or users the server listens on
+  loopback only, or is locked until the first user is created (`setup.go`).
+  Flows reach only the files, variables and commands the server releases
+  (`internal/hostguard`). Cross-site browser requests are refused unless the
   origin is allowed; an optional bearer token guards the API, the WebSocket
   and `/metrics`; import and deploy are rate limited. Keep new endpoints
   behind the same middleware (`newRouter`).
@@ -101,7 +107,8 @@ docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, pl
 - `docs/EXTENSIONS.md` - extension protocol, Node-RED contrib nodes
 - `docs/PERFORMANCE.md` - benchmark results and how to read them
 - `docs/NEXT_LEVEL_PLAN.md` - the phased plan and what each phase changed
+- `docs/INDUSTRY_NODE_CATALOG.md` - catalogue of planned nodes and packages for industrial use; what exists is marked there
 - `docs/NODE_RED_PARITY_PLAN.md` - what is missing for Node-RED parity, phased
 - `docs/DASHBOARD_PLAN.md` - concept and phases of the dashboard (D1 to D6 built: data points, view, controls, editor, history, rights and devices, notices, questions and custom tiles)
 
-Go 1.25+, Node 22 for building the editor (18+ runs the tests).
+Go 1.26+, Node 22 for building the editor (18+ runs the tests).

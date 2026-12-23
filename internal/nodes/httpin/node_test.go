@@ -3,81 +3,21 @@ package httpin
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestRouter_ExactMatch(t *testing.T) {
-	r := &router{}
-	called := false
-	route := r.add("GET", "/api/hello", func(w http.ResponseWriter, req *http.Request, params map[string]string) {
-		called = true
-		assert.Empty(t, params)
-		w.WriteHeader(http.StatusOK)
-	})
-	defer r.remove(route)
-
-	req := httptest.NewRequest("GET", "/api/hello", nil)
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
-
-	assert.True(t, called)
-	assert.Equal(t, http.StatusOK, rec.Code)
-}
-
-func TestRouter_PathParam(t *testing.T) {
-	r := &router{}
-	var gotParams map[string]string
-	route := r.add("GET", "/api/users/:id", func(w http.ResponseWriter, req *http.Request, params map[string]string) {
-		gotParams = params
-		w.WriteHeader(http.StatusOK)
-	})
-	defer r.remove(route)
-
-	req := httptest.NewRequest("GET", "/api/users/42", nil)
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
-
-	assert.Equal(t, map[string]string{"id": "42"}, gotParams)
-}
-
-func TestRouter_MethodMismatch_404(t *testing.T) {
-	r := &router{}
-	route := r.add("POST", "/api/hello", func(w http.ResponseWriter, req *http.Request, params map[string]string) {
-		t.Fatal("handler should not be called for a GET request")
-	})
-	defer r.remove(route)
-
-	req := httptest.NewRequest("GET", "/api/hello", nil)
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
-
-	assert.Equal(t, http.StatusNotFound, rec.Code)
-}
-
-func TestRouter_Remove(t *testing.T) {
-	r := &router{}
-	route := r.add("GET", "/api/hello", func(w http.ResponseWriter, req *http.Request, params map[string]string) {})
-	r.remove(route)
-
-	req := httptest.NewRequest("GET", "/api/hello", nil)
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
-
-	assert.Equal(t, http.StatusNotFound, rec.Code)
-}
-
 func TestNode_Validate(t *testing.T) {
 	assert.Error(t, (&Node{}).Validate())
 	assert.Error(t, (&Node{Path: "no-leading-slash"}).Validate())
-	assert.NoError(t, (&Node{Path: "/ok"}).Validate())
+	assert.NoError(t, (&Node{Method: "GET", Path: "/ok"}).Validate())
 }
 
 func TestNode_ConfigRoundTrip(t *testing.T) {
@@ -94,15 +34,16 @@ type outputFunc func(port int, msg registry.Msg)
 func (f outputFunc) Send(port int, msg registry.Msg) { f(port, msg) }
 
 func TestMain(m *testing.M) {
-	os.Setenv(portEnvVar, "0")
+	os.Setenv("GORED_HTTP_NODE_PORT", "0")
+	_ = httpserver.SetPolicy(httpserver.Policy{AllowAnonymous: []string{"*"}})
 	os.Exit(m.Run())
 }
 
-// testAddr returns SharedAddr() with a 0.0.0.0 bind address rewritten to
+// testAddr returns httpserver.DefaultAddr() with a 0.0.0.0 bind address rewritten to
 // 127.0.0.1, since 0.0.0.0 is a valid bind address but not always a valid
 // client-connect destination.
 func testAddr() string {
-	return strings.Replace(SharedAddr(), "0.0.0.0", "127.0.0.1", 1)
+	return strings.Replace(httpserver.DefaultAddr(), "0.0.0.0", "127.0.0.1", 1)
 }
 
 func TestNode_Start_EndToEnd(t *testing.T) {
@@ -119,7 +60,7 @@ func TestNode_Start_EndToEnd(t *testing.T) {
 		}))
 	}()
 
-	require.Eventually(t, func() bool { return SharedAddr() != "" }, 2*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return httpserver.DefaultAddr() != "" }, 2*time.Second, 5*time.Millisecond)
 	// Route registration happens synchronously right after Start begins, on
 	// its own goroutine - give it a moment to run before the client dials.
 	time.Sleep(50 * time.Millisecond)
@@ -174,7 +115,7 @@ func TestNode_Start_TimesOutWithoutResponse(t *testing.T) {
 		}))
 	}()
 
-	require.Eventually(t, func() bool { return SharedAddr() != "" }, 2*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return httpserver.DefaultAddr() != "" }, 2*time.Second, 5*time.Millisecond)
 
 	var resp *http.Response
 	require.Eventually(t, func() bool {

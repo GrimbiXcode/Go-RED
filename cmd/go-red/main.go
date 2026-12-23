@@ -9,13 +9,13 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,7 +31,9 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
 	"github.com/GrimbiXcode/Go-RED/internal/extension"
 	"github.com/GrimbiXcode/Go-RED/internal/history"
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodered"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/GrimbiXcode/Go-RED/internal/notices"
 	"github.com/GrimbiXcode/Go-RED/internal/points"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
@@ -57,7 +59,9 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/filein"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/function"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/htmlnode"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpauth"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpin"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httplistener"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpproxy"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httprequest"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpresponse"
@@ -127,6 +131,14 @@ func main() {
 		fmt.Println(hash)
 		os.Exit(0)
 	}
+	if config.SetAdmin != "" {
+		if err := setAdmin(config, os.Stdin); err != nil {
+			fmt.Fprintln(os.Stderr, "go-red: set admin:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("user %q can log in with the new password; restart the server if it is running\n", config.SetAdmin)
+		os.Exit(0)
+	}
 	if config.ImportContext != "" {
 		report, err := importNodeREDContext(config)
 		if err != nil {
@@ -142,9 +154,24 @@ func main() {
 	slog.Info("starting Go-RED", "version", version, "port", config.Port, "dataDir", config.DataDir, "webDir", config.WebUIDir,
 		"auth", config.AuthToken != "", "users", config.AdminAuth != nil, "allowedOrigins", config.AllowedOrigins, "rateLimit", config.RateLimit)
 
+	// Before any flow runs.
+	hostguard.Protect(config.secretFiles()...)
+	if err := releaseToFlows(config); err != nil {
+		slog.Error("invalid flows settings", "err", err)
+		os.Exit(1)
+	}
+	if err := httpserver.SetPolicy(config.HTTPNodes.policy()); err != nil {
+		slog.Error("invalid httpNodes settings", "err", err)
+		os.Exit(1)
+	}
+
 	nodeRegistry := registry.GetGlobalRegistry()
 	// Before anything reads the flows: the types say which fields are secret.
 	extensions := startExtensions(config.Extensions, nodeRegistry)
+	if err := nodeRegistry.Block(config.Flows.DenyNodes...); err != nil {
+		slog.Error("invalid flows.denyNodes setting", "err", err)
+		os.Exit(1)
+	}
 	slog.Info("node registry initialized", "nodeTypes", len(nodeRegistry.GetAllNodes()))
 
 	flowStore, subflowStore, err := openFlowStore(config, nodeRegistry)
@@ -153,7 +180,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	users, sessions, anonymous, err := openAdminAuth(config)
+	access, err := openLogins(config)
 	if err != nil {
 		slog.Error("failed to set up the users", "err", err)
 		os.Exit(1)
@@ -230,8 +257,16 @@ func main() {
 	wsHandler := websocket.NewWebSocketHandler(wsHub, flowEngine, nodeRegistry)
 	go wsHub.Run()
 
+	if access.Setup != nil {
+		access.Setup.done = wsHub.DisconnectAll
+	}
+	tlsConfig, err := serverTLS(config)
+	if err != nil {
+		slog.Error("failed to set up TLS", "err", err)
+		os.Exit(1)
+	}
 	server := &http.Server{
-		Addr: ":" + strconv.Itoa(config.Port),
+		TLSConfig: tlsConfig,
 		Handler: newRouter(flowEngine, nodeRegistry, wsHandler, routerOptions{
 			WebDir:              config.WebUIDir,
 			Library:             state.NewLibrary(data),
@@ -244,22 +279,36 @@ func main() {
 			AuthToken:           config.AuthToken,
 			AllowedOrigins:      config.AllowedOrigins,
 			RateLimitPerMinute:  config.RateLimit,
-			Users:               users,
-			Sessions:            sessions,
+			Users:               access.Users,
+			Sessions:            access.Sessions,
+			AnonymousPermission: access.Anonymous,
+			Setup:               access.Setup,
+			LocalOnly:           access.LocalOnly,
 			OIDC:                oidcSignIn,
-			AnonymousPermission: anonymous,
 			Devices:             devices,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	go func() {
-		slog.Info("server listening", "addr", server.Addr, "websocket", "/ws")
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("server error", "err", err)
-			os.Exit(1)
-		}
-	}()
+	listeners, err := listen(access.Host, config.Port)
+	if err != nil {
+		slog.Error("server error", "err", err)
+		os.Exit(1)
+	}
+	for _, ln := range listeners {
+		go func() {
+			slog.Info("server listening", "addr", ln.Addr().String(), "tls", tlsConfig != nil, "websocket", "/ws")
+			serve := server.Serve
+			if tlsConfig != nil {
+				serve = func(ln net.Listener) error { return server.ServeTLS(ln, "", "") }
+			}
+			if err := serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				slog.Error("server error", "err", err)
+				os.Exit(1)
+			}
+		}()
+	}
+	logExposure(config, access)
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
@@ -282,6 +331,21 @@ func main() {
 		}
 	}
 	slog.Info("shutdown complete")
+}
+
+// releaseToFlows puts the limits of flows in force (FlowsConfig).
+func releaseToFlows(config Config) error {
+	policy := config.flowPolicy()
+	if config.Flows.Files == nil {
+		if err := os.MkdirAll(config.flowFilesDir(), 0o755); err != nil {
+			return err
+		}
+	}
+	if _, err := hostguard.SetPolicy(policy); err != nil {
+		return err
+	}
+	slog.Info("released to flows", "files", policy.Files, "env", policy.Env, "commands", policy.Commands, "deniedNodes", config.Flows.DenyNodes)
+	return nil
 }
 
 // startExtensions starts the configured extensions, all at once. One that
@@ -425,6 +489,11 @@ type routerOptions struct {
 	Users               *adminauth.Users
 	Sessions            *adminauth.Sessions
 	AnonymousPermission adminauth.Permission
+	// Setup lets the first user be created; nil when there is protection, or
+	// none is wanted.
+	Setup *setup
+	// LocalOnly refuses requests that did not come from this computer.
+	LocalOnly bool
 	// OIDC is the sign-in through a provider, if there is one.
 	OIDC *oidcAuth
 	// Devices are the paired devices; nil keeps them in memory.
@@ -557,6 +626,8 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	handle("POST /auth/device", pairings.limit(s.handleBeginPairing))
 	handle("POST /auth/device/token", pairings.limit(s.handleCollectPairing))
 	handle("GET /auth/login", auth.handleLogin)
+	handle("GET /auth/setup", auth.handleGetSetup)
+	handle("POST /auth/setup", newRateLimiter(setupRate).limit(auth.handleSetup))
 	handle("POST /auth/token", logins.limit(auth.handleToken))
 	handle("POST /auth/revoke", auth.handleRevoke)
 	handle("GET "+oidcLoginPath, signIns.limit(auth.viaOIDC((*oidcAuth).handleLogin)))
@@ -567,7 +638,11 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 		handle("GET /ws", ws.ServeWebSocket)
 	}
 	mux.Handle("/", s.web)
-	return corsMiddleware(opts.AllowedOrigins, auth.middleware(mux)), patterns
+	guarded := corsMiddleware(opts.AllowedOrigins, auth.middleware(mux))
+	if opts.LocalOnly {
+		guarded = auth.localOnly(guarded)
+	}
+	return guarded, patterns
 }
 
 // webHandler serves the editor: from dir when one is configured (-web-dir,

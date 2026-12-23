@@ -86,8 +86,7 @@ func (n *Node) check(ctx context.Context, out registry.Output, quiet bool) error
 		return err
 	}
 	if n.sendArray {
-		out.Send(0, feed)
-		return nil
+		return registry.SendWait(ctx, out, 0, feed)
 	}
 	current := map[string]string{}
 	for _, item := range feed["items"].([]any) {
@@ -99,7 +98,7 @@ func (n *Node) check(ctx context.Context, out registry.Output, quiet bool) error
 		if known && before == published || quiet {
 			continue
 		}
-		out.Send(0, registry.Msg{
+		_ = registry.SendWait(ctx, out, 0, registry.Msg{
 			"topic": article["title"], "payload": article["description"], "link": article["url"], "article": article, "feed": n.url,
 		})
 	}

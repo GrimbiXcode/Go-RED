@@ -89,10 +89,10 @@ func TestDefer(t *testing.T) {
 	t.Run("with an execution it returns the engine's completion", func(t *testing.T) {
 		var got error
 		calls := 0
-		ctx := WithExecution(context.Background(), func() func(error) {
+		ctx := WithExecution(context.Background(), Execution{Defer: func() func(error) {
 			calls++
 			return func(err error) { got = err }
-		})
+		}})
 		done := Defer(ctx)
 		done(errors.New("late"))
 		assert.EqualError(t, got, "late")

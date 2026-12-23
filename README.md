@@ -20,20 +20,23 @@ git clone https://github.com/GrimbiXcode/Go-RED.git && cd Go-RED
 make docker-build && make docker-run
 ```
 
-Or with Go 1.25+ and Node 22: `make start`.
+Or with Go 1.26+ and Node 22: `make start`.
 
-Open <http://localhost:8080>, wire an **Inject** to a **Debug** node, press
+Open <http://localhost:8080>. In Docker the editor first asks for a setup code
+from the log (`docker logs`) and creates your user; started directly, Go-RED
+only answers on your own computer until you
+[set up access](docs/CONFIGURATION.md#who-can-reach-the-server). Then wire an **Inject** to a **Debug** node, press
 **Deploy** and click the button on the inject node.
 
 ## What you get
 
-- **Editor** with 61 built-in nodes, subflows, undo, search and Git projects (branches, sync, merging by node), in
+- **Editor** with 63 built-in nodes, subflows, undo, search and Git projects (branches, sync, merging by node), in
   English and German.
 - **Dashboards** for phone, tablet and desktop: right-click a node and choose
   *Show on dashboard*.
 - **Node-RED compatible**: imports and exports `flows.json`, runs JavaScript
   functions and JSONata, and offers the same admin API.
-- **Safe to run**: encrypted credentials, users and rights, automatic
+- **Safe to run**: closed to the network until there is a login, HTTPS, encrypted credentials, users and rights, automatic
   backups, Prometheus metrics.
 
 Not included: installing npm nodes from the editor. Some of them run through
@@ -43,7 +46,7 @@ an [extension](docs/EXTENSIONS.md). Dashboards from Node-RED are not converted.
 
 | | |
 |---|---|
-| [Configuration](docs/CONFIGURATION.md) | port, users, access token, storage |
+| [Configuration](docs/CONFIGURATION.md) | port, HTTPS, users, access token, storage |
 | [Writing a node](docs/NODE_DEVELOPMENT.md) | in Go, or in any language as an [extension](docs/EXTENSIONS.md) |
 | [API](docs/PROTOCOL.md) | REST and WebSocket |
 | [Architecture](docs/ARCHITECTURE.md) | how it works inside |

@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import type { Flow } from '../types/flow';
 import type { SaveState } from '../store/flowStore';
+import { OpenServerHint } from './OpenServerHint';
 import { WebSocketStatus } from './WebSocketStatus';
 import { ProjectStatusButton } from './project/ProjectStatusButton';
 
@@ -11,8 +12,8 @@ export interface StatusBarProps {
 }
 
 /**
- * Slim bottom status bar: connection status, the project's branch, autosave state and
- * the active flow's node/connection counts.
+ * Slim bottom status bar: connection status, the project's branch, a hint while the
+ * server has no access protection, autosave state and the active flow's node/connection counts.
  */
 export function StatusBar({ flow, saveState, saveError }: StatusBarProps) {
   const { t } = useTranslation();
@@ -43,6 +44,7 @@ export function StatusBar({ flow, saveState, saveError }: StatusBarProps) {
       <div className="flex items-center gap-3 min-w-0">
         <WebSocketStatus variant="dot-light" />
         <ProjectStatusButton />
+        <OpenServerHint />
         {saveLabel && (
           <span className={saveClass} data-testid="save-state" data-state={saveState}>
             {saveLabel}

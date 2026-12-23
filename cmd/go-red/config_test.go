@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -71,6 +73,8 @@ func TestLoadConfigRejectsBadValues(t *testing.T) {
 		"origin with path":      {args: []string{"-allowed-origins", "http://app.example/api"}},
 		"bad log level":         {args: []string{"-log-level", "loud"}},
 		"negative backups":      {args: []string{"-backup-keep", "-1"}},
+		"anonymous path":        {args: []string{"-http-allow-anonymous", "health"}},
+		"old TLS":               {yaml: "httpNodes: {minTLS: \"1.0\"}\n"},
 		"unknown flag":          {args: []string{"-max-workers", "3"}},
 	}
 	for name, tc := range cases {
@@ -85,6 +89,24 @@ func TestLoadConfigRejectsBadValues(t *testing.T) {
 			assert.Error(t, err)
 		})
 	}
+}
+
+func TestHTTPNodesPolicy(t *testing.T) {
+	assert.Empty(t, defaultConfig().HTTPNodes.policy().AllowAnonymous, "no endpoint is open by default")
+
+	file := filepath.Join(t.TempDir(), "c.yaml")
+	require.NoError(t, os.WriteFile(file, []byte("httpNodes:\n  allowAnonymous: [/health]\n  minTLS: \"1.3\"\n  maxBodyBytes: 1000\n"), 0o600))
+	cfg, _, err := loadConfig([]string{"-config", file}, envOf(nil))
+	require.NoError(t, err)
+	assert.Equal(t, httpserver.Policy{AllowAnonymous: []string{"/health"}, MinTLS: "1.3", MaxBodyBytes: 1000}, cfg.HTTPNodes.policy())
+
+	cfg, _, err = loadConfig([]string{"-config", file}, envOf(map[string]string{"GORED_HTTP_ALLOW_ANONYMOUS": "/a, /b/*"}))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/a", "/b/*"}, cfg.HTTPNodes.AllowAnonymous)
+	cfg, _, err = loadConfig([]string{"-config", file, "-http-allow-anonymous", "*"}, envOf(nil))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"*"}, cfg.HTTPNodes.AllowAnonymous)
+	assert.Equal(t, "1.3", cfg.HTTPNodes.MinTLS)
 }
 
 func TestDefaultConfigIsValid(t *testing.T) {
@@ -174,6 +196,20 @@ func TestExtensionsFromConfigFile(t *testing.T) {
 	assert.ErrorContains(t, err, "two extensions")
 }
 
+func TestSecretFiles(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "go-red.yaml")
+	require.NoError(t, os.WriteFile(file, []byte("authToken: 0123456789abcdef\n"), 0o600))
+	cfg, _, err := loadConfig([]string{"-config", file, "-data-dir", "d"}, envOf(nil))
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{
+		filepath.Join("d", "credentials.json"), filepath.Join("d", ".credential-secret"),
+		filepath.Join("d", ".sessions.json"), filepath.Join("d", ".devices.json"),
+		filepath.Join("d", ".users.json"), filepath.Join("d", ".tls-key.pem"), file,
+	}, cfg.secretFiles())
+	cfg.TLS.Key = "/etc/key.pem"
+	assert.Contains(t, cfg.secretFiles(), "/etc/key.pem")
+}
+
 func TestSecretsStayOutOfUsageText(t *testing.T) {
 	var out bytes.Buffer
 	flagOutput = &out
@@ -199,4 +235,30 @@ func TestSecretsStayOutOfUsageText(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "flag-auth-token-0123456789", cfg.AuthToken)
 	assert.Equal(t, "env-credential-secret", cfg.CredentialSecret, "an unset secret flag keeps the environment's value")
+}
+
+func TestFlowLimits(t *testing.T) {
+	cfg, _, err := loadConfig([]string{"-data-dir", "d"}, envOf(nil))
+	require.NoError(t, err)
+	assert.Equal(t, hostguard.Policy{Files: []string{filepath.Join("d", "files")}}, cfg.flowPolicy(), "closed by default")
+
+	file := filepath.Join(t.TempDir(), "c.yaml")
+	require.NoError(t, os.WriteFile(file, []byte("flows:\n  files: []\n  env: [PLANT_*]\n  commands: [uptime]\n  denyNodes: [exec]\n"), 0o600))
+	cfg, _, err = loadConfig([]string{"-config", file}, envOf(map[string]string{"GORED_FLOW_ENV": "A, B", "GORED_ENABLE_EXEC": "1"}))
+	require.NoError(t, err)
+	assert.Empty(t, cfg.flowPolicy().Files, "an empty list releases nothing")
+	assert.Equal(t, []string{"A", "B"}, cfg.Flows.Env)
+	assert.Equal(t, []string{"uptime"}, cfg.Flows.Commands, "the list wins over the old switch")
+	assert.Equal(t, []string{"exec"}, cfg.Flows.DenyNodes)
+
+	cfg, _, err = loadConfig([]string{"-config", file, "-flow-files", "/a,/b", "-flow-commands", ""}, envOf(nil))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/a", "/b"}, cfg.flowPolicy().Files)
+	assert.Empty(t, cfg.flowPolicy().Commands)
+	cfg, _, err = loadConfig(nil, envOf(map[string]string{"GORED_ENABLE_EXEC": "1"}))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"*"}, cfg.flowPolicy().Commands)
+
+	_, _, err = loadConfig([]string{"-flow-env", "A=b"}, envOf(nil))
+	assert.ErrorContains(t, err, "flows: env")
 }

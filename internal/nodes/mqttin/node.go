@@ -60,6 +60,12 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 		return fmt.Errorf("mqtt in: node %q is not an mqtt-broker", n.Broker)
 	}
 
+	// The callback must not wait: the connection may be shared with an
+	// "mqtt out" of this flow. A message is acknowledged once the flow took
+	// it, so the broker holds back more (from QoS 1) while the flow is full.
+	inbox := base.NewInbox(rt)
+	go inbox.Run(ctx, out)
+
 	rt.Status(registry.Status{Fill: "yellow", Shape: "dot", Text: "connecting"})
 	broker.OnConnect(func(client mqtt.Client) {
 		if ctx.Err() != nil {
@@ -68,14 +74,15 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 		rt.Status(registry.Status{Fill: "green", Shape: "dot", Text: strings.TrimSpace("connected " + n.Topic)})
 		token := client.Subscribe(n.Topic, n.QoS, func(_ mqtt.Client, msg mqtt.Message) {
 			if ctx.Err() != nil {
+				msg.Ack()
 				return
 			}
-			out.Send(0, registry.Msg{
+			inbox.Put(registry.Msg{
 				"topic":   msg.Topic(),
 				"payload": string(msg.Payload()),
 				"qos":     float64(msg.Qos()),
 				"retain":  msg.Retained(),
-			})
+			}, msg.Ack)
 		})
 		n.mu.Lock()
 		n.client = client

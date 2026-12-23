@@ -11,7 +11,7 @@ function snapshot(overrides: Partial<FlowSnapshot> = {}): FlowSnapshot {
     flowId: 'f',
     status: 'running',
     nodeStatus: { n1: { fill: 'green', shape: 'dot', text: 'listening' } },
-    metrics: { n1: { messages: 3, errors: 1 } },
+    metrics: { n1: { messages: 3, errors: 1, dropped: 0 } },
     debug: [message('a'), message('b')],
     ...overrides,
   };
@@ -27,7 +27,7 @@ describe('runtimeStore', () => {
     useRuntimeStore.getState().applySnapshot(snapshot());
     const state = useRuntimeStore.getState();
     expect(selectNodeStatus('f', 'n1')(state)?.text).toBe('listening');
-    expect(selectNodeMetrics('f', 'n1')(state)).toEqual({ messages: 3, errors: 1 });
+    expect(selectNodeMetrics('f', 'n1')(state)).toEqual({ messages: 3, errors: 1, dropped: 0 });
     expect(selectDebug('f')(state).map((m) => m.id)).toEqual(['a', 'b']);
   });
 
@@ -58,7 +58,7 @@ describe('runtimeStore', () => {
     const { applyNodeStatus, applyMetrics } = useRuntimeStore.getState();
     applyNodeStatus('f', 'n1', { fill: 'red', shape: 'ring', text: 'disconnected' });
     applyNodeStatus('g', 'n1', { fill: 'green', shape: 'dot', text: 'connected' });
-    applyMetrics('f', { n1: { messages: 1, errors: 0 } });
+    applyMetrics('f', { n1: { messages: 1, errors: 0, dropped: 0 } });
     const state = useRuntimeStore.getState();
     expect(selectNodeStatus('f', 'n1')(state)?.fill).toBe('red');
     expect(selectNodeStatus('g', 'n1')(state)?.fill).toBe('green');

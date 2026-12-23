@@ -15,7 +15,12 @@ EXPOSE 8080
 VOLUME ["/app/data"]
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD wget --no-verbose --tries=1 --spider http://localhost:8080/api/health || exit 1
+    CMD wget -q --tries=1 --spider http://localhost:8080/api/health || wget -q --tries=1 --no-check-certificate --spider https://localhost:8080/api/health || exit 1
+
+# Inside the container localhost is out of reach for everybody else. Without
+# users or a token the server is locked until the first user is created with
+# the code from its log (docker logs).
+ENV GORED_HOST=0.0.0.0
 
 ENTRYPOINT ["./go-red"]
 CMD ["-port", "8080", "-data-dir", "/app/data"]

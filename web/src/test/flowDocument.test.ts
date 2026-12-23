@@ -98,6 +98,14 @@ describe('flowDocument', () => {
     expect(updateNode(doc, 'a', { config: {} })).toBeNull();
   });
 
+  it('stores the order of messages only when it is not the default', () => {
+    const doc = { nodes: { a: { id: 'a', type: 'debug', name: '', position: { x: 0, y: 0 }, config: {}, disabled: false } }, connections: [] };
+    const ordered = updateNode(doc, 'a', { processing: 'ordered' })!;
+    expect(ordered.nodes.a.processing).toBe('ordered');
+    expect(updateNode(ordered, 'a', { processing: 'ordered' })).toBeNull();
+    expect(updateNode(ordered, 'a', { processing: '' })!.nodes.a).not.toHaveProperty('processing');
+  });
+
   it('adds connections with default ports and refuses duplicates and unknown nodes', () => {
     const doc = makeDoc();
     const next = addConnection(doc, { sourceNode: 'b', targetNode: 'c' }, ids('w'))!;

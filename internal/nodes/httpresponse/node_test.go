@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpin"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
@@ -23,6 +24,7 @@ func (f outputFunc) Send(port int, msg registry.Msg) { f(port, msg) }
 
 func TestMain(m *testing.M) {
 	os.Setenv("GORED_HTTP_NODE_PORT", "0")
+	_ = httpserver.SetPolicy(httpserver.Policy{AllowAnonymous: []string{"*"}})
 	os.Exit(m.Run())
 }
 
@@ -43,10 +45,10 @@ func requestAndAwaitMessage(t *testing.T, method, path, reqPath string) (map[str
 		}))
 	}()
 
-	require.Eventually(t, func() bool { return httpin.SharedAddr() != "" }, 2*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return httpserver.DefaultAddr() != "" }, 2*time.Second, 5*time.Millisecond)
 	time.Sleep(50 * time.Millisecond)
 
-	addr := strings.Replace(httpin.SharedAddr(), "0.0.0.0", "127.0.0.1", 1)
+	addr := strings.Replace(httpserver.DefaultAddr(), "0.0.0.0", "127.0.0.1", 1)
 	respCh := make(chan *http.Response, 1)
 	go func() {
 		resp, err := http.Get("http://" + addr + reqPath)

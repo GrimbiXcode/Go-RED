@@ -51,6 +51,11 @@ type Node struct {
 	Position    Position               `json:"position"`
 	Config      map[string]interface{} `json:"config"`
 	Disabled    bool                   `json:"disabled"`
+	// Processing is the order in which the node handles its messages: ""
+	// (as they come, a node that waits lets others start), "ordered" (one
+	// after the other), "topic" (one after the other per msg.topic) or
+	// "parallel".
+	Processing string `json:"processing,omitempty"`
 }
 
 // Connection is the wire representation of a connection between two nodes.
@@ -70,6 +75,9 @@ type FlowConfig struct {
 	// Environment holds the flow's environment variables (env typed
 	// values and NodeRuntime.Env read them before the process environment).
 	Environment map[string]string `json:"environment"`
+	// Overflow is what happens to messages from outside while too many wait
+	// in the flow: "" (their source waits) or "drop" (they are lost).
+	Overflow string `json:"overflow,omitempty"`
 }
 
 // Flow is the canonical wire representation of a flow, used by every

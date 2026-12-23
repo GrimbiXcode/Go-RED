@@ -15,6 +15,7 @@ import (
 //	quarantine/<flowID>.<UTC stamp>.json FlowStore: files that did not parse
 //	subflows/<subflowID>.json            SubflowStore: subflow definitions
 //	backups/subflows/, quarantine/subflows/  SubflowStore's backups and quarantine
+//	files/...                            the files of flows, unless flows.files names other directories
 //	context/<store>/...                  FileContextStorage: persistent context
 //	points.json                          points.Manager: definitions of the data points
 //	history.db                           timeline.Store: history of the data points, command log

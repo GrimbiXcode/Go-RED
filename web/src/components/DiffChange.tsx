@@ -57,7 +57,7 @@ export function NodeChanges({ node, properties }: { node: FlowNode; properties: 
   return (
     <>
       {properties.map((change) => {
-        const own = ['type', 'name', 'description', 'disabled'].includes(change.property) && !(change.property in (node.config || {}));
+        const own = ['type', 'name', 'description', 'disabled', 'processing'].includes(change.property) && !(change.property in (node.config || {}));
         return (
           <Change
             key={change.property}

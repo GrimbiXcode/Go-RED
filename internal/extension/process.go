@@ -9,9 +9,10 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"strings"
 	"sync"
 	"time"
+
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 )
 
 const (
@@ -44,11 +45,7 @@ func launch(cfg Config, handle func(*process, frame)) (*process, error) {
 	cmd.Dir = cfg.Dir
 	// The server's own settings may hold secrets (GORED_AUTH_TOKEN,
 	// GORED_CREDENTIAL_SECRET) that are none of the extension's business.
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "GORED_") {
-			cmd.Env = append(cmd.Env, kv)
-		}
-	}
+	cmd.Env = hostguard.Environ()
 	for k, v := range cfg.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}

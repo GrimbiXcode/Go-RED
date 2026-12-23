@@ -22,10 +22,10 @@
 //   - Every run is bounded by TimeoutMs and by a fixed cap on captured
 //     stdout/stderr bytes, so a runaway or wedged command can't hang a
 //     node indefinitely or exhaust memory.
-//   - The node refuses to run at all unless the enableEnvVar environment
-//     variable is set on the Go-RED process - an explicit, instance-level
-//     opt-in, not just something gated by editor/API auth. A fresh
-//     Go-RED deployment cannot execute commands by accident.
+//   - Only commands the administrator releases run (hostguard.Policy, the
+//     server's flows.commands setting) - none on a fresh Go-RED - and they
+//     see only the environment variables released to flows. What a released
+//     command can do with the arguments a flow gives it is up to the command.
 package execnode
 
 import (
@@ -33,17 +33,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
-
-// enableEnvVar must be set (to any non-empty value) on the Go-RED process
-// for this node to run commands at all.
-const enableEnvVar = "GORED_ENABLE_EXEC"
 
 // maxOutputBytes caps how much of stdout/stderr is captured per run.
 const maxOutputBytes = 1 << 20 // 1 MiB
@@ -81,21 +77,24 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 }
 
 // Start implements registry.Starter: it shows on the node when the server
-// does not allow it to run commands. The flow still starts.
+// does not release the command. The flow still starts.
 func (n *Node) Start(ctx context.Context, _ registry.Output) error {
-	if rt, ok := base.Runtime(ctx); ok && os.Getenv(enableEnvVar) == "" {
-		rt.Status(registry.Status{Fill: "red", Shape: "ring", Text: "disabled on the server"})
+	if rt, ok := base.Runtime(ctx); ok {
+		if _, err := hostguard.Command(n.Command); err != nil {
+			rt.Status(registry.Status{Fill: "red", Shape: "ring", Text: "not released on the server"})
+		}
 	}
 	return nil
 }
 
 // run executes the command for msg and returns msg with the results.
 func (n *Node) run(parent context.Context, msg registry.Msg) (registry.Msg, error) {
-	if os.Getenv(enableEnvVar) == "" {
-		return nil, fmt.Errorf("exec: disabled - set %s=1 on the Go-RED process to allow the exec node to run commands", enableEnvVar)
-	}
 	if n.Command == "" {
 		return nil, fmt.Errorf("exec: no command configured")
+	}
+	path, err := hostguard.Command(n.Command)
+	if err != nil {
+		return nil, fmt.Errorf("exec: %s: %w", n.Command, err)
 	}
 
 	args := append([]string(nil), n.Args...)
@@ -117,7 +116,9 @@ func (n *Node) run(parent context.Context, msg registry.Msg) (registry.Msg, erro
 	// exec.CommandContext + a separate argv slice is OS-level argument
 	// passing, not shell parsing - see the security note in the package
 	// doc for why this matters.
-	cmd := exec.CommandContext(execCtx, n.Command, args...)
+	cmd := exec.CommandContext(execCtx, path, args...)
+	cmd.Args[0] = n.Command // BusyBox goes by the name it is called with
+	cmd.Env = hostguard.CommandEnviron()
 	// After the context kills the process, Run still waits for the
 	// stdout/stderr pipes to close - which a grandchild that inherited them
 	// could hold open forever. WaitDelay bounds that wait.
@@ -129,7 +130,11 @@ func (n *Node) run(parent context.Context, msg registry.Msg) (registry.Msg, erro
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	runErr := cmd.Run()
+	runErr := cmd.Start()
+	if runErr == nil {
+		registry.AllowNext(parent) // commands start in order and run side by side
+		runErr = cmd.Wait()
+	}
 
 	if runErr != nil && execCtx.Err() != nil {
 		if perr := parent.Err(); perr != nil {
@@ -250,7 +255,7 @@ func init() {
 		ID:          "exec",
 		Type:        "exec",
 		Name:        "Exec",
-		Description: "Runs a system command. Needs GORED_ENABLE_EXEC on the server.",
+		Description: "Runs a system command that the server releases",
 		Category:    "function",
 		Inputs: []registry.Port{
 			{ID: "input", Name: "Input", Description: "Message that triggers the command", Required: true},
@@ -294,7 +299,7 @@ func init() {
 			},
 			Required: []string{"command"},
 		},
-		Help: "**Runs a system command** and emits its output: `msg.payload` is stdout, `msg.stderr` and `msg.exitCode` carry stderr and the exit code.\n\nThe command is never taken from the message and runs without a shell; every argument is passed as it is. *Append msg.payload* takes a string or an array of strings. The node only runs when the environment variable `GORED_ENABLE_EXEC` is set on the server.",
+		Help: "**Runs a system command** and emits its output: `msg.payload` is stdout, `msg.stderr` and `msg.exitCode` carry stderr and the exit code.\n\nThe command is never taken from the message and runs without a shell; every argument is passed as it is. *Append msg.payload* takes a string or an array of strings. Only commands that the server releases run (setting `flows.commands`), and they see only the environment variables released to flows.",
 		Icon: "terminal",
 		Tags: []string{"function", "exec", "command", "shell"},
 	})

@@ -159,3 +159,36 @@ func TestNode_Start_UnknownBroker_Errors(t *testing.T) {
 	err := n.Start(ctx, &nodetest.Recorder{})
 	assert.Error(t, err)
 }
+
+type ackMessage struct {
+	fakeMessage
+	acked chan struct{}
+}
+
+func (m ackMessage) Ack() { close(m.acked) }
+
+// The broker sends no more than a few unacknowledged messages, so
+// acknowledging late is what slows it down.
+func TestNode_AcknowledgesOnceTheFlowTookTheMessage(t *testing.T) {
+	fc := &fakeClient{}
+	flow := nodetest.NewFullFlow()
+	n := &Node{Broker: "b1", Topic: "t", QoS: 1}
+	nodetest.Start(t, n, runtimeWith("b1", &fakeBroker{client: fc}), flow)
+	var handler mqtt.MessageHandler
+	require.Eventually(t, func() bool { _, _, handler = fc.snapshot(); return handler != nil }, time.Second, time.Millisecond)
+
+	msg := ackMessage{fakeMessage{topic: "t", qos: 1}, make(chan struct{})}
+	handler(fc, msg) // returns although the flow is full
+	select {
+	case <-msg.acked:
+		t.Fatal("acknowledged before the flow took it")
+	case <-time.After(30 * time.Millisecond):
+	}
+	flow.Open()
+	select {
+	case <-msg.acked:
+	case <-time.After(time.Second):
+		t.Fatal("not acknowledged")
+	}
+	assert.Equal(t, 1, flow.Len())
+}

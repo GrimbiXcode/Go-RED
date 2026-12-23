@@ -117,10 +117,10 @@ func TestNode_TLSConfig_FilesMode_MissingFile(t *testing.T) {
 
 func TestNode_TLSConfig_EnvMode(t *testing.T) {
 	certPEM, keyPEM := generateSelfSignedPEM(t)
-	t.Setenv("GORED_TEST_CERT", string(certPEM))
-	t.Setenv("GORED_TEST_KEY", string(keyPEM))
+	t.Setenv("TLS_TEST_CERT", string(certPEM))
+	t.Setenv("TLS_TEST_KEY", string(keyPEM))
 
-	n := &Node{CertType: "env", Cert: "GORED_TEST_CERT", Key: "GORED_TEST_KEY"}
+	n := &Node{CertType: "env", Cert: "TLS_TEST_CERT", Key: "TLS_TEST_KEY"}
 	cfg, err := n.TLSConfig()
 	require.NoError(t, err)
 	require.Len(t, cfg.Certificates, 1)
@@ -173,4 +173,12 @@ func TestKeyPEMIsSecret(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"keyPem", "passphrase"}, meta.SecretFields())
 	assert.True(t, meta.ConfigSchema.Properties["keyPem"].Multiline)
+}
+
+func TestEnvRefusesServerSettings(t *testing.T) {
+	t.Setenv("GORED_AUTH_TOKEN", "secret")
+	n := &Node{CertType: "env", CA: "GORED_AUTH_TOKEN"}
+	_, _, _, err := n.loadMaterial()
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "secret")
 }

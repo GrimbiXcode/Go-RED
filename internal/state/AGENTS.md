@@ -49,7 +49,7 @@ writes through `WriteFileAtomic`. They do not grow `engine.FlowStore`:
 | `credflowstore.go` | `CredentialFlowStore`, `NewCredentialFlowStore`, `CredentialSubflowStore` (secrets under `subflow:<id>`), `NewCredentialSubflowStore`, `SecretFields` |
 | `flowstore.go` | `Options`, `DefaultOptions`, `FlowStore`, `NewFlowStore`, `NewFlowStoreWithOptions`, `SaveFlow`, `LoadFlow`, `LoadAllFlows`, `DeleteFlow`, `Backups`, `ErrCorruptFlowFile`, `ErrSchemaVersionTooNew` |
 | `subflowstore.go` | `SubflowStore`, `NewSubflowStore`, `SaveSubflow`, `LoadAllSubflows`, `DeleteSubflow` |
-| `migrate.go` | `schemaVersionKey`, `currentSchemaVersion`, `CurrentSchemaVersion`, `migrations`, `migrateV1`–`migrateV4`, `migrate`, `Migrate` |
+| `migrate.go` | `schemaVersionKey`, `currentSchemaVersion`, `CurrentSchemaVersion`, `migrations`, `migrateV1`–`migrateV6`, `migrate`, `Migrate` |
 | `*_test.go` | tests (`backup_test.go` covers the docStore backups through `FlowStore`) |
 
 ## Layout on disk
@@ -132,7 +132,7 @@ All errors from this package are wrapped with `%w`, so callers use `errors.Is`.
 
 ## Schema versions and migrations
 
-- `currentSchemaVersion` is 5. Files without the key (or with 0) count as version 1.
+- `currentSchemaVersion` is 7. Files without the key (or with 0) count as version 1.
 - `migrations` maps version `v` to the function that upgrades a raw
   `map[string]any` in place from `v` to `v+1`; `migrate` runs the chain from the file's
   version to the current one and stamps the new version.

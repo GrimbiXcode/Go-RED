@@ -1,0 +1,48 @@
+package nodered
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/GrimbiXcode/Go-RED/internal/engine"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpauth"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpin"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httplistener"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/websocketlistener"
+)
+
+// A flow that goes through Node-RED's format and back must not lose who may
+// call its endpoints.
+func TestEndpointsKeepTheirAccess(t *testing.T) {
+	node := func(id, typ string, config map[string]any) *engine.Node {
+		return &engine.Node{ID: id, Type: typ, Config: config}
+	}
+	flow := &engine.Flow{ID: "t", Name: "T", Nodes: map[string]*engine.Node{
+		"hook":   node("hook", "http in", map[string]any{"method": "POST", "path": "/x", "listener": "secure", "auth": "erp", "roles": []any{"write"}, "upload": true}),
+		"ws":     node("ws", "websocket in", map[string]any{"server": "sock"}),
+		"sock":   node("sock", "websocket-listener", map[string]any{"path": "/ws", "auth": "users"}),
+		"secure": node("secure", "http-listener", map[string]any{"port": 8443.0, "tls": "cert"}),
+		"cert":   node("cert", "tls-config", map[string]any{"certType": "files", "cert": "/c.pem", "key": "/k.pem"}),
+		"erp":    node("erp", "http-auth", map[string]any{"method": "apikey", "keys": "__PWRD__"}),
+		"users":  node("users", "http-auth", map[string]any{"method": "basic", "users": "__PWRD__"}),
+	}}
+	data, err := json.Marshal(Export(flow, nil))
+	require.NoError(t, err)
+	result, err := Import(data)
+	require.NoError(t, err)
+	assert.Empty(t, result.Warnings)
+	got := result.Flows[0].Nodes
+	for id := range flow.Nodes {
+		assert.Contains(t, got, id)
+	}
+	for _, name := range []string{"listener", "auth", "roles", "upload"} {
+		assert.Equal(t, flow.Nodes["hook"].Config[name], got["hook"].Config[name], name)
+	}
+	assert.Equal(t, "users", got["sock"].Config["auth"])
+	assert.Equal(t, "cert", got["secure"].Config["tls"])
+	assert.Equal(t, "apikey", got["erp"].Config["method"])
+}

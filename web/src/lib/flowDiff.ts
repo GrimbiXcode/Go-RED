@@ -55,6 +55,7 @@ function nodeChanges(before: FlowNode, after: FlowNode, secrets: string[], metad
   if (text(before.name) !== text(after.name)) changes.push({ property: 'name', before: before.name, after: after.name });
   if (text(before.description) !== text(after.description)) changes.push({ property: 'description', before: before.description, after: after.description });
   if (!!before.disabled !== !!after.disabled) changes.push({ property: 'disabled', before: !!before.disabled, after: !!after.disabled });
+  if (text(before.processing) !== text(after.processing)) changes.push({ property: 'processing', before: before.processing || 'auto', after: after.processing || 'auto' });
   const old = before.config || {};
   const now = after.config || {};
   for (const key of [...new Set([...Object.keys(old), ...Object.keys(now)])].sort()) {

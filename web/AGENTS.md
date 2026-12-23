@@ -46,7 +46,7 @@ src/
   test/                  Vitest tests and setup.ts
   types/                 generated.ts (from Go) plus hand-written UI types
   utils/                 api.ts (REST client), errors.ts, id.ts, markdown.ts, nodeCategories.ts
-e2e/                     Playwright suites (editor.spec.ts, subflows.spec.ts, auth.spec.ts, oidc.spec.ts with the provider oidcProvider.ts, dashboard.spec.ts, messages.spec.ts, project.spec.ts; fixtures/)
+e2e/                     Playwright suites (editor.spec.ts, subflows.spec.ts, auth.spec.ts, oidc.spec.ts with the provider oidcProvider.ts, setup.spec.ts (starts its own servers), dashboard.spec.ts, messages.spec.ts, project.spec.ts; fixtures/)
 ```
 
 ## Scripts (`package.json`)
@@ -77,7 +77,7 @@ ESLint rules to know: `no-console` (only `warn` and `error` allowed),
   renders `<App/>` in a `BrowserRouter`. `index.html` applies the stored
   theme (`localStorage` key `go-red.theme`) before the first paint.
 - `App.tsx` runs `bindServerEvents()` once and mounts `FlowEditor`,
-  `ToastHost` and `TokenPrompt`.
+  `ToastHost` and `SignIn`.
 - REST (`src/utils/api.ts`): `fetchFlows`, `fetchFlow`, `createFlow`,
   `updateFlow`, `deleteFlow`, `deployFlow`, `undeployFlow`, `getNodes`,
   `exportFlow` (triggers a download), `importFlow(file)`, and the subflow

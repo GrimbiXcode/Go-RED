@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"strconv"
 )
 
@@ -37,8 +38,10 @@ type Output interface {
 }
 
 // InputNode is a node with an input port. The engine calls Receive for every
-// message wired to the node, possibly concurrently (bounded per flow), so
-// Receive must be safe for concurrent use.
+// message wired to the node, in the order they came: the next call starts
+// when the current one returned or called AllowNext. A user can choose to
+// have messages run at the same time (bounded per flow), so Receive must be
+// safe for concurrent use.
 //
 // Receive may send any number of messages on any port through out, now or
 // later. It owns msg (the engine clones messages on fan-out) and may modify
@@ -63,6 +66,16 @@ type InputNode interface {
 type Starter interface {
 	Node
 	Start(ctx context.Context, out Output) error
+}
+
+// Opener is a config node that needs other config nodes to open what it
+// offers (a WebSocket endpoint its listener and access profile): they cannot
+// be looked up in SetConfig yet. The engine calls Open once per instance,
+// after every node of the flow was configured and before any Start. An error
+// is reported like that of Start; the flow runs without the node.
+type Opener interface {
+	Node
+	Open(rt *NodeRuntime) error
 }
 
 // Closeable is a node holding resources (connections, timers, queued
@@ -166,19 +179,61 @@ func cloneValue(v any) any {
 	}
 }
 
-// execution is what the engine attaches to the context of one Receive call
-// so the node can defer its completion.
-type execution struct {
-	deferred func() func(error)
+// Execution is what the engine attaches to the context of one Receive call.
+// Both hooks may be nil.
+type Execution struct {
+	// Defer is called at most once, by the function Defer, and returns the
+	// completion function.
+	Defer func() func(error)
+	// AllowNext lets the node's next message start.
+	AllowNext func()
 }
 
 type executionKey struct{}
 
-// WithExecution attaches the deferral hook of one Receive call to ctx. defer_
-// is called at most once, by Defer, and returns the completion function. It
-// is the engine's side of Defer.
-func WithExecution(ctx context.Context, defer_ func() func(error)) context.Context {
-	return context.WithValue(ctx, executionKey{}, &execution{deferred: defer_})
+// WithExecution attaches the hooks of one Receive call to ctx. It is the
+// engine's side of Defer and AllowNext.
+func WithExecution(ctx context.Context, ex Execution) context.Context {
+	return context.WithValue(ctx, executionKey{}, &ex)
+}
+
+// AllowNext tells the engine that the rest of the current Receive call (ctx
+// is its context) does not depend on the order of messages: the node's next
+// message may start now. A node calls it before it waits for something that
+// other messages need not wait for, such as an HTTP answer; everything it
+// did before happens in the order the messages came. Without the call the
+// next message starts when Receive returns. A user can ask for a strict
+// order in the node's settings, then the call has no effect.
+func AllowNext(ctx context.Context) {
+	if ex, ok := ctx.Value(executionKey{}).(*Execution); ok && ex.AllowNext != nil {
+		ex.AllowNext()
+	}
+}
+
+// ErrFlowFull is returned by SendWait when the flow is set to lose messages
+// rather than make their source wait, and it has too many.
+var ErrFlowFull = errors.New("the flow has too many messages waiting")
+
+// waitingOutput is an Output that can make the sender wait.
+type waitingOutput interface {
+	SendWait(ctx context.Context, port int, msg Msg) error
+}
+
+// SendWait sends a message that comes from outside the flow: a request, a
+// line from a connection, a timer. While too many messages wait in the
+// flow it waits, so that the source slows down instead of messages getting
+// lost, until ctx ends. Every source sends with it from its own goroutine.
+//
+// Never call it from Receive, or while holding something the flow needs to
+// make progress: use Output.Send there. An error means that the message was
+// not sent; a loss (ErrFlowFull) has been counted already. An Output that
+// cannot wait (unit tests) just sends.
+func SendWait(ctx context.Context, out Output, port int, msg Msg) error {
+	if w, ok := out.(waitingOutput); ok {
+		return w.SendWait(ctx, port, msg)
+	}
+	out.Send(port, msg)
+	return nil
 }
 
 // Defer tells the engine that the message handled by the current Receive
@@ -189,8 +244,8 @@ func WithExecution(ctx context.Context, defer_ func() func(error)) context.Conte
 // message and the function becomes a no-op. Without an engine (unit tests)
 // Defer returns a no-op.
 func Defer(ctx context.Context) func(error) {
-	if ex, ok := ctx.Value(executionKey{}).(*execution); ok && ex.deferred != nil {
-		return ex.deferred()
+	if ex, ok := ctx.Value(executionKey{}).(*Execution); ok && ex.Defer != nil {
+		return ex.Defer()
 	}
 	return func(error) {}
 }

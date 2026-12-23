@@ -97,12 +97,18 @@ the server log).
 
 `Flow.status` is one of `draft`, `running`, `error`. `Flow.config.maxConcurrency` bounds how many node executions
 of the flow run at the same time; `0` (the default) means the server-wide
-`-max-inflight` value. `Flow.order` (also on `FlowSummary`) is the tab position;
+`-max-inflight` value. `Flow.config.overflow` says what happens to messages
+from outside while `-max-messages` messages wait in the flow: absent, their
+source waits; `drop`, they are lost and counted. `Flow.order` (also on `FlowSummary`) is the tab position;
 `GET /api/flows` is sorted by it (then by `createdAt`), a new flow gets
 `max + 1`, and the editor writes new positions with `PUT {order}` when tabs
 are dragged. It is omitted while it is `0` (flows persisted before it
 existed). A `Node` in a flow is `{id, type, name?, description?,
-position, config, disabled}`: `description` is the user's own note on the
+position, config, disabled, processing?}`: `processing` is the order in which the
+node handles its messages: absent (as they come; a node that waits for an
+answer lets the next one start), `ordered` (one after the other), `topic` (one
+after the other per `msg.topic`) or `parallel`; an unknown value fails the
+deploy, and a Node-RED export leaves both settings out. `description` is the user's own note on the
 node instance (Markdown); a node with `disabled: true` stays in the
 definition but is neither started on deploy nor routed to, and cannot be
 injected into. A draft differs from what is running when
@@ -132,7 +138,8 @@ Function node) are looked up in this order: the built-ins `NR_NODE_ID`,
 `NR_SUBFLOW_PATH`; the node's groups, innermost first; inside a subflow the
 instance's overrides and the subflow's defaults, then everything that
 applies to the instance node itself; the flow's `config.environment`; the
-process environment. An `EnvVar` of type `env` names a variable that is
+process environment, as far as the server releases it to flows (setting
+`flows.env`); everything else, and always `GORED_*`, reads as unset. An `EnvVar` of type `env` names a variable that is
 looked up one level further out.
 
 **Secrets.** Config properties whose schema widget is `credential` (the
@@ -404,8 +411,21 @@ shows no value as current.
 
 ## Authentication and origins
 
-Without configuration the server accepts unauthenticated requests from its
-own origin only: a browser request or WebSocket handshake whose `Origin`
+Without access protection the server listens on this computer only and
+answers requests without a login if they name it `localhost` (or a loopback
+address) and carry no header of a proxy; others get `403`. Told to listen on
+the network (`-host`), it needs a login that does not exist yet:
+
+| Endpoint | Request | Response |
+|---|---|---|
+| `GET /auth/setup` | – | `SetupInfo`: `state` is `none` (a login exists, or `noAuth`), `open` (this computer only) or `required` (locked) |
+| `POST /auth/setup` | `SetupRequest`; `code` from the server's log in the state `required` | creates the first user, who may do everything, and answers like `POST /auth/token`. `403` wrong code, `409` there is a user already, `422` name or password not usable, `429` after a few attempts |
+
+Both are public. From the first user on every request needs a login; open
+WebSockets are closed. `docs/CONFIGURATION.md` (*Who can reach the server*)
+has the whole table.
+
+The server accepts browser requests from its own origin only: a browser request or WebSocket handshake whose `Origin`
 host differs from the request `Host` is refused (`403 origin not allowed`),
 which keeps a page on another site from deploying or importing anything
 with a cross-site request. `-allowed-origins` (or `GORED_ALLOWED_ORIGINS`,
@@ -432,7 +452,8 @@ it once, and sends it on every request and handshake.
 ### Users
 
 `adminAuth` in the config file (YAML only) adds users, as Node-RED's
-setting of the same name does:
+setting of the same name does. It replaces the users created with
+`POST /auth/setup` or `-set-admin` (`<dataDir>/.users.json`):
 
 ```yaml
 adminAuth:
@@ -594,19 +615,24 @@ over the limit the answer is `429` with `Retry-After: 1`.
 | `gored_flows` | `status` (`running`, `draft`, `error`) | known flows by status |
 | `gored_node_messages_total` | `flow`, `node`, `type` | messages a node handled since its flow was deployed |
 | `gored_node_errors_total` | `flow`, `node`, `type` | failed executions of that node |
-| `gored_messages_dropped_total` | – | messages dropped because a flow queue was full |
+| `gored_node_dropped_total` | `flow`, `node`, `type` | messages lost at that node: the flow was full, or it was replaced |
+| `gored_flow_queued_messages` | `flow` | messages waiting in a running flow |
+| `gored_messages_dropped_total` | – | all lost messages since the server started, also those discarded when a flow stopped |
+| `gored_http_requests_refused_total` | `flow`, `node`, `type`, `reason` | requests refused before they reached a flow |
 | `gored_events_dropped_total` | – | runtime events dropped because the event queue was full |
 | `gored_websocket_clients` | – | connected editor clients |
 | `go_goroutines`, `process_start_time_seconds` | – | process health |
 
 Server configuration comes from, in rising precedence, the defaults, a YAML
-file (`-config go-red.yaml` or `GORED_CONFIG`; keys `port`, `dataDir`,
+file (`-config go-red.yaml` or `GORED_CONFIG`; keys `port`, `host`, `noAuth`, `tls`, `dataDir`,
 `webDir`, `maxInflight`, `maxMessages`, `logLevel`,
 `authToken`, `allowedOrigins`, `rateLimit`, `backupKeep`, `backupInterval`,
-`credentialSecret`, `contextStorage`, `contextFlushInterval`, `adminAuth`, `extensions` (`docs/EXTENSIONS.md`); unknown keys are an error), `GORED_*` environment variables
-(`GORED_PORT`, `GORED_DATA_DIR`, `GORED_WEB_DIR`, `GORED_MAX_INFLIGHT`,
+`credentialSecret`, `contextStorage`, `contextFlushInterval`, `adminAuth`, `extensions` (`docs/EXTENSIONS.md`), `flows` (`docs/CONFIGURATION.md`); unknown keys are an error), `GORED_*` environment variables
+(`GORED_PORT`, `GORED_HOST`, `GORED_NO_AUTH`, `GORED_TLS_CERT`,
+`GORED_TLS_KEY`, `GORED_TLS_SELF_SIGNED`, `GORED_DATA_DIR`, `GORED_WEB_DIR`, `GORED_MAX_INFLIGHT`,
 `GORED_MAX_MESSAGES`, `GORED_LOG_LEVEL`,
 `GORED_AUTH_TOKEN`, `GORED_ALLOWED_ORIGINS`, `GORED_RATE_LIMIT`,
+`GORED_FLOW_FILES`, `GORED_FLOW_ENV`, `GORED_FLOW_COMMANDS`, `GORED_DENY_NODES`,
 `GORED_BACKUP_KEEP`, `GORED_BACKUP_INTERVAL`, `GORED_CREDENTIAL_SECRET`,
 `GORED_CONTEXT_STORAGE`,
 `GORED_CONTEXT_FLUSH_INTERVAL`) and the flags of the same
@@ -655,7 +681,7 @@ context to the flow with most of the tab's nodes (from the installation's
 (also the nodes inside subflow instances) is listed as skipped.
 
 Flows are persisted one file per flow under `<dataDir>/flows/<id>.json`:
-the flow's JSON object plus a top-level `schemaVersion` (currently 6; files
+the flow's JSON object plus a top-level `schemaVersion` (currently 7; files
 without it count as version 1 and are migrated on load). Version 6 moved
 the inline private key of a `tls-config` with `certType: "pem"` from the
 plain `key` to the secret `keyPem` (which loading then moves into
@@ -701,7 +727,7 @@ the file and the secret for a Node-RED export.
 | node `x`, `y` (center) | `position` (top-left, `x - 70`, `y - 15`); the export adds the offset back |
 | `wires[i][j]` | a connection from output port `i` to the target's `input`; port `0` is `output`, a switch's and a function's ports are `"0"`, `"1"`, … |
 | `d: true` | `disabled: true` |
-| config nodes (`mqtt-broker`, `tls-config`, `websocket-listener`, `websocket-client`, `http proxy`, anything without `wires`) | copied into every flow whose nodes reference them (`broker`, `server`, `tls`, `proxy`); exported without `z` |
+| config nodes (`mqtt-broker`, `tls-config`, `websocket-listener`, `websocket-client`, `http proxy`, anything without `wires`) | copied into every flow whose nodes reference them (`broker`, `server`, `tls`, `proxy`); exported without `z`. `listener`, `auth`, `roles`, `subjectParam` and `schema` of `http in` and `websocket-listener` and the nodes they name are kept in both directions. **Node-RED ignores them: an endpoint exported to Node-RED is open there** |
 | `subflow` | a `Subflow` with a fresh id `sf-<uuid>` (`name`, `info` → description, `category`, `color`, `icon`, `env`, `outputLabels` → output labels); its nodes (`z` = the subflow id) become the subflow's nodes; `in[0].wires` become connections from `$in`, `out[k].wires` connections to `$out` port `k` (a wire from the subflow's own id is `$in` → `$out`). A second input and the status output are dropped with a warning |
 | `subflow:<id>` | an instance node of type `subflow:<new id>`; `env` → `config.env`; output ports `"0"`, `"1"`, … |
 | `group` | a `Group` of its tab or subflow (`nodes`, `style`, `env`, `x`, `y`, `w`, `h`); members on another tab are dropped with a warning |
@@ -820,7 +846,7 @@ was away.
 | `flow:snapshot` | `FlowSnapshot {flowId, status, nodeStatus, metrics, debug}` | answer to `subscribe`: the latest `NodeStatus` per node, the counters per node and the debug history the server still has |
 | `node:status` | `NodeStatusEvent {flowId, nodeId, status: NodeStatus}` | whenever a node reports its status (see below) |
 | `debug:message` | `DebugMessage {id, flowId, nodeId, nodeName?, nodeType?, level, topic?, payload, timestamp}` | every message a Debug node receives (`level: "debug"`) and every node execution error (`level: "error"`, `payload` is the error text). The server keeps the last 200 entries per flow and sends them in the snapshot; the browser keeps 500. |
-| `flow:metrics` | `FlowMetricsEvent {flowId, nodes: {nodeId: {messages, errors}}, timestamp}` | once per second while the flow runs, whenever a counter changed. Counters start at zero on every deploy. |
+| `flow:metrics` | `FlowMetricsEvent {flowId, nodes: {nodeId: {messages, errors, dropped}}, timestamp}` | once per second while the flow runs, whenever a counter changed. Counters start at zero on every deploy. |
 
 When `flow:status` says a flow is no longer `running`, the client drops the
 flow's node status and counters; the debug history stays until the user
@@ -843,10 +869,45 @@ clears it or the flow is deleted. Undeploy therefore sends no per-node
 empty status hides the indicator. Nodes set all three themselves through
 `NodeRuntime.Status(registry.Status{Fill, Shape, Text})`; the engine passes
 them through unchanged. A Status node in the same flow emits
-`msg.status = {fill, shape, text, source: {id, type}}` as Node-RED does. `http in` nodes share one listener
-(`GORED_HTTP_NODE_PORT`, default 1880). Reporting nodes today: `mqtt in`
+`msg.status = {fill, shape, text, source: {id, type}}` as Node-RED does. Reporting nodes today: `mqtt in`
 (`connecting`, then `connected <topic>`), `http in` (`listening <METHOD>
-<path> on <addr>`), `tcp in` (`listening <addr>`).
+<path> on <addr>, <method of the profile>`; red when the endpoint is closed,
+taken or cannot listen), `tcp in` (`listening <addr>`).
+
+## Endpoints of flows
+
+`http in` and `websocket-listener` take `listener` (ID of an `http-listener`
+node; empty: `GORED_HTTP_NODE_PORT`), `auth` (ID of an `http-auth` node) and
+`roles`. A request passes these checks in this order, and the first that
+fails answers it; the flow never sees it:
+
+| Check | Answer | `reason` in `/metrics` |
+|---|---|---|
+| no endpoint has this method and path | `404` | – |
+| the endpoint has no profile and `httpNodes.allowAnonymous` does not cover it | `403` | `closed` |
+| browser's `Origin` (WebSocket only): same host or in the listener's list | `403` | `origin` |
+| caller's address is in the profile's list | `403` | `address` |
+| credentials; too many wrong passwords; the login service cannot be reached | `401`, `429`, `503` | `credentials`, `rate`, `unavailable` |
+| `roles`, and `subjectParam`: the path parameter that must hold the caller's name | `403` | `role` |
+| the profile's requests per second, per caller | `429` | `rate` |
+| size and time of the body | `413`, `408` | `body` |
+| content type, form or JSON, `schema` | `415`, `400`, `422` | `body` |
+
+`422` lists the problems: `{"error", "problems": [{"path", "message"}]}`.
+Every other refusal gives no reason away; the server's log has it.
+
+The flow gets `msg.auth = {method, subject, scopes, claims?}` when the profile
+asked who is calling, `msg.req.ip`, and with `upload` the files as
+`msg.req.files` (`{fieldname, originalname, mimetype, size, buffer}`).
+`Authorization`, `Proxy-Authorization` and the profile's key header are taken
+out of `msg.req.headers`. Connections of a `websocket-listener` are checked
+when they open, not again later, and carry no `msg.auth`.
+
+Paths are literal, `:param` or end in `*` (`msg.req.params["0"]`); the most
+specific endpoint answers. A `GET` endpoint also answers `HEAD`. A second
+endpoint with the same method and path on the same port is an error at its
+node, and the first keeps answering. Listeners of several flows share a port
+if their TLS settings are the same.
 
 ## Debug node
 
@@ -895,7 +956,7 @@ each type resolves to when the node runs:
 | `re` | a regular expression (Go RE2 syntax) | a compiled expression |
 | `date` | `""`, `iso` or `object` | the current time as milliseconds since 1970, an ISO 8601 string (UTC), or a date |
 | `jsonata` | a JSONata expression | the expression's result against the message, with `$flowContext(key[, store])`, `$globalContext(key[, store])`, `$env(name)` and `$clone(value)` bound |
-| `env` | a variable name | the variable (flow, group, subflow environment, then the process) |
+| `env` | a variable name | the variable (flow, group, subflow environment, then the process environment as far as it is released) |
 | `msg` | a property expression | the message property |
 | `flow`, `global` | a context key, optionally `#:(store)::key` | the context value |
 
@@ -919,7 +980,11 @@ the indexes `"0"`, `"1"`, …; `label` is a template such as
 `{{operator}} {{value.value}}` in which a select property renders its
 option label (a number property's ports are labelled 1, 2, …), `color` overrides the category color on the canvas, `help`
 is the node's documentation in Markdown and `defaultName` the canvas label
-of an unnamed node.
+of an unnamed node. `blocked: true` marks a type this server does not run
+(setting `flows.denyNodes`): the editor offers no new ones, and nodes in a
+flow are placeholders with the status `blocked on the server` that drop their
+messages, like nodes of an unknown type. The Node-RED admin API lists the
+type with `enabled: false`.
 
 The editor validates on every keystroke and only enables *Done* while the
 config passes; the server keeps its own checks in each node's `SetConfig`

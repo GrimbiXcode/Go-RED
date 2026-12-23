@@ -107,3 +107,20 @@ func TestSubflowAndGroupsRoundTrip(t *testing.T) {
 	req.ApplyTo(flow)
 	assert.Nil(t, flow.Groups, "an empty map removes every group")
 }
+
+func TestDeliverySettingsRoundTrip(t *testing.T) {
+	flow := engine.NewFlow("f", "F")
+	flow.Nodes["n"] = &engine.Node{ID: "n", Type: "debug", Processing: engine.ProcessingTopic}
+	flow.Config.Overflow = engine.OverflowDrop
+	wire := ToWire(flow)
+	assert.Equal(t, "topic", wire.Nodes["n"].Processing)
+	assert.Equal(t, "drop", wire.Config.Overflow)
+
+	imported := engine.NewFlow("g", "G")
+	PopulateFromWire(imported, wire)
+	assert.Equal(t, engine.ProcessingTopic, imported.Nodes["n"].Processing)
+	assert.Equal(t, engine.OverflowDrop, imported.Config.Overflow)
+
+	(&FlowUpdateRequest{Config: &FlowConfig{}}).ApplyTo(imported)
+	assert.Equal(t, engine.OverflowWait, imported.Config.Overflow)
+}

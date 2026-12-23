@@ -14,13 +14,14 @@ internal/nodes/
 ├── schema_test.go        checks every registered node's metadata (see below)
 ├── base/                 shared helpers: config.go, context.go, typed.go, values.go
 ├── mailutil/             server connection, login and OAuth of the e-mail nodes
+├── httpserver/           ports, routes and access checks of HTTP endpoints
 ├── nodetest/             test helpers: Recorder, Run, Single, Ports, Start, Runtime
 └── <package>/            node.go, node_test.go, ctx_test.go for network/timing nodes
-                          (httpin also has server.go and response_handle.go)
+                          (httpin also has body.go, schema.go and response_handle.go)
 ```
 
 Registered type, package and interfaces (`I` = `InputNode`, `S` = `Starter`,
-`C` = `Closeable`, `R` = `EagerlyReadyNode`; every node is a `registry.Node`):
+`O` = `Opener`, `C` = `Closeable`, `R` = `EagerlyReadyNode`; every node is a `registry.Node`):
 
 | Category | Type → package (interfaces) |
 |---|---|
@@ -28,11 +29,11 @@ Registered type, package and interfaces (`I` = `InputNode`, `S` = `Starter`,
 | `output` | `debug` (I) |
 | `function` | `function` (I S C, goja), `change` (I), `range` → `rangenode` (I), `rbe` (I), `template` (I), `delay` (I S C), `trigger` (I C), `exec` → `execnode` (I S) |
 | `parser` | `json` → `jsonnode`, `yaml` → `yamlnode`, `csv` → `csvnode`, `xml` → `xmlnode`, `html` → `htmlnode` (all I) |
-| `flow-control` | `junction` (I), `comment` (–), `catch` (S R), `status` (S R), `complete` (S R), `link in` → `linkin` (I, via Deliver), `link out` → `linkout` (I), `link call` → `linkcall` (I C), `switch` → `switchnode` (I), `split` (I), `join` (I C), `sort` → `sortnode` (I), `batch` (I S C) |
+| `flow-control` | `junction` (I), `comment` (–), `catch` (S R), `status` (S R), `complete` (S R), `link in` → `linkin` (I, via Deliver), `link out` → `linkout` (I), `link call` → `linkcall` (I C), `switch` → `switchnode` (I), `split` (I), `join` (I S C), `sort` → `sortnode` (I), `batch` (I S C) |
 | `storage` | `file` (I), `file in` → `filein` (I), `watch` (S), `sqlite` → `sqlitenode` (I) |
 | `network` | `http in` → `httpin` (S), `http response` → `httpresponse` (I), `http request` → `httprequest` (I), `mqtt in` → `mqttin` (S), `mqtt out` → `mqttout` (I), `websocket in` → `websocketin` (S), `websocket out` → `websocketout` (I), `tcp in` → `tcpin` (S), `tcp out` → `tcpout` (I), `tcp request` → `tcprequest` (I), `udp in` → `udpin` (S), `udp out` → `udpout` (I), `e-mail` → `emailout` (I), `e-mail in` → `emailin` (I S), `serial in` → `serialin` (S), `serial out` → `serialout` (I S), `serial request` → `serialrequest` (I S), `feedparse` (S) |
 | `dashboard` | `point` (I S), `command` (S), `notify` (I S), `ask` (I C) |
-| `config` | `tls-config` → `tlsconfig`, `http proxy` → `httpproxy`, `mqtt-broker` → `mqttbroker` (C), `websocket-listener` → `websocketlistener` (C), `websocket-client` → `websocketclient` (C), `sqlitedb` (C), `serial-port` → `serialport` (C) |
+| `config` | `http-listener` → `httplistener`, `http-auth` → `httpauth`, `tls-config` → `tlsconfig`, `http proxy` → `httpproxy`, `mqtt-broker` → `mqttbroker` (C), `websocket-listener` → `websocketlistener` (O C), `websocket-client` → `websocketclient` (C), `sqlitedb` (C), `serial-port` → `serialport` (C) |
 
 Package names differ from the registered type where the type is a Go keyword
 (`switch`, `range`) or would shadow an import (`exec`, `json`, `yaml`, `csv`, `xml`,
@@ -70,9 +71,16 @@ func init() {
   error fails the message (counter, debug entry, Catch nodes).
 - A node that holds a message and finishes later calls `registry.Defer(ctx)`
   and the returned `done(err)` (delay).
+- Messages of a node run one after the other. A node calls
+  `registry.AllowNext(ctx)` before it waits for something the next message
+  need not wait for (`httprequest`, `execnode`, `mqttout` after Publish);
+  nodes whose effects must stay in order (`filenode`, `sqlitenode`, `tcpout`)
+  do not.
 - Sources (`watch`, `tcpin`, `httpin`, ...) implement `Start(ctx, out)`: block
   until `ctx` is done, close the listener or subscription, stop sending.
-  They have no `Receive`.
+  They have no `Receive`. They send with `registry.SendWait`, never from
+  `Receive`; a callback that must not block uses `base.Inbox` (`mqttin`,
+  `udpin`, `serialin`).
 - Implement `registry.Closeable` when you hold connections, timers or queued
   work (`delay`, `trigger`, `batch`, `join`, the config nodes). Work that
   outlives `Receive` must not use `Receive`'s context.
@@ -90,6 +98,7 @@ func init() {
   `sortnode`); the engine adds `_msgid`. `split` writes each part back into the
   msg property it split (a flow/global one goes to `payload`) and records the
   path in `parts.property`; `join` reads the parts and writes the result there.
+  With a time limit it marks what it sends too early with `msg.incomplete {received, count}`.
 
 `schema_test.go` checks that the implemented interfaces match the ports: a
 node with an input port is an `InputNode`, a source a `Starter`, a config
@@ -134,13 +143,21 @@ fake clock instead of sleeping.
 
 ## Shared process-wide services
 
-- `httpin` owns one `*http.Server` for all `http in` and `websocket-listener` nodes,
-  started lazily on `GORED_HTTP_NODE_PORT` (default 1880, `0` for a random port in
-  tests), separate from the editor's `-port`. `httpin.RegisterHandler(path, handler)`
-  mounts extra handlers; `httpin.KeyResponseHandle` carries a `*httpin.ResponseHandle`
+- `httpserver` (no node) owns the ports of `http in` and `websocket-listener`:
+  `GORED_HTTP_NODE_PORT` (default 1880, `0` for a random port in tests), separate from the
+  editor's `-port`, and those of `http-listener` nodes. A node that serves HTTP takes its
+  properties from `ListenerProperty`/`AuthProperty`/`RolesProperty`, calls `Resolve`, then
+  `Mount`, and shows `Mounted.Closed()` in red. Never open a port or a mux beside it: the
+  checks before the handler (policy, credentials, limits) are what keeps endpoints shut.
+  Nothing is open without `httpserver.SetPolicy`, in tests too.
+- `httpauth` implements `httpserver.Profile`. A new method needs its secrets in
+  `SecretHeaders`, errors that name no secret, and comparisons in constant time.
+- `httpin.KeyResponseHandle` carries a `*httpin.ResponseHandle`
   on the message so `httpresponse` can answer the pending request.
-- `execnode` is disabled unless `GORED_ENABLE_EXEC` is set; it runs argv-based commands,
-  never a shell. `httprequest` enforces timeouts, a response-size cap and a redirect cap
+- Paths, variables and commands a flow names go through `internal/hostguard` (`File`,
+  `LookupEnv`, `Command`); `release_test.go` has the nodes that take a path. `sqlitedb` also
+  turns `ATTACH` off, because SQL would open files past it.
+- `execnode` runs only released commands (`flows.commands`), argv-based, never a shell. `httprequest` enforces timeouts, a response-size cap and a redirect cap
   but deliberately no URL block-list (see its package doc).
 
 ## Config schema rules (enforced by `schema_test.go`)
@@ -178,7 +195,8 @@ base.Resolvers(ctx, msg), base.Resolver(ctx, msg) // typedvalue resolvers over m
   0), `Ports(ctx, node, msg)` (map by port index), `Run(ctx, node, msg)`
   (a `Recorder` with every send, `WaitFor` for asynchronous ones),
   `Start(t, node, rt, out)` (runs `Start`, waits for `SignalReady`, stop
-  asserts it returns). Without a runtime every `NodeRuntime` method is a
+  asserts it returns); `NewFullFlow()` is an output whose flow is full until
+  `Open`. Without a runtime every `NodeRuntime` method is a
   no-op; build one with `registry.NewNodeRuntime(registry.RuntimeOptions{...})`
   (`nodetest.Runtime` records its sends) and attach it with
   `nodetest.Context(rt)`.

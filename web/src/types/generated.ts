@@ -28,6 +28,8 @@ export type TileSize = 'small' | 'wide' | 'large';
 
 export type LiveMessageType = 'snapshot' | 'points' | 'alive' | 'notices';
 
+export type SetupState = 'none' | 'open' | 'required';
+
 export interface Position {
   x: number;
   y: number;
@@ -41,6 +43,7 @@ export interface Node {
   position: Position;
   config: Record<string, any>;
   disabled: boolean;
+  processing?: string;
 }
 
 export interface Connection {
@@ -72,6 +75,7 @@ export interface Group {
 export interface FlowConfig {
   maxConcurrency: number;
   environment: Record<string, string>;
+  overflow?: string;
 }
 
 export interface Flow {
@@ -555,6 +559,18 @@ export interface Access {
   dashboards: DashboardRight[];
 }
 
+export interface SetupInfo {
+  state: SetupState;
+  minPassword: number;
+  opensNetwork?: boolean;
+}
+
+export interface SetupRequest {
+  code?: string;
+  username: string;
+  password: string;
+}
+
 export interface Device {
   id: string;
   name: string;
@@ -667,6 +683,7 @@ export interface DebugMessage {
 export interface NodeMetrics {
   messages: number;
   errors: number;
+  dropped: number;
 }
 
 export interface FlowMetricsEvent {
@@ -760,6 +777,7 @@ export interface NodeMetadata {
   color?: string;
   help?: string;
   defaultName?: string;
+  blocked?: boolean;
 }
 
 export interface WebSocketMessage {

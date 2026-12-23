@@ -91,4 +91,4 @@ release:
   prerelease: auto
   footer: |
     Binaries embed the editor; run `./go-red` and open http://localhost:8080.
-    Docker: `docker run -p 8080:8080 -v go-red-data:/app/data ghcr.io/grimbixcode/go-red:{{ .Version }}`
+    Docker: `docker run -p 8080:8080 -v go-red-data:/app/data ghcr.io/grimbixcode/go-red:{{ .Version }}`, then create your user with the setup code from the log.
