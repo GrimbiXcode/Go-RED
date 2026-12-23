@@ -8,23 +8,11 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/mqttbroker"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	mqtt "github.com/eclipse/paho.mqtt.golang"
-)
-
-const (
-	// subscribeTimeout bounds how long an OnConnect handler waits for the
-	// broker's SUBACK before giving up on that attempt (the flow context
-	// can cut it shorter).
-	subscribeTimeout = 10 * time.Second
-	// unsubscribeTimeout bounds how long Start waits for the UNSUBACK when
-	// the flow is undeployed, so Undeploy cannot hang on a wedged broker.
-	unsubscribeTimeout = time.Second
 )
 
 // Node holds an MQTT-in node's configuration.
@@ -33,19 +21,11 @@ type Node struct {
 	Broker string
 	Topic  string
 	QoS    byte
-
-	mu sync.Mutex
-	// client is the paho client the subscription was last applied on, so
-	// Start can unsubscribe from it when the flow context ends.
-	client mqtt.Client
 }
 
-// Start resolves Broker via registry.NodeRuntime.GetNode, then registers a
-// subscription (through mqttbroker.Broker.OnConnect, so it is (re)applied
-// on every connect) that sends one message per received publish, until ctx
-// is cancelled - at which point the subscription is removed again and no
-// further message is sent, even if the shared broker connection stays up
-// for other flows. It implements registry.Starter.
+// Start implements registry.Starter: it subscribes at the broker node and
+// sends one message per received publish, until ctx is cancelled. Then the
+// subscription ends, also if the connection stays up for other nodes.
 func (n *Node) Start(ctx context.Context, out registry.Output) error {
 	rt, ok := registry.RuntimeFromContext(ctx)
 	if !ok {
@@ -66,13 +46,10 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 	inbox := base.NewInbox(rt)
 	go inbox.Run(ctx, out)
 
-	rt.Status(registry.Status{Fill: "yellow", Shape: "dot", Text: "connecting"})
-	broker.OnConnect(func(client mqtt.Client) {
-		if ctx.Err() != nil {
-			return // flow already undeployed; a late reconnect must not resubscribe
-		}
-		rt.Status(registry.Status{Fill: "green", Shape: "dot", Text: strings.TrimSpace("connected " + n.Topic)})
-		token := client.Subscribe(n.Topic, n.QoS, func(_ mqtt.Client, msg mqtt.Message) {
+	defer broker.Subscribe(mqttbroker.Subscription{
+		Filter: n.Topic,
+		QoS:    n.QoS,
+		Message: func(msg mqtt.Message) {
 			if ctx.Err() != nil {
 				msg.Ack()
 				return
@@ -83,43 +60,25 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 				"qos":     float64(msg.Qos()),
 				"retain":  msg.Retained(),
 			}, msg.Ack)
-		})
-		n.mu.Lock()
-		n.client = client
-		n.mu.Unlock()
-		if err := awaitToken(ctx, token, subscribeTimeout); err != nil && ctx.Err() == nil {
-			rt.Error(fmt.Errorf("mqtt in: subscribe to %q: %w", n.Topic, err), nil)
-		}
-	})
-
+		},
+		Connected: func(connected bool) {
+			switch {
+			case ctx.Err() != nil:
+			case connected:
+				rt.Status(registry.Status{Fill: "green", Shape: "dot", Text: strings.TrimSpace("connected " + n.Topic)})
+			default:
+				rt.Status(registry.Status{Fill: "yellow", Shape: "dot", Text: "connecting"})
+			}
+		},
+		Failed: func(err error) {
+			if ctx.Err() == nil {
+				rt.Status(registry.Status{Fill: "red", Shape: "ring", Text: "not subscribed"})
+				rt.Error(fmt.Errorf("mqtt in: subscribe to %q: %w", n.Topic, err), nil)
+			}
+		},
+	})()
 	<-ctx.Done()
-
-	n.mu.Lock()
-	client := n.client
-	n.client = nil
-	n.mu.Unlock()
-	if client != nil {
-		// Bounded wait only: the broker may be gone, and Undeploy is
-		// waiting on this Start to return.
-		client.Unsubscribe(n.Topic).WaitTimeout(unsubscribeTimeout)
-	}
 	return nil
-}
-
-// awaitToken waits for token to complete, giving up when ctx ends or
-// after timeout, whichever comes first (paho's own token.Wait blocks
-// indefinitely and cannot be interrupted by a context).
-func awaitToken(ctx context.Context, token mqtt.Token, timeout time.Duration) error {
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	select {
-	case <-token.Done():
-		return token.Error()
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return fmt.Errorf("timed out after %s", timeout)
-	}
 }
 
 // Validate checks the configuration; SetConfig calls it.

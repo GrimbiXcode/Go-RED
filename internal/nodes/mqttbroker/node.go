@@ -3,34 +3,11 @@
 // out nodes rather than each opening its own connection (see
 // docs/NODE_PALETTE_PLAN.md, Phase 6's config-node concept).
 //
-// # Connection lifecycle and why it isn't in Start()
-//
-// The underlying mqtt.Client is created and told to Connect (with
-// SetConnectRetry/SetAutoReconnect, so it keeps retrying in the background
-// rather than failing Deploy if the broker isn't up yet) inside SetConfig,
-// not inside a registry.Starter's Start. The engine launches every
-// Starter's Start in its own goroutine with no ordering guarantee
-// relative to each other - if this node deferred connecting to Start, an
-// mqtt-in node's own Start could run concurrently and find no client yet.
-// SetConfig, by contrast, runs synchronously inside Deploy's single-node-
-// at-a-time initialization loop, which always finishes for every node
-// (config nodes included, regardless of Go's unordered map iteration
-// order) before any Start is launched - so the client is guaranteed to
-// exist by the time a consumer resolves it via
-// registry.NodeRuntime.GetNode(brokerID).
-//
-// Consumers don't call Subscribe directly against a possibly-not-yet-
-// connected client; they register a handler via OnConnect, which fires
-// once immediately if already connected and again on every future
-// reconnect (paho's own OnConnectHandler is a single, broker-wide
-// callback - this node fans it out to every registered consumer).
-//
-// TLS is a plain UseTLS/InsecureSkipVerify pair on this node directly
-// rather than a reference to a separate tls-config node: SetConfig has no
-// registry.NodeRuntime (and thus no GetNode) to resolve a config-node
-// reference, and deferring that resolution to this node's own Start would
-// reintroduce the same goroutine-ordering race described above. See
-// docs/NODE_PALETTE_PLAN.md for this documented scope cut.
+// SetConfig creates the client, Open connects it. Both happen before the
+// Start of any node, so that "mqtt in" and "mqtt out" find the client. It
+// keeps trying to connect in the background; a broker that is not there does
+// not fail the deploy. Nodes subscribe through the config node, which shares
+// the subscriptions among them (subscriptions.go).
 package mqttbroker
 
 import (
@@ -47,13 +24,12 @@ import (
 // Broker is implemented by mqtt-broker nodes (this package's Node),
 // exposing the shared client to mqtt in/mqtt out.
 type Broker interface {
-	// Client returns the shared paho client. Callers should not change its
-	// options; use OnConnect to run work whenever the connection is (or
-	// becomes) ready.
+	// Client returns the shared paho client, for publishing. Callers should
+	// not change its options and never subscribe on it.
 	Client() mqtt.Client
-	// OnConnect registers handler to run once immediately if the broker is
-	// already connected, and again every time it (re)connects.
-	OnConnect(handler func(mqtt.Client))
+	// Subscribe delivers messages until the returned function is called,
+	// across reconnects.
+	Subscribe(sub Subscription) (cancel func())
 }
 
 // Node holds an MQTT-broker node's configuration and shared client.
@@ -67,10 +43,9 @@ type Node struct {
 	UseTLS             bool
 	InsecureSkipVerify bool
 
-	mu        sync.Mutex
-	client    mqtt.Client
-	connected bool
-	onConnect []func(mqtt.Client)
+	mu     sync.Mutex
+	client mqtt.Client
+	subs   subscriptions
 }
 
 // Client implements Broker.
@@ -80,39 +55,11 @@ func (n *Node) Client() mqtt.Client {
 	return n.client
 }
 
-// OnConnect implements Broker.
-func (n *Node) OnConnect(handler func(mqtt.Client)) {
-	n.mu.Lock()
-	client := n.client
-	alreadyConnected := n.connected
-	n.onConnect = append(n.onConnect, handler)
-	n.mu.Unlock()
+// Subscribe implements Broker.
+func (n *Node) Subscribe(sub Subscription) (cancel func()) { return n.subs.add(sub) }
 
-	if alreadyConnected {
-		handler(client)
-	}
-}
-
-func (n *Node) handleConnect(client mqtt.Client) {
-	n.mu.Lock()
-	n.connected = true
-	handlers := append([]func(mqtt.Client){}, n.onConnect...)
-	n.mu.Unlock()
-
-	for _, h := range handlers {
-		h(client)
-	}
-}
-
-func (n *Node) handleConnectionLost(client mqtt.Client, err error) {
-	n.mu.Lock()
-	n.connected = false
-	n.mu.Unlock()
-}
-
-// connect builds mqtt.ClientOptions from Node's configuration and starts
-// connecting in the background (non-blocking).
-func (n *Node) connect() {
+// newClient creates the client from the configuration; Open connects it.
+func (n *Node) newClient() {
 	opts := mqtt.NewClientOptions()
 	opts.AddBroker(n.URL)
 	opts.SetClientID(n.ClientID)
@@ -130,18 +77,25 @@ func (n *Node) connect() {
 	opts.SetConnectRetry(true)
 	opts.SetConnectRetryInterval(5 * time.Second)
 	opts.SetAutoAckDisabled(true) // "mqtt in" acknowledges what its flow took
-	opts.SetOnConnectHandler(n.handleConnect)
-	opts.SetConnectionLostHandler(n.handleConnectionLost)
+	opts.SetDefaultPublishHandler(n.subs.dispatch)
+	opts.SetOnConnectHandler(n.subs.connected)
+	opts.SetConnectionLostHandler(func(mqtt.Client, error) { n.subs.lost() })
 	if n.UseTLS {
 		opts.SetTLSConfig(&tls.Config{InsecureSkipVerify: n.InsecureSkipVerify})
 	}
 
 	n.mu.Lock()
 	n.client = mqtt.NewClient(opts)
-	client := n.client
 	n.mu.Unlock()
+}
 
-	client.Connect()
+// Open implements registry.Opener: it starts to connect in the background.
+// This is not done in SetConfig, because a deploy that replaces the node
+// configures the new one while the old one is still connected, and a broker
+// allows each client ID once.
+func (n *Node) Open(*registry.NodeRuntime) error {
+	n.Client().Connect()
+	return nil
 }
 
 // Close disconnects the shared client, waiting up to 250ms for in-flight
@@ -165,7 +119,7 @@ func (n *Node) Validate() error {
 }
 
 // SetConfig implements registry.Node: it decodes and validates the
-// configuration and starts connecting in the background.
+// configuration.
 func (n *Node) SetConfig(config map[string]any) error {
 	if v, ok := config["url"].(string); ok {
 		n.URL = v
@@ -195,7 +149,7 @@ func (n *Node) SetConfig(config map[string]any) error {
 	if err := n.Validate(); err != nil {
 		return err
 	}
-	n.connect()
+	n.newClient()
 	return nil
 }
 
@@ -285,7 +239,7 @@ func init() {
 			},
 			Required: []string{"url"},
 		},
-		Help: "**Connection to an MQTT broker**, shared by every `mqtt in` and `mqtt out` node that references it. The connection is opened when the flow deploys and reconnects on its own.\n\nTurn on *Use TLS* for `mqtts://` URLs.\n\nAccept any certificate only for tests. A client ID is made up when none is given; *Clean session* off lets the broker keep subscriptions and missed messages for it.",
+		Help: "**Connection to an MQTT broker**, shared by every `mqtt in` and `mqtt out` node that references it, also of several flows. It is opened at deploy and reconnects on its own.\n\nTurn on *Use TLS* for `mqtts://` URLs.\n\nAccept any certificate only for tests. A client ID is made up when none is given; *Clean session* off lets the broker keep subscriptions and missed messages for it.",
 		Icon: "server",
 		Tags: []string{"config", "mqtt", "broker"},
 	})

@@ -14,7 +14,7 @@ import (
 
 // Provider is implemented by websocket-listener and websocket-client.
 type Provider interface {
-	OnMessage(handler func(data []byte, isText bool))
+	OnMessage(handler func(data []byte, isText bool)) (remove func())
 }
 
 // Node holds a WebSocket-in node's configuration.
@@ -41,10 +41,9 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 		return fmt.Errorf("websocket in: node %q is not a websocket-listener/websocket-client", n.Server)
 	}
 
-	// The handler stays registered on the (shared, per-flow) config node
-	// for that node's lifetime, so it guards on ctx itself: nothing is
-	// sent for a flow that has been undeployed.
-	provider.OnMessage(func(data []byte, isText bool) {
+	// The config node may live on, for other nodes and flows, so the handler
+	// is taken back; one that runs just then sends nothing.
+	defer provider.OnMessage(func(data []byte, isText bool) {
 		if ctx.Err() != nil {
 			return
 		}
@@ -54,7 +53,7 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 			"payload": string(data),
 			"isText":  isText,
 		})
-	})
+	})()
 
 	<-ctx.Done()
 	return nil

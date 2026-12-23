@@ -17,12 +17,18 @@ import (
 type fakeServer struct {
 	mu       sync.Mutex
 	handlers []func([]byte, bool)
+	removed  bool
 }
 
-func (f *fakeServer) OnMessage(handler func(data []byte, isText bool)) {
+func (f *fakeServer) OnMessage(handler func(data []byte, isText bool)) func() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.handlers = append(f.handlers, handler)
+	return func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.removed = true
+	}
 }
 
 func (f *fakeServer) fire(data []byte, isText bool) {
@@ -93,4 +99,15 @@ func TestNode_Start_UnknownServer_Errors(t *testing.T) {
 	n := &Node{Server: "missing"}
 	err := n.Start(ctx, &nodetest.Recorder{})
 	assert.Error(t, err)
+}
+
+func TestNode_Start_TakesItsHandlerBack(t *testing.T) {
+	server := &fakeServer{}
+	ctx, cancel := context.WithCancel(registry.WithRuntime(context.Background(), runtimeWith(server)))
+	done := make(chan error, 1)
+	go func() { done <- (&Node{Server: "s1"}).Start(ctx, &nodetest.Recorder{}) }()
+	require.Eventually(t, server.registered, time.Second, time.Millisecond)
+	cancel()
+	require.NoError(t, <-done)
+	assert.True(t, server.removed)
 }

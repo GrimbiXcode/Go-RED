@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/mqttbroker"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	mqtt "github.com/eclipse/paho.mqtt.golang"
@@ -53,8 +54,8 @@ func (c *fakeClient) OptionsReader() mqtt.ClientOptionsReader { return mqtt.Clie
 
 type fakeBroker struct{ client *fakeClient }
 
-func (b *fakeBroker) Client() mqtt.Client                 { return b.client }
-func (b *fakeBroker) OnConnect(handler func(mqtt.Client)) { handler(b.client) }
+func (b *fakeBroker) Client() mqtt.Client                      { return b.client }
+func (b *fakeBroker) Subscribe(mqttbroker.Subscription) func() { return func() {} }
 
 func (b *fakeBroker) SetConfig(map[string]any) error { return nil }
 

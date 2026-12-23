@@ -1,0 +1,242 @@
+package mqttbroker
+
+import (
+	"errors"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	mqtt "github.com/eclipse/paho.mqtt.golang"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type token struct{ err error }
+
+func (t token) Wait() bool                     { return true }
+func (t token) WaitTimeout(time.Duration) bool { return true }
+func (t token) Error() error                   { return t.err }
+func (t token) Done() <-chan struct{}          { c := make(chan struct{}); close(c); return c }
+
+// brokerClient is a client together with a broker that, as MQTT 3.1.1
+// allows, sends a message once per matching subscription and retained ones
+// on every SUBSCRIBE.
+type brokerClient struct {
+	mqtt.Client
+	subs     *subscriptions
+	mu       sync.Mutex
+	calls    []string
+	filters  map[string]byte
+	retained map[string]string
+	refuse   error
+}
+
+func (c *brokerClient) Subscribe(f string, qos byte, _ mqtt.MessageHandler) mqtt.Token {
+	c.mu.Lock()
+	c.calls = append(c.calls, "+"+f)
+	c.filters[f] = qos
+	c.mu.Unlock()
+	for topic, payload := range c.retained {
+		if matches(f, topic) {
+			c.subs.dispatch(c, &message{topic: topic, payload: payload, retained: true})
+		}
+	}
+	return token{c.refuse}
+}
+
+func (c *brokerClient) Unsubscribe(filters ...string) mqtt.Token {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, f := range filters {
+		c.calls = append(c.calls, "-"+f)
+		delete(c.filters, f)
+	}
+	return token{}
+}
+
+func (c *brokerClient) publish(topic, payload string) *message {
+	msg := &message{topic: topic, payload: payload}
+	for f := range c.filters {
+		if matches(f, topic) {
+			c.subs.dispatch(c, msg)
+		}
+	}
+	return msg
+}
+
+func (c *brokerClient) took() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	calls := c.calls
+	c.calls = nil
+	slices.Sort(calls)
+	return calls
+}
+
+type message struct {
+	mqtt.Message
+	topic, payload string
+	retained       bool
+	acks           int
+}
+
+func (m *message) Topic() string   { return m.topic }
+func (m *message) Payload() []byte { return []byte(m.payload) }
+func (m *message) Retained() bool  { return m.retained }
+func (m *message) Ack()            { m.acks++ }
+
+// reader is one "mqtt in".
+type reader struct {
+	got    []string
+	open   []mqtt.Message
+	states []bool
+	failed chan error
+	cancel func()
+}
+
+func read(s *subscriptions, filter string, qos byte) *reader {
+	r := &reader{failed: make(chan error, 5)}
+	r.cancel = s.add(Subscription{
+		Filter: filter, QoS: qos,
+		Message:   func(m mqtt.Message) { r.got = append(r.got, string(m.Payload())); r.open = append(r.open, m) },
+		Connected: func(c bool) { r.states = append(r.states, c) },
+		Failed:    func(err error) { r.failed <- err },
+	})
+	return r
+}
+
+func connect(retained map[string]string) (*subscriptions, *brokerClient) {
+	s := &subscriptions{}
+	return s, &brokerClient{subs: s, filters: map[string]byte{}, retained: retained}
+}
+
+func TestSubscriptions_NodesWithTheSameFilterAllGetTheMessage(t *testing.T) {
+	s, c := connect(nil)
+	a := read(s, "t", 0)
+	s.connected(c)
+	b := read(s, "t", 1)
+	assert.Equal(t, byte(1), c.filters["t"], "the highest QoS")
+
+	msg := c.publish("t", "1")
+	assert.Equal(t, []string{"1"}, a.got)
+	assert.Equal(t, []string{"1"}, b.got)
+	a.open[0].Ack()
+	a.open[0].Ack()
+	assert.Zero(t, msg.acks, "one node has not taken it yet")
+	b.open[0].Ack()
+	assert.Equal(t, 1, msg.acks)
+
+	c.took()
+	a.cancel()
+	a.cancel()
+	assert.Empty(t, c.took(), "the other still needs the subscription")
+	c.publish("t", "2")
+	assert.Equal(t, []string{"1"}, a.got)
+	assert.Equal(t, []string{"1", "2"}, b.got)
+	b.cancel()
+	assert.Equal(t, []string{"-t"}, c.took())
+}
+
+func TestSubscriptions_OverlappingFiltersDeliverOnce(t *testing.T) {
+	s, c := connect(nil)
+	s.connected(c)
+	narrow := read(s, "plant/a/temp", 1)
+	wide := read(s, "plant/#", 0)
+	assert.Equal(t, map[string]byte{"plant/#": 1}, c.filters)
+	c.publish("plant/a/temp", "1")
+	assert.Equal(t, []string{"1"}, narrow.got)
+	assert.Equal(t, []string{"1"}, wide.got)
+
+	c.took()
+	wide.cancel()
+	assert.Equal(t, []string{"+plant/a/temp", "-plant/#"}, c.took())
+	c.publish("plant/a/temp", "2")
+	assert.Equal(t, []string{"1", "2"}, narrow.got)
+}
+
+func TestSubscriptions_RetainedMessagesOnlyForTheNewcomer(t *testing.T) {
+	s, c := connect(map[string]string{"p/a": "old"})
+	s.connected(c)
+	first := read(s, "p/#", 0)
+	second := read(s, "p/#", 0)
+	third := read(s, "p/a", 0)
+	for _, r := range []*reader{first, second, third} {
+		assert.Equal(t, []string{"old"}, r.got)
+	}
+
+	// Long after it subscribed, a node knows newer values already.
+	s.list[0].since = time.Now().Add(-time.Hour)
+	c.retained["p/b"] = "new"
+	fourth := read(s, "p/b", 0)
+	assert.Equal(t, []string{"old"}, first.got)
+	assert.Equal(t, []string{"new"}, fourth.got)
+
+	s.lost()
+	s.connected(c)
+	assert.Len(t, first.got, 3, "after a reconnect everything is news again")
+}
+
+func TestSubscriptions_ReconnectSubscribesAgain(t *testing.T) {
+	s, c := connect(nil)
+	r := read(s, "t", 0)
+	assert.Empty(t, c.took())
+	s.connected(c)
+	assert.Equal(t, []string{"+t"}, c.took())
+	s.lost()
+	other := read(s, "u", 0)
+	assert.Empty(t, c.took(), "not connected")
+	s.connected(c)
+	assert.Equal(t, []string{"+t", "+u"}, c.took())
+	assert.Equal(t, []bool{false, true, false, true}, r.states)
+	assert.Equal(t, []bool{false, true}, other.states)
+}
+
+func TestSubscriptions_TellsWhoeverWantedARefusedFilter(t *testing.T) {
+	s, c := connect(nil)
+	s.connected(c)
+	fine := read(s, "ok", 0)
+	c.refuse = errors.New("not authorized")
+	r := read(s, "t", 0)
+	select {
+	case err := <-r.failed:
+		assert.ErrorContains(t, err, "not authorized")
+	case <-time.After(time.Second):
+		t.Fatal("not told")
+	}
+	assert.Empty(t, fine.failed)
+}
+
+func TestSubscriptions_AcknowledgesWhatNobodyWants(t *testing.T) {
+	s, c := connect(nil)
+	s.connected(c)
+	msg := &message{topic: "late"}
+	s.dispatch(c, msg)
+	assert.Equal(t, 1, msg.acks)
+}
+
+func TestCovers(t *testing.T) {
+	for _, tc := range []struct {
+		filter, other string
+		want          bool
+	}{
+		{"a/b", "a/b", true}, {"a/b", "a/c", false}, {"a/b", "a", false}, {"a", "a/b", false},
+		{"a/+", "a/b", true}, {"a/+", "a", false}, {"a/+", "a/b/c", false}, {"a/+", "a/#", false},
+		{"a/#", "a", true}, {"a/#", "a/b/c", true}, {"a/#", "a/+/c", true}, {"a/#", "b", false},
+		{"#", "a/b", true}, {"#", "$SYS/x", false}, {"+/x", "$SYS/x", false}, {"$SYS/#", "$SYS/x", true},
+		{"#", "+/#", true}, {"+/#", "#", false},
+		{"$share/g/a/#", "a/b", false}, {"a/#", "$share/g/a/b", false}, {"$share/g/a", "$share/g/a", true},
+	} {
+		assert.Equal(t, tc.want, covers(tc.filter, tc.other), "%s covers %s", tc.filter, tc.other)
+	}
+	assert.True(t, matches("$share/g/a/#", "a/b"))
+}
+
+func TestNode_ConnectsInOpen(t *testing.T) {
+	n := &Node{}
+	require.NoError(t, n.SetConfig(map[string]any{"url": "tcp://127.0.0.1:1"}))
+	assert.False(t, n.Client().IsConnected())
+	require.NoError(t, n.Open(nil))
+	assert.True(t, n.Client().IsConnected(), "connecting counts, it goes on in the background")
+	require.NoError(t, n.Close())
+}

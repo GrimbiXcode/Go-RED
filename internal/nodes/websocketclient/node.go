@@ -3,10 +3,8 @@
 // websocket in/websocket out (see docs/NODE_PALETTE_PLAN.md, Phase 6's
 // config-node concept).
 //
-// Like websocketlistener, the connection is established from SetConfig
-// (via a background reconnect loop, not blocking Deploy), not from a
-// Start - see that package's doc comment for why. Like every config node
-// it implements only registry.Node and registry.Closeable.
+// The connection is established from Open (via a background reconnect loop,
+// not blocking Deploy), before any node starts.
 package websocketclient
 
 import (
@@ -16,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/gorilla/websocket"
 )
@@ -29,9 +28,10 @@ const (
 type Node struct {
 	URL string
 
-	mu        sync.Mutex
-	conn      *websocket.Conn
-	onMessage []func(data []byte, isText bool)
+	onMessage base.Handlers[func(data []byte, isText bool)]
+
+	mu   sync.Mutex
+	conn *websocket.Conn
 	// cancel ends the context created in SetConfig that the dial, the
 	// reconnect back-off and the read loop are all bound to; Close calls it.
 	cancel context.CancelFunc
@@ -133,10 +133,7 @@ func (n *Node) readLoop(conn *websocket.Conn) {
 }
 
 func (n *Node) dispatch(data []byte, isText bool) {
-	n.mu.Lock()
-	handlers := append([]func([]byte, bool){}, n.onMessage...)
-	n.mu.Unlock()
-	for _, h := range handlers {
+	for _, h := range n.onMessage.All() {
 		h(data, isText)
 	}
 }
@@ -172,12 +169,10 @@ func (n *Node) SendContext(ctx context.Context, data []byte, isText bool) error 
 	return conn.WriteMessage(msgType, data)
 }
 
-// OnMessage registers handler to run for every message received, for as
-// long as this node is deployed (across reconnects).
-func (n *Node) OnMessage(handler func(data []byte, isText bool)) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.onMessage = append(n.onMessage, handler)
+// OnMessage registers handler to run for every message received, across
+// reconnects, until remove is called.
+func (n *Node) OnMessage(handler func(data []byte, isText bool)) (remove func()) {
+	return n.onMessage.Add(handler)
 }
 
 // Close stops the reconnect loop (interrupting a dial or back-off wait in
@@ -215,15 +210,17 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-// SetConfig implements registry.Node: it validates the URL and starts the
-// background reconnect loop, which Close stops.
+// SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	if v, ok := config["url"].(string); ok {
 		n.URL = v
 	}
-	if err := n.Validate(); err != nil {
-		return err
-	}
+	return n.Validate()
+}
+
+// Open implements registry.Opener: it starts the background reconnect loop,
+// which Close stops.
+func (n *Node) Open(*registry.NodeRuntime) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	n.mu.Lock()
 	n.cancel = cancel

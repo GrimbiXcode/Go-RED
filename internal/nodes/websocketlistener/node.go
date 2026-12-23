@@ -47,11 +47,12 @@ type Node struct {
 	// Roles the caller needs.
 	Roles []string
 
-	mu        sync.Mutex
-	conns     map[*websocket.Conn]*client
-	onMessage []func(data []byte, isText bool)
-	mounted   *httpserver.Mounted
-	closed    bool
+	onMessage base.Handlers[func(data []byte, isText bool)]
+
+	mu      sync.Mutex
+	conns   map[*websocket.Conn]*client
+	mounted *httpserver.Mounted
+	closed  bool
 }
 
 // Send broadcasts data to every currently connected client, with no bound
@@ -102,18 +103,13 @@ func (n *Node) SendContext(ctx context.Context, data []byte, isText bool) error 
 }
 
 // OnMessage registers handler to run for every message received from any
-// connected client, for as long as this node is deployed.
-func (n *Node) OnMessage(handler func(data []byte, isText bool)) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.onMessage = append(n.onMessage, handler)
+// connected client, until remove is called.
+func (n *Node) OnMessage(handler func(data []byte, isText bool)) (remove func()) {
+	return n.onMessage.Add(handler)
 }
 
 func (n *Node) dispatch(data []byte, isText bool) {
-	n.mu.Lock()
-	handlers := append([]func([]byte, bool){}, n.onMessage...)
-	n.mu.Unlock()
-	for _, h := range handlers {
+	for _, h := range n.onMessage.All() {
 		h(data, isText)
 	}
 }

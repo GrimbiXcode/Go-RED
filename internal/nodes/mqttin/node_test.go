@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/mqttbroker"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	mqtt "github.com/eclipse/paho.mqtt.golang"
@@ -13,60 +14,35 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeToken is a mqtt.Token that is always already complete/successful.
-type fakeToken struct{}
-
-func (fakeToken) Wait() bool                     { return true }
-func (fakeToken) WaitTimeout(time.Duration) bool { return true }
-func (fakeToken) Done() <-chan struct{}          { ch := make(chan struct{}); close(ch); return ch }
-func (fakeToken) Error() error                   { return nil }
-
-// fakeClient records the last Subscribe call so a test can drive the
-// stored MessageHandler directly, simulating an incoming publish without a
-// real broker. Mutex-protected since Start's OnConnect callback runs in a
-// goroutine the test doesn't otherwise synchronize with.
-type fakeClient struct {
-	mu              sync.Mutex
-	subscribedTopic string
-	subscribedQoS   byte
-	handler         mqtt.MessageHandler
-}
-
-func (c *fakeClient) IsConnected() bool                                  { return true }
-func (c *fakeClient) IsConnectionOpen() bool                             { return true }
-func (c *fakeClient) Connect() mqtt.Token                                { return fakeToken{} }
-func (c *fakeClient) Disconnect(quiesce uint)                            {}
-func (c *fakeClient) Publish(string, byte, bool, interface{}) mqtt.Token { return fakeToken{} }
-func (c *fakeClient) Subscribe(topic string, qos byte, callback mqtt.MessageHandler) mqtt.Token {
-	c.mu.Lock()
-	c.subscribedTopic = topic
-	c.subscribedQoS = qos
-	c.handler = callback
-	c.mu.Unlock()
-	return fakeToken{}
-}
-func (c *fakeClient) SubscribeMultiple(map[string]byte, mqtt.MessageHandler) mqtt.Token {
-	return fakeToken{}
-}
-func (c *fakeClient) Unsubscribe(...string) mqtt.Token        { return fakeToken{} }
-func (c *fakeClient) AddRoute(string, mqtt.MessageHandler)    {}
-func (c *fakeClient) OptionsReader() mqtt.ClientOptionsReader { return mqtt.ClientOptionsReader{} }
-
-func (c *fakeClient) snapshot() (topic string, qos byte, handler mqtt.MessageHandler) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.subscribedTopic, c.subscribedQoS, c.handler
-}
-
-// fakeBroker implements mqttbroker.Broker without any real network
-// connection - OnConnect fires the handler immediately with a fakeClient.
+// fakeBroker implements mqttbroker.Broker without a connection: it keeps
+// the subscription for the test to drive.
 type fakeBroker struct {
-	client *fakeClient
+	mu    sync.Mutex
+	sub   *mqttbroker.Subscription
+	ended bool
 }
 
-func (b *fakeBroker) Client() mqtt.Client { return b.client }
-func (b *fakeBroker) OnConnect(handler func(mqtt.Client)) {
-	handler(b.client)
+func (b *fakeBroker) Client() mqtt.Client { return nil }
+
+func (b *fakeBroker) Subscribe(sub mqttbroker.Subscription) func() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sub = &sub
+	return func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.ended = true
+	}
+}
+
+func (b *fakeBroker) wait(t *testing.T) *mqttbroker.Subscription {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return b.sub != nil
+	}, time.Second, time.Millisecond)
+	return b.sub
 }
 
 // SetConfig only exists to satisfy registry.Node, since NodeRuntime.GetNode
@@ -120,23 +96,15 @@ func TestNode_Validate(t *testing.T) {
 }
 
 func TestNode_Start_SubscribesAndEmitsOnMessage(t *testing.T) {
-	fc := &fakeClient{}
-	broker := &fakeBroker{client: fc}
+	broker := &fakeBroker{}
 	rec := &nodetest.Recorder{}
 	n := &Node{Broker: "b1", Topic: "sensors/temp", QoS: 1}
 	nodetest.Start(t, n, runtimeWith("b1", broker), rec)
 
-	var topic string
-	var qos byte
-	var handler mqtt.MessageHandler
-	require.Eventually(t, func() bool {
-		topic, qos, handler = fc.snapshot()
-		return handler != nil
-	}, time.Second, 5*time.Millisecond)
-	assert.Equal(t, "sensors/temp", topic)
-	assert.Equal(t, byte(1), qos)
-
-	handler(fc, fakeMessage{topic: "sensors/temp", payload: []byte("21.5"), qos: 1, retained: true})
+	sub := broker.wait(t)
+	assert.Equal(t, "sensors/temp", sub.Filter)
+	assert.Equal(t, byte(1), sub.QoS)
+	sub.Message(fakeMessage{topic: "sensors/temp", payload: []byte("21.5"), qos: 1, retained: true})
 
 	sent := rec.WaitFor(t, 1, time.Second)
 	assert.Equal(t, 0, sent[0].Port)
@@ -170,15 +138,14 @@ func (m ackMessage) Ack() { close(m.acked) }
 // The broker sends no more than a few unacknowledged messages, so
 // acknowledging late is what slows it down.
 func TestNode_AcknowledgesOnceTheFlowTookTheMessage(t *testing.T) {
-	fc := &fakeClient{}
+	broker := &fakeBroker{}
 	flow := nodetest.NewFullFlow()
 	n := &Node{Broker: "b1", Topic: "t", QoS: 1}
-	nodetest.Start(t, n, runtimeWith("b1", &fakeBroker{client: fc}), flow)
-	var handler mqtt.MessageHandler
-	require.Eventually(t, func() bool { _, _, handler = fc.snapshot(); return handler != nil }, time.Second, time.Millisecond)
+	nodetest.Start(t, n, runtimeWith("b1", broker), flow)
+	sub := broker.wait(t)
 
 	msg := ackMessage{fakeMessage{topic: "t", qos: 1}, make(chan struct{})}
-	handler(fc, msg) // returns although the flow is full
+	sub.Message(msg) // returns although the flow is full
 	select {
 	case <-msg.acked:
 		t.Fatal("acknowledged before the flow took it")
