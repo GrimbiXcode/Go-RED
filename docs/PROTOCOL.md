@@ -436,7 +436,7 @@ setting of the same name does:
 
 ```yaml
 adminAuth:
-  type: credentials          # the only type
+  type: credentials          # the only type; for a sign-in provider see below
   sessionExpiryTime: 604800  # seconds a login lasts, default 7 days
   users:
     - username: admin
@@ -480,6 +480,55 @@ user name and password form (and a link to enter the static token
 instead), without them the token field. The main menu names the signed-in
 user and signs out (`POST /auth/revoke`).
 
+### OpenID Connect
+
+`adminAuth.oidc` lets users sign in through a provider such as Authelia,
+Authentik, Keycloak or Entra ID, instead of or beside `users`:
+
+```yaml
+adminAuth:
+  oidc:
+    name: Authelia                 # on the button; default: the issuer's host
+    issuer: https://id.example     # https, except on localhost
+    clientId: go-red
+    clientSecret: ...              # or GORED_OIDC_CLIENT_SECRET; empty for a public client
+    redirectUrl: https://red.example/auth/oidc/callback  # register it at the provider
+    scopes: [profile, email]       # default, besides openid; some providers need groups or offline_access
+    groupsClaim: groups            # default
+    logout: provider               # default; local leaves the provider's session alone
+    permissions: read              # optional: for everybody the provider signs in
+    users:                         # who gets what; all matching entries add up
+      - group: admins
+        permissions: "*"
+      - email: ada@example.com     # or "@example.com" for a domain
+        permissions: read
+      - subject: 3f1c...           # the sub claim
+        permissions: [dashboard:home:operate]
+```
+
+Whoever gets no permission is refused. An address only counts if the
+provider says `email_verified`. What the ID token lacks is asked from the
+userinfo endpoint. The user name is the verified address, else the subject.
+
+| Endpoint | Meaning |
+|---|---|
+| `GET /auth/oidc/login?next=/path` | sends the browser to the provider (authorization code flow with PKCE, state and nonce); `next` is a path on this server |
+| `GET /auth/oidc/callback` | checks the answer, starts a session and goes to `next` with the fragment `#signed-in`; an error is a small HTML page |
+| `POST /auth/oidc/token` | `{access_token, expires_in, token_type, user}`, once within a minute after the callback, by an `HttpOnly`, `SameSite=Strict` cookie; else `401` |
+
+All three are public, and `404` without a provider. `GET /auth/login` then has
+`oidc: {name, url}`; without `users` its `type` is `strategy` with one
+button, as Node-RED answers. The access token is used like every other one.
+`POST /auth/revoke` answers `{logoutUrl}` when the browser should go on to
+sign out at the provider; `redirectUrl`'s origin with the path `/` has to be
+registered there as the place to come back to.
+
+Every 5 min a session in use is confirmed with its refresh token. A
+provider that refuses ends it, and groups that changed change the rights. A
+provider that does not answer gets an hour. Without a refresh token a session
+lasts an hour, else `sessionExpiryTime`. These sessions are only in memory:
+after a restart users sign in again.
+
 ### Rights for dashboards
 
 `dashboard:<id>` allows looking at a dashboard, `dashboard:<id>:operate` also
@@ -503,8 +552,8 @@ ID of a deleted one is open to the same users.
 `anonymous`), whether the editor is open (`editor`) and changes are allowed
 (`edit`), and lists the dashboards with `operate`. Pages use it to hide what
 would be refused. The editor sends a user without `read` to the first own
-dashboard. A live socket checks its login every 10 s and closes when that
-ended or its rights changed.
+dashboard. A live socket checks its login every 10 s, the editor's WebSocket
+every 30 s, and closes when that ended or its rights changed.
 
 ### Devices
 

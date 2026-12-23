@@ -22,7 +22,7 @@ path. Components export only named symbols (no default exports).
 | `PointsPanel.tsx` | The Data points tab: every data point with its value (read every 3 s while the tab is open) and the nodes and dashboards that use it; edits the settings in a tray, deletes after a question. |
 | `EmptyStates.tsx` | `NoFlowsState` (create or import) and the empty-flow illustration. |
 | `ToastNotification.tsx` | `ToastHost` renders `notificationStore` toasts at the bottom center, with their links (`toast-link`) and actions (`toast-action`). |
-| `TokenPrompt.tsx` | Dialog shown while `useAuthStore.required`: user name and password when `GET /auth/login` offers credentials, else the static token (with users, a link switches); checks a token with `GET /api/me` before it stores it, then reloads. The dashboard page adds pairing (`pairing`). |
+| `TokenPrompt.tsx` | Dialog shown while `useAuthStore.required`: user name and password when `GET /auth/login` offers credentials, a button when it names a provider, else the static token (with users, a link switches); checks a token with `GET /api/me` before it stores it, then reloads. The dashboard page adds pairing (`pairing`). |
 | `WebSocketStatus.tsx` | Connection dot or label from `useConnectionState()`. |
 
 ## Canvas

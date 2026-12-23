@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
-import { authHeaders, clearToken, getToken, getUser, logout, setToken, useAuthStore, wsProtocols } from '../lib/auth';
+import { authHeaders, clearToken, finishSignIn, getToken, getUser, goToProvider, logout, setToken, useAuthStore, wsProtocols } from '../lib/auth';
 import { fetchFlows } from '../utils/api';
 import { WebSocketClient } from '../lib/wsClient';
 import { TokenPrompt } from '../components/TokenPrompt';
@@ -174,5 +174,55 @@ describe('TokenPrompt with users', () => {
     expect(new URLSearchParams(String(revoke?.init?.body)).get('token')).toBe('session-token');
     expect(getToken()).toBeNull();
     expect(getUser()).toBeNull();
+  });
+});
+
+describe('sign-in through a provider', () => {
+  const oidc = { name: 'Authelia', url: '/auth/oidc/login' };
+  const answer = (body: object, status = 200) => ({ ok: status < 400, status, json: async () => body });
+
+  it('is a button, alone or beside user name and password', async () => {
+    let body: object = { type: 'strategy', prompts: [], oidc };
+    vi.stubGlobal('fetch', async () => answer(body));
+    const only = render(<TokenPrompt />);
+    act(() => useAuthStore.getState().setRequired(true));
+    expect(await screen.findByRole('button', { name: 'Sign in with Authelia' })).toBeInTheDocument();
+    expect(screen.queryByTestId('login-username')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
+    fireEvent.click(screen.getByTestId('login-switch'));
+    expect(screen.getByTestId('token-input')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByTestId('login-provider')).toBeInTheDocument();
+    only.unmount();
+
+    body = { type: 'credentials', prompts: [], oidc };
+    render(<TokenPrompt />);
+    expect(await screen.findByTestId('login-provider')).toBeInTheDocument();
+    expect(screen.getByTestId('login-username')).toBeInTheDocument();
+  });
+
+  it('comes back to the same page and fetches the token once', async () => {
+    window.history.replaceState(null, '', '/flow/a?x=1');
+    const go = vi.fn();
+    goToProvider(oidc, go);
+    expect(go).toHaveBeenCalledWith('/auth/oidc/login?next=%2Fflow%2Fa%3Fx%3D1');
+
+    const fetchMock = vi.fn(async () => answer({ access_token: 'via-provider', user: 'ada@example.com' }));
+    vi.stubGlobal('fetch', fetchMock);
+    await finishSignIn();
+    expect(fetchMock).not.toHaveBeenCalled();
+    window.history.replaceState(null, '', '/flow/a?x=1#signed-in');
+    await finishSignIn();
+    expect(getToken()).toBe('via-provider');
+    expect(getUser()).toBe('ada@example.com');
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe('/flow/a?x=1');
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('signs out at the provider, too', async () => {
+    setToken('via-provider');
+    vi.stubGlobal('fetch', async () => answer({ logoutUrl: 'https://id.example/end' }));
+    expect(await logout()).toBe('https://id.example/end');
+    expect(getToken()).toBeNull();
   });
 });

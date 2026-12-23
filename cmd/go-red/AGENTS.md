@@ -16,6 +16,7 @@ route, payload and WebSocket message) is in `docs/PROTOCOL.md`.
 | `contextapi.go` | Node-RED's `/context` routes: `encodeContextValue` (`{msg, format}` as Node-RED's `util.encodeObject`), reads and deletes through `engine.OpenContext`; without a key every store of `DistinctContextStores` |
 | `adminapi.go` | Node-RED's admin API: `GET`/`POST /flows` (v1 array or v2 `{flows, rev}`, `Node-RED-Deployment-Type`), `GET`/`POST`/`PUT`/`DELETE /flow/{id}`, `GET /nodes…`, `GET /settings`; `nodeREDConfig` (all flows as `flows.json`, `has_<field>` markers), `adminImport` (IDs via `nodered.AdminID`), `applyResult` (replace or add, stored secrets kept by `keepSecrets`), `adminDeploy`; `wantsEditorPage` sends browser navigations to `/flow/{id}` to the editor; `adminMu` serializes the writes |
 | `login.go` | `GET /auth/login`, `POST /auth/token`, `POST /auth/revoke` (Node-RED's login endpoints), `openAdminAuth` (users and `.sessions.json` from `adminAuth`), `hashPasswordFromStdin` (`-hash-password`) |
+| `oidc.go` | sign-in through an OpenID Connect provider: `OIDCConfig` (rules for permissions), `/auth/oidc/login`, `callback` and `token`, sessions in memory that `lookup` has the provider confirm every 5 min |
 | `devices.go` | `GET /api/me`, `/api/devices`, pairing (`/auth/device…`), `permissionOf`, `sameLogin` (a live socket ends with its login) |
 | `access_test.go` | calls every route (`buildRouter` returns them) as a dashboard user; a new route is closed unless `allowed` in `auth.go` opens it |
 | `pointhistory.go` | history of a point, for any point or only what a dashboard shows |
@@ -74,6 +75,9 @@ DELETE /context/global/{key}, /context/{flow|node}/{id}/{key}  → 204
 GET    /auth/login                public; login prompts or {}
 POST   /auth/token                public, rate limited; user name + password → access token
 POST   /auth/revoke               public; ends a token
+GET    /auth/oidc/login           public; to the sign-in provider
+GET    /auth/oidc/callback        public; back from it
+POST   /auth/oidc/token           public; the access token, by cookie
 GET    /ws                        only when a WebSocketHandler was passed
 /                                 the editor (SPA fallback)
 ```
