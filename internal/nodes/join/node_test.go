@@ -134,3 +134,23 @@ func TestNode_Receive_ReassemblesWhatSplitProduced(t *testing.T) {
 		})
 	}
 }
+
+// A source that reads until there is no more only knows the length with the
+// last part, which need not arrive last.
+func TestNode_Receive_LengthComesWithTheLastPart(t *testing.T) {
+	for _, order := range [][3]int{{0, 1, 2}, {2, 0, 1}, {0, 2, 1}} {
+		n := &Node{}
+		var out map[string]registry.Msg
+		for i, index := range order {
+			count := 0
+			if index == 2 {
+				count = 3
+			}
+			var err error
+			out, err = nodetest.Ports(nil, n, partsMsg("g", index, count, "array", float64(index), nil))
+			require.NoError(t, err)
+			assert.Equal(t, i == 2, len(out) == 1, "%v at %d", order, i)
+		}
+		assert.Equal(t, []interface{}{0.0, 1.0, 2.0}, out["0"]["payload"], "%v", order)
+	}
+}

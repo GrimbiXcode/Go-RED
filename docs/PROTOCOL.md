@@ -114,7 +114,8 @@ deploy, and a Node-RED export leaves both settings out. `description` is the use
 node instance (Markdown); a node with `disabled: true` stays in the
 definition but is neither started on deploy nor routed to, and cannot be
 injected into. A draft differs from what is running when
-`updatedAt > deployedAt`; the editor's Deploy button uses exactly that.
+`updatedAt > deployedAt`; the editor's Deploy button uses exactly that. Times carry
+fractions of a second, so an edit right after a deploy counts.
 
 `Flow.groups` (and `Subflow.groups`) maps group IDs to `Group {id, name?,
 nodes, style?, env?, x, y, w, h}`: `nodes` lists member node IDs and nested
@@ -730,14 +731,14 @@ the file and the secret for a Node-RED export.
 | node `x`, `y` (center) | `position` (top-left, `x - 70`, `y - 15`); the export adds the offset back |
 | `wires[i][j]` | a connection from output port `i` to the target's `input`; port `0` is `output`, a switch's and a function's ports are `"0"`, `"1"`, … |
 | `d: true` | `disabled: true` |
-| config nodes (`mqtt-broker`, `tls-config`, `websocket-listener`, `websocket-client`, `http proxy`, anything without `wires`) | without `z` a [shared config node](#shared-config-nodes); with the `z` of a tab or subflow a node of that flow or subflow, copied into others that reference it (`broker`, `server`, `tls`, `proxy`). The export writes `z` accordingly, and leaves it out for one that several tabs have a copy of. `global-config` (global environment variables) is not imported. `listener`, `auth`, `roles`, `subjectParam` and `schema` of `http in` and `websocket-listener` and the nodes they name are kept in both directions. **Node-RED ignores them: an endpoint exported to Node-RED is open there** |
+| config nodes (`mqtt-broker`, `tls-config`, `websocket-listener`, `websocket-client`, `http proxy`, anything without `wires`) | without `z` a [shared config node](#shared-config-nodes); with the `z` of a tab or subflow a node of that flow or subflow, copied into others that reference it (`broker`, `server`, `tls`, `proxy`). The export writes `z` accordingly, and leaves it out for one that several tabs have a copy of. `global-config` (global environment variables) is not imported. `listener`, `auth`, `roles`, `subjectParam` and `schema` of `http in` and `websocket-listener` and the nodes they name are kept in both directions, as are the login profile, repeating and paging of `http request`, which has no login in Node-RED if it used a profile. **Node-RED ignores them: an endpoint exported to Node-RED is open there** |
 | `subflow` | a `Subflow` with a fresh id `sf-<uuid>` (`name`, `info` → description, `category`, `color`, `icon`, `env`, `outputLabels` → output labels); its nodes (`z` = the subflow id) become the subflow's nodes; `in[0].wires` become connections from `$in`, `out[k].wires` connections to `$out` port `k` (a wire from the subflow's own id is `$in` → `$out`). A second input and the status output are dropped with a warning |
 | `subflow:<id>` | an instance node of type `subflow:<new id>`; `env` → `config.env`; output ports `"0"`, `"1"`, … |
 | `group` | a `Group` of its tab or subflow (`nodes`, `style`, `env`, `x`, `y`, `w`, `h`); members on another tab are dropped with a warning |
 | `env` entries | `EnvVar {name, type, value}`; types other than `str`, `num`, `bool`, `json`, `env` (e.g. `cred`, `jsonata`) become `str` with a warning |
 | known types (inject, debug, function, switch, change, template, delay, trigger, exec, range, rbe, batch, split, join, link in/out/call, catch, status, complete, comment, sort, csv, html, json, xml, yaml, file, file in, watch, http in/request/response, mqtt in/out, tcp in/out/request, udp in/out, websocket in/out, junction) | properties are mapped field by field (`mapping.go`), e.g. `payload`/`payloadType` → typed `payload`; value types `str`, `num`, `bool`, `json`, `bin`, `re`, `date`, `jsonata`, `env`, `msg`, `flow`, `global` carry over; inject `props` → literal values in the `payload` message and the other types (`date`, `jsonata`, `bin`, `env`, `flow`, `global`) in `props` (export writes `props` plus the legacy `payload`/`payloadType`/`topic`), switch `propertyType` `jsonata`/`env` and the `jsonata_exp` operator, split `property` → a `msg` property (default `payload`; `msg.parts.property` tells join where the parts are), join `mode: reduce` with `reduceExp`/`reduceInit`/`reduceInitType`/`reduceRight`/`reduceFixup` (manual mode becomes automatic, with a warning), sort `seqKey`/`seqKeyType` (`msg` or `jsonata`; sorting an array inside a message is not supported, with a warning), inject `repeat`/`crontab`/`once`/`onceDelay` → `repeat` (`interval`, `time` for the *at a specific time* crontab `MM HH * * days`, `between` for `*/N H1-H2 * * days`, `cron` for anything else) with `interval`/`at`/`days`/`betweenEvery`/`betweenStart`/`betweenEnd`/`crontab`/`injectOnce`/`onceDelay` (export writes the same crontab shapes, weekday ranges expanded to lists), function `func`/`outputs`/`initialize`/`finalize`/`timeout` → `code`/`outputs`/`initialize`/`finalize`/`timeout` (`libs` is dropped with a warning), switch `rules[].t/v/vt` → `operator/value{type,value}`; an unsupported switch operator stays in place so the ports keep lining up, with a warning |
 | link targets (`link out` `links`, `link call` `links[0]`) | a target on the same tab stays a node ID; a target on another tab becomes `flowId:nodeId` with the new flow ID of that tab (Node-RED IDs are global, Go-RED's per flow); a target missing from the export is kept with a warning. `link out` `mode` (`link`/`return`), `link call` `linkType` (`static`/`dynamic`) and `timeout` (seconds, default 30) carry over; the export drops the flow part again |
-| `credentials` on a node (an export made with credentials) | `mqtt-broker` `user`/`password` and `http proxy` `username`/`password` → `username`/`password`, `http request` `user`/`password` → `user`/`password`, `tls-config` `passphrase` → `passphrase` (secrets go to the credential store); the files uploaded to a TLS config (`certdata`, `keydata`, `cadata`) become `certType: "pem"` with `cert`, the secret `keyPem` and `ca` (paths set beside them are dropped with a warning), and the export gives `certdata`/`cadata` back, never the key; other credentials are dropped with a warning. `http request` `authType` (`basic`, `digest`, `bearer`) carries over; without one a user means `basic`, as in older Node-RED. The export writes the user name back as `credentials.user` (`username` for `http proxy`), never a password |
+| `credentials` on a node (an export made with credentials) | `mqtt-broker` `user`/`password` and `http proxy` `username`/`password` → `username`/`password`, `http request` `user`/`password` → `user`/`password`, `tls-config` `passphrase` → `passphrase` (secrets go to the credential store); the files uploaded to a TLS config (`certdata`, `keydata`, `cadata`) become `certType: "pem"` with `cert`, the secret `keyPem` and `ca` (paths set beside them are dropped with a warning), and the export gives `certdata`/`cadata` back, never the key; other credentials are dropped with a warning. `http request` `authType` (`basic`, `digest`, `bearer`; also `profile`, which only Go-RED knows) carries over; without one a user means `basic`, as in older Node-RED. The export writes the user name back as `credentials.user` (`username` for `http proxy`), never a password |
 | unknown types | kept with their raw properties (minus `id`, `type`, `z`, `x`, `y`, `wires`, `credentials`) and reported in `warnings`. All outputs are kept (ports `output`, `"1"`, `"2"`, …), and so are the config nodes that any of their text properties names; one without `wires` carries `_configNode: true` in its config and is exported as a config node again. A type that an extension provides is not unknown: its credentials are taken over too, under the names its schema has. The flow deploys: a node of an unknown type is a placeholder with the status `unknown type: <type>` that drops its messages (one warning in the debug log; Complete nodes do not fire) |
 
 Warnings are de-duplicated with a count and returned by the import; the
@@ -922,6 +923,38 @@ specific endpoint answers. A `GET` endpoint also answers `HEAD`. A second
 endpoint with the same method and path on the same port is an error at its
 node, and the first keeps answering. Listeners of several flows share a port
 if their TLS settings are the same.
+
+## Requests of flows
+
+`http request` logs in with what it holds itself (`authType` `basic`, `digest`,
+`bearer` with `user` and `password`) or, with `authType: "profile"`, with the
+`http-login` node whose ID is in `login`: API key (header or query), OAuth 2.0
+client credentials, Basic, Digest or a fixed token. A token is asked for once
+and used by all nodes until shortly before it ends; after a `401` one new token
+is tried. A redirect to another name, port or protocol (other than from `http`
+to `https`) never gets the login, and `hosts` of the profile limits it further.
+
+`retries` (0 to 10) repeats a request that did not get through or was answered
+with 408, 429, 502, 503 or 504. `retryDelayMs` is the first wait; it doubles up
+to a minute, and `Retry-After` can make it longer, but not above that. POST and
+PATCH are repeated only if they never left or got a 429, unless `retryAll`.
+`timeoutMs` is for each try. After the last one the flow gets the answer, or
+the error if there was none.
+
+`paging` fetches further pages: `link` (header `Link`, `rel="next"`), `url`
+(address at `pageNext` in the answer), `token` (value at `pageNext`, sent as the
+query parameter `pageParameter`) or `number` (`pageParameter` counts from
+`pageStart` until a page is empty). `pageItems` is where the list is.
+
+| `pageOutput` | Messages |
+|---|---|
+| `all` | one: `payload` is the list of all pages, `pages` their number; at most 64 MiB |
+| `each` | one per page with `parts`; `parts.count` is only in the last one, since it is not known before |
+
+`statusCode` and `headers` are those of the last page, or of the message's own.
+A first answer that is an error goes on as without paging. If a later page
+fails, is on another server or there are more than `maxPages` (100), the
+message ends as an error; with `each`, the pages before it are out already.
 
 ## Debug node
 

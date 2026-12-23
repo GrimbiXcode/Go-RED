@@ -410,7 +410,7 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		c["method"] = strings.ToUpper(firstNonEmpty(str(raw["method"]), "get"))
 		c["path"] = str(raw["url"])
 		c["upload"] = boolean(raw["upload"])
-		copyEndpoint(raw, c)
+		copyProperties(endpointProperties, raw, c)
 	case "http request":
 		method := strings.ToUpper(str(raw["method"]))
 		if method == "" || method == "USE" {
@@ -429,9 +429,10 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		}
 		// Node-RED flows from before authType had basic whenever a user
 		// was set.
+		copyProperties(requestProperties, raw, c)
 		c["authType"] = "none"
 		switch auth := str(raw["authType"]); auth {
-		case "basic", "digest", "bearer":
+		case "basic", "digest", "bearer", "profile":
 			c["authType"] = auth
 		case "":
 			if creds, _ := raw["credentials"].(map[string]interface{}); str(creds["user"]) != "" {
@@ -499,7 +500,7 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		c["server"] = firstNonEmpty(str(raw["server"]), str(raw["client"]))
 	case "websocket-listener":
 		c["path"] = str(raw["path"])
-		copyEndpoint(raw, c)
+		copyProperties(endpointProperties, raw, c)
 	case "websocket-client":
 		c["url"] = str(raw["path"])
 	case "tls-config":
@@ -544,9 +545,9 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 	return c, true
 }
 
-// copyEndpoint copies the endpointProperties that are set.
-func copyEndpoint(from, to map[string]interface{}) {
-	for _, name := range endpointProperties {
+// copyProperties copies the named properties that are set.
+func copyProperties(names []string, from, to map[string]interface{}) {
+	for _, name := range names {
 		if v, ok := from[name]; ok {
 			to[name] = v
 		}
@@ -782,7 +783,7 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		out["method"] = strings.ToLower(str(c["method"]))
 		out["url"] = str(c["path"])
 		out["upload"] = boolean(c["upload"])
-		copyEndpoint(c, out)
+		copyProperties(endpointProperties, c, out)
 	case "http request":
 		out["method"] = str(c["method"])
 		_, url := typedOf(c["url"])
@@ -805,6 +806,7 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		} else {
 			out["authType"] = ""
 		}
+		copyProperties(requestProperties, c, out)
 		if user := str(c["user"]); user != "" {
 			out["credentials"] = map[string]interface{}{"user": user}
 		}
@@ -867,7 +869,7 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		out["server"] = str(c["server"])
 	case "websocket-listener":
 		out["path"] = str(c["path"])
-		copyEndpoint(c, out)
+		copyProperties(endpointProperties, c, out)
 	case "websocket-client":
 		out["path"] = str(c["url"])
 	case "tls-config":

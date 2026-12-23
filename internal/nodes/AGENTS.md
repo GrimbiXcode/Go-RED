@@ -33,7 +33,7 @@ Registered type, package and interfaces (`I` = `InputNode`, `S` = `Starter`,
 | `storage` | `file` (I), `file in` → `filein` (I), `watch` (S), `sqlite` → `sqlitenode` (I) |
 | `network` | `http in` → `httpin` (S), `http response` → `httpresponse` (I), `http request` → `httprequest` (I), `mqtt in` → `mqttin` (S), `mqtt out` → `mqttout` (I), `websocket in` → `websocketin` (S), `websocket out` → `websocketout` (I), `tcp in` → `tcpin` (S), `tcp out` → `tcpout` (I), `tcp request` → `tcprequest` (I), `udp in` → `udpin` (S), `udp out` → `udpout` (I), `e-mail` → `emailout` (I), `e-mail in` → `emailin` (I S), `serial in` → `serialin` (S), `serial out` → `serialout` (I S), `serial request` → `serialrequest` (I S), `feedparse` (S) |
 | `dashboard` | `point` (I S), `command` (S), `notify` (I S), `ask` (I C) |
-| `config` | `http-listener` → `httplistener`, `http-auth` → `httpauth`, `tls-config` → `tlsconfig`, `http proxy` → `httpproxy`, `mqtt-broker` → `mqttbroker` (C), `websocket-listener` → `websocketlistener` (O C), `websocket-client` → `websocketclient` (C), `sqlitedb` (C), `serial-port` → `serialport` (C) |
+| `config` | `http-listener` → `httplistener`, `http-auth` → `httpauth`, `http-login` → `httplogin` (O), `tls-config` → `tlsconfig`, `http proxy` → `httpproxy`, `mqtt-broker` → `mqttbroker` (C), `websocket-listener` → `websocketlistener` (O C), `websocket-client` → `websocketclient` (C), `sqlitedb` (C), `serial-port` → `serialport` (C) |
 
 Package names differ from the registered type where the type is a Go keyword
 (`switch`, `range`) or would shadow an import (`exec`, `json`, `yaml`, `csv`, `xml`,
@@ -158,6 +158,10 @@ fake clock instead of sleeping.
   `SecretHeaders`, errors that name no secret, and comparisons in constant time.
   Return `NoCredentials` when there are none and `Denied` when they are wrong (only that counts
   against the rate limit), and add it to `BrowserCredentials` if browsers send it by themselves.
+- `httpclient` (no node) is what nodes that send HTTP requests share: `Connection.Transport`
+  (hostguard, TLS, proxy) and `Login`. Whoever sends a `Login` calls `Authorize` for each
+  request, `Answer` after it, `Redirect` in `CheckRedirect` and `Redact` on errors, so that no
+  other server and no log gets the secret. A new method goes there, `httplogin` only configures it.
 - `httpin.KeyResponseHandle` carries a `*httpin.ResponseHandle`
   on the message so `httpresponse` can answer the pending request.
 - Paths, variables and commands a flow names go through `internal/hostguard` (`File`,

@@ -90,7 +90,8 @@ type EngineConfig struct {
 	MaxInflightPerFlow int
 
 	// DefaultTimeout bounds one Receive call. A node that finishes a message
-	// asynchronously (registry.Defer) is not bound by it.
+	// asynchronously (registry.Defer) is not bound by it, and one that
+	// bounds itself (registry.TimeLimited) may take longer.
 	DefaultTimeout time.Duration
 
 	// ContextStores are the named context stores (Node-RED's

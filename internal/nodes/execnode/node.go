@@ -87,6 +87,16 @@ func (n *Node) Start(ctx context.Context, _ registry.Output) error {
 	return nil
 }
 
+func (n *Node) timeout() time.Duration {
+	if n.TimeoutMs <= 0 {
+		return 30 * time.Second
+	}
+	return time.Duration(n.TimeoutMs) * time.Millisecond
+}
+
+// ReceiveTimeout implements registry.TimeLimited.
+func (n *Node) ReceiveTimeout() time.Duration { return n.timeout() + waitDelay + time.Second }
+
 // run executes the command for msg and returns msg with the results.
 func (n *Node) run(parent context.Context, msg registry.Msg) (registry.Msg, error) {
 	if n.Command == "" {
@@ -106,10 +116,7 @@ func (n *Node) run(parent context.Context, msg registry.Msg) (registry.Msg, erro
 		args = append(args, extra...)
 	}
 
-	timeout := time.Duration(n.TimeoutMs) * time.Millisecond
-	if timeout <= 0 {
-		timeout = 30 * time.Second
-	}
+	timeout := n.timeout()
 	execCtx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 

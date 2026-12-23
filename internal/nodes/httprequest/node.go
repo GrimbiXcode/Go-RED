@@ -13,8 +13,9 @@
 // services of cloud providers and the server's own port.
 //
 // Besides:
-//   - TimeoutMs bounds the whole request (headers + body), so a slow or
-//     wedged server can't hang a node indefinitely.
+//   - TimeoutMs bounds one request (headers + body), so a slow or wedged
+//     server can't hang a node indefinitely. Repeating it (send.go) and
+//     fetching page after page (paging.go) are bounded too.
 //   - The response body is capped at maxResponseBytes (10 MiB); the rest
 //     is discarded rather than buffered, bounding memory use against a
 //     very large or malicious response.
@@ -25,27 +26,24 @@
 //     must be explicitly set (or a referenced tls-config node's own
 //     VerifyServerCert explicitly false) to disable it.
 //
-// AuthType adds authentication as Node-RED does: basic (User/Password),
-// digest (answering the server's 401 challenge once, MD5 or SHA-256) or
-// bearer (Password is the token). Password is a secret property.
+// Logging in is done by httpclient.Login: with what the node holds itself
+// (AuthType basic, digest or bearer, as in Node-RED) or with a shared
+// "http-login" profile. No login follows a redirect to another server.
 package httprequest
 
 import (
-	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
-	"net"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
-	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpproxy"
-	"github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpclient"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
 )
@@ -54,7 +52,12 @@ const (
 	defaultTimeout      = 30 * time.Second
 	maxResponseBytes    = 10 << 20 // 10 MiB
 	defaultMaxRedirects = 5
+	maxTimeout          = 24 * time.Hour
 )
+
+// AuthProfile is the AuthType that uses the "http-login" node Login; the
+// others are methods of httpclient.
+const AuthProfile = "profile"
 
 // Node holds an HTTP-request node's configuration.
 type Node struct {
@@ -64,7 +67,7 @@ type Node struct {
 	// Method defaults to "GET".
 	Method  string
 	Headers map[string]string
-	// TimeoutMs bounds the whole request; default 30s.
+	// TimeoutMs bounds one request; default 30s.
 	TimeoutMs int64
 	// MaxRedirects bounds the redirect chain; default 5.
 	MaxRedirects int
@@ -76,13 +79,32 @@ type Node struct {
 	// not set. Ignored if TLS is set (the referenced tls-config node's own
 	// VerifyServerCert controls that instead).
 	InsecureSkipVerify bool
-	// AuthType is AuthNone (also ""), AuthBasic, AuthDigest or AuthBearer.
+	// AuthType is AuthProfile, or MethodNone (also ""), MethodBasic,
+	// MethodDigest or MethodBearer of httpclient.
 	AuthType string
 	// User is the user name of basic and digest authentication.
 	User string
 	// Password is the password of basic and digest authentication and the
 	// token of bearer authentication.
 	Password string
+	// Login is the ID of an http-login node (AuthProfile).
+	Login string
+
+	// Retries is how often a request is repeated that failed for a reason
+	// that may pass; the wait starts at RetryDelayMs and doubles. A request
+	// that may have had an effect is repeated only with RetryAll.
+	Retries      int
+	RetryDelayMs int64
+	RetryAll     bool
+
+	// Paging fetches the further pages of a list, see paging.go. PageNext
+	// and PageItems are paths in the answer, PageParameter is a query
+	// parameter.
+	Paging                             string
+	PageNext, PageParameter, PageItems string
+	PageStart, MaxPages                int
+	// PageEach sends every page as a part of a sequence.
+	PageEach bool
 }
 
 // Start implements registry.Starter: a fixed URL flows may not connect to
@@ -94,159 +116,99 @@ func (n *Node) Start(ctx context.Context, _ registry.Output) error {
 	return nil
 }
 
+func (n *Node) timeout() time.Duration {
+	if n.TimeoutMs <= 0 {
+		return defaultTimeout
+	}
+	return time.Duration(min(n.TimeoutMs, maxTimeout.Milliseconds())) * time.Millisecond
+}
+
+func (n *Node) paged() bool { return n.Paging != "" && n.Paging != PagingNone }
+
+// ReceiveTimeout implements registry.TimeLimited.
+func (n *Node) ReceiveTimeout() time.Duration {
+	limit := time.Duration(n.Retries+1)*n.timeout() + time.Duration(n.Retries)*maxRetryDelay + time.Second
+	if n.paged() {
+		limit = max(limit, maxPagesTime)
+	}
+	return limit
+}
+
 // Receive resolves Url, issues the request (with msg.payload as the body
-// for a non-GET/HEAD method unless Headers/msg already sets Content-Length
-// 0), and sends msg on with payload/statusCode/headers set from the
-// response.
+// for a method other than GET and HEAD), and sends msg on with
+// payload/statusCode/headers set from the response.
 func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
-	rt, _ := registry.RuntimeFromContext(ctx)
-
-	valueResolver := base.Resolver(ctx, msg)
-	rawURL, err := n.Url.Resolve(valueResolver)
-	if err != nil {
+	if err := n.request(ctx, msg, out); err != nil {
 		return fmt.Errorf("http request: %w", err)
 	}
-	urlStr, _ := rawURL.(string)
-	if urlStr == "" {
-		return fmt.Errorf("http request: url is empty")
-	}
-
-	method := n.Method
-	if method == "" {
-		method = "GET"
-	}
-
-	var bodyReader io.Reader
-	if method != "GET" && method != "HEAD" {
-		body, err := requestBodyBytes(msg["payload"])
-		if err != nil {
-			return fmt.Errorf("http request: %w", err)
-		}
-		bodyReader = bytes.NewReader(body)
-	}
-
-	timeout := time.Duration(n.TimeoutMs) * time.Millisecond
-	if timeout <= 0 {
-		timeout = defaultTimeout
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(reqCtx, method, urlStr, bodyReader)
-	if err != nil {
-		return fmt.Errorf("http request: %w", err)
-	}
-	for k, v := range n.Headers {
-		req.Header.Set(k, v)
-	}
-	n.authorize(req)
-
-	client, err := n.buildClient(rt)
-	if err != nil {
-		return fmt.Errorf("http request: %w", err)
-	}
-	// buildClient makes a fresh Transport per call; without this its
-	// keep-alive connection (and the two goroutines behind it) would
-	// outlive the message until the server hangs up.
-	defer client.CloseIdleConnections()
-
-	registry.AllowNext(ctx) // other requests need not wait for this answer
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("http request: %w", err)
-	}
-	retry, err := n.digestRetry(req, resp)
-	if err != nil {
-		resp.Body.Close()
-		return fmt.Errorf("http request: %w", err)
-	}
-	if retry != nil {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBytes))
-		resp.Body.Close()
-		if resp, err = client.Do(retry); err != nil {
-			return fmt.Errorf("http request: %w", err)
-		}
-	}
-	defer resp.Body.Close()
-
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
-	if err != nil {
-		return fmt.Errorf("http request: reading response: %w", err)
-	}
-
-	msg["statusCode"] = float64(resp.StatusCode)
-	msg["headers"] = headerToMap(resp.Header)
-	if isJSON(resp.Header.Get("Content-Type")) {
-		var v interface{}
-		if err := json.Unmarshal(respBody, &v); err == nil {
-			msg["payload"] = v
-		} else {
-			msg["payload"] = string(respBody)
-		}
-	} else {
-		msg["payload"] = string(respBody)
-	}
-	out.Send(0, msg)
 	return nil
 }
 
-// buildClient resolves an optional tls-config/http-proxy config node
-// reference (safe to do here: Receive always runs after Deploy completes,
-// unlike SetConfig - see registry.NodeRuntime.GetNode).
-func (n *Node) buildClient(rt *registry.NodeRuntime) (*http.Client, error) {
-	transport := &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-		return hostguard.Dial(ctx, net.Dialer{}, network, address)
-	}}
-
-	if n.TLS != "" {
-		if rt == nil {
-			return nil, fmt.Errorf("tls config node %q requested but no runtime is available", n.TLS)
+func (n *Node) request(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	rawURL, err := n.Url.Resolve(base.Resolver(ctx, msg))
+	if err != nil {
+		return err
+	}
+	urlStr, _ := rawURL.(string)
+	if urlStr == "" {
+		return errors.New("url is empty")
+	}
+	address, err := url.Parse(urlStr)
+	if err != nil {
+		return err
+	}
+	c := &call{node: n, method: n.Method, timeout: n.timeout()}
+	if c.method == "" {
+		c.method = http.MethodGet
+	}
+	if c.method != http.MethodGet && c.method != http.MethodHead {
+		if c.body, err = requestBodyBytes(msg["payload"]); err != nil {
+			return err
 		}
-		exec, ok := rt.GetNode(n.TLS)
-		if !ok {
-			return nil, fmt.Errorf("tls config node %q not found", n.TLS)
-		}
-		provider, ok := exec.(tlsconfig.Provider)
-		if !ok {
-			return nil, fmt.Errorf("node %q is not a tls-config", n.TLS)
-		}
-		tlsCfg, err := provider.TLSConfig()
-		if err != nil {
-			return nil, err
-		}
-		transport.TLSClientConfig = tlsCfg
-	} else if n.InsecureSkipVerify {
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 	}
 
-	if n.Proxy != "" {
-		if rt == nil {
-			return nil, fmt.Errorf("http proxy node %q requested but no runtime is available", n.Proxy)
+	rt, _ := registry.RuntimeFromContext(ctx)
+	c.login = &httpclient.Login{Method: n.AuthType, User: n.User, Secret: n.Password}
+	if n.AuthType == AuthProfile {
+		if c.login, err = httpclient.FindLogin(rt, n.Login); err != nil {
+			return err
 		}
-		exec, ok := rt.GetNode(n.Proxy)
-		if !ok {
-			return nil, fmt.Errorf("http proxy config node %q not found", n.Proxy)
-		}
-		provider, ok := exec.(httpproxy.Provider)
-		if !ok {
-			return nil, fmt.Errorf("node %q is not an http proxy", n.Proxy)
-		}
-		transport.Proxy = hostguard.Proxy(provider.ProxyFunc())
 	}
-
+	transport, err := httpclient.Connection{TLS: n.TLS, Proxy: n.Proxy, Insecure: n.InsecureSkipVerify}.Transport(rt)
+	if err != nil {
+		return err
+	}
+	// The transport is made for this message; its connections (and the two
+	// goroutines behind each) must not outlive it.
+	defer transport.CloseIdleConnections()
 	maxRedirects := n.MaxRedirects
 	if maxRedirects <= 0 {
 		maxRedirects = defaultMaxRedirects
 	}
-	return &http.Client{
-		Transport: transport,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= maxRedirects {
-				return fmt.Errorf("stopped after %d redirects", maxRedirects)
-			}
-			return nil
-		},
-	}, nil
+	c.client = &http.Client{Transport: transport, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= maxRedirects {
+			return fmt.Errorf("stopped after %d redirects", maxRedirects)
+		}
+		c.login.Redirect(via[0], req)
+		return nil
+	}}
+
+	registry.AllowNext(ctx) // other requests need not wait for this answer
+	if n.Paging == PagingNumber {
+		address = withParameter(address, n.PageParameter, strconv.Itoa(n.PageStart))
+	}
+	got, err := c.send(ctx, address)
+	if err != nil {
+		return err
+	}
+	// A refusal has no pages; the flow sees it as without paging.
+	if n.paged() && got.status < 300 {
+		return n.sendPages(ctx, c, got, address, msg, out)
+	}
+	got.describe(msg)
+	msg["payload"] = got.payload()
+	out.Send(0, msg)
+	return nil
 }
 
 func requestBodyBytes(payload interface{}) ([]byte, error) {
@@ -293,9 +255,19 @@ func (n *Node) Validate() error {
 		return fmt.Errorf("http request: timeoutMs cannot be negative")
 	}
 	switch n.AuthType {
-	case "", AuthNone, AuthBasic, AuthDigest, AuthBearer:
+	case "", httpclient.MethodNone, httpclient.MethodBasic, httpclient.MethodDigest, httpclient.MethodBearer:
+	case AuthProfile:
+		if n.Login == "" {
+			return fmt.Errorf("http request: no login profile is chosen")
+		}
 	default:
 		return fmt.Errorf("http request: unknown authType %q", n.AuthType)
+	}
+	if n.Retries < 0 || n.Retries > maxRetries {
+		return fmt.Errorf("http request: retries must be between 0 and %d", maxRetries)
+	}
+	if err := n.checkPaging(); err != nil {
+		return fmt.Errorf("http request: %w", err)
 	}
 	return nil
 }
@@ -334,11 +306,18 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.AuthType, _ = config["authType"].(string)
 	n.User, _ = config["user"].(string)
 	n.Password, _ = config["password"].(string)
+	c := base.Config(config)
+	n.Login = c.String("login", "")
+	n.Retries, n.RetryDelayMs, n.RetryAll = c.Int("retries", 0), c.Int64("retryDelayMs", 0), c.Bool("retryAll", false)
+	n.Paging = c.String("paging", PagingNone)
+	n.PageNext, n.PageParameter, n.PageItems = strings.TrimSpace(c.String("pageNext", "")), strings.TrimSpace(c.String("pageParameter", "")), strings.TrimSpace(c.String("pageItems", ""))
+	n.PageStart, n.MaxPages, n.PageEach = c.Int("pageStart", 1), c.Int("maxPages", 0), c.String("pageOutput", "all") == "each"
 	return n.Validate()
 }
 
 func init() {
 	reg := registry.GetGlobalRegistry()
+	pages := &registry.Condition{Property: "paging", Values: []string{PagingLink, PagingURL, PagingToken, PagingNumber}}
 	err := reg.RegisterFactory("http request", func() registry.Node {
 		return &Node{Method: "GET"}
 	}, registry.NodeMetadata{
@@ -430,14 +409,14 @@ func init() {
 				},
 				"authType": {
 					Type:    "string",
-					Default: AuthNone,
+					Default: httpclient.MethodNone,
 					Label:   "Authentication",
 					Group:   "Authentication",
 					Order:   9,
 					Widget:  "select",
 					Options: []registry.Option{
-						{Value: AuthNone, Label: "None"}, {Value: AuthBasic, Label: "Basic"},
-						{Value: AuthDigest, Label: "Digest"}, {Value: AuthBearer, Label: "Bearer token"},
+						{Value: httpclient.MethodNone, Label: "None"}, {Value: AuthProfile, Label: "Shared login profile"}, {Value: httpclient.MethodBasic, Label: "Basic"},
+						{Value: httpclient.MethodDigest, Label: "Digest"}, {Value: httpclient.MethodBearer, Label: "Bearer token"},
 					},
 				},
 				"user": {
@@ -447,7 +426,7 @@ func init() {
 					Group:       "Authentication",
 					Order:       10,
 					Widget:      "text",
-					VisibleWhen: &registry.Condition{Property: "authType", Values: []string{AuthBasic, AuthDigest}},
+					VisibleWhen: &registry.Condition{Property: "authType", Values: []string{httpclient.MethodBasic, httpclient.MethodDigest}},
 				},
 				"password": {
 					Type:        "string",
@@ -456,12 +435,37 @@ func init() {
 					Group:       "Authentication",
 					Order:       11,
 					Widget:      "credential",
-					VisibleWhen: &registry.Condition{Property: "authType", Values: []string{AuthBasic, AuthDigest, AuthBearer}},
+					VisibleWhen: &registry.Condition{Property: "authType", Values: []string{httpclient.MethodBasic, httpclient.MethodDigest, httpclient.MethodBearer}},
 				},
+				"login": {Type: "string", Default: "", Label: "Login profile", Group: "Authentication", Order: 12, Widget: registry.WidgetNodeSelect,
+					NodeTypes: []string{"http-login"}, VisibleWhen: &registry.Condition{Property: "authType", Values: []string{AuthProfile}}, Description: "API key, OAuth 2.0 or a password, shared by many nodes"},
+				"retries":      {Type: "number", Default: float64(0), Min: base.FloatPtr(0), Max: base.FloatPtr(maxRetries), Label: "Repeat up to", Group: "Repeat on failure", Order: 13, Widget: registry.WidgetNumber, Description: "If the server is away, overloaded or slow; 0 = never"},
+				"retryDelayMs": {Type: "number", Default: float64(1000), Min: base.FloatPtr(0), Label: "First wait", Group: "Repeat on failure", Order: 14, Widget: registry.WidgetDuration, Unit: "ms", Description: "Doubles each time, up to a minute"},
+				"retryAll": {Type: "boolean", Default: false, Label: "Also when POST or PATCH may have worked", Group: "Repeat on failure", Order: 15, Widget: registry.WidgetBoolean,
+					Description: "Only if the server copes with the same request twice"},
+				"paging": {Type: "string", Default: PagingNone, Label: "Next page", Group: "Pages", Order: 16, Widget: registry.WidgetSelect, Options: []registry.Option{
+					{Value: PagingNone, Label: "Only one page"},
+					{Value: PagingLink, Label: "From the Link header"},
+					{Value: PagingURL, Label: "Address in the answer"},
+					{Value: PagingToken, Label: "Token in the answer"},
+					{Value: PagingNumber, Label: "Count up until a page is empty"},
+				}},
+				"pageNext": {Type: "string", Default: "", Label: "Where in the answer", Placeholder: "paging.next", Group: "Pages", Order: 17, Widget: registry.WidgetText,
+					VisibleWhen: &registry.Condition{Property: "paging", Values: []string{PagingURL, PagingToken}}, Description: "Missing, empty or null: the last page"},
+				"pageParameter": {Type: "string", Default: "", Label: "Query parameter", Placeholder: "page", Group: "Pages", Order: 18, Widget: registry.WidgetText,
+					VisibleWhen: &registry.Condition{Property: "paging", Values: []string{PagingToken, PagingNumber}}},
+				"pageStart": {Type: "number", Default: float64(1), Label: "First page", Group: "Pages", Order: 19, Widget: registry.WidgetNumber,
+					VisibleWhen: &registry.Condition{Property: "paging", Values: []string{PagingNumber}}},
+				"pageItems": {Type: "string", Default: "", Label: "List in the answer", Placeholder: "data.items", Group: "Pages", Order: 20, Widget: registry.WidgetText,
+					VisibleWhen: pages, Description: "Empty: the answer is the list"},
+				"pageOutput": {Type: "string", Default: "all", Label: "Send", Group: "Pages", Order: 21, Widget: registry.WidgetSelect, VisibleWhen: pages,
+					Options: []registry.Option{{Value: "all", Label: "One message with the list of all pages"}, {Value: "each", Label: "One message per page"}}},
+				"maxPages": {Type: "number", Default: float64(defaultMaxPages), Min: base.FloatPtr(1), Label: "Most pages", Group: "Pages", Order: 22, Widget: registry.WidgetNumber,
+					VisibleWhen: pages, Description: "More are an error"},
 			},
 			Required: []string{"url"},
 		},
-		Help: "**Sends an HTTP request** and emits the response: `msg.payload` is the body, `msg.statusCode` and `msg.headers` the rest. `msg.payload` of the incoming message is sent as the request body for POST/PUT/PATCH.\n\n*Digest* answers the challenge of the server, *Bearer token* sends the token. A chosen TLS configuration decides itself whether the certificate is checked; accept any certificate only for tests.\n\n" + base.NetworkHelp,
+		Help: "**Sends an HTTP request** and emits the response: `msg.payload` is the body, `msg.statusCode` and `msg.headers` the rest. `msg.payload` of the incoming message is sent as the request body for POST/PUT/PATCH.\n\n**Authentication.** A *shared login profile* (`http-login`) offers API keys and OAuth 2.0, and is entered once for many nodes. *Digest* answers the challenge of the server, *Bearer token* sends the token. No login follows a redirect to another server.\n\n**Repeat on failure.** Repeated are requests that did not get through or were answered with 408, 429, 502, 503 or 504; if the server says how long to wait (`Retry-After`), that counts. A longer wait than a minute is not made. POST and PATCH are repeated only if the server certainly did not carry them out, unless you allow more. The timeout is for each try.\n\n**Pages.** Follows a list over several pages: `msg.payload` is one list with everything, `msg.pages` how many there were. *One message per page* suits long lists; the messages have `msg.parts`, and a `join` node knows when all are there. If a page is missing, the message ends as an error and never as a list that only looks complete. All pages together may take ten minutes.\n\nA chosen TLS configuration decides itself whether the certificate is checked; accept any certificate only for tests.\n\n" + base.NetworkHelp,
 		Icon: "globe",
 		Tags: []string{"network", "http", "request", "client"},
 	})
