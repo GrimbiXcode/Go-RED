@@ -216,8 +216,10 @@ func exportSubflow(sf *engine.Subflow) Raw {
 			source, index := c.SourceNode, 0
 			if source == engine.SubflowInputNode {
 				source = sf.ID
-			} else if node, ok := sf.Nodes[source]; ok && numberedPorts(node.Type) {
-				index, _ = strconv.Atoi(c.SourcePort)
+			} else if node, ok := sf.Nodes[source]; ok {
+				if index = portNumber(node.Type, c.SourcePort); index < 0 {
+					continue
+				}
 			}
 			port := out[k].(map[string]interface{})
 			port["wires"] = append(port["wires"].([]interface{}), map[string]interface{}{"id": source, "port": index})
