@@ -417,7 +417,9 @@ page passes them the points they list and takes nothing back but a height.
 
 Rights are one string per login (`adminauth.Permission`); `allowed` in
 `cmd/go-red/auth.go` is the only place that decides, and closes everything it
-does not list to dashboard users. The same database keeps the log of commands
+does not list to dashboard users. A sign-in through a provider
+(`cmd/go-red/oidc.go`) ends in a token like every other login; its session
+stays in memory and is confirmed at the provider while it is used. The same database keeps the log of commands
 (`timeline.Store.Log`), written in the same batches as the history.
 
 Dashboards are edited in that page (a chunk of its own, loaded on demand).

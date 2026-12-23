@@ -67,6 +67,7 @@ func TestEveryRouteIsClosedToDashboardUsers(t *testing.T) {
 	public := map[string]bool{
 		"GET /api/health": true, "GET /api/version": true, "GET /auth/login": true, "POST /auth/token": true,
 		"POST /auth/revoke": true, "POST /auth/device": true, "POST /auth/device/token": true,
+		"GET " + oidcLoginPath: true, "GET " + oidcCallbackPath: true, "POST " + oidcTokenPath: true,
 	}
 	// What is open, and to which permission.
 	open := map[string][]adminauth.Permission{

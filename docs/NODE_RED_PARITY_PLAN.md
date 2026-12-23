@@ -588,8 +588,8 @@ Abweichungen von Node-RED und vom Plan:
 
 Abweichungen von Node-RED und vom Plan:
 
-- **Kein OIDC und keine eigenen Strategien** (`adminAuth.type: strategy`, Passport); nur
-  Benutzer aus der Konfiguration. Kein `tokens`-Callback für eigene Token-Prüfung.
+- **Keine eigenen Strategien** (`adminAuth.type: strategy`, Passport); Benutzer kommen aus der
+  Konfiguration oder über einen OIDC-Anbieter (`adminAuth.oidc`, nach Phase 9 ergänzt). Kein `tokens`-Callback für eigene Token-Prüfung.
 - **Nur die Rechte `*` und `read`** (dazu `dashboard:<id>` und `dashboard:<id>:operate`). Feinere Scopes wie `flows.read` werden beim Start
   abgelehnt, statt still ignoriert zu werden.
 - **Kein `httpAdminRoot`:** Die Admin-API liegt immer an der Wurzel.
