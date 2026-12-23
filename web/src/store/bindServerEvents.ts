@@ -4,6 +4,8 @@ import { useRuntimeStore } from './runtimeStore';
 import { notify } from './notificationStore';
 import { useSubflowStore } from './subflowStore';
 import { deployLink } from './editorActions';
+import { selectTrayOpen, useEditorStore } from './editorStore';
+import type { Subflow } from '../types/generated';
 import i18n from '../i18n';
 
 /**
@@ -21,8 +23,11 @@ export function bindServerEvents(): () => void {
           status: data.status,
           updatedAt: data.updatedAt,
           deployedAt: data.deployedAt,
+          revision: data.revision,
         });
         useRuntimeStore.getState().applyFlowStatus(data.flowId, data.status);
+        const { flow, syncDocument } = useFlowStore.getState();
+        if (data.revision && flow?.id === data.flowId) void syncDocument(data.revision);
       }
     }),
     wsClient.subscribe('flow:list', (data) => {
@@ -33,6 +38,9 @@ export function bindServerEvents(): () => void {
     wsClient.subscribe('subflow:list', (data) => {
       if (data && Array.isArray(data.subflows)) {
         useSubflowStore.getState().applySubflows(data.subflows);
+        const { subflow, syncDocument } = useFlowStore.getState();
+        const current = subflow && (data.subflows as Subflow[]).find(({ id }) => id === subflow.id);
+        if (current?.revision) void syncDocument(current.revision);
       }
     }),
     wsClient.subscribe('flow:delete', (data) => {
@@ -93,6 +101,11 @@ export function bindServerEvents(): () => void {
     }
   });
 
+  // What others changed waits while an edit tray is open.
+  const unsubscribeTrays = useEditorStore.subscribe((state, previous) => {
+    if (selectTrayOpen(previous) && !selectTrayOpen(state)) void useFlowStore.getState().syncDocument();
+  });
+
   let wasConnected = wsClient.getState().connected;
   const unsubscribeConnection = wsClient.onStateChange((state) => {
     if (state.connected && !wasConnected && subscribedFlowId) {
@@ -100,8 +113,9 @@ export function bindServerEvents(): () => void {
     }
     if (state.connected && !wasConnected) {
       // A save that failed while the server was away is made up for.
-      const { saveState, flushSave } = useFlowStore.getState();
+      const { saveState, flushSave, syncDocument } = useFlowStore.getState();
       if (saveState === 'error') void flushSave();
+      else void syncDocument();
     }
     wasConnected = state.connected;
   });
@@ -112,6 +126,7 @@ export function bindServerEvents(): () => void {
   return () => {
     for (const unsubscribe of unsubscribers) unsubscribe();
     unsubscribeFlowChanges();
+    unsubscribeTrays();
     unsubscribeConnection();
   };
 }

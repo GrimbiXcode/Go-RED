@@ -534,8 +534,8 @@ zusätzlichen JavaScript-Konstrukte werden neu möglich.
   Der Editor bietet im Deploy-Menü „alle geänderten Flows“, „alle laufenden Flows neu
   starten“ und die Wahl des Modus (im Browser gespeichert).
 - **Revision:** Jeder `Flow` trägt `revision`. Speichert der Editor auf einer älteren
-  Revision, antwortet der Server mit `409`; ein Dialog bietet „andere Fassung laden“ oder
-  „meine darüber speichern“. Das Verschieben eines Tabs gilt nicht mehr als Änderung.
+  Revision, antwortet der Server mit `409`; der Editor führt beide Stände zusammen
+  und fragt nur, was beide verschieden geändert haben (seit dem Projektmodus). Das Verschieben eines Tabs gilt nicht mehr als Änderung.
 - Beim Testen behoben: zwei wackelnde Engine-Tests (ein Catch-Ersatz, der nicht auf seine
   Anmeldung warten ließ; ein Zähler-Test, der zwei Nachrichten gleichzeitig schickte).
 
@@ -549,8 +549,7 @@ Abweichungen von Node-RED und vom Plan:
 - **Deploy über alle Flows** umfasst die laufenden und die mit gescheitertem Deploy.
   Entwürfe startet nur „Diesen Flow deployen“; Node-RED kennt keine Entwürfe.
 - **Konflikterkennung pro Flow**, nicht über den ganzen Arbeitsbereich wie Node-REDs `rev`.
-  Eine Subflow-Änderung ändert die Revision der Flows, die ihn nutzen; deren nächste
-  Speicherung im Editor kann dann einen Konflikt melden.
+  Offene Tabs übernehmen fremde Änderungen von selbst.
 - **`link call` dynamisch** sucht Namen erst im eigenen Scope, dann in allen laufenden
   Flows; ein mehrdeutiger Name ist ein Fehler wie in Node-RED.
 
@@ -664,7 +663,7 @@ Branches und Remotes.
 - **Suche** über alle Flows und Subflows (Ctrl+Shift+F, `GET /api/search`), auch in den
   Einstellungen der Nodes, nie in Geheimnissen. Filter: `type:`, `is:disabled`, `uses:<id>`.
 - **Diff vor Deploy** im Deploy-Menü: Nodes, Verbindungen, Gruppen und Einstellungen gegen den
-  laufenden Stand. Derselbe Vergleich steht im Dialog bei Speicherkonflikten.
+  laufenden Stand.
 - **Config-Nodes:** Tab mit allen Config-Nodes und ihrer Verwendung. In Go-RED gehören sie zu
   einem Flow; globale Config-Nodes wie in Node-RED gibt es weiterhin nicht.
 - **Bibliothek** für Flow-Teile, Funktionscode und Templates im Datenverzeichnis. Eigenes

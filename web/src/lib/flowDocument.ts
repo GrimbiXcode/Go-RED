@@ -294,6 +294,24 @@ function dropMembers(doc: FlowDocument, removed: Set<string>): FlowDocument {
 }
 
 /**
+ * Takes out what refers to something that is not there: connections without
+ * both nodes, members without a node or group, and all but one membership of
+ * an item in several groups (that in the group which comes first in `prefer`).
+ */
+export function pruneDocument(doc: FlowDocument, prefer: string[] = []): FlowDocument {
+  const connections = doc.connections.filter((c) => doc.nodes[c.sourceNode] && doc.nodes[c.targetNode]);
+  const all = doc.groups || {};
+  const taken = new Set<string>();
+  const groups: Record<string, Group> = { ...all };
+  for (const id of new Set([...prefer, ...Object.keys(all)])) {
+    if (!all[id]) continue;
+    groups[id] = { ...all[id], nodes: all[id].nodes.filter((m) => (doc.nodes[m] || all[m]) && !taken.has(m)) };
+    groups[id].nodes.forEach((m) => taken.add(m));
+  }
+  return dropMembers({ ...doc, connections, groups }, new Set());
+}
+
+/**
  * Frames nodes (and groups) in a new group. Members keep their own group
  * only if every selected item shares it: then the new group nests inside
  * it; otherwise they leave it. Returns null for an empty selection.

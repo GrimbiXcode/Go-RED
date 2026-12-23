@@ -719,24 +719,60 @@ test.describe('flow editor', () => {
     await expect(page.getByTestId('debug-message').first()).toContainText('23', { timeout: 10_000 });
   });
 
-  test('a save on a version changed elsewhere asks, and loading the other version drops the local edit', async ({ page, request }) => {
-    await page.goto(`/flow/${FLOW_ID}`);
-    await expect(page.locator('.react-flow__node')).toHaveCount(3);
+  test('two tabs follow each other, merge, and ask only about the same thing', async ({ page, context, request }) => {
+    const other = await context.newPage();
+    for (const tab of [page, other]) {
+      await tab.goto(`/flow/${FLOW_ID}`);
+      await expect(tab.locator('.react-flow__node')).toHaveCount(3);
+    }
+    const rename = async (tab: Page, id: string, name: string) => {
+      await tab.locator(`.react-flow__node[data-id="${id}"]`).dblclick();
+      await tab.getByTestId('node-config').getByLabel('Name').fill(name);
+    };
+    const done = (tab: Page) => tab.getByTestId('config-done').click();
+    const node = (tab: Page, id: string) => tab.locator(`.react-flow__node[data-id="${id}"]`);
 
-    // Another client renames a node meanwhile.
-    const current = await flowFromServer(request);
-    const changed = await request.put(`/api/flows/${FLOW_ID}`, {
-      data: { nodes: { ...current.nodes, n3: { ...current.nodes.n3, name: 'Theirs' } }, baseRevision: current.revision },
-    });
-    expect(changed.ok()).toBeTruthy();
+    // Nothing unsaved: it simply shows up.
+    await rename(other, 'n3', 'Followed');
+    await done(other);
+    await expect(node(page, 'n3')).toContainText('Followed');
 
-    await dragNode(page, 'n2', 120, 60);
+    // Both edit at once, different nodes.
+    await rename(page, 'n1', 'Mine');
+    await rename(other, 'n3', 'Theirs');
+    await done(other);
+    await waitForSaved(other);
+    await done(page);
+    await waitForSaved(page);
+    for (const tab of [page, other]) {
+      await expect(node(tab, 'n1')).toContainText('Mine');
+      await expect(node(tab, 'n3')).toContainText('Theirs');
+    }
+    await expect(page.getByTestId('conflict-dialog')).toBeHidden();
+
+    // Undo takes back the own change, not the other one.
+    await page.keyboard.press('Control+z');
+    await expect(node(page, 'n1')).toContainText('Every second');
+    await expect(node(page, 'n3')).toContainText('Theirs');
+    await waitForSaved(page);
+    await expect(node(other, 'n1')).toContainText('Every second');
+
+    // The same setting: only that is asked.
+    await rename(page, 'n2', 'Mine');
+    await rename(other, 'n2', 'Theirs');
+    await done(other);
+    await waitForSaved(other);
+    await done(page);
     const dialog = page.getByTestId('conflict-dialog');
-    await expect(dialog).toBeVisible({ timeout: 10_000 });
-    await page.getByTestId('conflict-reload').click();
+    await expect(dialog.getByTestId('conflict')).toHaveCount(1);
+    await expect(dialog).toContainText('Theirs');
+    await dialog.getByTestId('conflict-ours').click();
+    await dialog.getByTestId('conflict-save').click();
     await expect(dialog).toBeHidden();
-    await expect(page.locator('.react-flow__node[data-id="n3"]')).toContainText('Theirs');
-    expect(Math.round((await flowFromServer(request)).nodes.n2.position.x)).toBe(320);
+    await waitForSaved(page);
+    expect((await flowFromServer(request)).nodes.n2.name).toBe('Mine');
+    await expect(node(other, 'n2')).toContainText('Mine');
+    await other.close();
   });
 
   test('the deploy menu restarts only modified nodes when asked', async ({ page, request }) => {

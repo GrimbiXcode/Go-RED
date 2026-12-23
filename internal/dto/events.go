@@ -15,6 +15,8 @@ type FlowStatusEvent struct {
 	Status     FlowStatus `json:"status"`
 	UpdatedAt  string     `json:"updatedAt,omitempty"`
 	DeployedAt string     `json:"deployedAt,omitempty"`
+	// Revision is that of the draft, to notice edits by others.
+	Revision string `json:"revision,omitempty"`
 	// Error is the deploy error when Status is "error".
 	Error string `json:"error,omitempty"`
 }
@@ -76,6 +78,7 @@ func FlowStatusEventToWire(ev engine.FlowStatusEvent) FlowStatusEvent {
 		Status:     FlowStatusFromEngine(ev.Status),
 		UpdatedAt:  formatOptionalTime(ev.UpdatedAt),
 		DeployedAt: formatOptionalTime(ev.DeployedAt),
+		Revision:   (&engine.Flow{UpdatedAt: ev.UpdatedAt}).Revision(),
 		Error:      ev.Error,
 	}
 }

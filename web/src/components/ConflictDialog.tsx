@@ -1,57 +1,49 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { GitMerge } from 'lucide-react';
-import { useFlowStore } from '../store/flowStore';
-import { notify } from '../store/notificationStore';
-import { errorMessage } from '../utils/errors';
-import { fetchFlow } from '../utils/api';
-import { diffFlows } from '../lib/flowDiff';
-import { useNodeTypesStore } from '../store/nodeTypesStore';
-import type { Flow } from '../types/flow';
-import { FlowDiffView } from './FlowDiffView';
 import { useEscape } from '../hooks/useEscape';
-
-const button = 'px-3 py-1.5 rounded text-xs font-medium text-fg border border-line hover:bg-sunken disabled:opacity-50';
+import { conflictPlaces, takeSide, type Resolutions } from '../lib/project';
+import { useFlowStore, type SaveConflict } from '../store/flowStore';
+import { notify } from '../store/notificationStore';
+import type { ProjectConflict } from '../types/generated';
+import { errorMessage } from '../utils/errors';
+import { ConflictCard } from './project/ConflictCard';
+import { plainButton, primaryButton } from './project/styles';
 
 /**
- * Shown when the server refused a save because the flow changed elsewhere
- * (another tab or user, PUT answered 409), with what differs. Saving pauses
- * until the user loads the server's version or saves their own over it.
+ * Asks about what somebody else and this tab changed differently; everything
+ * else was merged. Saving pauses until each of it is decided.
  */
 export function ConflictDialog() {
-  const { t } = useTranslation();
   const conflict = useFlowStore((state) => state.conflict);
+  return conflict && <Decide conflict={conflict} />;
+}
+
+function Decide({ conflict: { items } }: { conflict: SaveConflict }) {
+  const { t } = useTranslation();
   const resolveConflict = useFlowStore((state) => state.resolveConflict);
   const [busy, setBusy] = useState(false);
-  const flow = useFlowStore((state) => state.flow);
-  const nodeTypes = useNodeTypesStore((state) => state.nodeTypes);
-  const [theirs, setTheirs] = useState<Flow | null>(null);
-  const diff = useMemo(() => (theirs && flow && theirs.id === flow.id ? diffFlows(theirs, flow, nodeTypes) : null), [theirs, flow, nodeTypes]);
+  const [resolutions, setResolutions] = useState<Resolutions>({});
+  const decidedOn = useRef<ProjectConflict[]>(items);
 
-  const [failed, setFailed] = useState('');
-  const flowId = flow?.id;
-
+  // The other side can have changed again: what was decided about the same conflicts stays.
   useEffect(() => {
-    setTheirs(null);
-    setFailed('');
-    if (!conflict || !flowId) return;
-    let active = true;
-    fetchFlow(flowId)
-      .then((current) => active && setTheirs(current))
-      .catch((error) => active && setFailed(errorMessage(error)));
-    return () => {
-      active = false;
-    };
-  }, [conflict, flowId]);
+    const before = new Set(decidedOn.current.map((item) => JSON.stringify(item)));
+    decidedOn.current = items;
+    const still = new Set(items.filter((item) => before.has(JSON.stringify(item))).map(({ key }) => key));
+    setResolutions((current) => Object.fromEntries(Object.entries(current).filter(([key]) => still.has(key))));
+  }, [items]);
   // There is no way around a decision, also not for what is open underneath.
-  useEscape(() => undefined, conflict);
+  useEscape(() => undefined);
 
-  if (!conflict) return null;
+  const sides = { ours: t('project.mine'), theirs: t('project.theirs') };
+  const all = (use: 'ours' | 'theirs') => setResolutions(Object.fromEntries(items.map((item) => [item.key, takeSide(item, use)])));
+  const open = items.some(({ key }) => !resolutions[key]);
 
-  const resolve = async (choice: 'reload' | 'overwrite') => {
+  const save = async () => {
     setBusy(true);
     try {
-      await resolveConflict(choice);
+      await resolveConflict(Object.fromEntries(Object.entries(resolutions).map(([key, { use, value }]) => [key, { use, value }])));
     } catch (error) {
       notify('error', t('conflict.failed', { message: errorMessage(error) }));
     } finally {
@@ -61,25 +53,36 @@ export function ConflictDialog() {
 
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" role="dialog" aria-modal="true" aria-label={t('conflict.title')}>
-      <div className="bg-panel rounded-md shadow-float w-full max-w-lg max-h-[80vh] flex flex-col" data-testid="conflict-dialog">
+      <div className="bg-panel rounded-md shadow-float w-full max-w-2xl max-h-[85vh] flex flex-col" data-testid="conflict-dialog">
         <div className="flex items-center gap-2 px-4 py-3 border-b border-line">
           <GitMerge className="w-4 h-4 text-accent-text" aria-hidden="true" />
           <h3 className="font-semibold text-sm text-fg">{t('conflict.title')}</h3>
         </div>
-        <p className="p-4 text-sm text-muted">{t('conflict.text')}</p>
-        {failed && <p className="px-4 pb-4 text-xs text-danger-text">{failed}</p>}
-        {diff && theirs && flow && (
-          <div className="flex-1 min-h-0 overflow-y-auto border-t border-line">
-            <div className="px-4 pt-3 text-xs text-muted">{t('conflict.compareHint')}</div>
-            <FlowDiffView diff={diff} nodes={{ ...theirs.nodes, ...flow.nodes }} />
-          </div>
-        )}
-        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-line">
-          <button className={button} onClick={() => void resolve('reload')} disabled={busy} data-testid="conflict-reload">
-            {t('conflict.reload')}
-          </button>
-          <button className={button} onClick={() => void resolve('overwrite')} disabled={busy} data-testid="conflict-overwrite">
-            {t('conflict.overwrite')}
+        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-3 p-3 bg-surface">
+          {items.map((item) => (
+            <ConflictCard
+              key={item.key}
+              conflict={item}
+              sides={sides}
+              resolution={resolutions[item.key]}
+              onChange={(resolution) => setResolutions((current) => ({ ...current, [item.key]: resolution }))}
+              disabled={busy}
+            />
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-3 border-t border-line">
+          {(items.length > 1 || items.some((item) => conflictPlaces(item).length > 1)) && (
+            <>
+              <button className={plainButton} onClick={() => all('ours')} disabled={busy} data-testid="conflict-all-mine">
+                {t('project.allMine')}
+              </button>
+              <button className={plainButton} onClick={() => all('theirs')} disabled={busy} data-testid="conflict-all-theirs">
+                {t('project.allTheirs')}
+              </button>
+            </>
+          )}
+          <button className={primaryButton} onClick={() => void save()} disabled={busy || open} data-testid="conflict-save">
+            {t('conflict.save')}
           </button>
         </div>
       </div>

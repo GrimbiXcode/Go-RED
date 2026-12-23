@@ -111,3 +111,7 @@ export const useEditorStore = create<EditorState>((set) => ({
   clearPendingSelection: () => set({ pendingSelection: null }),
   resetForFlow: () => set({ selectedNodeIds: [], configNodeId: null, configGroupId: null, showSubflowProperties: false, pendingAdd: null, pendingSelection: null }),
 }));
+
+/** An edit tray is open: it holds a node, group or subflow as it was when it was opened. */
+export const selectTrayOpen = (state: Pick<EditorState, 'configNodeId' | 'configGroupId' | 'showSubflowProperties'>) =>
+  !!state.configNodeId || !!state.configGroupId || state.showSubflowProperties;

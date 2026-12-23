@@ -140,6 +140,7 @@ export interface Subflow {
   env?: EnvVar[];
   createdAt?: string;
   updatedAt?: string;
+  revision?: string;
 }
 
 export interface LinkTarget {
@@ -583,6 +584,30 @@ export interface PairingResult {
   token?: string;
 }
 
+export interface FlowMergeRequest {
+  base: Flow;
+  ours: Flow;
+  resolutions?: Record<string, ProjectResolution>;
+}
+
+export interface FlowMergeResult {
+  merged: Flow;
+  current: Flow;
+  conflicts: ProjectConflict[];
+}
+
+export interface SubflowMergeRequest {
+  base: Subflow;
+  ours: Subflow;
+  resolutions?: Record<string, ProjectResolution>;
+}
+
+export interface SubflowMergeResult {
+  merged: Subflow;
+  current: Subflow;
+  conflicts: ProjectConflict[];
+}
+
 export interface DeployResponse {
   flowId: string;
   status: FlowStatus;
@@ -610,6 +635,7 @@ export interface FlowStatusEvent {
   status: FlowStatus;
   updatedAt?: string;
   deployedAt?: string;
+  revision?: string;
   error?: string;
 }
 
