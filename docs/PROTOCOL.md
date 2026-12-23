@@ -1176,6 +1176,45 @@ as lost. `msg.reset = true` empties the queue.
   messages stay for seven days. Undeploying a flow keeps them.
 - A damaged file is moved to `quarantine/`, and the queues start empty.
 
+## Modbus
+
+A `modbus-device` config node is one unit with its named values; `modbus read`
+and `modbus write` use it. Connections (`connection`): `tcp`, `rtu` (serial
+port) and `rtu-tcp` (RTU frames over TCP). Devices with equal connection
+settings share one connection, also across flows, and take turns on it; with
+`tls` each has its own. A connection is made for the first request and again
+after it was lost.
+
+| Property of a value (`tags[]`) | Meaning |
+|---|---|
+| `name` | unique in the device |
+| `area` | `holding`, `input` (registers), `coil`, `discrete` (bits) |
+| `address` | counted from `numbering` (0 or 1) of the device |
+| `type` | `uint16`, `int16`, `uint32`, `int32`, `uint64`, `int64`, `float32`, `float64`, `bit` (`bit` 0 to 15), `string` (`length` registers) |
+| `scale`, `offset` | value = number in the device × `scale` + `offset` |
+| `unit` | passed on as `msg.unit` or in `msg.units` |
+
+`order` (`ABCD`, `CDAB`, `BADC`, `DCBA`) is the byte order of numbers with 32
+and 64 bits. Whole numbers of 64 bits beyond 2^53 arrive as integers if they
+have no factor; a floating-point value that is not a number is `null`.
+
+- `modbus read` answers messages, reads every `intervalMs`, or both. Neighbouring
+  values are read with one request (up to `maxRegisters`, across gaps of up to
+  `gap` addresses), and a value never in two parts. If one request fails there
+  is no message. At an interval, an error is reported once until it changes.
+  `msg.timestamp` is when the values were read (ms since the epoch).
+- `modbus write` writes only what `writes` of the device allows (`off`, `tags`,
+  `all`). It checks all values first, writes them one after the other and sends
+  the message on when the device has confirmed. Every write is logged with its
+  values (`modbus write`).
+- Reads without an answer are repeated `retries` times. A write is repeated only
+  if the device said that it is busy; without an answer the error says that it
+  may have been carried out.
+- An answer that comes after `timeoutMs` is never taken for that of another
+  request with Modbus TCP and `rtu-tcp`. A serial line has nothing to tell them
+  apart: there the node waits for 100 ms of silence, so `timeoutMs` must be
+  longer than the slowest answer.
+
 ## Deploy modes and revisions
 
 A deploy in mode `full` (the default) stops a running flow and starts every

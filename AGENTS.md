@@ -16,7 +16,7 @@ cmd/go-red/            server: main.go (wiring), config.go (flags/env/YAML),
 cmd/gentypes/          go generate: Go DTOs -> web/src/types/generated.ts
 internal/engine/       flows, per-flow dispatch, runtime events, benchmarks
 internal/registry/     node types, schema v2, NodeRuntime, context stores
-internal/nodes/*/      65 built-in nodes, one package each; base/ = shared helpers,
+internal/nodes/*/      68 built-in nodes, one package each; base/ = shared helpers,
                        httpserver/ = ports and access of HTTP endpoints
 internal/extension/    node types from other processes (JSON lines over stdin/stdout)
 extensions/            example extension and the host for Node-RED contrib nodes (JS)
@@ -27,6 +27,7 @@ internal/points/       data points: named values flows write and dashboards show
 internal/timeline/     history of the data points and log of commands (SQLite)
 internal/adminauth/    permissions, users, sessions, paired devices
 internal/queue/        messages of queue nodes on disk (SQLite)
+internal/modbus/       Modbus client (TCP, RTU) and the types of values; modbustest/ = a device for tests
 internal/notices/      notices and questions of flows, shown by the dashboards (memory only)
 internal/dashboard/    dashboards (sections of tiles), one JSON file each
 internal/history/      versions, branches and remote of the project in a Git repository (go-git)

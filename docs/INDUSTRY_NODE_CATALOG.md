@@ -218,7 +218,7 @@ Funktion an echten Geräten.
 
 | ID | Paket | Nodes | Bibliothek | Prio | Größe | Hinweis |
 |---|---|---|---|---|---|---|
-| G1 | **Modbus** | `modbus-client` (Config), `read`, `write`, `poll`, später `server` | [simonvetter/modbus](https://github.com/simonvetter/modbus), MIT | P1 | M | TCP, RTU, TLS; meistgenutztes Steuerungsprotokoll der Community |
+| G1 ✔ | **Modbus** | `modbus-device` (Config), `modbus read` (auch zyklisch), `modbus write` | eigene Umsetzung in `internal/modbus` | P1 | M | Erledigt: TCP, TLS, RTU und RTU über TCP; benannte Werte mit Typ, Bytefolge und Faktor; Geräte an einer Leitung teilen sich die Verbindung; Schreiben ab Werk aus. [simonvetter/modbus](https://github.com/simonvetter/modbus) schied aus, weil sie Verbindungen selbst aufbaut und damit `flows.network` umgeht. Geprüft gegen `pymodbus`, nicht an echten Geräten. Offen: `server`, Werteliste aus CSV, Import aus `node-red-contrib-modbus` |
 | G2 | **OPC UA** | `opcua-endpoint` (Config), `read`, `write`, `subscribe`, `browse`, `method` | [gopcua/opcua](https://github.com/gopcua/opcua), MIT | P1 | L | Zertifikatsverwaltung und Adressraum-Auswahl im Editor sind der Hauptaufwand; API noch v0. Server-Rolle erst P3 |
 | G3 | **Siemens S7** | `s7-plc` (Config), `read`, `write` | [robinson/gos7](https://github.com/robinson/gos7), BSD | P1 | M | keine Versionsstände; S7-1200/1500 brauchen laut Recherche PUT/GET-Freigabe und nicht optimierte Bausteine. Diese Schwächung der Steuerung offen dokumentieren und OPC UA empfehlen |
 | G4 ✔ | **Seriell** | `serial in`, `serial out`, `serial request` mit gemeinsamem Port | [go.bug.st/serial](https://pkg.go.dev/go.bug.st/serial), BSD | – | – | vorhanden; Basis für Modbus RTU, Waagen, Scanner |
@@ -298,7 +298,7 @@ schon genannt:
 |---|---|---|
 | **1 – Verlässlich** ✔ | F1, F3, F4, F6, F7 und das `join`-Zeitlimit sind erledigt | Hängender Code blockiert nichts dauerhaft; Lasttest ohne unbemerkten Verlust und in Reihenfolge; ohne Zugangsschutz ist der Server nur lokal erreichbar |
 | **2 – Absicherbar** ✔ | F8, H1–H3, H5, H6, H10 und D4 (TLS) sind erledigt | Die vier Endpunkte aus 3.2 laufen in einer Instanz; ein Flow kann die Mindestregel nicht umgehen |
-| **3 – Erste Industrieversion** | Erledigt: Z1. Offen: F10, F11, F15, Reste von F2 und F5, Z2, Z3, Z5, Z7, G1, G5, D1, D2, D4 (Rest), H4, H7, A1, A2, A4, A7, B1, B3, B4, dazu P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
+| **3 – Erste Industrieversion** | Erledigt: Z1, G1. Offen: F10, F11, F15, Reste von F2 und F5, Z2, Z3, Z5, Z7, G5, D1, D2, D4 (Rest), H4, H7, A1, A2, A4, A7, B1, B3, B4, dazu P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
 | **4 – Firmentauglich** | F13, F14, M1–M3, M10, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
 | **5 – Flotte** | M5–M7, M12, M13, übrige P2 | 50 Edge-Instanzen gestaffelt aktualisiert, eine absichtlich fehlerhafte Version rollt zurück |
 

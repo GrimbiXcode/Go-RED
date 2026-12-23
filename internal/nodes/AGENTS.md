@@ -33,7 +33,8 @@ Registered type, package and interfaces (`I` = `InputNode`, `S` = `Starter`,
 | `storage` | `file` (I), `file in` → `filein` (I), `watch` (S), `sqlite` → `sqlitenode` (I), `queue` → `queuenode` (I S O C) |
 | `network` | `http in` → `httpin` (S), `http response` → `httpresponse` (I), `http request` → `httprequest` (I), `mqtt in` → `mqttin` (S), `mqtt out` → `mqttout` (I), `websocket in` → `websocketin` (S), `websocket out` → `websocketout` (I), `tcp in` → `tcpin` (S), `tcp out` → `tcpout` (I), `tcp request` → `tcprequest` (I), `udp in` → `udpin` (S), `udp out` → `udpout` (I), `e-mail` → `emailout` (I), `e-mail in` → `emailin` (I S), `serial in` → `serialin` (S), `serial out` → `serialout` (I S), `serial request` → `serialrequest` (I S), `feedparse` (S) |
 | `dashboard` | `point` (I S), `command` (S), `notify` (I S), `ask` (I C) |
-| `config` | `http-listener` → `httplistener`, `http-auth` → `httpauth`, `http-login` → `httplogin` (O), `tls-config` → `tlsconfig` (O C), `http proxy` → `httpproxy`, `mqtt-broker` → `mqttbroker` (C), `websocket-listener` → `websocketlistener` (O C), `websocket-client` → `websocketclient` (C), `sqlitedb` (C), `serial-port` → `serialport` (C) |
+| `protocol` | `modbus read` → `modbusread` (I S), `modbus write` → `modbuswrite` (I S) |
+| `config` | `http-listener` → `httplistener`, `http-auth` → `httpauth`, `http-login` → `httplogin` (O), `modbus-device` → `modbusdevice` (O C), `tls-config` → `tlsconfig` (O C), `http proxy` → `httpproxy`, `mqtt-broker` → `mqttbroker` (C), `websocket-listener` → `websocketlistener` (O C), `websocket-client` → `websocketclient` (C), `sqlitedb` (C), `serial-port` → `serialport` (C) |
 
 Package names differ from the registered type where the type is a Go keyword
 (`switch`, `range`) or would shadow an import (`exec`, `json`, `yaml`, `csv`, `xml`,
@@ -176,6 +177,10 @@ fake clock instead of sleeping.
 - Every outgoing connection goes through `hostguard.Dial` (or `tlsconfig.Dial`), `Transport` or `Proxy`
   (`flows.network`), never `net.Dial` or `http.DefaultClient`; `network_test.go` has the
   nodes. `mqttbroker/dial.go` replaces the dialing of the client library for that.
+- `modbusdevice` keeps one `modbus.Line` per connection and counts its users; `modbus.Client`
+  decides what may be repeated: never a write that may have arrived. A protocol for another
+  kind of controller belongs into a package beside `internal/modbus`, with the same pattern:
+  named values in the config node, writing off by default, every write logged.
 - `execnode` runs only released commands (`flows.commands`), argv-based, never a shell. `httprequest` enforces timeouts, a response-size cap and a redirect cap.
 
 ## Config schema rules (enforced by `schema_test.go`)
