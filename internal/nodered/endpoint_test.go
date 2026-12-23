@@ -11,6 +11,8 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpauth"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpin"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httplistener"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httplogin"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httprequest"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/websocketlistener"
 )
@@ -45,4 +47,27 @@ func TestEndpointsKeepTheirAccess(t *testing.T) {
 	assert.Equal(t, "users", got["sock"].Config["auth"])
 	assert.Equal(t, "cert", got["secure"].Config["tls"])
 	assert.Equal(t, "apikey", got["erp"].Config["method"])
+}
+
+// The same for how a request logs in and which pages it fetches.
+func TestRequestsKeepTheirLogin(t *testing.T) {
+	config := map[string]any{"method": "GET", "url": map[string]any{"type": "str", "value": "https://erp/x"}, "authType": "profile", "login": "erp",
+		"retries": 3.0, "retryAll": true, "paging": "url", "pageNext": "next", "pageItems": "data"}
+	flow := &engine.Flow{ID: "t", Name: "T", Nodes: map[string]*engine.Node{"r": {ID: "r", Type: "http request", Config: config}}}
+	shared := []*engine.Node{
+		{ID: "erp", Type: "http-login", Config: map[string]any{"method": "oauth2", "tls": "ca"}},
+		{ID: "ca", Type: "tls-config", Config: map[string]any{"certType": "files"}},
+	}
+	data, err := json.Marshal(Export(flow, nil, shared))
+	require.NoError(t, err)
+	result, err := Import(data)
+	require.NoError(t, err)
+	assert.Empty(t, result.Warnings)
+	got := result.Flows[0].Nodes["r"].Config
+	for name, want := range config {
+		assert.Equal(t, want, got[name], name)
+	}
+	data, err = json.Marshal(result)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"oauth2"`)
 }

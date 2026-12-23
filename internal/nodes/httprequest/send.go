@@ -1,0 +1,195 @@
+package httprequest
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpclient"
+)
+
+const (
+	maxRetries        = 10
+	defaultRetryDelay = time.Second
+	// maxRetryDelay bounds one wait. A server that asks for a longer one
+	// gets no further request, its answer goes on.
+	maxRetryDelay = time.Minute
+)
+
+// call is the request of one message, sent once or several times and, page by
+// page, to several addresses of one server.
+type call struct {
+	node    *Node
+	client  *http.Client
+	login   *httpclient.Login
+	method  string
+	body    []byte // nil: none
+	timeout time.Duration
+}
+
+// answer is a response that was read.
+type answer struct {
+	status  int
+	header  http.Header
+	body    []byte
+	cut     bool // longer than maxResponseBytes
+	address *url.URL
+}
+
+// loginError is a failure before anything was sent to the server.
+type loginError struct{ error }
+
+func (e loginError) Unwrap() error { return e.error }
+
+// send sends the request to address and, if the node is set to, repeats it
+// when that may help.
+func (c *call) send(ctx context.Context, address *url.URL) (*answer, error) {
+	for try := 0; ; try++ {
+		got, err := c.once(ctx, address)
+		err = c.login.Redact(err)
+		if ctx.Err() != nil && err != nil {
+			return nil, err
+		}
+		if try >= c.node.Retries || !c.again(got, err) {
+			return got, err
+		}
+		wait := c.node.pause(try)
+		if got != nil {
+			if asked := retryAfter(got.header, time.Now()); asked > maxRetryDelay {
+				return got, nil
+			} else if asked > wait {
+				wait = asked
+			}
+		}
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < wait {
+			return got, err
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// once sends the request and reads the answer.
+func (c *call) once(ctx context.Context, address *url.URL) (*answer, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	var body io.Reader
+	if c.body != nil {
+		body = bytes.NewReader(c.body)
+	}
+	req, err := http.NewRequestWithContext(ctx, c.method, address.String(), body)
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range c.node.Headers {
+		req.Header.Set(k, v)
+	}
+	if err := c.login.Authorize(ctx, req); err != nil {
+		return nil, loginError{err}
+	}
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	next, err := c.login.Answer(ctx, req, resp)
+	if err != nil {
+		resp.Body.Close()
+		return nil, loginError{err}
+	}
+	if next != nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBytes))
+		resp.Body.Close()
+		if resp, err = c.client.Do(next); err != nil {
+			return nil, err
+		}
+	}
+	defer resp.Body.Close()
+	got := &answer{status: resp.StatusCode, header: resp.Header, address: address}
+	if resp.Request != nil && resp.Request.URL != nil {
+		got.address = resp.Request.URL // after redirects
+	}
+	if got.body, err = io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1)); err != nil {
+		return nil, fmt.Errorf("reading response: %w", err)
+	}
+	if len(got.body) > maxResponseBytes {
+		got.body, got.cut = got.body[:maxResponseBytes], true
+	}
+	return got, nil
+}
+
+// again reports whether the same request may have more success later, and
+// cannot do harm if the server already carried it out.
+func (c *call) again(got *answer, err error) bool {
+	harmless := c.node.RetryAll
+	switch c.method {
+	case http.MethodGet, http.MethodHead, http.MethodPut, http.MethodDelete:
+		harmless = true
+	}
+	if err == nil {
+		switch got.status {
+		case http.StatusTooManyRequests: // not carried out
+			return true
+		case http.StatusRequestTimeout, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			return harmless
+		}
+		return false
+	}
+	var badCertificate *tls.CertificateVerificationError
+	if httpclient.Refused(err) || errors.Is(err, hostguard.ErrTargetNotReleased) || errors.As(err, &badCertificate) {
+		return false
+	}
+	var network net.Error
+	inner := err
+	if failed := (*url.Error)(nil); errors.As(err, &failed) {
+		inner = failed.Err // url.Error calls itself a net.Error whatever it holds
+	}
+	if !errors.As(inner, &network) && !errors.Is(inner, io.EOF) && !errors.Is(inner, io.ErrUnexpectedEOF) && !errors.Is(inner, context.DeadlineExceeded) {
+		return false
+	}
+	var login loginError
+	var op *net.OpError
+	unsent := errors.As(err, &login) || errors.As(err, &op) && (op.Op == "dial" || op.Op == "proxyconnect")
+	return harmless || unsent
+}
+
+// pause is the wait before the next try: twice as long each time, and spread
+// so that many nodes do not all come back at once.
+func (n *Node) pause(try int) time.Duration {
+	delay := time.Duration(n.RetryDelayMs) * time.Millisecond
+	if delay <= 0 {
+		delay = defaultRetryDelay
+	}
+	delay = min(delay, maxRetryDelay)
+	for range try {
+		delay = min(2*delay, maxRetryDelay)
+	}
+	return delay - time.Duration(rand.Int64N(int64(delay)/4+1))
+}
+
+// retryAfter reads how long the server asks to wait, 0 if it does not.
+func retryAfter(h http.Header, now time.Time) time.Duration {
+	v := strings.TrimSpace(h.Get("Retry-After"))
+	if seconds, err := strconv.ParseInt(v, 10, 32); err == nil {
+		return time.Duration(seconds) * time.Second
+	}
+	if at, err := http.ParseTime(v); err == nil {
+		return at.Sub(now)
+	}
+	return 0
+}

@@ -62,6 +62,7 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpauth"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpin"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httplistener"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httplogin"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpproxy"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httprequest"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpresponse"

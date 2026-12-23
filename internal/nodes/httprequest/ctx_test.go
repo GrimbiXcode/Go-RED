@@ -46,3 +46,24 @@ func TestNode_Receive_CancelledContext_ReturnsPromptly(t *testing.T) {
 	assert.True(t, errors.Is(err, context.Canceled), "error should wrap context.Canceled, got: %v", err)
 	assert.Less(t, elapsed, time.Second)
 }
+
+// The flow stops while the node waits to repeat a request.
+func TestNode_Receive_CancelledBetweenTries(t *testing.T) {
+	asked := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- struct{}{}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	n := &Node{Url: typedvalue.Value{Type: typedvalue.TypeString, Value: srv.URL}, Retries: 3, RetryDelayMs: 20000}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-asked
+		time.Sleep(30 * time.Millisecond)
+		cancel()
+	}()
+	start := time.Now()
+	_, err := nodetest.Single(t, ctx, n, registry.Msg{})
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.Less(t, time.Since(start), 2*time.Second)
+}
