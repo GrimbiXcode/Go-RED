@@ -114,7 +114,8 @@ deploy, and a Node-RED export leaves both settings out. `description` is the use
 node instance (Markdown); a node with `disabled: true` stays in the
 definition but is neither started on deploy nor routed to, and cannot be
 injected into. A draft differs from what is running when
-`updatedAt > deployedAt`; the editor's Deploy button uses exactly that.
+`updatedAt > deployedAt`; the editor's Deploy button uses exactly that. Times carry
+fractions of a second, so an edit right after a deploy counts.
 
 `Flow.groups` (and `Subflow.groups`) maps group IDs to `Group {id, name?,
 nodes, style?, env?, x, y, w, h}`: `nodes` lists member node IDs and nested
