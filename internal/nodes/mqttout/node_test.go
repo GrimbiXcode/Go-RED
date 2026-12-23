@@ -52,7 +52,23 @@ func (c *fakeClient) Unsubscribe(...string) mqtt.Token        { return fakeToken
 func (c *fakeClient) AddRoute(string, mqtt.MessageHandler)    {}
 func (c *fakeClient) OptionsReader() mqtt.ClientOptionsReader { return mqtt.ClientOptionsReader{} }
 
-type fakeBroker struct{ client *fakeClient }
+type fakeBroker struct {
+	client *fakeClient
+	// slots limits what is under way, if set.
+	slots chan struct{}
+}
+
+func (b *fakeBroker) Reserve(ctx context.Context, _ byte) (func(), error) {
+	if b.slots == nil {
+		return func() {}, nil
+	}
+	select {
+	case b.slots <- struct{}{}:
+		return func() { <-b.slots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
 
 func (b *fakeBroker) Client() mqtt.Client                      { return b.client }
 func (b *fakeBroker) Refused() error                           { return nil }
@@ -161,4 +177,18 @@ func TestNode_Receive_UnknownBroker_Errors(t *testing.T) {
 	n := &Node{Broker: "wrong-id", Topic: "t"}
 	_, err := nodetest.Single(t, ctx, n, registry.Msg{"payload": "x"})
 	assert.Error(t, err)
+}
+
+func TestNode_Receive_WaitsForItsTurn(t *testing.T) {
+	broker := &fakeBroker{client: &fakeClient{}, slots: make(chan struct{}, 1)}
+	n := &Node{Broker: "b1", Topic: "t", QoS: 2}
+	for range 2 {
+		require.NoError(t, n.Receive(runtimeWithBroker(broker), registry.Msg{"payload": "x"}, &nodetest.Recorder{}))
+	}
+	assert.Empty(t, broker.slots, "given back")
+
+	broker.slots <- struct{}{}
+	ctx, cancel := context.WithCancel(runtimeWithBroker(broker))
+	time.AfterFunc(20*time.Millisecond, cancel)
+	assert.ErrorIs(t, n.Receive(ctx, registry.Msg{"payload": "x"}, &nodetest.Recorder{}), context.Canceled)
 }

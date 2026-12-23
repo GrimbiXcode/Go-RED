@@ -1,7 +1,9 @@
 package mqttbroker
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -41,4 +43,26 @@ func TestNode_Close_NoClient_NoPanic(t *testing.T) {
 	assert.NotPanics(t, func() {
 		require.NoError(t, n.Close())
 	})
+}
+
+// Brokers stop answering when too many messages with QoS 2 are open.
+func TestNode_LimitsWhatIsUnconfirmed(t *testing.T) {
+	n := &Node{}
+	require.NoError(t, n.SetConfig(map[string]interface{}{"url": "tcp://127.0.0.1:1"}))
+	defer n.Close()
+	var release func()
+	for range maxUnconfirmed {
+		var err error
+		release, err = n.Reserve(context.Background(), 2)
+		require.NoError(t, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	_, err := n.Reserve(ctx, 2)
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	_, err = n.Reserve(context.Background(), 1)
+	assert.NoError(t, err, "only QoS 2 is limited")
+	release()
+	_, err = n.Reserve(context.Background(), 2)
+	assert.NoError(t, err)
 }

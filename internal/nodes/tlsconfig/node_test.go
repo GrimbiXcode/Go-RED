@@ -178,7 +178,7 @@ func TestKeyPEMIsSecret(t *testing.T) {
 func TestEnvRefusesServerSettings(t *testing.T) {
 	t.Setenv("GORED_AUTH_TOKEN", "secret")
 	n := &Node{CertType: "env", CA: "GORED_AUTH_TOKEN"}
-	_, _, _, err := n.loadMaterial()
+	_, _, _, err := n.loadPEM()
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "secret")
 }

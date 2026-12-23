@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import type { NodeMetadata } from '../types/node';
 import type { Flow, FlowNode } from '../types/flow';
 
@@ -29,6 +29,7 @@ import { useEditorStore } from '../store/editorStore';
 import { useFlowStore } from '../store/flowStore';
 import { useLibraryStore } from '../store/libraryStore';
 import { useNodeTypesStore } from '../store/nodeTypesStore';
+import { useRuntimeStore } from '../store/runtimeStore';
 import { ApiError } from '../utils/api';
 
 const node = (id: string, patch: Partial<FlowNode> = {}): FlowNode => ({ id, type: 'function', name: id, position: { x: 0, y: 0 }, config: {}, disabled: false, ...patch });
@@ -160,6 +161,20 @@ describe('ConfigNodesPanel', () => {
     expect(removeNodes).toHaveBeenCalledWith(['b']);
     fireEvent.click(screen.getByLabelText('Unused only'));
     expect(screen.queryByText('Used')).not.toBeInTheDocument();
+  });
+
+  it('shows the status of running nodes, live for the open flow', async () => {
+    const ending = { fill: 'red', text: 'certificate expired on 2026-01-01' };
+    api.fetchConfigNodes.mockResolvedValue([
+      { container: { kind: 'flow', id: 'f1', name: 'Main' }, nodeId: 'a', type: 'tls-config', name: 'Here', usedBy: [], status: { fill: 'green', text: 'stale' } },
+      { container: { kind: 'shared', id: '_shared', name: '' }, nodeId: 'c', type: 'tls-config', name: 'Everywhere', usedBy: [], status: ending },
+    ]);
+    useRuntimeStore.setState({ nodeStatus: { f1: { a: { fill: 'yellow', text: 'certificate expires on 2026-02-01' } } } });
+    render(<ConfigNodesPanel onOpen={vi.fn()} />);
+    const shown = (await screen.findAllByTestId('config-node-status')).map((row) => row.textContent);
+    expect(shown.sort()).toEqual(['certificate expired on 2026-01-01', 'certificate expires on 2026-02-01']);
+    act(() => useRuntimeStore.setState({ nodeStatus: {} }));
+    expect(screen.getAllByTestId('config-node-status')).toHaveLength(1);
   });
 });
 

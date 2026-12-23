@@ -142,7 +142,7 @@ Beim Bauen anders entschieden als geplant:
 | H7 | `http-client` | neu, Config | Basis-URL, Anmeldung, Verbindungspool, Circuit Breaker gemeinsam für viele Requests | P1 | S | F8, H6 |
 | H8 | `openapi` | neu | Endpunkte aus einer Spezifikation erzeugen, bestehende als OpenAPI ausgeben | P2 | M | H3 |
 | H9 | `idempotency` | neu | Doppelte Anfragen anhand eines Schlüssels erkennen und die alte Antwort liefern | P2 | S | F9 |
-| H10 ◐ | `tls-config` | erweitern | Vorhanden: Passphrase, privater Schlüssel im Secrets-Speicher. Nutzbar für `http request` und `http-listener`. Offen: auch für MQTT und TCP, PKCS#12, Warnung vor Ablauf | P0 | M | F5, F8 |
+| H10 ✔ | `tls-config` | erweitern | Gebaut: Passphrase, privater Schlüssel im Secrets-Speicher, PKCS#12-Datei, eigene CA und Client-Zertifikat für HTTP, MQTT, WebSocket und TCP (auch `tcp in` als Server mit Pflicht zum Client-Zertifikat). Der Node zeigt, wie lange die Zertifikate gelten, gelb ab 30 Tagen vor Ablauf, dazu `/metrics`. Erneuerte Dateien wirken ohne Deploy | P0 | M | F5, F8 |
 
 ## 4. Mehr-Instanz-Betrieb (M)
 
@@ -239,7 +239,7 @@ bis es jemand ausdrücklich freigibt, und wird im Audit-Log festgehalten.
 | D1 ◐ | **SQL** | `sql-connection` (Config), `query`, `insert batch` | P1 | M | SQLite ist vorhanden. Offen: PostgreSQL (auch TimescaleDB), SQL Server, MySQL/MariaDB; später Oracle. Nur parametrisierte Abfragen. MySQL-Treiber ist MPL-2.0, alle anderen MIT/BSD |
 | D2 | **InfluxDB** | `write` (gebündelt), `query` | P1 | S | v2-Client seit 2024 ohne neue Version; die HTTP-Schnittstelle direkt anzusprechen ist eine Alternative |
 | D3 ✔ | **E-Mail** | `e-mail` ein- und ausgehend | – | – | vorhanden; meistgeladenes Paket nach den Dashboards, zwei unplausibel hohe Werte ausgenommen |
-| D4 | **MQTT** (erweitern) | Last Will, MQTT 5, TLS über `tls-config`, Bestätigung erst nach Verarbeitung, dauerhafte Sitzung | P0/P1 | M | TLS mit eigener CA und Client-Zertifikat ist P0: heute geht nur „an“ oder „ungeprüft“ |
+| D4 | **MQTT** (erweitern) | Last Will, MQTT 5, TLS über `tls-config`, Bestätigung erst nach Verarbeitung, dauerhafte Sitzung | P0/P1 | M | TLS mit eigener CA und Client-Zertifikat ist gebaut (H10), der Rest ist offen |
 | D5 | **Dateitransfer** | `sftp`, `s3` | P2 | S | für ERP-Schnittstellen über Dateien |
 | D6 | **Kafka** | `consume`, `produce` | P2 | M | gute Bibliothek ([franz-go](https://github.com/twmb/franz-go)), wenig Nachfrage in dieser Community |
 | D7 | **AMQP, Redis, NATS** | je `in`, `out` | P3 | S | auf Nachfrage |
@@ -284,7 +284,7 @@ schon genannt:
 | Node | Ergänzung | Prio |
 |---|---|---|
 | `join` ◐ | Vorhanden: Zeitlimit für unvollständige Sequenzen (ab Werk aus; meldet einen Fehler oder sendet, was da ist), Falten mit JSONata. Offen: manueller Modus (nach Anzahl oder `msg.complete`) | P1 |
-| `tcp in` / `out` / `request` | TLS, freies Trennzeichen oder feste Länge, Antwort auf derselben Verbindung | P1 |
+| `tcp in` / `out` / `request` | TLS ✔ (H10); offen: freies Trennzeichen oder feste Länge, Antwort auf derselben Verbindung | P1 |
 | `file` / `file in` | Dateirotation; große Dateien stückweise lesen | P1 |
 | `trigger` | Zurücksetzen, Verlängern, getrennt je Topic | P1 |
 | `rbe` | Prozentuale Schwelle, `narrowband` | P1 |
@@ -297,7 +297,7 @@ schon genannt:
 | Etappe | Inhalt | Fertig, wenn |
 |---|---|---|
 | **1 – Verlässlich** ✔ | F1, F3, F4, F6, F7 und das `join`-Zeitlimit sind erledigt; Auslagern auf Platte kommt mit Z1 | Hängender Code blockiert nichts dauerhaft; Lasttest ohne unbemerkten Verlust und in Reihenfolge; ohne Zugangsschutz ist der Server nur lokal erreichbar |
-| **2 – Absicherbar** | F8, H1–H3 und H6 sind erledigt; offen: H5, H10, D4 (TLS) | Die vier Endpunkte aus 3.2 laufen in einer Instanz; ein Flow kann die Mindestregel nicht umgehen |
+| **2 – Absicherbar** | F8, H1–H3, H6, H10 und D4 (TLS) sind erledigt; offen: H5 | Die vier Endpunkte aus 3.2 laufen in einer Instanz; ein Flow kann die Mindestregel nicht umgehen |
 | **3 – Erste Industrieversion** | F10, F11, F15, Reste von F2 und F5, Z1–Z3, Z5, Z7, G1, G5, D1, D2, D4 (Rest), H4, H7, A1, A2, A4, A7, B1, B3, B4, dazu P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
 | **4 – Firmentauglich** | F13, F14, M1–M3, M10, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
 | **5 – Flotte** | M5–M7, M12, M13, übrige P2 | 50 Edge-Instanzen gestaffelt aktualisiert, eine absichtlich fehlerhafte Version rollt zurück |

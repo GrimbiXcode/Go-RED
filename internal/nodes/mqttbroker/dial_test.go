@@ -20,6 +20,7 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
 // answer is a broker that accepts whoever connects and sends one message in
@@ -105,8 +106,14 @@ func (h *heard) state() (bool, []error) {
 
 func open(t *testing.T, url string) (*Node, *heard) {
 	t.Helper()
+	secure := strings.HasPrefix(url, "ssl:") || strings.HasPrefix(url, "wss:")
+	return openWith(t, nil, map[string]any{"url": url, "useTLS": secure, "insecureSkipVerify": true})
+}
+
+func openWith(t *testing.T, rt *registry.NodeRuntime, config map[string]any) (*Node, *heard) {
+	t.Helper()
 	n, h := &Node{}, &heard{}
-	require.NoError(t, n.SetConfig(map[string]any{"url": url, "useTLS": true, "insecureSkipVerify": true}))
+	require.NoError(t, n.SetConfig(config))
 	t.Cleanup(func() { _ = n.Close() })
 	t.Cleanup(n.Subscribe(Subscription{
 		Filter:    "greeting",
@@ -114,7 +121,7 @@ func open(t *testing.T, url string) (*Node, *heard) {
 		Connected: func(c bool) { h.mu.Lock(); h.connected = c; h.mu.Unlock() },
 		Failed:    func(err error) { h.mu.Lock(); h.failed = append(h.failed, err); h.mu.Unlock() },
 	}))
-	require.NoError(t, n.Open(nil))
+	require.NoError(t, n.Open(rt))
 	return n, h
 }
 

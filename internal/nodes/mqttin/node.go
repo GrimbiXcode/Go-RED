@@ -75,8 +75,11 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 		Failed: func(err error) {
 			if ctx.Err() == nil {
 				status := registry.Status{Fill: "red", Shape: "ring", Text: "not subscribed"}
-				if errors.Is(err, hostguard.ErrTargetNotReleased) {
+				switch {
+				case errors.Is(err, hostguard.ErrTargetNotReleased):
 					status = base.NotReleased
+				case broker.Refused() != nil:
+					status.Text = "cannot connect"
 				}
 				rt.Status(status)
 				rt.Error(fmt.Errorf("mqtt in: subscribe to %q: %w", n.Topic, err), nil)

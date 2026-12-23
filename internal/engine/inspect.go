@@ -43,6 +43,9 @@ type ConfigNodeInfo struct {
 	UsedIn []ContainerUse
 	// Changed is set for a shared node whose changes do not run yet.
 	Changed bool
+	// Status is what the running node shows, nil if it shows nothing. A node
+	// in a subflow has none: every instance runs its own.
+	Status *NodeStatus
 }
 
 // ContainerUse counts the nodes of a container that use a config node.
@@ -253,6 +256,21 @@ func excerpt(s, text string) string {
 // ConfigNodes lists the config nodes of every flow and subflow with the
 // nodes that use them.
 func (e *FlowEngine) ConfigNodes() []ConfigNodeInfo {
+	out := e.configNodes()
+	statuses := map[string]map[string]NodeStatus{}
+	for i := range out {
+		flow := out[i].Container.ID
+		if statuses[flow] == nil {
+			statuses[flow] = e.GetNodeStatuses(flow)
+		}
+		if status, ok := statuses[flow][out[i].Node.ID]; ok {
+			out[i].Status = &status
+		}
+	}
+	return out
+}
+
+func (e *FlowEngine) configNodes() []ConfigNodeInfo {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	var out []ConfigNodeInfo

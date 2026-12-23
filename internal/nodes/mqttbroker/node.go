@@ -11,7 +11,7 @@
 package mqttbroker
 
 import (
-	"crypto/tls"
+	"context"
 	"fmt"
 	"sync"
 	"time"
@@ -27,13 +27,22 @@ type Broker interface {
 	// Client returns the shared paho client, for publishing. Callers should
 	// not change its options and never subscribe on it.
 	Client() mqtt.Client
+	// Reserve waits until another message may be published with qos; call the
+	// returned function once the broker has confirmed it.
+	Reserve(ctx context.Context, qos byte) (release func(), err error)
 	// Subscribe delivers messages until the returned function is called,
 	// across reconnects.
 	Subscribe(sub Subscription) (cancel func())
-	// Refused is why flows may not connect to the broker, nil if they may or
-	// if that is not known yet.
+	// Refused is why there is no connection and will be none until somebody
+	// changes something: flows may not connect to the broker, the two sides
+	// do not agree on TLS, or the broker refuses the login. Otherwise nil.
 	Refused() error
 }
+
+// maxUnconfirmed is how many messages with QoS 2 are under way at a time.
+// Brokers limit them, Mosquitto to 20 unless configured otherwise, and stop
+// answering when there are more; the client library does not hold back.
+const maxUnconfirmed = 10
 
 // Node holds an MQTT-broker node's configuration and shared client.
 type Node struct {
@@ -45,10 +54,29 @@ type Node struct {
 	KeepAliveSec       int
 	UseTLS             bool
 	InsecureSkipVerify bool
+	// TLS is the ID of a tls-config node, used with UseTLS. It decides about
+	// the check of the certificate instead of InsecureSkipVerify.
+	TLS string
+	rt  *registry.NodeRuntime
+	// unconfirmed has an entry for each message with QoS 2 under way.
+	unconfirmed chan struct{}
 
 	mu     sync.Mutex
 	client mqtt.Client
 	subs   subscriptions
+}
+
+// Reserve implements Broker.
+func (n *Node) Reserve(ctx context.Context, qos byte) (release func(), err error) {
+	if qos < 2 {
+		return func() {}, nil
+	}
+	select {
+	case n.unconfirmed <- struct{}{}:
+		return func() { <-n.unconfirmed }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // Client implements Broker.
@@ -66,6 +94,7 @@ func (n *Node) Refused() error { return n.subs.refusal() }
 
 // newClient creates the client from the configuration; Open connects it.
 func (n *Node) newClient() {
+	n.unconfirmed = make(chan struct{}, maxUnconfirmed)
 	opts := mqtt.NewClientOptions()
 	opts.AddBroker(n.URL)
 	opts.SetClientID(n.ClientID)
@@ -87,9 +116,7 @@ func (n *Node) newClient() {
 	opts.SetDefaultPublishHandler(n.subs.dispatch)
 	opts.SetOnConnectHandler(n.subs.connected)
 	opts.SetConnectionLostHandler(func(mqtt.Client, error) { n.subs.lost() })
-	if n.UseTLS {
-		opts.SetTLSConfig(&tls.Config{InsecureSkipVerify: n.InsecureSkipVerify})
-	}
+	opts.SetConnectionNotificationHandler(n.notify)
 
 	n.mu.Lock()
 	n.client = mqtt.NewClient(opts)
@@ -100,7 +127,8 @@ func (n *Node) newClient() {
 // This is not done in SetConfig, because a deploy that replaces the node
 // configures the new one while the old one is still connected, and a broker
 // allows each client ID once.
-func (n *Node) Open(*registry.NodeRuntime) error {
+func (n *Node) Open(rt *registry.NodeRuntime) error {
+	n.rt = rt
 	n.Client().Connect()
 	return nil
 }
@@ -153,6 +181,7 @@ func (n *Node) SetConfig(config map[string]any) error {
 	if v, ok := config["insecureSkipVerify"].(bool); ok {
 		n.InsecureSkipVerify = v
 	}
+	n.TLS, _ = config["tls"].(string)
 	if err := n.Validate(); err != nil {
 		return err
 	}
@@ -234,19 +263,30 @@ func init() {
 					Order:   7,
 					Widget:  "boolean",
 				},
+				"tls": {
+					Type:        "string",
+					Default:     "",
+					Label:       "TLS configuration",
+					Group:       "Security",
+					Order:       8,
+					Widget:      "nodeSelect",
+					NodeTypes:   []string{"tls-config"},
+					Description: "Own CA or a client certificate; decides on the check",
+					VisibleWhen: &registry.Condition{Property: "useTLS", Values: []string{"true"}},
+				},
 				"insecureSkipVerify": {
 					Type:        "boolean",
 					Default:     false,
 					Label:       "Accept any certificate (insecure)",
 					Group:       "Security",
-					Order:       8,
+					Order:       9,
 					Widget:      "boolean",
 					VisibleWhen: &registry.Condition{Property: "useTLS", Values: []string{"true"}},
 				},
 			},
 			Required: []string{"url"},
 		},
-		Help: "**Connection to an MQTT broker**, shared by every `mqtt in` and `mqtt out` node that references it, also of several flows. It is opened at deploy and reconnects on its own.\n\nTurn on *Use TLS* for `mqtts://` URLs.\n\nAccept any certificate only for tests. A client ID is made up when none is given; *Clean session* off lets the broker keep subscriptions and missed messages for it.\n\n" + base.NetworkHelp,
+		Help: "**Connection to an MQTT broker**, shared by every `mqtt in` and `mqtt out` node that references it, also of several flows. It is opened at deploy and reconnects on its own.\n\n*Use TLS* encrypts the connection, whatever the URL begins with; the port must be the one for TLS, usually 8883. For a broker with a certificate of your own CA, or one that asks for a client certificate, choose a *TLS configuration*. Its files are read again for every connection.\n\nIf the certificates or the login do not fit, the nodes show it and the reason; the connection is tried again all the same. Accept any certificate only for tests. A client ID is made up when none is given; *Clean session* off lets the broker keep subscriptions and missed messages for it.\n\n" + base.NetworkHelp,
 		Icon: "server",
 		Tags: []string{"config", "mqtt", "broker"},
 	})

@@ -180,6 +180,13 @@ export interface ConfigNodeUse {
   nodes: number;
 }
 
+export interface NodeStatus {
+  fill?: string;
+  shape?: string;
+  text?: string;
+  timestamp?: string;
+}
+
 export interface ConfigNode {
   container: NodeContainer;
   nodeId: string;
@@ -189,6 +196,7 @@ export interface ConfigNode {
   usedBy: string[];
   usedIn?: ConfigNodeUse[];
   changed?: boolean;
+  status?: NodeStatus;
 }
 
 export interface MoveConfigNodeResponse {
@@ -665,13 +673,6 @@ export interface FlowStatusEvent {
   deployedAt?: string;
   revision?: string;
   error?: string;
-}
-
-export interface NodeStatus {
-  fill?: string;
-  shape?: string;
-  text?: string;
-  timestamp?: string;
 }
 
 export interface NodeStatusEvent {

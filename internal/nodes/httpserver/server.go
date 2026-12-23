@@ -55,6 +55,20 @@ type TLS struct {
 	ClientCerts string
 }
 
+// ServerConfig is the configuration of a port that speaks protocols (ALPN),
+// or anything if there are none. It reads the certificates now and again
+// every minute, and follows the policy's lowest TLS version.
+func (t TLS) ServerConfig(protocols ...string) (*tls.Config, error) {
+	material := &tlsMaterial{settings: t, protocols: protocols}
+	if _, err := material.config(); err != nil {
+		return nil, err
+	}
+	return &tls.Config{
+		MinVersion:         policy().minTLS(),
+		GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) { return material.config() },
+	}, nil
+}
+
 // Listener says where endpoints listen and what applies to all requests
 // there. Listeners of several flows can name the same address and port:
 // they share the port if their TLS settings are the same, everything else
@@ -192,13 +206,9 @@ func open(l *Listener, key string) (*server, error) {
 	s := &server{key: key, transport: transportOf(l)}
 	var tlsConfig *tls.Config
 	if l.TLS != nil {
-		material := &tlsMaterial{settings: *l.TLS}
-		if _, err := material.config(); err != nil {
+		var err error
+		if tlsConfig, err = l.TLS.ServerConfig("http/1.1"); err != nil { // WebSocket upgrades need it
 			return nil, err
-		}
-		tlsConfig = &tls.Config{
-			MinVersion:         policy().minTLS(),
-			GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) { return material.config() },
 		}
 	}
 	ln, err := net.Listen("tcp", key)
@@ -235,7 +245,8 @@ func (debugLog) Write(p []byte) (int, error) {
 // tlsMaterial keeps the loaded certificates and reads them again when they
 // get old. A failed reload keeps the ones that work.
 type tlsMaterial struct {
-	settings TLS
+	settings  TLS
+	protocols []string
 
 	mu     sync.Mutex
 	loaded *tls.Config
@@ -253,7 +264,7 @@ func (m *tlsMaterial) config() (*tls.Config, error) {
 		if m.loaded == nil {
 			return nil, err
 		}
-		slog.Warn("http endpoints: certificates could not be read again, the old ones stay in use", "err", err)
+		slog.Warn("certificates of a port could not be read again, the old ones stay in use", "err", err)
 		fresh = m.loaded
 	}
 	m.loaded, m.at = fresh, time.Now()
@@ -271,7 +282,7 @@ func (m *tlsMaterial) load() (*tls.Config, error) {
 	cfg := &tls.Config{
 		Certificates: from.Certificates,
 		MinVersion:   policy().minTLS(),
-		NextProtos:   []string{"http/1.1"}, // WebSocket upgrades need it
+		NextProtos:   m.protocols,
 	}
 	if m.settings.ClientCerts == ClientCertsOff {
 		return cfg, nil

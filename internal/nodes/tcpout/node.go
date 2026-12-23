@@ -17,8 +17,8 @@ import (
 	"net"
 	"time"
 
-	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
@@ -28,6 +28,8 @@ const dialTimeout = 10 * time.Second
 type Node struct {
 	Host string
 	Port int
+	// TLS is the ID of a tls-config node; empty: not encrypted.
+	TLS string
 }
 
 // Start implements registry.Starter: a target flows may not connect to
@@ -48,7 +50,8 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 		return fmt.Errorf("tcp out: %w", err)
 	}
 
-	conn, err := hostguard.Dial(ctx, net.Dialer{Timeout: dialTimeout}, "tcp", base.Address(n.Host, n.Port))
+	rt, _ := registry.RuntimeFromContext(ctx)
+	conn, err := tlsconfig.Dial(ctx, rt, n.TLS, net.Dialer{Timeout: dialTimeout}, base.Address(n.Host, n.Port))
 	if err != nil {
 		return fmt.Errorf("tcp out: %w", wrapCtxErr(ctx, err))
 	}
@@ -62,6 +65,11 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 
 	if _, err := conn.Write(data); err != nil {
 		return fmt.Errorf("tcp out: %w", wrapCtxErr(ctx, err))
+	}
+	if secure, ok := conn.(*tlsconfig.Conn); ok {
+		if err := secure.Confirm(); err != nil {
+			return fmt.Errorf("tcp out: %w", wrapCtxErr(ctx, err))
+		}
 	}
 	out.Send(0, msg)
 	return nil
@@ -96,6 +104,7 @@ func (n *Node) SetConfig(config map[string]any) error {
 	if v, ok := config["port"].(float64); ok {
 		n.Port = int(v)
 	}
+	n.TLS, _ = config["tls"].(string)
 	return n.Validate()
 }
 
@@ -132,10 +141,11 @@ func init() {
 					Order:  2,
 					Widget: "number",
 				},
+				"tls": tlsconfig.Property(3),
 			},
 			Required: []string{"host", "port"},
 		},
-		Help: "**Sends `msg.payload` over a TCP connection** to the given host and port.\n\n" + base.NetworkHelp,
+		Help: "**Sends `msg.payload` over a TCP connection** to the given host and port, encrypted if a *TLS configuration* is chosen.\n\n" + base.NetworkHelp,
 		Icon: "cable",
 		Tags: []string{"network", "tcp", "client"},
 	})

@@ -12,8 +12,8 @@ import (
 	"net"
 	"time"
 
-	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
@@ -30,6 +30,8 @@ type Node struct {
 	// Datatype is "buffer" (default: msg.payload is []byte) or "utf8"
 	// (msg.payload is a string) for the reply.
 	Datatype string
+	// TLS is the ID of a tls-config node; empty: not encrypted.
+	TLS string
 }
 
 // Start implements registry.Starter: a target flows may not connect to
@@ -67,8 +69,9 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 		deadline = d
 	}
 
+	rt, _ := registry.RuntimeFromContext(ctx)
 	registry.AllowNext(ctx) // other requests need not wait for this answer
-	conn, err := hostguard.Dial(ctx, net.Dialer{Deadline: deadline}, "tcp", base.Address(n.Host, n.Port))
+	conn, err := tlsconfig.Dial(ctx, rt, n.TLS, net.Dialer{Deadline: deadline}, base.Address(n.Host, n.Port))
 	if err != nil {
 		return fmt.Errorf("tcp request: %w", wrapCtxErr(ctx, err))
 	}
@@ -80,8 +83,8 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 	if _, err := conn.Write(data); err != nil {
 		return fmt.Errorf("tcp request: %w", wrapCtxErr(ctx, err))
 	}
-	if tcpConn, ok := conn.(*net.TCPConn); ok {
-		tcpConn.CloseWrite()
+	if half, ok := conn.(interface{ CloseWrite() error }); ok {
+		_ = half.CloseWrite()
 	}
 
 	reply, err := io.ReadAll(io.LimitReader(conn, maxReplyBytes))
@@ -132,6 +135,7 @@ func (n *Node) SetConfig(config map[string]any) error {
 	if v, ok := config["port"].(float64); ok {
 		n.Port = int(v)
 	}
+	n.TLS, _ = config["tls"].(string)
 	if v, ok := config["timeoutMs"].(float64); ok {
 		n.TimeoutMs = int64(v)
 	}
@@ -192,10 +196,11 @@ func init() {
 					Widget:  "duration",
 					Unit:    "ms",
 				},
+				"tls": tlsconfig.Property(5),
 			},
 			Required: []string{"host", "port"},
 		},
-		Help: "**Sends `msg.payload` over TCP and waits for the reply**, which becomes the outgoing `msg.payload`.\n\n" + base.NetworkHelp,
+		Help: "**Sends `msg.payload` over TCP and waits for the reply**, which becomes the outgoing `msg.payload`. With a *TLS configuration* the connection is encrypted; a reply that breaks off without the end TLS prescribes is an error, since a part may be missing.\n\n" + base.NetworkHelp,
 		Icon: "arrow-left-right",
 		Tags: []string{"network", "tcp", "request"},
 	})

@@ -34,7 +34,7 @@ type SearchResponse struct {
 // ConfigNode is one config node (GET /api/config-nodes) with the IDs of
 // the nodes that use it: in the same flow or subflow, for a shared one
 // anywhere (UsedIn says where). Changed means that a shared one was edited
-// since it was deployed.
+// since it was deployed. Status is what the running node shows.
 type ConfigNode struct {
 	Container NodeContainer `json:"container"`
 	NodeID    string        `json:"nodeId"`
@@ -45,6 +45,7 @@ type ConfigNode struct {
 
 	UsedIn  []ConfigNodeUse `json:"usedIn,omitempty"`
 	Changed bool            `json:"changed,omitempty"`
+	Status  *NodeStatus     `json:"status,omitempty"`
 }
 
 // ConfigNodeUse counts the nodes in a flow or subflow, or among the shared
@@ -112,6 +113,10 @@ func ConfigNodesToWire(nodes []engine.ConfigNodeInfo) []ConfigNode {
 		out[i] = ConfigNode{
 			Container: ContainerToWire(n.Container), NodeID: n.Node.ID, Type: n.Node.Type, Name: n.Node.Name,
 			Disabled: n.Node.Disabled, UsedBy: append([]string{}, n.UsedBy...), Changed: n.Changed,
+		}
+		if n.Status != nil {
+			status := NodeStatusToWire(*n.Status)
+			out[i].Status = &status
 		}
 		for _, use := range n.UsedIn {
 			out[i].UsedIn = append(out[i].UsedIn, ConfigNodeUse{Container: ContainerToWire(use.Container), Nodes: use.Nodes})

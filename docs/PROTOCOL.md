@@ -50,7 +50,7 @@ the server log).
 | `DELETE /api/subflows/{id}` | – | `{status: "deleted", subflowId}` | `409` while a flow or another subflow places it |
 | `GET /api/links` | – | `LinkTarget[]` (`flowId`, `flowName`, `nodeId`, `name?`) | the `link in` nodes at the top level of every flow (deployed or not), sorted by flow and node name; the editor's link pickers offer those of other flows as `flowId:nodeId` |
 | `GET /api/search?q=` | – | `SearchResponse` | nodes of every flow and subflow that match, see [Search](#search); at most 200 hits, `more` says that there are others |
-| `GET /api/config-nodes` | – | `ConfigNode[]` | the config nodes (category `config`) of every flow and subflow and the shared ones, with the IDs of the nodes that use them (`usedBy`); see [Shared config nodes](#shared-config-nodes) for `usedIn` and `changed` |
+| `GET /api/config-nodes` | – | `ConfigNode[]` | the config nodes (category `config`) of every flow and subflow and the shared ones, with the IDs of the nodes that use them (`usedBy`); see [Shared config nodes](#shared-config-nodes) for `usedIn` and `changed`. `status` is what a running node shows, e.g. how long the certificates of a `tls-config` are valid; nodes in subflows have none |
 | `POST /api/flows/{id}/nodes/{node}/shared` | – | `MoveConfigNodeResponse {flow, shared}` | makes a config node of the flow a shared one, see [Shared config nodes](#shared-config-nodes); `422` for a node of another kind, `409` if a different shared node has its ID |
 | `DELETE /api/flows/{id}/nodes/{node}/shared` | – | `MoveConfigNodeResponse {flow, shared}` | gives a shared config node to this flow alone; `409` while anything else uses it |
 | `GET /api/flows/{id}/deployed` | – | `DeployedFlow` | the definition a running flow was deployed with, to compare it with the draft. Secrets are masked, so `changedSecrets` lists per node the secret properties that differ; `changedSubflows` are subflows edited since. `409` when the flow does not run |
@@ -622,6 +622,7 @@ over the limit the answer is `429` with `Retry-After: 1`.
 | `gored_flow_queued_messages` | `flow` | messages waiting in a running flow |
 | `gored_messages_dropped_total` | – | all lost messages since the server started, also those discarded when a flow stopped |
 | `gored_http_requests_refused_total` | `flow`, `node`, `type`, `reason` | requests refused before they reached a flow |
+| `gored_certificate_expiry_timestamp_seconds` | `flow`, `node`, `kind` (`certificate`, `ca`) | when the certificates of a running `tls-config` end, in seconds since the epoch; alert on `… - time() < 14 * 86400` |
 | `gored_events_dropped_total` | – | runtime events dropped because the event queue was full |
 | `gored_websocket_clients` | – | connected editor clients |
 | `go_goroutines`, `process_start_time_seconds` | – | process health |
@@ -731,14 +732,14 @@ the file and the secret for a Node-RED export.
 | node `x`, `y` (center) | `position` (top-left, `x - 70`, `y - 15`); the export adds the offset back |
 | `wires[i][j]` | a connection from output port `i` to the target's `input`; port `0` is `output`, a switch's and a function's ports are `"0"`, `"1"`, … |
 | `d: true` | `disabled: true` |
-| config nodes (`mqtt-broker`, `tls-config`, `websocket-listener`, `websocket-client`, `http proxy`, anything without `wires`) | without `z` a [shared config node](#shared-config-nodes); with the `z` of a tab or subflow a node of that flow or subflow, copied into others that reference it (`broker`, `server`, `tls`, `proxy`). The export writes `z` accordingly, and leaves it out for one that several tabs have a copy of. `global-config` (global environment variables) is not imported. `listener`, `auth`, `roles`, `subjectParam` and `schema` of `http in` and `websocket-listener` and the nodes they name are kept in both directions, as are the login profile, repeating and paging of `http request`, which has no login in Node-RED if it used a profile. **Node-RED ignores them: an endpoint exported to Node-RED is open there** |
+| config nodes (`mqtt-broker`, `tls-config`, `websocket-listener`, `websocket-client`, `http proxy`, anything without `wires`) | without `z` a [shared config node](#shared-config-nodes); with the `z` of a tab or subflow a node of that flow or subflow, copied into others that reference it (`broker`, `server`, `tls`, `proxy`). The export writes `z` accordingly, and leaves it out for one that several tabs have a copy of. `global-config` (global environment variables) is not imported. `listener`, `auth`, `roles`, `subjectParam` and `schema` of `http in` and `websocket-listener` and the nodes they name are kept in both directions, as are the login profile, repeating and paging of `http request`, which has no login in Node-RED if it used a profile, and `clientCerts` of `tcp in`. **Node-RED ignores them: an endpoint exported to Node-RED is open there, and a `tcp in` accepts clients without a certificate** |
 | `subflow` | a `Subflow` with a fresh id `sf-<uuid>` (`name`, `info` → description, `category`, `color`, `icon`, `env`, `outputLabels` → output labels); its nodes (`z` = the subflow id) become the subflow's nodes; `in[0].wires` become connections from `$in`, `out[k].wires` connections to `$out` port `k` (a wire from the subflow's own id is `$in` → `$out`). A second input and the status output are dropped with a warning |
 | `subflow:<id>` | an instance node of type `subflow:<new id>`; `env` → `config.env`; output ports `"0"`, `"1"`, … |
 | `group` | a `Group` of its tab or subflow (`nodes`, `style`, `env`, `x`, `y`, `w`, `h`); members on another tab are dropped with a warning |
 | `env` entries | `EnvVar {name, type, value}`; types other than `str`, `num`, `bool`, `json`, `env` (e.g. `cred`, `jsonata`) become `str` with a warning |
 | known types (inject, debug, function, switch, change, template, delay, trigger, exec, range, rbe, batch, split, join, link in/out/call, catch, status, complete, comment, sort, csv, html, json, xml, yaml, file, file in, watch, http in/request/response, mqtt in/out, tcp in/out/request, udp in/out, websocket in/out, junction) | properties are mapped field by field (`mapping.go`), e.g. `payload`/`payloadType` → typed `payload`; value types `str`, `num`, `bool`, `json`, `bin`, `re`, `date`, `jsonata`, `env`, `msg`, `flow`, `global` carry over; inject `props` → literal values in the `payload` message and the other types (`date`, `jsonata`, `bin`, `env`, `flow`, `global`) in `props` (export writes `props` plus the legacy `payload`/`payloadType`/`topic`), switch `propertyType` `jsonata`/`env` and the `jsonata_exp` operator, split `property` → a `msg` property (default `payload`; `msg.parts.property` tells join where the parts are), join `mode: reduce` with `reduceExp`/`reduceInit`/`reduceInitType`/`reduceRight`/`reduceFixup` (manual mode becomes automatic, with a warning), sort `seqKey`/`seqKeyType` (`msg` or `jsonata`; sorting an array inside a message is not supported, with a warning), inject `repeat`/`crontab`/`once`/`onceDelay` → `repeat` (`interval`, `time` for the *at a specific time* crontab `MM HH * * days`, `between` for `*/N H1-H2 * * days`, `cron` for anything else) with `interval`/`at`/`days`/`betweenEvery`/`betweenStart`/`betweenEnd`/`crontab`/`injectOnce`/`onceDelay` (export writes the same crontab shapes, weekday ranges expanded to lists), function `func`/`outputs`/`initialize`/`finalize`/`timeout` → `code`/`outputs`/`initialize`/`finalize`/`timeout` (`libs` is dropped with a warning), switch `rules[].t/v/vt` → `operator/value{type,value}`; an unsupported switch operator stays in place so the ports keep lining up, with a warning |
 | link targets (`link out` `links`, `link call` `links[0]`) | a target on the same tab stays a node ID; a target on another tab becomes `flowId:nodeId` with the new flow ID of that tab (Node-RED IDs are global, Go-RED's per flow); a target missing from the export is kept with a warning. `link out` `mode` (`link`/`return`), `link call` `linkType` (`static`/`dynamic`) and `timeout` (seconds, default 30) carry over; the export drops the flow part again |
-| `credentials` on a node (an export made with credentials) | `mqtt-broker` `user`/`password` and `http proxy` `username`/`password` → `username`/`password`, `http request` `user`/`password` → `user`/`password`, `tls-config` `passphrase` → `passphrase` (secrets go to the credential store); the files uploaded to a TLS config (`certdata`, `keydata`, `cadata`) become `certType: "pem"` with `cert`, the secret `keyPem` and `ca` (paths set beside them are dropped with a warning), and the export gives `certdata`/`cadata` back, never the key; other credentials are dropped with a warning. `http request` `authType` (`basic`, `digest`, `bearer`; also `profile`, which only Go-RED knows) carries over; without one a user means `basic`, as in older Node-RED. The export writes the user name back as `credentials.user` (`username` for `http proxy`), never a password |
+| `credentials` on a node (an export made with credentials) | `mqtt-broker` `user`/`password` and `http proxy` `username`/`password` → `username`/`password`, `http request` `user`/`password` → `user`/`password`, `tls-config` `passphrase` → `passphrase` (secrets go to the credential store); the files uploaded to a TLS config (`certdata`, `keydata`, `cadata`) become `certType: "pem"` with `cert`, the secret `keyPem` and `ca` (paths set beside them are dropped with a warning), and the export gives `certdata`/`cadata` back, never the key; `certType` `pfx` with a path becomes `p12` and `env` stays, in both directions (an uploaded PKCS#12 file is not imported, with a warning); other credentials are dropped with a warning. `http request` `authType` (`basic`, `digest`, `bearer`; also `profile`, which only Go-RED knows) carries over; without one a user means `basic`, as in older Node-RED. The export writes the user name back as `credentials.user` (`username` for `http proxy`), never a password |
 | unknown types | kept with their raw properties (minus `id`, `type`, `z`, `x`, `y`, `wires`, `credentials`) and reported in `warnings`. All outputs are kept (ports `output`, `"1"`, `"2"`, …), and so are the config nodes that any of their text properties names; one without `wires` carries `_configNode: true` in its config and is exported as a config node again. A type that an extension provides is not unknown: its credentials are taken over too, under the names its schema has. The flow deploys: a node of an unknown type is a placeholder with the status `unknown type: <type>` that drops its messages (one warning in the debug log; Complete nodes do not fire) |
 
 Warnings are de-duplicated with a count and returned by the import; the
@@ -879,9 +880,12 @@ empty status hides the indicator. Nodes set all three themselves through
 `NodeRuntime.Status(registry.Status{Fill, Shape, Text})`; the engine passes
 them through unchanged. A Status node in the same flow emits
 `msg.status = {fill, shape, text, source: {id, type}}` as Node-RED does. Reporting nodes today: `mqtt in`
-(`connecting`, then `connected <topic>`), `http in` (`listening <METHOD>
+(`connecting`, then `connected <topic>`; red when the broker refuses the subscription or a
+connection will not come about, because of TLS, the login or `flows.network`), `http in` (`listening <METHOD>
 <path> on <addr>, <method of the profile>`; red when the endpoint is closed,
-taken or cannot listen), `tcp in` (`listening <addr>`).
+taken or cannot listen), `tcp in` (`listening <addr>`, `listening (TLS) <addr>`),
+`tls-config` (until when its certificates are valid: yellow for the last 30 days, red
+once they have ended or cannot be read).
 
 ## Endpoints of flows
 
@@ -917,6 +921,33 @@ specific endpoint answers. A `GET` endpoint also answers `HEAD`. A second
 endpoint with the same method and path on the same port is an error at its
 node, and the first keeps answering. Listeners of several flows share a port
 if their TLS settings are the same.
+
+## TLS of flows
+
+`tls` holds the ID of a `tls-config` node in `http request`, `http-login`,
+`http-listener`, `mqtt-broker`, `websocket-client`, `tcp in`, `tcp out` and
+`tcp request`. For the TCP nodes and the listener, empty means not encrypted.
+
+- `tls-config` takes its material by `certType` from `files`, `p12` (a PKCS#12
+  file in `p12`, opened with `passphrase`; certificates beside the own one are
+  sent as its chain and are the CAs to trust), `pem` or `env`. It is read for
+  every connection, by ports every minute, so a renewed certificate needs no
+  deploy.
+- `mqtt-broker` encrypts when `useTLS` is on, also for `tcp://`, `mqtt://` and
+  `ws://` addresses, or when the address says so (`mqtts://`, `wss://`, ...).
+  With `tls` the node decides on the check of the certificate, not
+  `insecureSkipVerify`.
+- At most 10 messages with QoS 2 per `mqtt-broker` wait for the broker's
+  confirmation; the others wait for their turn. Brokers limit how many are
+  open (Mosquitto to 20) and stop answering beyond that.
+- `tcp in` as a server takes `clientCerts` (`off`, `optional`, `required`) like
+  `http-listener`: checked against the CA of the `tls-config`. TLS 1.2 or
+  `httpNodes.minTLS` is the minimum. A client that has not finished the
+  handshake after 10 seconds is dropped.
+- `tcp out` waits up to half a second for the other end to refuse the
+  certificate if it asked for one: with TLS 1.3 the refusal comes after the data.
+- `tcp request` fails if the connection breaks off without the end TLS
+  prescribes, because a part of the reply may be missing.
 
 ## Requests of flows
 

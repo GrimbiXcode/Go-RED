@@ -33,8 +33,8 @@ type Subscription struct {
 	Message func(mqtt.Message)
 	// Connected is told the state of the connection, now and on changes.
 	Connected func(bool)
-	// Failed is told when the broker refuses the subscription, or the server
-	// does not let flows connect to the broker.
+	// Failed is told when the broker refuses the subscription, or when there
+	// is no connection for a reason that stays (Broker.Refused).
 	Failed func(error)
 }
 
@@ -64,7 +64,7 @@ type subscriptions struct {
 	list   []*subscriber
 	client mqtt.Client // nil while not connected
 	active map[string]byte
-	// refused is why flows may not connect to the broker.
+	// refused is why there is no connection until somebody changes something.
 	refused error
 }
 
@@ -122,7 +122,7 @@ func (s *subscriptions) connected(client mqtt.Client) {
 	s.sync(nil)
 }
 
-// refuse tells the nodes that flows may not connect to the broker. It
+// refuse tells the nodes why there will be no connection. It
 // reports whether that is new: the client tries again and again.
 func (s *subscriptions) refuse(err error) bool {
 	s.syncMu.Lock()
@@ -138,6 +138,23 @@ func (s *subscriptions) refuse(err error) bool {
 		}
 	}
 	return first
+}
+
+// absent forgets a refusal: now the broker just is not there, as while it
+// restarts.
+func (s *subscriptions) absent() {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	s.mu.Lock()
+	before := s.refused
+	s.refused = nil
+	list := append([]*subscriber(nil), s.list...)
+	s.mu.Unlock()
+	if before != nil {
+		for _, n := range list {
+			n.Connected(false)
+		}
+	}
 }
 
 func (s *subscriptions) refusal() error {

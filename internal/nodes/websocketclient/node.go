@@ -9,6 +9,7 @@ package websocketclient
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/gorilla/websocket"
 )
@@ -30,6 +32,9 @@ const (
 // Node holds a WebSocket-client node's configuration and connection.
 type Node struct {
 	URL string
+	// TLS is the ID of a tls-config node for wss:// connections.
+	TLS string
+	rt  *registry.NodeRuntime
 
 	onMessage base.Handlers[func(data []byte, isText bool)]
 
@@ -77,7 +82,12 @@ func (n *Node) connectLoop(ctx context.Context) {
 		}
 
 		stopCloseOnCancel = nil
-		conn, _, err := dialer.DialContext(ctx, n.URL, nil)
+		config, err := n.tlsConfig()
+		var conn *websocket.Conn
+		if err == nil {
+			dialer.TLSClientConfig = config
+			conn, _, err = dialer.DialContext(ctx, n.URL, nil)
+		}
 		if stopCloseOnCancel != nil {
 			stopCloseOnCancel()
 		}
@@ -115,10 +125,18 @@ func (n *Node) connectLoop(ctx context.Context) {
 	}
 }
 
+// tlsConfig is read for every connection; nil without a tls-config node.
+func (n *Node) tlsConfig() (*tls.Config, error) {
+	if n.TLS == "" {
+		return nil, nil
+	}
+	return tlsconfig.Load(n.rt, n.TLS)
+}
+
 // setRefused remembers whether the server refused to let a flow connect,
 // and logs it when that begins.
 func (n *Node) setRefused(err error) {
-	if !errors.Is(err, hostguard.ErrTargetNotReleased) {
+	if !errors.Is(err, hostguard.ErrTargetNotReleased) && !tlsconfig.Failed(err) {
 		err = nil
 	}
 	n.mu.Lock()
@@ -126,12 +144,13 @@ func (n *Node) setRefused(err error) {
 	n.refused = err
 	n.mu.Unlock()
 	if err != nil && before == nil {
-		slog.Warn("websocket-client: not released to flows", "err", err)
+		slog.Warn("websocket-client: cannot connect", "err", err)
 	}
 }
 
-// Refused is why flows may not connect to the server, nil if they may or if
-// that is not known yet.
+// Refused is why there will be no connection until somebody changes
+// something: flows may not connect to the server, or the two sides do not
+// agree on TLS. Otherwise nil.
 func (n *Node) Refused() error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -253,12 +272,14 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 	if v, ok := config["url"].(string); ok {
 		n.URL = v
 	}
+	n.TLS, _ = config["tls"].(string)
 	return n.Validate()
 }
 
 // Open implements registry.Opener: it starts the background reconnect loop,
 // which Close stops.
-func (n *Node) Open(*registry.NodeRuntime) error {
+func (n *Node) Open(rt *registry.NodeRuntime) error {
+	n.rt = rt
 	ctx, cancel := context.WithCancel(context.Background())
 	n.mu.Lock()
 	n.cancel = cancel
@@ -290,6 +311,8 @@ func init() {
 					Order:       1,
 					Widget:      "text",
 				},
+				"tls": {Type: "string", Default: "", Label: "TLS configuration", Order: 2, Widget: registry.WidgetNodeSelect,
+					NodeTypes: []string{"tls-config"}, Description: "For wss:// with an own CA or client certificate"},
 			},
 			Required: []string{"url"},
 		},
