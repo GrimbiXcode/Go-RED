@@ -56,6 +56,7 @@ type fakeBroker struct {
 	client *fakeClient
 	// slots limits what is under way, if set.
 	slots chan struct{}
+	down  error
 }
 
 func (b *fakeBroker) Reserve(ctx context.Context, _ byte) (func(), error) {
@@ -72,6 +73,7 @@ func (b *fakeBroker) Reserve(ctx context.Context, _ byte) (func(), error) {
 
 func (b *fakeBroker) Client() mqtt.Client                      { return b.client }
 func (b *fakeBroker) Refused() error                           { return nil }
+func (b *fakeBroker) Ready(context.Context) error              { return b.down }
 func (b *fakeBroker) Subscribe(mqttbroker.Subscription) func() { return func() {} }
 
 func (b *fakeBroker) SetConfig(map[string]any) error { return nil }
@@ -160,6 +162,16 @@ func TestNode_Receive_PublishError(t *testing.T) {
 	n := &Node{Broker: "b1", Topic: "t"}
 	_, err := nodetest.Single(t, ctx, n, registry.Msg{"payload": "x"})
 	assert.Error(t, err)
+}
+
+func TestNode_Receive_WithoutAConnectionNothingIsSent(t *testing.T) {
+	fc := &fakeClient{}
+	ctx := runtimeWithBroker(&fakeBroker{client: fc, down: mqttbroker.ErrNotConnected})
+
+	msg, err := nodetest.Single(t, ctx, &Node{Broker: "b1", Topic: "t"}, registry.Msg{"payload": "x"})
+	assert.ErrorIs(t, err, mqttbroker.ErrNotConnected)
+	assert.Nil(t, msg)
+	assert.Nil(t, fc.publishedData)
 }
 
 type assertErr struct{}

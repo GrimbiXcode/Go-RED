@@ -25,6 +25,7 @@ type fakeBroker struct {
 func (b *fakeBroker) Client() mqtt.Client { return nil }
 
 func (b *fakeBroker) Refused() error                                { return nil }
+func (b *fakeBroker) Ready(context.Context) error                   { return nil }
 func (b *fakeBroker) Reserve(context.Context, byte) (func(), error) { return func() {}, nil }
 func (b *fakeBroker) Subscribe(sub mqttbroker.Subscription) func() {
 	b.mu.Lock()

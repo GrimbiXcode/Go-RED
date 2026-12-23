@@ -978,6 +978,9 @@ if their TLS settings are the same.
   `ws://` addresses, or when the address says so (`mqtts://`, `wss://`, ...).
   With `tls` the node decides on the check of the certificate, not
   `insecureSkipVerify`.
+- `mqtt out` publishes only over an open connection. It waits up to 10 seconds
+  for one, counted from its loss, and then fails; a message that failed this
+  way was not sent and is not sent later.
 - At most 10 messages with QoS 2 per `mqtt-broker` wait for the broker's
   confirmation; the others wait for their turn. Brokers limit how many are
   open (Mosquitto to 20) and stop answering beyond that.
@@ -1005,7 +1008,8 @@ with 408, 429, 502, 503 or 504. `retryDelayMs` is the first wait; it doubles up
 to a minute, and `Retry-After` can make it longer, but not above that. POST and
 PATCH are repeated only if they never left or got a 429, unless `retryAll`.
 `timeoutMs` is for each try. After the last one the flow gets the answer, or
-the error if there was none.
+the error if there was none. With `senderr` an answer other than 2xx is an
+error, too, as in Node-RED.
 
 `paging` fetches further pages: `link` (header `Link`, `rel="next"`), `url`
 (address at `pageNext` in the answer), `token` (value at `pageNext`, sent as the
