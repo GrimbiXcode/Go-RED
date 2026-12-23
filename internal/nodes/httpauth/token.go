@@ -177,7 +177,8 @@ func (t *tokenChecker) check(ctx context.Context, raw string) (*httpserver.Ident
 	if err := standard.ValidateWithLeeway(expected, clockLeeway); err != nil {
 		return nil, httpserver.Denied(err.Error())
 	}
-	return &httpserver.Identity{Subject: standard.Subject, Scopes: scopesOf(claims), Claims: claims}, nil
+	return &httpserver.Identity{Subject: standard.Subject, Scopes: scopesOf(claims), Claims: claims,
+		Expires: standard.Expiry.Time().Add(clockLeeway)}, nil
 }
 
 // scopesOf collects what the usual login services call scopes, roles and

@@ -141,6 +141,17 @@ func (n *Node) Authenticate(ctx context.Context, r *httpserver.Request) (*httpse
 	return nil, httpserver.Denied("unknown method")
 }
 
+// Recheck implements httpserver.Profile. Only a token can lose its worth
+// while the profile stays as it is, when the login service takes its key
+// back; Identity.Expires covers the rest.
+func (n *Node) Recheck(ctx context.Context, r *httpserver.Request) error {
+	if n.method != MethodJWT {
+		return nil
+	}
+	_, err := n.Authenticate(ctx, r)
+	return err
+}
+
 func bearer(r *http.Request) string {
 	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !strings.EqualFold(scheme, "Bearer") {
@@ -217,6 +228,7 @@ func (n *Node) certificate(r *http.Request) (*httpserver.Identity, error) {
 		subject = names[i]
 	}
 	id := n.identity(subject)
+	id.Expires = cert.NotAfter
 	all := make([]interface{}, len(names))
 	for i, name := range names {
 		all[i] = name

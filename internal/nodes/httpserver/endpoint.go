@@ -23,6 +23,22 @@ type Identity struct {
 	Subject string // user, key name, certificate name; may be empty
 	Scopes  []string
 	Claims  map[string]any
+	// Expires is when the credentials end; zero if they do not.
+	Expires time.Time
+}
+
+// Msg is the identity as the flow gets it, msg.auth. claims is there for
+// tokens and certificates only.
+func (id *Identity) Msg() map[string]interface{} {
+	scopes := make([]interface{}, len(id.Scopes))
+	for i, s := range id.Scopes {
+		scopes[i] = s
+	}
+	out := map[string]interface{}{"method": id.Method, "subject": id.Subject, "scopes": scopes}
+	if id.Claims != nil {
+		out["claims"] = registry.CloneValue(id.Claims)
+	}
+	return out
 }
 
 // Request is a request on its way through the checks to the endpoint.
@@ -67,6 +83,10 @@ type Profile interface {
 	// Authenticate finds out who made the request. A *Refusal says what to
 	// answer, any other error reads as Denied.
 	Authenticate(ctx context.Context, r *Request) (*Identity, error)
+	// Recheck looks again at the credentials of a request that Authenticate
+	// accepted and whose connection is still open. What cannot change
+	// without a deploy needs no look.
+	Recheck(ctx context.Context, r *Request) error
 	// Allow counts the request against the profile's rate limit.
 	Allow(key string) bool
 	// Challenge is the WWW-Authenticate header of a 401, or empty.
@@ -273,6 +293,33 @@ func (m *Mounted) check(r *Request) *Refusal {
 	return nil
 }
 
+// Recheck reports whether a connection that stays open may go on: nil, or
+// why not. It does not count against the rate limit. A login service that
+// cannot be reached just now ends nothing, but expired credentials do.
+func (r *Request) Recheck(ctx context.Context) *Refusal {
+	if r.Identity == nil {
+		return nil
+	}
+	if end := r.Identity.Expires; !end.IsZero() && !time.Now().Before(end) {
+		return Denied(fmt.Sprintf("the credentials of %q have expired", r.Identity.Subject))
+	}
+	err := r.m.ep.Profile.Recheck(ctx, r)
+	if err == nil {
+		return nil
+	}
+	var refusal *Refusal
+	if !errors.As(err, &refusal) {
+		refusal = Denied(err.Error())
+	}
+	if refusal.Reason == ReasonUnavailable {
+		return nil
+	}
+	return refusal
+}
+
+// MaxBody is how much a client may send at once.
+func (r *Request) MaxBody() int64 { return r.m.maxBody }
+
 // Body returns the whole body. The error is always a *Refusal.
 func (r *Request) Body() ([]byte, error) {
 	if r.read || r.Request.Body == nil || r.Request.Body == http.NoBody {
@@ -318,6 +365,9 @@ func (r *Request) FlowHeaders() http.Header {
 
 // CountRefusal records that the endpoint itself refused the body.
 func (r *Request) CountRefusal(detail string) { r.m.refused(ReasonBody, r.Client, detail) }
+
+// CountEnd records that the endpoint ended an open connection.
+func (r *Request) CountEnd(refusal *Refusal) { r.m.refused(refusal.Reason, r.Client, refusal.Detail) }
 
 // RefuseBody answers a request whose body the endpoint does not take.
 func (r *Request) RefuseBody(status int, detail string) {

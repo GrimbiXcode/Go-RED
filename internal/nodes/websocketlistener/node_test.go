@@ -49,7 +49,7 @@ func TestNode_UpgradeAndEcho(t *testing.T) {
 	var mu sync.Mutex
 	var received [][]byte
 	got := make(chan struct{}, 1)
-	n.OnMessage(func(data []byte, isText bool) {
+	n.OnMessage(func(_ *Client, data []byte, isText bool) {
 		mu.Lock()
 		received = append(received, data)
 		mu.Unlock()

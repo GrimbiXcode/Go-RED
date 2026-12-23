@@ -106,7 +106,7 @@ func (n *Node) handle(flowCtx context.Context, out registry.Output, w http.Respo
 	}
 	msg := registry.Msg{"payload": payload, "req": req, KeyResponseHandle: handle}
 	if id := r.Identity; id != nil {
-		msg["auth"] = authToMap(id)
+		msg["auth"] = id.Msg()
 	}
 	timeout := time.Duration(n.ResponseTimeoutMs) * time.Millisecond
 	if timeout <= 0 {
@@ -136,19 +136,6 @@ func (n *Node) handle(flowCtx context.Context, out registry.Output, w http.Respo
 		// writing to a dead connection.
 		handle.Write(http.StatusServiceUnavailable, nil, nil)
 	}
-}
-
-// authToMap is msg.auth. claims is there for tokens and certificates only.
-func authToMap(id *httpserver.Identity) map[string]interface{} {
-	scopes := make([]interface{}, len(id.Scopes))
-	for i, s := range id.Scopes {
-		scopes[i] = s
-	}
-	out := map[string]interface{}{"method": id.Method, "subject": id.Subject, "scopes": scopes}
-	if id.Claims != nil {
-		out["claims"] = registry.CloneValue(id.Claims)
-	}
-	return out
 }
 
 func headerToMap(h http.Header) map[string]interface{} {
@@ -247,19 +234,10 @@ func init() {
 					Widget:      "text",
 					Placeholder: "/users/:id",
 				},
-				"listener": httpserver.ListenerProperty(3),
-				"auth":     httpserver.AuthProperty(4),
-				"roles":    httpserver.RolesProperty(5),
-				"subjectParam": {
-					Type:        "string",
-					Default:     "",
-					Label:       "Caller must be",
-					Placeholder: ":id",
-					Group:       "Access",
-					Order:       6,
-					Widget:      "text",
-					Description: "Path parameter that holds the caller's name",
-				},
+				"listener":     httpserver.ListenerProperty(3),
+				"auth":         httpserver.AuthProperty(4),
+				"roles":        httpserver.RolesProperty(5),
+				"subjectParam": httpserver.SubjectProperty(6),
 				"upload": {
 					Type:    "boolean",
 					Default: false,

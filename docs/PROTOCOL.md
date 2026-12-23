@@ -686,8 +686,10 @@ context to the flow with most of the tab's nodes (from the installation's
 (also the nodes inside subflow instances) is listed as skipped.
 
 Flows are persisted one file per flow under `<dataDir>/flows/<id>.json`:
-the flow's JSON object plus a top-level `schemaVersion` (currently 7; files
-without it count as version 1 and are migrated on load). Version 6 moved
+the flow's JSON object plus a top-level `schemaVersion` (currently 8; files
+without it count as version 1 and are migrated on load). Version 8 let
+`websocket out` choose who gets a message; the migration writes `to: "all"`,
+what such nodes did before. Version 6 moved
 the inline private key of a `tls-config` with `certType: "pem"` from the
 plain `key` to the secret `keyPem` (which loading then moves into
 `credentials.json`); in the modes `files` and `env`, `key` stays the path
@@ -883,7 +885,7 @@ them through unchanged. A Status node in the same flow emits
 (`connecting`, then `connected <topic>`; red when the broker refuses the subscription or a
 connection will not come about, because of TLS, the login or `flows.network`), `http in` (`listening <METHOD>
 <path> on <addr>, <method of the profile>`; red when the endpoint is closed,
-taken or cannot listen), `tcp in` (`listening <addr>`, `listening (TLS) <addr>`),
+taken or cannot listen), `websocket-listener` and `websocket in` (how many are connected), `tcp in` (`listening <addr>`, `listening (TLS) <addr>`),
 `tls-config` (until when its certificates are valid: yellow for the last 30 days, red
 once they have ended or cannot be read).
 
@@ -913,8 +915,41 @@ The flow gets `msg.auth = {method, subject, scopes, claims?}` when the profile
 asked who is calling, `msg.req.ip`, and with `upload` the files as
 `msg.req.files` (`{fieldname, originalname, mimetype, size, buffer}`).
 `Authorization`, `Proxy-Authorization` and the profile's key header are taken
-out of `msg.req.headers`. Connections of a `websocket-listener` are checked
-when they open, not again later, and carry no `msg.auth`.
+out of `msg.req.headers`.
+
+### WebSocket endpoints
+
+`websocket in` on a `websocket-listener` sends `payload`, `isText`, `auth`
+(as above), `req: {url, query, params, ip}` and
+`_session: {type: "websocket", id, server}`. With `output: "connections"` it
+sends no messages but `payload: "connected"` or `"disconnected"`, `clients`
+(how many are connected) and `reason` (`closed by the client`,
+`connection lost`, `no answer`, `too slow or gone`, `message too large`,
+`access has ended`); clients that are there when the flow starts are reported
+as connected.
+
+`websocket out` sends to whom `to` says:
+
+| `to` | Recipients |
+|---|---|
+| `auto` (default) | the client in `msg._session`; everyone if the message does not come from a client of this listener |
+| `sender` | the client in `msg._session`, otherwise an error |
+| `subject` | every connection of the caller named by `subject` (a typed value, `msg.auth.subject` by default) |
+| `all` | everyone |
+
+A recipient that is not connected is an error; a message never goes to
+everyone instead. A client gets 10 s to accept a message, then its connection
+ends; the others do not wait for it.
+
+Open connections are looked at again every minute: the login service may have
+taken back the key of a token (its keys are fetched once an hour). A
+connection ends with close code `1008` when its token (a minute later) or
+client certificate expires, and counts as a refusal in `/metrics`. Clients are
+pinged every 25 s and dropped after 60 s without an answer. A message larger
+than the listener's body limit ends the connection with `1009`, a stopped flow
+with `1001`.
+
+### Paths
 
 Paths are literal, `:param` or end in `*` (`msg.req.params["0"]`); the most
 specific endpoint answers. A `GET` endpoint also answers `HEAD`. A second

@@ -124,7 +124,8 @@ instance lazily with `rt.GetNode(id)` inside `Receive`/`Start` and type-asserts 
 interface exported by the config package: `mqttbroker.Broker`, `tlsconfig.Provider`,
 `sqlitedb.Database`, `serialport.Port`,
 `httpproxy.Provider`; `websocketin`/`websocketout` reach `websocketlistener`/
-`websocketclient` the same way. Deploy launches `Start` goroutines without ordering, so a
+`websocketclient` the same way, the listener as the concrete type, because its clients
+have names (`SendTo`, `OnClient`, `Client.Msg`). Deploy launches `Start` goroutines without ordering, so a
 config node must be usable when `Open` (or `SetConfig`) returns: `mqttbroker` and
 `websocketclient` connect in `Open`, and they implement `Closeable`, not `Starter`.
 
