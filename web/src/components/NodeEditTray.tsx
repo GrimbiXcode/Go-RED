@@ -5,6 +5,7 @@ import type { FlowNode } from '../types/flow';
 import { getCategoryColor } from '../utils/nodeCategories';
 import { renderMarkdown } from '../utils/markdown';
 import { useFlowStore } from '../store/flowStore';
+import { useSharedStore } from '../store/sharedStore';
 import { isMissingType } from '../schema/ports';
 import { useNodeTypesStore } from '../store/nodeTypesStore';
 import type { NodePatch } from '../lib/flowDocument';
@@ -22,13 +23,21 @@ import { TEXT_LIBRARIES, TextLibrary } from './TextLibrary';
 
 export type EditTab = 'properties' | 'help';
 
+/** Whom a config node belongs to: the open flow or all flows. */
+export type NodeScope = 'flow' | 'shared';
+
 export interface NodeEditTrayProps {
   node: FlowNode;
   onClose: () => void;
-  onSave: (patch: NodePatch) => void;
+  /** `scope` is what was chosen, when there was a choice. */
+  onSave: (patch: NodePatch, scope?: NodeScope) => void;
   onDelete?: () => void;
   /** Set for a subflow instance: opens the subflow's definition. */
   onEditSubflow?: () => void;
+  /** Whom the node belongs to; shown for config nodes. Not set in a subflow, whose config nodes stay there. */
+  scope?: NodeScope;
+  /** Whether the other scope can be chosen (default). */
+  canMove?: boolean;
 }
 
 /** In which order a node handles its messages (engine.Processing). */
@@ -44,11 +53,13 @@ const tabClass = (active: boolean) =>
  * only enabled while the form is valid. Escape closes it while nothing was
  * changed.
  */
-export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }: NodeEditTrayProps) {
+export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow, scope, canMove = true }: NodeEditTrayProps) {
   const { t } = useTranslation();
   const nodeTypes = useNodeTypesStore((state) => state.nodeTypes);
   const typesLoaded = useNodeTypesStore((state) => state.serverTypes.length > 0);
-  const flow = useFlowStore((state) => state.flow);
+  const openFlow = useFlowStore((state) => state.flow);
+  const sharedFlow = useSharedStore((state) => state.flow);
+  const flow = scope === 'shared' ? sharedFlow : openFlow;
 
   const metadata = useMemo(() => nodeTypes.find((nt) => nt.type === node.type) || null, [nodeTypes, node.type]);
   const schema = metadata?.configSchema || null;
@@ -59,6 +70,7 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
   const [description, setDescription] = useState(node.description || '');
   const [disabled, setDisabled] = useState(!!node.disabled);
   const [processing, setProcessing] = useState(node.processing || '');
+  const [nextScope, setNextScope] = useState(scope);
   const [tab, setTab] = useState<EditTab>('properties');
   const [invalid, setInvalidState] = useState<Record<string, string>>({});
 
@@ -104,6 +116,7 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
       description !== (node.description || '') ||
       disabled !== !!node.disabled ||
       processing !== (node.processing || '') ||
+      nextScope !== scope ||
       (point !== null && !suggested) ||
       (typed.current && Object.keys(invalid).length > 0);
     if (!changed) onClose();
@@ -111,6 +124,8 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
 
   // A subflow instance only passes messages on to the nodes inside.
   const hasOrder = !!metadata?.inputs?.length && !node.type.startsWith('subflow:');
+
+  const hasScope = !!scope && metadata?.category === 'config';
 
   const submit = async () => {
     if (!canSave) return;
@@ -122,12 +137,12 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
         return;
       }
     }
-    onSave({ config, name: name.trim(), description: description.trim(), disabled, ...(hasOrder && { processing }) });
+    onSave({ config, name: name.trim(), description: description.trim(), disabled, ...(hasOrder && { processing }) }, hasScope ? nextScope : undefined);
   };
 
   const category = metadata?.category || 'custom';
   const color = getCategoryColor(category);
-  const context = useMemo(() => ({ flow, nodeTypes, nodeId: node.id }), [flow, nodeTypes, node.id]);
+  const context = useMemo(() => ({ flow, nodeTypes, nodeId: node.id, shared: scope === 'shared' }), [flow, nodeTypes, node.id, scope]);
   const textLibrary = TEXT_LIBRARIES[node.type];
   const JsonWidget = widgetRegistry.json;
   const helpHtml = useMemo(() => (metadata?.help ? renderMarkdown(metadata.help) : ''), [metadata?.help]);
@@ -178,6 +193,27 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
             </select>
             <p id="node-processing-hint" className="mt-1 text-2xs text-faint">
               {t(`config.processing.${processing || 'auto'}Hint`)}
+            </p>
+          </div>
+        )}
+        {hasScope && (
+          <div className="mt-2">
+            <label htmlFor="node-scope" className="block mb-1 text-xs font-medium text-muted">
+              {t('config.scope.label')}
+            </label>
+            <select
+              id="node-scope"
+              className={inputClass}
+              value={nextScope}
+              disabled={!canMove}
+              onChange={(event) => setNextScope(event.target.value as NodeScope)}
+              aria-describedby="node-scope-hint"
+            >
+              <option value="flow">{t('config.scope.flow')}</option>
+              <option value="shared">{t('config.scope.shared')}</option>
+            </select>
+            <p id="node-scope-hint" className="mt-1 text-2xs text-faint">
+              {t(`config.scope.${nextScope}Hint`)}
             </p>
           </div>
         )}

@@ -250,14 +250,14 @@ func TestImportNodeREDWithCredentials(t *testing.T) {
 	assert.Empty(t, resp.Warnings)
 
 	var got dto.Flow
-	decodeBody(t, do(t, h, http.MethodGet, "/api/flows/"+resp.FlowID, nil), &got)
+	decodeBody(t, do(t, h, http.MethodGet, "/api/flows/"+engine.SharedFlowID, nil), &got)
 	assert.Equal(t, registry.SecretPlaceholder, got.Nodes["b0b0b0b0b0b0b0b0"].Config["password"])
 	assert.Equal(t, "mqtt-user", got.Nodes["b0b0b0b0b0b0b0b0"].Config["username"])
 	data, err := state.OpenDataDir(dataDir)
 	require.NoError(t, err)
 	creds, _, err := state.OpenCredentialStore(data, state.CredentialOptions{Secret: "test-secret"})
 	require.NoError(t, err)
-	assert.Equal(t, "mqtt-pass", creds.Flow(resp.FlowID)["b0b0b0b0b0b0b0b0"]["password"], "the password is in the credential store")
+	assert.Equal(t, "mqtt-pass", creds.Flow(engine.SharedFlowID)["b0b0b0b0b0b0b0b0"]["password"], "the password is in the credential store")
 	assert.Equal(t, "http-pass", creds.Flow(resp.FlowID)["d2d2d2d2d2d2d2d2"]["password"])
 
 	// Without the secret: imported, without secrets, with a warning.

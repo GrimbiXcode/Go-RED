@@ -2,6 +2,8 @@ package engine
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
@@ -89,6 +91,44 @@ func (e *FlowEngine) restoreNodes(nodes map[string]*Node, old map[string]map[str
 				n.Config[field] = v
 			} else {
 				delete(n.Config, field)
+			}
+		}
+	}
+}
+
+// CarrySecrets replaces the placeholders in nodes, meant for the flow or
+// subflow with the given ID, by the value the same node (ID and type) has
+// elsewhere, unless it has one there: a config node may move between a flow
+// and the shared ones.
+func (e *FlowEngine) CarrySecrets(containerID string, nodes map[string]*Node) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	here := map[string]*Node{}
+	if def, ok := e.flows[containerID]; ok {
+		here = def.Nodes
+	} else if sf, ok := e.subflows[containerID]; ok {
+		here = sf.Nodes
+	}
+	for id, n := range nodes {
+		for _, field := range e.secretFields(n.Type) {
+			if n.Config[field] != registry.SecretPlaceholder || here[id] != nil && here[id].Type == n.Type {
+				continue
+			}
+			find := func(all map[string]*Node) bool {
+				other := all[id]
+				if other == nil || other.Type != n.Type || !isSet(other.Config[field]) {
+					return false
+				}
+				n.Config[field] = other.Config[field]
+				return true
+			}
+			if find(e.flows[SharedFlowID].Nodes) {
+				continue
+			}
+			for _, flowID := range slices.Sorted(maps.Keys(e.flows)) {
+				if find(e.flows[flowID].Nodes) {
+					break
+				}
 			}
 		}
 	}

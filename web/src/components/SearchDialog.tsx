@@ -5,6 +5,7 @@ import { errorMessage } from '../utils/errors';
 import { useFlowStore } from '../store/flowStore';
 import { useNodeTypesStore } from '../store/nodeTypesStore';
 import type { NodeContainer, SearchResponse } from '../types/generated';
+import { containerName } from '../lib/configNodes';
 import { inputClass } from './config/types';
 import { Dialog } from './Dialog';
 
@@ -95,7 +96,7 @@ export function SearchDialog({ initialQuery, onClose, onPick }: SearchDialogProp
                   <span className={`text-sm truncate ${hit.disabled ? 'text-faint line-through' : 'text-fg'}`}>{hit.name || typeName}</span>
                   <span className="text-2xs text-faint shrink-0">{typeName}</span>
                   <span className="ml-auto text-2xs text-muted truncate">
-                    {hit.container.kind === 'subflow' ? t('search.inSubflow', { name: hit.container.name }) : hit.container.name}
+                    {containerName(hit.container)}
                   </span>
                 </div>
                 {hit.property && (

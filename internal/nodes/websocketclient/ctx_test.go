@@ -32,6 +32,7 @@ func TestNode_Close_InterruptsPendingHandshake(t *testing.T) {
 	require.NoError(t, n.SetConfig(map[string]interface{}{
 		"url": "ws://127.0.0.1:" + strconv.Itoa(addr.Port) + "/stall",
 	}))
+	require.NoError(t, n.Open(nil))
 
 	var serverSide net.Conn
 	select {

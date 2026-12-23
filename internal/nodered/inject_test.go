@@ -1,9 +1,12 @@
 package nodered
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/GrimbiXcode/Go-RED/internal/engine"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -79,12 +82,12 @@ func TestImportCredentials(t *testing.T) {
 		return
 	}
 	flow := result.Flows[0]
-	assert.Equal(t, "u", flow.Nodes["b"].Config["username"])
-	assert.Equal(t, "pw", flow.Nodes["b"].Config["password"])
+	assert.Equal(t, "u", result.Shared["b"].Config["username"])
+	assert.Equal(t, "pw", result.Shared["b"].Config["password"])
 	assert.NotContains(t, flow.Nodes["x"].Config, "credentials", "unknown credentials are not kept in the clear")
 	assert.Contains(t, strings.Join(result.Warnings, "\n"), `credential "token"`)
 
-	exported := Export(flow, nil)
+	exported := Export(flow, nil, []*engine.Node{result.Shared["b"]})
 	for _, n := range exported {
 		if n["id"] == "b" {
 			assert.Equal(t, map[string]interface{}{"user": "u"}, n["credentials"])
@@ -105,7 +108,7 @@ func TestImportHTTPRequestAndTLSCredentials(t *testing.T) {
 	result, err := Import([]byte(data))
 	require.NoError(t, err)
 	flow := result.Flows[0]
-	assert.Equal(t, "pp", flow.Nodes["tls"].Config["passphrase"])
+	assert.Equal(t, "pp", result.Shared["tls"].Config["passphrase"])
 	h1 := flow.Nodes["h1"].Config
 	assert.Equal(t, "digest", h1["authType"])
 	assert.Equal(t, "u", h1["user"])
@@ -116,7 +119,7 @@ func TestImportHTTPRequestAndTLSCredentials(t *testing.T) {
 	assert.Equal(t, "none", flow.Nodes["h4"].Config["authType"])
 	assert.Empty(t, result.Warnings)
 
-	for _, n := range Export(flow, nil) {
+	for _, n := range Export(flow, nil, slices.Collect(maps.Values(result.Shared))) {
 		switch n["id"] {
 		case "h1":
 			assert.Equal(t, "digest", n["authType"])
@@ -147,19 +150,19 @@ func TestImportTLSUploadedFiles(t *testing.T) {
 	result, err := Import([]byte(data))
 	require.NoError(t, err)
 	flow := result.Flows[0]
-	up := flow.Nodes["up"].Config
+	up := result.Shared["up"].Config
 	assert.Equal(t, "pem", up["certType"])
 	assert.Equal(t, "CERT", up["cert"])
 	assert.Equal(t, "KEY", up["keyPem"])
 	assert.Equal(t, "CA", up["ca"])
 	assert.NotContains(t, up, "key")
-	assert.Equal(t, "pem", flow.Nodes["mix"].Config["certType"])
-	assert.Equal(t, "files", flow.Nodes["files"].Config["certType"])
-	assert.Equal(t, "/k.pem", flow.Nodes["files"].Config["key"])
+	assert.Equal(t, "pem", result.Shared["mix"].Config["certType"])
+	assert.Equal(t, "files", result.Shared["files"].Config["certType"])
+	assert.Equal(t, "/k.pem", result.Shared["files"].Config["key"])
 	require.Len(t, result.Warnings, 1)
 	assert.Contains(t, result.Warnings[0], "mixed")
 
-	for _, n := range Export(flow, nil) {
+	for _, n := range Export(flow, nil, slices.Collect(maps.Values(result.Shared))) {
 		switch n["id"] {
 		case "up":
 			assert.Equal(t, map[string]interface{}{"certdata": "CERT", "cadata": "CA"}, n["credentials"])

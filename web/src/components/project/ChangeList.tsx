@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { dashboardTitle, itemFile, POINTS_FILE, type Comparison } from '../../lib/versionDiff';
+import { containerName } from '../../lib/configNodes';
 import { HOME_DASHBOARD } from '../../lib/points';
 import type { RestoreKind } from '../../store/projectStore';
 import { KindBadge } from '../DiffChange';
@@ -47,7 +48,7 @@ export function ChangeList({ comparison, action, skipped, onSkip, focus }: Chang
       {items.map((item) => {
         const file = itemFile(item.kind, item.id);
         const Chevron = open === file ? ChevronDown : ChevronRight;
-        const name = item.kind === 'subflow' ? t('search.inSubflow', { name: item.name }) : item.name;
+        const name = containerName(item);
         return (
           <li key={file} className="border-b border-line" data-testid="version-item">
             <div className={row}>
@@ -61,7 +62,7 @@ export function ChangeList({ comparison, action, skipped, onSkip, focus }: Chang
                 <span className="truncate">{name}</span>
                 <KindBadge kind={item.change} />
               </button>
-              {action?.(item.kind, item.id, item.name)}
+              {action?.(item.kind, item.id, item.name || name)}
             </div>
             {open === file && <FlowComparison item={item} as={as} onChange={setAs} />}
           </li>

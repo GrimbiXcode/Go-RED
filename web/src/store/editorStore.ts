@@ -16,6 +16,8 @@ interface EditorState {
   selectedNodeIds: string[];
   /** Node whose configuration tray is open, if any. */
   configNodeId: string | null;
+  /** Config node of all flows (sharedStore) whose tray is open, if any. */
+  sharedConfigId: string | null;
   /** Group whose edit tray is open, if any (only one tray at a time). */
   configGroupId: string | null;
   /** Whether the open subflow's properties tray is shown. */
@@ -42,6 +44,8 @@ interface EditorState {
   setSelection: (ids: string[]) => void;
   clearSelection: () => void;
   openConfig: (nodeId: string) => void;
+  /** Opens the tray of a config node that belongs to all flows. */
+  openSharedConfig: (nodeId: string) => void;
   closeConfig: () => void;
   openGroup: (groupId: string) => void;
   setShowSubflowProperties: (show: boolean) => void;
@@ -68,10 +72,14 @@ interface EditorState {
 
 const sameIds = (a: string[], b: string[]) => a.length === b.length && a.every((id, i) => id === b[i]);
 
+/** One tray at a time. */
+const noTray = { configNodeId: null, sharedConfigId: null, configGroupId: null, showSubflowProperties: false };
+
 /** UI-only editor state: selection, open panels, dialogs. Never persisted. */
 export const useEditorStore = create<EditorState>((set) => ({
   selectedNodeIds: [],
   configNodeId: null,
+  sharedConfigId: null,
   configGroupId: null,
   showSubflowProperties: false,
   sidebarTab: 'info',
@@ -89,10 +97,11 @@ export const useEditorStore = create<EditorState>((set) => ({
   setSelection: (ids) =>
     set((state) => (sameIds(state.selectedNodeIds, ids) ? state : { selectedNodeIds: ids })),
   clearSelection: () => set((state) => (state.selectedNodeIds.length === 0 ? state : { selectedNodeIds: [] })),
-  openConfig: (nodeId) => set({ configNodeId: nodeId, configGroupId: null, showSubflowProperties: false }),
-  closeConfig: () => set({ configNodeId: null, configGroupId: null, showSubflowProperties: false }),
-  openGroup: (groupId) => set({ configNodeId: null, configGroupId: groupId, showSubflowProperties: false }),
-  setShowSubflowProperties: (show) => set({ configNodeId: null, configGroupId: null, showSubflowProperties: show }),
+  openConfig: (nodeId) => set({ ...noTray, configNodeId: nodeId }),
+  openSharedConfig: (nodeId) => set({ ...noTray, sharedConfigId: nodeId }),
+  closeConfig: () => set(noTray),
+  openGroup: (groupId) => set({ ...noTray, configGroupId: groupId }),
+  setShowSubflowProperties: (show) => set({ ...noTray, showSubflowProperties: show }),
   setSidebarTab: (tab) => set({ sidebarTab: tab }),
   toggleSidebarTab: (tab) => set((state) => ({ sidebarTab: state.sidebarTab === tab ? null : tab })),
   setShowExport: (show) => set({ showExport: show }),
@@ -109,9 +118,9 @@ export const useEditorStore = create<EditorState>((set) => ({
   clearAdd: () => set({ pendingAdd: null }),
   requestSelection: (ids) => set({ pendingSelection: ids, selectedNodeIds: ids }),
   clearPendingSelection: () => set({ pendingSelection: null }),
-  resetForFlow: () => set({ selectedNodeIds: [], configNodeId: null, configGroupId: null, showSubflowProperties: false, pendingAdd: null, pendingSelection: null }),
+  resetForFlow: () => set({ ...noTray, selectedNodeIds: [], pendingAdd: null, pendingSelection: null }),
 }));
 
-/** An edit tray is open: it holds a node, group or subflow as it was when it was opened. */
+/** An edit tray of the open document is open: it holds a node, group or subflow as it was when it was opened. */
 export const selectTrayOpen = (state: Pick<EditorState, 'configNodeId' | 'configGroupId' | 'showSubflowProperties'>) =>
   !!state.configNodeId || !!state.configGroupId || state.showSubflowProperties;

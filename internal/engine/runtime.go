@@ -54,8 +54,10 @@ type flowRuntime struct {
 	waitLogged atomic.Bool
 
 	// root is the flow's own scope; flowContext and events are its
-	// services (subflow instances have scopes of their own).
+	// services (subflow instances have scopes of their own, by prefix in
+	// scopes).
 	root        *scope
+	scopes      map[string]*scope
 	flowContext registry.ContextStore
 	events      *registry.EventBus
 
@@ -69,6 +71,7 @@ type flowRuntime struct {
 type nodeInstance struct {
 	id, local, typ, name string
 	sc                   *scope
+	config               map[string]any // as deployed
 
 	node  registry.Node
 	input registry.InputNode // nil for nodes without Receive
@@ -106,6 +109,15 @@ type nodeInstance struct {
 	lane       lane
 	topics     map[string]*lane
 	queued     int
+	// While held, messages go to backlog; next took the instance's place.
+	// The scheduler's lock guards them, too.
+	held    bool
+	backlog []registry.Msg
+	next    *nodeInstance
+
+	// lookups are the config nodes the node asked for: lookup ->
+	// *nodeInstance, nil if there was none (shared.go).
+	lookups sync.Map
 
 	fr *flowRuntime
 }
@@ -114,6 +126,10 @@ type nodeInstance struct {
 type delivery struct {
 	target *nodeInstance
 	msg    registry.Msg
+	// entered is set when target counts the execution (enter). The scheduler
+	// does so when it takes the message, so that a deploy that replaces the
+	// node waits for it and the message keeps its place.
+	entered bool
 }
 
 // nodeSpec and wireSpec are the flat graph a runtime is built from. IDs
@@ -148,8 +164,10 @@ func (e *FlowEngine) newFlowRuntime(def *Flow, subflows map[string]*Subflow) (*f
 	fr.ctx, fr.cancel = context.WithCancel(e.ctx)
 	nodes := make(map[string]*nodeInstance, len(g.nodes))
 	fr.nodeSet.Store(&nodes)
+	fr.scopes = make(map[string]*scope, len(g.scopes))
 	for _, sc := range g.scopes {
 		sc.init(e, fr)
+		fr.scopes[sc.prefix] = sc
 	}
 	fr.root = g.scopes[0]
 	fr.flowContext, fr.events = fr.root.flowContext, fr.root.events
@@ -180,7 +198,7 @@ func (fr *flowRuntime) newInstance(def *Flow, spec *nodeSpec) (*nodeInstance, er
 	if err != nil {
 		return nil, err
 	}
-	inst := &nodeInstance{id: spec.id, local: spec.local, typ: spec.typ, name: spec.name, sc: spec.sc, node: node, processing: spec.processing, fr: fr}
+	inst := &nodeInstance{id: spec.id, local: spec.local, typ: spec.typ, name: spec.name, sc: spec.sc, config: spec.config, node: node, processing: spec.processing, fr: fr}
 	inst.lane.inst = inst
 	inst.input, _ = node.(registry.InputNode)
 	inst.ctx, inst.cancel = context.WithCancel(fr.ctx)
@@ -240,8 +258,9 @@ func portIndex(ids []string, port string) int {
 
 // newNodeRuntime builds the registry.NodeRuntime of one instance.
 // The node sees its scope: its local ID, the scope's event bus and flow
-// context, Deliver within the scope, GetNode in the scope and then in the
-// enclosing ones (config nodes of the flow are usable inside a subflow).
+// context, Deliver within the scope, GetNode in the scope, then in the
+// enclosing ones (config nodes of the flow are usable inside a subflow) and
+// then among the shared nodes.
 func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, builtins map[string]string) *registry.NodeRuntime {
 	sc := inst.sc
 	return registry.NewNodeRuntime(registry.RuntimeOptions{
@@ -270,14 +289,7 @@ func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, builtin
 		Lost:     func(n int) { fr.lose(inst, n) },
 		Deliver:  func(target string, msg registry.Msg) bool { return e.deliverLink(fr, sc, target, msg) },
 		FindLink: func(nameOrID string) (string, error) { return e.findLink(fr, sc, nameOrID) },
-		GetNode: func(nodeID string) (registry.Node, bool) {
-			for s := sc; s != nil; s = s.parent {
-				if target, ok := fr.nodes()[s.prefix+nodeID]; ok {
-					return target.node, true
-				}
-			}
-			return nil, false
-		},
+		GetNode:  inst.getNode,
 		Debug: func(out registry.DebugOutput) {
 			e.recordDebug(DebugEvent{
 				FlowID:   fr.id,
@@ -511,13 +523,13 @@ func (fr *flowRuntime) startFailed(inst *nodeInstance, err error) {
 // turn lasts until the deferred completion.
 func (fr *flowRuntime) execute(d delivery, t *turn) (held bool) {
 	inst, msg := d.target, d.msg
-	if !inst.enter() {
-		fr.lose(inst, 1) // just replaced by a deploy of modified nodes
+	if !d.entered {
+		fr.passOn(d)
 		return false
 	}
 	defer inst.leave()
 	if inst.ctx.Err() != nil {
-		fr.lose(inst, 1) // the engine is stopping: the node would give up at once
+		fr.passOn(d)
 		return false
 	}
 	inst.messages.Add(1)
@@ -551,6 +563,15 @@ func (fr *flowRuntime) execute(d delivery, t *turn) (held bool) {
 		return false
 	}
 	return strict
+}
+
+// passOn handles a message whose node just ended: its successor gets it if a
+// deploy replaced the node, otherwise (the node was removed, the flow stops)
+// it is lost.
+func (fr *flowRuntime) passOn(d delivery) {
+	if !fr.sched.giveBack(d) {
+		fr.lose(d.target, 1)
+	}
 }
 
 // enter counts a Receive call; it reports false for a retired instance.

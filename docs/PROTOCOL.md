@@ -41,7 +41,7 @@ the server log).
 | `POST /api/flows/{id}/deploy[?mode=nodes]` | – | `DeployResponse {flowId, status, updatedAt?, deployedAt?, message?}` | runs a snapshot of the draft; `422` with the reason when it cannot run (or for an unknown `mode`); rate limited (`429`). `mode=nodes` restarts only the modified nodes of a running flow, see *Deploy modes* |
 | `POST /api/deploy` | `DeployRequest {mode}` | `DeployAllResponse {mode, results: DeployResponse[]}` | across flows, for the flows meant to run (status `running` or `error`): `full` restarts all of them, `flows` only those changed since their last deploy (and failed ones), `nodes` those with only their modified nodes. One result per flow; a failed one carries `message` and the flow's status; `400` for another mode; rate limited |
 | `POST /api/flows/{id}/undeploy` | – | `DeployResponse` | the definition stays, status becomes `draft` |
-| `GET /api/flows/{id}/export` | – | `Flow` plus `schemaVersion` `subflows` (every subflow it uses) and `points` (the definitions of the data points its nodes use) as a download | the import runs the flow-file migrations on it (an export without `schemaVersion` counts as version 1, a newer one is refused with `400`); `?format=node-red` returns the flow as a Node-RED `flows.json` array instead |
+| `GET /api/flows/{id}/export` | – | `Flow` plus `schemaVersion` `subflows` (every subflow it uses), `sharedNodes` (the shared config nodes it uses, without secrets) and `points` (the definitions of the data points its nodes use) as a download | the import runs the flow-file migrations on it (an export without `schemaVersion` counts as version 1, a newer one is refused with `400`); `?format=node-red` returns the flow as a Node-RED `flows.json` array instead |
 | `GET /api/subflows` | – | `Subflow[]` | every subflow definition, sorted by name |
 | `POST /api/subflows` | `Subflow` (`id` optional) | `201 Subflow` | a body without nodes, inputs and outputs gets one input and one output; `409` if the id exists, `422` if it is invalid (no name, more than one input, a connection to a missing node or output, a group listing missing members, an instance of itself, directly or through other subflows) |
 | `GET /api/subflows/{id}` | – | `Subflow` | |
@@ -50,7 +50,9 @@ the server log).
 | `DELETE /api/subflows/{id}` | – | `{status: "deleted", subflowId}` | `409` while a flow or another subflow places it |
 | `GET /api/links` | – | `LinkTarget[]` (`flowId`, `flowName`, `nodeId`, `name?`) | the `link in` nodes at the top level of every flow (deployed or not), sorted by flow and node name; the editor's link pickers offer those of other flows as `flowId:nodeId` |
 | `GET /api/search?q=` | – | `SearchResponse` | nodes of every flow and subflow that match, see [Search](#search); at most 200 hits, `more` says that there are others |
-| `GET /api/config-nodes` | – | `ConfigNode[]` | the config nodes (category `config`) of every flow and subflow, with the IDs of the nodes that use them (`usedBy`) |
+| `GET /api/config-nodes` | – | `ConfigNode[]` | the config nodes (category `config`) of every flow and subflow and the shared ones, with the IDs of the nodes that use them (`usedBy`); see [Shared config nodes](#shared-config-nodes) for `usedIn` and `changed` |
+| `POST /api/flows/{id}/nodes/{node}/shared` | – | `MoveConfigNodeResponse {flow, shared}` | makes a config node of the flow a shared one, see [Shared config nodes](#shared-config-nodes); `422` for a node of another kind, `409` if a different shared node has its ID |
+| `DELETE /api/flows/{id}/nodes/{node}/shared` | – | `MoveConfigNodeResponse {flow, shared}` | gives a shared config node to this flow alone; `409` while anything else uses it |
 | `GET /api/flows/{id}/deployed` | – | `DeployedFlow` | the definition a running flow was deployed with, to compare it with the draft. Secrets are masked, so `changedSecrets` lists per node the secret properties that differ; `changedSubflows` are subflows edited since. `409` when the flow does not run |
 | `GET /api/nodes/inject/schedule` | – | `ScheduleResponse` | the next five times an inject node fires. The query holds its schedule properties (`repeat`, `at`, `days`, `crontab`, `betweenEvery`, `betweenStart`, `betweenEnd`); times are RFC 3339 in the server's time zone. An invalid schedule answers `200` with `error` |
 | `GET /api/project` | – | `ProjectStatus` | branch, unsaved changes, branches, remote repository. See [Project](#project) |
@@ -727,7 +729,7 @@ the file and the secret for a Node-RED export.
 | node `x`, `y` (center) | `position` (top-left, `x - 70`, `y - 15`); the export adds the offset back |
 | `wires[i][j]` | a connection from output port `i` to the target's `input`; port `0` is `output`, a switch's and a function's ports are `"0"`, `"1"`, … |
 | `d: true` | `disabled: true` |
-| config nodes (`mqtt-broker`, `tls-config`, `websocket-listener`, `websocket-client`, `http proxy`, anything without `wires`) | copied into every flow whose nodes reference them (`broker`, `server`, `tls`, `proxy`); exported without `z`. `listener`, `auth`, `roles`, `subjectParam` and `schema` of `http in` and `websocket-listener` and the nodes they name are kept in both directions. **Node-RED ignores them: an endpoint exported to Node-RED is open there** |
+| config nodes (`mqtt-broker`, `tls-config`, `websocket-listener`, `websocket-client`, `http proxy`, anything without `wires`) | without `z` a [shared config node](#shared-config-nodes); with the `z` of a tab or subflow a node of that flow or subflow, copied into others that reference it (`broker`, `server`, `tls`, `proxy`). The export writes `z` accordingly, and leaves it out for one that several tabs have a copy of. `global-config` (global environment variables) is not imported. `listener`, `auth`, `roles`, `subjectParam` and `schema` of `http in` and `websocket-listener` and the nodes they name are kept in both directions. **Node-RED ignores them: an endpoint exported to Node-RED is open there** |
 | `subflow` | a `Subflow` with a fresh id `sf-<uuid>` (`name`, `info` → description, `category`, `color`, `icon`, `env`, `outputLabels` → output labels); its nodes (`z` = the subflow id) become the subflow's nodes; `in[0].wires` become connections from `$in`, `out[k].wires` connections to `$out` port `k` (a wire from the subflow's own id is `$in` → `$out`). A second input and the status output are dropped with a warning |
 | `subflow:<id>` | an instance node of type `subflow:<new id>`; `env` → `config.env`; output ports `"0"`, `"1"`, … |
 | `group` | a `Group` of its tab or subflow (`nodes`, `style`, `env`, `x`, `y`, `w`, `h`); members on another tab are dropped with a warning |
@@ -747,7 +749,12 @@ the tab, its groups and nodes; members carry `g`. The Go-RED export carries
 the same subflows as `subflows: Subflow[]`. Either import creates every
 subflow of the file under a fresh id (importing the same file twice makes
 two copies) and answers with `subflows: [{subflowId, originalId, name}]`
-next to `flows`; a Node-RED file with only subflows is a valid import.
+next to `flows`; a Node-RED file with only subflows or config nodes is a
+valid import. Both formats carry the shared config nodes the flow uses. The
+import keeps their IDs and answers with `shared: {created, kept}`: one that is
+here already (ID and type) stays as it is, with a warning if it differs, so a
+flow from the test server uses the production broker in production. If another
+type has the ID here, the imported node and what refers to it get a new one.
 
 ## Node-RED admin API
 
@@ -762,7 +769,7 @@ Flows travel as `flows.json` (converted by `internal/nodered`, see *Node-RED
 import and export*): Go-RED's flows are the tabs, in tab order; a flow that
 is not running is a tab with `disabled: true`, and a disabled tab that is
 posted is saved without running (its nodes keep their own `d`). Config
-nodes, which Go-RED copies into each flow that uses them, appear once. A
+nodes without `z` are the shared ones. A
 stored secret is never sent: the node shows `credentials.has_<field>:
 true` (`has_password`, `has_keydata`, …), and a node posted without that
 credential keeps the stored value (send `""` to clear it). Tab and subflow
@@ -775,7 +782,7 @@ updates the same flows; two IDs that collide that way are `400`.
 |---|---|---|
 | `GET /flows` | header `Node-RED-API-Version: v1` (default) or `v2` | v1: the `flows.json` array; v2: `{flows, rev}`, `rev` a hash of the flows |
 | `POST /flows` | v1: a `flows.json` array; v2: `{flows, rev}` (an array is taken too). Header `Node-RED-Deployment-Type`: `full` (default) deploys every flow, `flows` only the flows that changed or do not run, `nodes` only the changed nodes of those (Go-RED's *modified nodes* deploy), `reload` restarts the running flows and ignores the body | v1 `204`, v2 `200 {rev}`. The body replaces the whole configuration: flows and subflows it does not hold are deleted. A `rev` other than the current one is `409 {code: "version_mismatch"}`. A flow that fails to deploy is saved anyway and answered with `400 {code: "deploy_failed"}` |
-| `GET /flow/{id}` | – | `{id, label, disabled, info, nodes, configs, subflows}`: the tab's nodes, the config nodes it uses (with `z` set to it) and the subflows it places; `global` gives `{id: "global", configs: [], subflows}` (all subflows; Go-RED has no global config nodes). A browser navigation (`Accept` with `text/html` and without `application/json`) gets the editor, whose route `/flow/{id}` this is too |
+| `GET /flow/{id}` | – | `{id, label, disabled, info, nodes, configs, subflows}`: the tab's nodes, its config nodes and the subflows it places; `global` gives `{id: "global", configs, subflows}` with the shared config nodes and all subflows. A browser navigation (`Accept` with `text/html` and without `application/json`) gets the editor, whose route `/flow/{id}` this is too |
 | `POST /flow` | `{label, disabled?, info?, nodes, configs?, subflows?}` | `200 {id}`: a new flow (16 hex digits; an `id` in the body is ignored, as in Node-RED), deployed unless disabled |
 | `PUT /flow/{id}` | as `POST /flow` | `200 {id}`: the flow is replaced and redeployed (stopped if disabled); `404` for an unknown flow |
 | `DELETE /flow/{id}` | – | `204` |
@@ -991,6 +998,39 @@ config passes; the server keeps its own checks in each node's `SetConfig`
 and, for the shared rules, `registry.Schema.Validate`. A schema is checked
 for well-formedness by `registry.NodeMetadata.Check` in the node tests.
 
+## Shared config nodes
+
+A config node (category `config`: a broker, a listener, an access profile)
+belongs to one flow, or to all of them. The shared ones are the nodes of a
+flow with the reserved ID `_shared`, which always exists and always runs.
+They are read, saved, merged, deployed, compared and versioned with the
+endpoints of a flow (`/api/flows/_shared…`), secrets are masked the same way,
+and events about them carry this `flowId`. It is in no list of flows, cannot
+be deleted or undeployed, and takes only config nodes, without connections
+and groups (`422`).
+
+A reference is the node's ID, as within a flow. A node looks in its subflow,
+in its flow and then among the shared ones, so a flow's own node of the same
+ID wins. Every flow that refers to a shared node uses the same instance: one
+connection to the broker, one port. A shared node does not see the environment
+variables of a flow, only those of the server.
+
+Editing one changes nothing that runs. It takes effect with a deploy of
+`_shared`, or with the deploy of any flow that refers to it, directly or
+through another config node; `POST /api/deploy` takes `_shared` first. In
+every running flow the nodes that use a changed one restart with it, as they
+were deployed: drafts of those flows stay drafts. If a node cannot be created,
+nothing changes (`422`). When the server starts, a shared node that cannot be
+created is left out and reported in the debug log of `_shared`.
+
+In `GET /api/config-nodes` they have `container.kind` `shared`. `usedBy` then
+lists nodes of all flows, `usedIn` how many there are in which flow or
+subflow, and `changed` says that the draft does not run yet.
+
+Moving a config node (`POST`/`DELETE …/nodes/{node}/shared`) keeps its ID and
+its secrets. Config nodes of the flow that it refers to become shared with it.
+Both drafts change; the next deploy of the flow takes both over.
+
 ## Deploy modes and revisions
 
 A deploy in mode `full` (the default) stops a running flow and starts every
@@ -999,8 +1039,8 @@ changed since the last deploy are replaced: new and removed nodes, nodes
 whose type, name or config changed, and nodes whose config refers to such a
 node (a broker config node, for example), transitively. Moving a node or
 changing wires restarts nothing; wires are swapped in place. A replaced
-node stops taking messages (those on their way to it are dropped, as in a
-full deploy), its context ends, its event subscriptions are removed and it
+node stops taking messages (those waiting for it go to the new node, those
+for a removed node are lost and counted), its context ends, its event subscriptions are removed and it
 is closed; its node context stays, a removed node's is deleted. If a new
 node cannot be created nothing changes and the flow keeps running the
 previous version (`422`). A change that every node sees (the flow's name,

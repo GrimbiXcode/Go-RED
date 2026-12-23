@@ -141,7 +141,8 @@ instance map and each instance's wires are atomic pointers that senders
 read without a lock; a replaced instance is retired (no new executions,
 its own context cancelled, Start and running executions awaited, event
 subscriptions removed, Close) before the new wiring is stored and the new
-instances start. Anything outside the nodes themselves (environment,
+instances start. The scheduler holds messages for a replaced instance
+meanwhile and hands them to its successor in order. Anything outside the nodes themselves (environment,
 groups, concurrency, subflow scopes) changing means a full redeploy.
 
 ### Subflows and scopes
@@ -166,13 +167,30 @@ node's lookup is NR_* built-ins (`NR_NODE_ID`, `NR_FLOW_NAME`,
 its scope, ending in the flow's environment and the process. An error no
 Catch node in a subflow handles is passed to the parent scope as an error
 of the instance node. `Deliver` resolves IDs within the scope, `GetNode`
-in the scope and then outwards, so config nodes of the flow work inside
-subflows. A target `flowId:nodeId` reaches a top-level `link in` of another
+in the scope, then outwards, so config nodes of the flow work inside
+subflows, and last among the shared config nodes. A target `flowId:nodeId` reaches a top-level `link in` of another
 running flow: the engine publishes the running flows in an atomic table on
 every deploy and undeploy, which nodes read without the engine lock (a
 deploy holding the lock waits for running nodes, so taking it there would
 deadlock). `link call` keeps its waiting calls in a process-wide table
 keyed by the event ID on the message, see `docs/PROTOCOL.md`.
+
+### Shared config nodes
+
+Config nodes for all flows (`internal/engine/shared.go`) are the nodes of a
+flow of their own, `_shared`, with a runtime that always exists. Storage,
+masking of secrets, history and the REST API treat it as a flow; the lists of
+flows, the counts and the metrics leave it out. Every node instance remembers
+which config nodes it asked for (`GetNode`), found or not. That is how a
+deploy knows the users of a changed shared node in all running flows,
+including those that reach it through a subflow, a variable or another config
+node. It prepares the new instances first, so that a failure changes nothing,
+then ends the users, replaces the shared nodes, and starts the users again
+from the definition they were deployed with.
+
+Connections are therefore shared by nodes that come and go: a consumer has to
+take back what it registered when its context ends (`mqttbroker.Subscribe`
+and `OnMessage` return the function for it).
 
 ### Flow lifecycle
 
@@ -397,6 +415,12 @@ implementation:
 
 - **Search and config nodes** ask the server (`GET /api/search`,
   `GET /api/config-nodes`), because the editor holds only the open flow.
+- **Config nodes of all flows** (`store/sharedStore.ts`) are held beside the
+  open flow. They are saved at once, not with its autosave and not undoable;
+  an overtaken save is applied again, and an edit tray asks before it replaces
+  what somebody else changed in the same node. They are on no canvas: the
+  Config nodes tab adds, opens, deploys and deletes them, and the tray of a
+  config node moves it between "this flow" and "all flows".
 - **Comparison** (`lib/flowDiff.ts`) works on two flow documents. The same
   view shows the draft against the deployed snapshot and one saved version
   against another.
@@ -466,7 +490,7 @@ The export dialog offers Go-RED's own JSON or a Node-RED `flows.json`; the
 import dialog accepts both and shows a preview (format, number of tabs,
 node types without a Go-RED counterpart) before it posts the file. The
 conversion is server-side in `internal/nodered` (one flow per tab, wires to
-connections, config nodes copied into the flows that use them, per-type
+connections, config nodes without a tab to shared ones, per-type
 property mapping, warnings for what could not be mapped); the protocol
 document lists the mapping.
 

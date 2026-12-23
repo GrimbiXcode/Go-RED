@@ -4,11 +4,12 @@ import { generateId } from '../utils/id';
 import { useEditorStore } from './editorStore';
 import { notify, type ToastLink } from './notificationStore';
 import { clipFromSelection, materializeClip, readClipboard, writeClipboard, type Clip } from '../lib/clipboard';
-import { withConfigNodes } from '../lib/configNodes';
+import { containerName, withConfigNodes } from '../lib/configNodes';
 import { useLibraryStore } from './libraryStore';
 import { useNodeTypesStore } from './nodeTypesStore';
 import { usePointStore } from './pointStore';
-import { ApiError, type LibraryKind } from '../utils/api';
+import { useSharedStore } from './sharedStore';
+import { ApiError, fetchConfigNodes, type LibraryKind } from '../utils/api';
 import { DASHBOARD_URL, freePointPath, HOME_DASHBOARD } from '../lib/points';
 import { createNode } from '../lib/flowDocument';
 import { outputPortIds } from '../schema/ports';
@@ -39,6 +40,44 @@ export async function deployOpenFlow(): Promise<void> {
 
 /** The Deploy button of a toast that says something is not running yet. */
 export const deployLink = (): ToastLink => ({ label: t('header.deploy'), onClick: () => void deployOpenFlow() });
+
+/** Deploys the shared config nodes: every flow that uses a changed one goes on with it. */
+export async function deploySharedNodes(): Promise<void> {
+  try {
+    await useSharedStore.getState().deploy();
+    notify('success', t('configNodes.deployed'));
+  } catch (error) {
+    notify('error', t('toast.deployFailed', { message: errorMessage(error) }));
+  }
+}
+
+export const sharedDeployLink = (): ToastLink => ({ label: t('header.deploy'), onClick: () => void deploySharedNodes() });
+
+/** Makes a config node of the open flow belong to all flows. */
+export async function shareConfigNode(id: string): Promise<void> {
+  try {
+    await useFlowStore.getState().moveConfigNode(id, true);
+    notify('success', t('configNodes.movedToAll'));
+  } catch (error) {
+    notify('error', t('configNodes.moveFailed', { message: errorMessage(error) }));
+  }
+}
+
+/** Deletes a shared config node after asking, naming the flows that use it; false when it stays. */
+export async function removeSharedNode(node: { id: string; type: string; name?: string }): Promise<boolean> {
+  try {
+    await useFlowStore.getState().flushSave(); // the open flow may just have started using it
+    const usedIn = (await fetchConfigNodes()).find((entry) => entry.nodeId === node.id && entry.container.kind === 'shared')?.usedIn ?? [];
+    const name = node.name || useNodeTypesStore.getState().nodeTypes.find((type) => type.type === node.type)?.name || node.type;
+    const users = usedIn.map(({ container }) => containerName(container)).join(', ');
+    if (!window.confirm(users ? t('configNodes.confirmDeleteUsed', { name, users }) : t('configNodes.confirmDelete', { name }))) return false;
+    await useSharedStore.getState().removeNode(node.id);
+    return true;
+  } catch (error) {
+    notify('error', t('configNodes.saveFailed', { message: errorMessage(error) }));
+    return false;
+  }
+}
 
 /** The selected nodes, without a subflow's input and output pseudo nodes (they cannot be copied, grouped or moved into a subflow). */
 function selection(): string[] {

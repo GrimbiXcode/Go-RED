@@ -8,6 +8,8 @@ export interface WidgetContext {
   nodeTypes: NodeMetadata[];
   /** The node being edited; never offered as a reference target. */
   nodeId?: string;
+  /** The node belongs to all flows; `flow` then holds the shared config nodes, the only ones it can refer to. */
+  shared?: boolean;
 }
 
 export interface WidgetProps {

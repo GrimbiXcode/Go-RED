@@ -31,7 +31,7 @@ func (im *importer) subflow(def Raw, inner []Raw) *engine.Subflow {
 		Inputs:      []engine.SubflowPort{},
 		Outputs:     []engine.SubflowPort{},
 	}
-	sf.Nodes, sf.Connections = im.container(inner, false)
+	sf.Nodes, sf.Connections = im.container(sf.ID, inner, false)
 	sf.Groups = im.convertGroups(im.groups[id], sf.Nodes)
 
 	ins, _ := def["in"].([]interface{})

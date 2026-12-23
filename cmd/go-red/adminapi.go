@@ -89,8 +89,8 @@ func (s *server) unmaskNodes(nodes map[string]*engine.Node, set map[string][]str
 }
 
 // nodeREDConfig is the whole configuration as Node-RED's flows.json: every
-// flow in tab order (a flow that is not running is a disabled tab) and
-// every subflow, secrets as has_<field> markers.
+// flow in tab order (a flow that is not running is a disabled tab), every
+// subflow and the shared config nodes, secrets as has_<field> markers.
 func (s *server) nodeREDConfig() []nodered.Raw {
 	flows := s.engine.GetAllFlows()
 	subflows := s.engine.GetAllSubflows()
@@ -102,7 +102,9 @@ func (s *server) nodeREDConfig() []nodered.Raw {
 	for _, sf := range subflows {
 		s.unmaskNodes(sf.Nodes, set)
 	}
-	raws := nodered.ExportAll(flows, subflows, func(id string) bool { return !s.engine.IsDeployed(id) })
+	shared := s.sharedNodes()
+	s.unmaskNodes(nodesByID(shared), set)
+	raws := nodered.ExportAll(flows, subflows, shared, func(id string) bool { return !s.engine.IsDeployed(id) })
 	nodered.MarkCredentials(raws, set)
 	return raws
 }
@@ -131,6 +133,9 @@ func adminImport(data []byte) (*nodered.ImportResult, error) {
 		next := nodered.AdminID(id)
 		if other, dup := taken[next]; dup && other != id {
 			return fmt.Errorf("the IDs %q and %q are the same here (%q)", other, id, next)
+		}
+		if next == engine.SharedFlowID {
+			return fmt.Errorf("the ID %q is reserved", id)
 		}
 		taken[next] = id
 		rename[id] = next
@@ -245,6 +250,45 @@ func (s *server) applyResult(result *nodered.ImportResult, firstOrder int) (map[
 	return changed, nil
 }
 
+// applyShared replaces the shared config nodes by those of an admin import.
+func (s *server) applyShared(nodes map[string]*engine.Node) error {
+	for id, n := range nodes {
+		n.Type, n.Name = sanitizeString(n.Type), sanitizeString(n.Name)
+		if meta, err := s.registry.GetMetadata(n.Type); err == nil && meta.Category != engine.ConfigCategory {
+			slog.Warn("a node without a flow was left out", "node", id, "type", n.Type)
+			delete(nodes, id)
+		}
+	}
+	before, err := s.engine.GetFlow(engine.SharedFlowID)
+	if err != nil || len(before.Nodes)+len(nodes) == 0 {
+		return err
+	}
+	if _, err := s.engine.UpdateFlow(engine.SharedFlowID, func(f *engine.Flow) error {
+		f.Nodes = nodes
+		return nil
+	}); err != nil {
+		return err
+	}
+	s.notify.FlowChanged(engine.SharedFlowID)
+	return nil
+}
+
+// carrySecrets marks what an admin import leaves out of its secrets. Those of
+// a config node that moved between a flow and the shared ones go with it.
+func (s *server) carrySecrets(result *nodered.ImportResult) {
+	carry := func(id string, nodes map[string]*engine.Node) {
+		s.keepSecrets(nodes)
+		s.engine.CarrySecrets(id, nodes)
+	}
+	carry(engine.SharedFlowID, result.Shared)
+	for _, f := range result.Flows {
+		carry(f.ID, f.Nodes)
+	}
+	for _, sf := range result.Subflows {
+		carry(sf.ID, sf.Nodes)
+	}
+}
+
 // adminDeploy starts or stops the flows of an admin import: a disabled tab
 // stops, the others run. deploymentType is Node-RED's: full restarts every
 // flow, flows only the changed ones, nodes only the changed nodes of them.
@@ -352,6 +396,11 @@ func (s *server) handleAdminPostFlows(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.carrySecrets(result)
+	if err := s.applyShared(result.Shared); err != nil {
+		writeAdminEngineError(w, err)
+		return
+	}
 	changed, err := s.applyResult(result, 1)
 	if err != nil {
 		writeAdminEngineError(w, err)
@@ -390,8 +439,17 @@ func (s *server) handleAdminPostFlows(w http.ResponseWriter, r *http.Request) {
 		s.notify.SubflowsChanged()
 	}
 
+	mode := engine.DeployNodes
+	if deploymentType == "full" {
+		mode = engine.DeployFull
+	}
+	sharedErr := s.engine.DeployFlowMode(engine.SharedFlowID, mode)
 	if err := s.adminDeploy(result, changed, deploymentType); err != nil {
 		writeDeployError(w, err)
+		return
+	}
+	if sharedErr != nil {
+		writeDeployError(w, sharedErr)
 		return
 	}
 	respond()
@@ -402,7 +460,7 @@ func adminFlowID(id string) string { return nodered.AdminID(id) }
 
 // handleAdminGetFlow answers GET /flow/:id with Node-RED's single-flow
 // format {id, label, disabled, info, nodes, configs, subflows}; "global"
-// gives the subflows (Go-RED has no global config nodes). A browser
+// gives the subflows and the shared config nodes. A browser
 // navigating to the editor's /flow/:id gets the editor.
 func (s *server) handleAdminGetFlow(w http.ResponseWriter, r *http.Request) {
 	if wantsEditorPage(r) {
@@ -417,9 +475,12 @@ func (s *server) handleAdminGetFlow(w http.ResponseWriter, r *http.Request) {
 		for _, sf := range subflows {
 			s.unmaskNodes(sf.Nodes, set)
 		}
-		raws := nodered.ExportAll(nil, subflows, nil)
+		shared := s.sharedNodes()
+		s.unmaskNodes(nodesByID(shared), set)
+		configs, raws := nodered.ExportAll(nil, nil, shared, nil), nodered.ExportAll(nil, subflows, nil, nil)
+		nodered.MarkCredentials(configs, set)
 		nodered.MarkCredentials(raws, set)
-		writeJSON(w, http.StatusOK, map[string]any{"id": "global", "configs": []nodered.Raw{}, "subflows": raws})
+		writeJSON(w, http.StatusOK, map[string]any{"id": "global", "configs": configs, "subflows": raws})
 		return
 	}
 	flow, err := s.engine.GetFlow(adminFlowID(id))
@@ -430,7 +491,7 @@ func (s *server) handleAdminGetFlow(w http.ResponseWriter, r *http.Request) {
 	set := map[string][]string{}
 	s.unmaskNodes(flow.Nodes, set)
 	used := s.engine.SubflowsUsedBy(flow.Nodes)
-	raws := nodered.ExportAll([]*engine.Flow{flow}, used, func(string) bool { return !s.engine.IsDeployed(flow.ID) })
+	raws := nodered.ExportAll([]*engine.Flow{flow}, used, nil, func(string) bool { return !s.engine.IsDeployed(flow.ID) })
 	nodered.MarkCredentials(raws, set)
 
 	out := map[string]any{"id": flow.ID, "nodes": []nodered.Raw{}, "configs": []nodered.Raw{}, "subflows": []nodered.Raw{}}
@@ -441,12 +502,13 @@ func (s *server) handleAdminGetFlow(w http.ResponseWriter, r *http.Request) {
 	var nodes, configs, subflowRaws []nodered.Raw
 	for _, raw := range raws {
 		z, _ := raw["z"].(string)
+		_, hasWires := raw["wires"]
 		switch {
 		case raw["type"] == "tab":
 			out["label"], out["disabled"], out["info"] = raw["label"], raw["disabled"], raw["info"]
 		case raw["type"] == "subflow" || subflowIDs[z]:
 			subflowRaws = append(subflowRaws, raw)
-		case z == flow.ID:
+		case z == flow.ID && (hasWires || raw["type"] == "group"):
 			nodes = append(nodes, raw)
 		default:
 			raw["z"] = flow.ID
@@ -490,7 +552,7 @@ func importFlowBody(w http.ResponseWriter, r *http.Request, tabID string) (*node
 		raws = append(raws, n)
 	}
 	for _, c := range body.Configs {
-		delete(c, "z")
+		c["z"] = tabID
 		raws = append(raws, c)
 	}
 	raws = append(raws, body.Subflows...)

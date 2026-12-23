@@ -58,6 +58,7 @@ func TestNode_ConfigRoundTrip(t *testing.T) {
 
 	n := &Node{}
 	require.NoError(t, n.SetConfig(map[string]interface{}{"url": wsURL(srv.URL)}))
+	require.NoError(t, n.Open(nil))
 	assert.Equal(t, wsURL(srv.URL), n.URL)
 	require.NoError(t, n.Close())
 }
@@ -68,6 +69,7 @@ func TestNode_ConnectsAndSendsReceives(t *testing.T) {
 
 	n := &Node{}
 	require.NoError(t, n.SetConfig(map[string]interface{}{"url": wsURL(srv.URL)}))
+	require.NoError(t, n.Open(nil))
 	defer n.Close()
 
 	got := make(chan []byte, 1)
@@ -96,6 +98,7 @@ func TestNode_Send_NotConnected_Errors(t *testing.T) {
 func TestNode_Close_StopsReconnectLoop(t *testing.T) {
 	n := &Node{}
 	require.NoError(t, n.SetConfig(map[string]interface{}{"url": "ws://127.0.0.1:1/does-not-exist"}))
+	require.NoError(t, n.Open(nil))
 	require.NoError(t, n.Close())
 	// A second Close should be a safe no-op.
 	require.NoError(t, n.Close())

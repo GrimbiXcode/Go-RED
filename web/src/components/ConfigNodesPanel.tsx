@@ -5,6 +5,10 @@ import { fetchConfigNodes } from '../utils/api';
 import { errorMessage } from '../utils/errors';
 import { useEditorStore } from '../store/editorStore';
 import { useFlowStore } from '../store/flowStore';
+import { notify } from '../store/notificationStore';
+import { deploySharedNodes, removeSharedNode } from '../store/editorActions';
+import { selectSharedModified, SHARED_FLOW_ID, useSharedStore } from '../store/sharedStore';
+import { containerName } from '../lib/configNodes';
 import { useNodeTypesStore } from '../store/nodeTypesStore';
 import type { ConfigNode, NodeContainer } from '../types/generated';
 
@@ -13,9 +17,13 @@ export interface ConfigNodesPanelProps {
   onOpen: (container: NodeContainer, nodeId: string) => void;
 }
 
+const SHARED: NodeContainer = { kind: 'shared', id: SHARED_FLOW_ID, name: '' };
+
 /**
- * The Config nodes tab: the config nodes of every flow and subflow with how
- * many nodes use them. Unused ones of the open flow can be deleted (undoable).
+ * The Config nodes tab: the config nodes of all flows, then those of every
+ * flow and subflow, with how many nodes use them. Unused ones of the open flow
+ * can be deleted (undoable). The shared ones are added, deployed and deleted
+ * here, because they are on no canvas.
  */
 export function ConfigNodesPanel({ onOpen }: ConfigNodesPanelProps) {
   const { t } = useTranslation();
@@ -28,6 +36,9 @@ export function ConfigNodesPanel({ onOpen }: ConfigNodesPanelProps) {
   // The list is the server's: reload it after every save.
   const savedVersion = useFlowStore((state) => state.savedVersion);
   const flushSave = useFlowStore((state) => state.flushSave);
+  const shared = useSharedStore((state) => state.flow);
+  const sharedModified = useSharedStore(selectSharedModified);
+  const openSharedConfig = useEditorStore((state) => state.openSharedConfig);
   const openSearch = useEditorStore((state) => state.openSearch);
 
   useEffect(() => {
@@ -42,10 +53,10 @@ export function ConfigNodesPanel({ onOpen }: ConfigNodesPanelProps) {
     return () => {
       active = false;
     };
-  }, [savedVersion, openId]);
+  }, [savedVersion, openId, shared]);
 
   const groups = useMemo(() => {
-    const byContainer = new Map<string, { container: NodeContainer; nodes: ConfigNode[] }>();
+    const byContainer = new Map<string, { container: NodeContainer; nodes: ConfigNode[] }>([[`shared:${SHARED_FLOW_ID}`, { container: SHARED, nodes: [] }]]);
     for (const node of nodes || []) {
       if (unusedOnly && node.usedBy.length > 0) continue;
       const key = `${node.container.kind}:${node.container.id}`;
@@ -56,7 +67,21 @@ export function ConfigNodesPanel({ onOpen }: ConfigNodesPanelProps) {
     return [...byContainer.values()];
   }, [nodes, unusedOnly]);
 
+  const configTypes = useMemo(() => nodeTypes.filter((type) => type.category === 'config').sort((a, b) => a.name.localeCompare(b.name)), [nodeTypes]);
+
+  const addShared = async (type: string) => {
+    try {
+      openSharedConfig(await useSharedStore.getState().addNode(type));
+    } catch (reason) {
+      notify('error', t('configNodes.saveFailed', { message: errorMessage(reason) }));
+    }
+  };
+
   const remove = (node: ConfigNode) => {
+    if (node.container.kind === 'shared') {
+      void removeSharedNode({ id: node.nodeId, type: node.type, name: node.name });
+      return;
+    }
     removeNodes([node.nodeId]);
     void flushSave();
   };
@@ -71,12 +96,34 @@ export function ConfigNodesPanel({ onOpen }: ConfigNodesPanelProps) {
         </label>
       </div>
       {error && <div className="px-3 py-2 text-xs text-danger-text">{error}</div>}
-      {nodes && groups.length === 0 && <div className="px-3 py-2 text-xs text-faint">{t(unusedOnly ? 'configNodes.noneUnused' : 'configNodes.none')}</div>}
+      {nodes && groups.every((group) => group.nodes.length === 0) && <div className="px-3 py-2 text-xs text-faint">{t(unusedOnly ? 'configNodes.noneUnused' : 'configNodes.none')}</div>}
       {groups.map(({ container, nodes: list }) => (
         <section key={`${container.kind}:${container.id}`} className="border-b border-line py-1">
-          <div className="px-3 py-1 text-2xs uppercase tracking-wide text-faint truncate">
-            {container.kind === 'subflow' ? t('search.inSubflow', { name: container.name }) : container.name}
+          <div className="flex items-center gap-2 px-3 py-1">
+            <span className="flex-1 min-w-0 text-2xs uppercase tracking-wide text-faint truncate">{containerName(container)}</span>
+            {container.kind === 'shared' && sharedModified && (
+              <button className="text-2xs text-accent-text hover:underline shrink-0" onClick={() => void deploySharedNodes()} data-testid="deploy-shared">
+                {t('header.deploy')}
+              </button>
+            )}
+            {container.kind === 'shared' && (
+              <select
+                className="max-w-[45%] px-1 py-0.5 text-2xs border border-line rounded bg-panel text-fg"
+                value=""
+                onChange={(event) => void addShared(event.target.value)}
+                aria-label={`${t('configNodes.addShared')} (${t('configNodes.shared')})`}
+                data-testid="add-shared"
+              >
+                <option value="">{t('configNodes.addShared')}</option>
+                {configTypes.map((type) => (
+                  <option key={type.type} value={type.type}>
+                    {type.name}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
+          {container.kind === 'shared' && nodes && !nodes.some((node) => node.container.kind === 'shared') && <p className="px-3 pb-1 text-2xs text-faint">{t('configNodes.sharedEmpty')}</p>}
           <ul>
             {list.map((node) => {
               const typeName = nodeTypes.find((type) => type.type === node.type)?.name || node.type;
@@ -84,16 +131,20 @@ export function ConfigNodesPanel({ onOpen }: ConfigNodesPanelProps) {
                 <li key={node.nodeId} className="flex items-center gap-2 px-3 py-1" data-testid="config-node">
                   <button className="flex-1 min-w-0 text-left rounded hover:text-accent-text" onClick={() => onOpen(container, node.nodeId)}>
                     <div className={`text-xs truncate ${node.disabled ? 'text-faint line-through' : 'text-fg'}`}>{node.name || typeName}</div>
-                    <div className="text-2xs text-faint truncate">{typeName}</div>
+                    <div className="text-2xs text-faint truncate">
+                      {typeName}
+                      {node.changed && <span className="text-warn-text"> · {t('configNodes.changed')}</span>}
+                    </div>
                   </button>
                   {node.usedBy.length > 0 ? (
-                    <button className="text-2xs text-accent-text hover:underline shrink-0" onClick={() => openSearch(`uses:${node.nodeId}`)}>
+                    <button className="text-2xs text-accent-text hover:underline shrink-0" onClick={() => openSearch(`uses:${node.nodeId}`)} title={node.usedIn?.map((use) => containerName(use.container)).join(', ')}>
                       {t('configNodes.usedBy', { count: node.usedBy.length })}
+                      {node.usedIn && ` ${t('configNodes.flowCount', { count: node.usedIn.length })}`}
                     </button>
                   ) : (
                     <span className="text-2xs text-warn-text shrink-0">{t('configNodes.unused')}</span>
                   )}
-                  {node.usedBy.length === 0 && container.id === openId && (
+                  {(container.kind === 'shared' || (node.usedBy.length === 0 && container.id === openId)) && (
                     <button className="p-1 rounded text-faint hover:text-danger-text" onClick={() => remove(node)} aria-label={t('configNodes.delete', { name: node.name || typeName })}>
                       <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>

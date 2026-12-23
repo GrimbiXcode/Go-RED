@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -79,7 +80,10 @@ func TestAdminPostAndGetFlows(t *testing.T) {
 	first, err := e.GetFlow("t1")
 	require.NoError(t, err)
 	assert.Equal(t, "First", first.Name)
-	assert.Equal(t, registry.SecretPlaceholder, first.Nodes["p1"].Config["password"], "the proxy password is stored")
+	assert.NotContains(t, first.Nodes, "p1")
+	shared, err := e.GetFlow(engine.SharedFlowID)
+	require.NoError(t, err)
+	assert.Equal(t, registry.SecretPlaceholder, shared.Nodes["p1"].Config["password"], "the proxy password is stored")
 
 	// v1: the plain array.
 	w := serve(h, adminRequest(http.MethodGet, "/flows", "", nil))
@@ -103,8 +107,8 @@ func TestAdminPostAndGetFlows(t *testing.T) {
 	var posted map[string]string
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &posted))
 	assert.Equal(t, rev, posted["rev"], "the same flows, the same rev")
-	first, _ = e.GetFlow("t1")
-	assert.Equal(t, registry.SecretPlaceholder, first.Nodes["p1"].Config["password"], "has_password keeps the stored secret")
+	shared, _ = e.GetFlow(engine.SharedFlowID)
+	assert.Equal(t, registry.SecretPlaceholder, shared.Nodes["p1"].Config["password"], "has_password keeps the stored secret")
 
 	// A stale rev is refused.
 	body, _ = json.Marshal(map[string]any{"flows": flows, "rev": "0123456789abcdef0123456789abcdef"})
@@ -181,7 +185,8 @@ func TestAdminOldStyleIDs(t *testing.T) {
 
 func TestAdminSingleFlow(t *testing.T) {
 	e, h := newTestServerWith(t, routerOptions{})
-	require.Equal(t, http.StatusNoContent, postFlows(t, h, nodeREDFlows, nil).StatusCode)
+	ofTab := strings.Replace(nodeREDFlows, `"id":"p1",`, `"id":"p1","z":"t1",`, 1)
+	require.Equal(t, http.StatusNoContent, postFlows(t, h, ofTab, nil).StatusCode)
 
 	w := serve(h, adminRequest(http.MethodGet, "/flow/t1", "", nil))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -222,6 +227,41 @@ func TestAdminSingleFlow(t *testing.T) {
 	w = serve(h, adminRequest(http.MethodGet, "/flow/global", "", nil))
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.JSONEq(t, `{"id":"global","configs":[],"subflows":[]}`, w.Body.String())
+}
+
+// A config node of no tab is shared. Its secret follows when a client moves it
+// between a tab and all of them, though it never sees the value.
+func TestAdminSharedConfigNodes(t *testing.T) {
+	e, h := newTestServerWith(t, routerOptions{})
+	ofTab := strings.Replace(nodeREDFlows, `"id":"p1",`, `"id":"p1","z":"t1",`, 1)
+	require.Equal(t, http.StatusNoContent, postFlows(t, h, ofTab, nil).StatusCode)
+	without := strings.Replace(nodeREDFlows, `,"password":"proxy-s3cret"`, "", 1)
+	password := func(flowID string) any {
+		flow, err := e.GetFlow(flowID)
+		require.NoError(t, err)
+		if flow.Nodes["p1"] == nil {
+			return "no node"
+		}
+		return flow.Nodes["p1"].Config["password"]
+	}
+	require.Equal(t, http.StatusNoContent, postFlows(t, h, without, map[string]string{"Node-RED-Deployment-Type": "nodes"}).StatusCode)
+	assert.Equal(t, registry.SecretPlaceholder, password(engine.SharedFlowID))
+	assert.Equal(t, "no node", password("t1"))
+	require.Len(t, e.ConfigNodes(), 1)
+	assert.False(t, e.ConfigNodes()[0].Changed, "deployed")
+
+	w := serve(h, adminRequest(http.MethodGet, "/flow/global", "", nil))
+	var global struct{ Configs []map[string]any }
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &global))
+	require.Len(t, global.Configs, 1)
+	assert.Equal(t, map[string]any{"username": "pu", "has_password": true}, global.Configs[0]["credentials"])
+	assert.NotContains(t, global.Configs[0], "z")
+
+	require.Equal(t, http.StatusNoContent, postFlows(t, h, strings.Replace(without, `"id":"p1",`, `"id":"p1","z":"t1",`, 1), nil).StatusCode)
+	assert.Equal(t, registry.SecretPlaceholder, password("t1"))
+	assert.Equal(t, "no node", password(engine.SharedFlowID))
+
+	assert.Equal(t, http.StatusBadRequest, postFlows(t, h, `[{"id":"_shared","type":"tab"}]`, nil).StatusCode)
 }
 
 func TestAdminNodesAndSettings(t *testing.T) {

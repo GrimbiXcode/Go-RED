@@ -2,6 +2,8 @@ package nodered
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -24,9 +26,8 @@ func TestUnknownTypesSurviveARoundTrip(t *testing.T) {
 	result, err := Import([]byte(contribFlow))
 	require.NoError(t, err)
 	flow := result.Flows[0]
-	assert.Contains(t, flow.Nodes, "g1", "a config node an unknown type names")
-	assert.Contains(t, flow.Nodes, "p1", "and the one that names in turn")
-	assert.NotContains(t, flow.Nodes, "other")
+	assert.Len(t, flow.Nodes, 2)
+	assert.Len(t, result.Shared, 3)
 	assert.NotContains(t, strings.Join(result.Warnings, "\n"), "wires from output")
 
 	var ports []string
@@ -35,7 +36,7 @@ func TestUnknownTypesSurviveARoundTrip(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{"output", "2"}, ports)
 
-	data, err := json.Marshal(Export(flow, nil))
+	data, err := json.Marshal(Export(flow, nil, slices.Collect(maps.Values(result.Shared))))
 	require.NoError(t, err)
 	var raws []map[string]any
 	require.NoError(t, json.Unmarshal(data, &raws))
@@ -49,9 +50,9 @@ func TestUnknownTypesSurviveARoundTrip(t *testing.T) {
 }
 
 func TestUnknownConfigNodesMayReferToEachOther(t *testing.T) {
-	result, err := Import([]byte(`[{"id":"t","type":"tab"},{"id":"n","type":"x-in","z":"t","cfg":"a","wires":[[]]},{"id":"a","type":"x-a","b":"b"},{"id":"b","type":"x-b","a":"a"}]`))
+	result, err := Import([]byte(`[{"id":"t","type":"tab"},{"id":"n","type":"x-in","z":"t","cfg":"a","wires":[[]]},{"id":"a","type":"x-a","z":"u","b":"b"},{"id":"b","type":"x-b","z":"u","a":"a"}]`))
 	require.NoError(t, err)
-	assert.Len(t, result.Flows[0].Nodes, 3)
+	assert.Len(t, result.Flows[0].Nodes, 3, "those of another tab come along")
 }
 
 func TestExtensionTypesImportWithTheirCredentials(t *testing.T) {

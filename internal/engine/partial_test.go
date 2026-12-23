@@ -254,3 +254,82 @@ func TestDeployFlows_SelectsFlowsMeantToRun(t *testing.T) {
 	assert.False(t, e.IsDeployed("draft"))
 	assert.False(t, e.IsDeployed("stopped"))
 }
+
+func TestDeployNodes_KeepsTheMessagesWaitingForAReplacedNode(t *testing.T) {
+	for _, processing := range []Processing{ProcessingAuto, ProcessingOrdered, ProcessingTopic, ProcessingParallel} {
+		t.Run(string(processing), func(t *testing.T) {
+			reg := registry.NewNodeRegistry()
+			s := &seen{}
+			register(t, reg, "slow", oneInOneOut, func() registry.Node {
+				return funcNode{receive: func(_ context.Context, msg registry.Msg, _ registry.Output) error {
+					time.Sleep(100 * time.Microsecond)
+					s.add(msg)
+					return nil
+				}}
+			})
+			e := newTestEngine(reg)
+			t.Cleanup(func() { e.Stop() })
+			f := newFlow("p", map[string]string{"a": "slow"})
+			f.Nodes["a"].Processing = processing
+			require.NoError(t, e.Deploy(f))
+
+			const total = 600
+			var refused atomic.Uint64
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				for i := range total {
+					for e.InjectMessage("p", "a", registry.Msg{"n": i, "topic": "t"}) != nil {
+						refused.Add(1) // full
+						time.Sleep(time.Millisecond)
+					}
+				}
+			}()
+			for i := range 10 {
+				update(t, e, func(f *Flow) { f.Nodes["a"].Config = map[string]any{"v": i} })
+				require.NoError(t, e.DeployFlowMode("p", DeployNodes))
+			}
+			<-done
+			got := waitFor(t, s, total)
+			if processing == ProcessingParallel {
+				assert.ElementsMatch(t, upTo(total), got)
+			} else {
+				assert.Equal(t, upTo(total), got)
+			}
+			assert.Equal(t, refused.Load(), e.MessagesDropped(), "nothing but what was refused at the door")
+			assert.Zero(t, runtimeOf(e, "p").sched.length())
+		})
+	}
+}
+
+// The message a node is just handling when a deploy replaces it goes on to
+// the next node.
+func TestDeployNodes_AReplacedNodePassesOnWhatItHasInHand(t *testing.T) {
+	reg := registry.NewNodeRegistry()
+	entered, leave := make(chan struct{}), make(chan struct{})
+	register(t, reg, "slow", oneInOneOut, func() registry.Node {
+		return funcNode{receive: func(_ context.Context, msg registry.Msg, out registry.Output) error {
+			entered <- struct{}{}
+			<-leave
+			out.Send(0, msg)
+			return nil
+		}}
+	})
+	sink := &captureSinkNode{}
+	registerSink(t, reg, "sink", sink)
+	e := newTestEngine(reg)
+	t.Cleanup(func() { _ = e.Stop() })
+	f := newFlow("p", map[string]string{"a": "slow", "end": "sink"}, wire("a", "output", "end"))
+	require.NoError(t, e.Deploy(f))
+	require.NoError(t, e.InjectMessage("p", "a", registry.Msg{"n": 1}))
+	<-entered
+	old := runtimeOf(e, "p").nodes()["a"]
+	update(t, e, func(f *Flow) { f.Nodes["a"].Name = "new" })
+	done := make(chan error, 1)
+	go func() { done <- e.DeployFlowMode("p", DeployNodes) }()
+	<-old.ctx.Done()
+	close(leave)
+	require.NoError(t, <-done)
+	assert.Equal(t, 1, sink.waitFor(t, 1)[0]["n"])
+	assert.Zero(t, e.MessagesDropped())
+}

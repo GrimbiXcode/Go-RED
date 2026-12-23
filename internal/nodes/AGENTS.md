@@ -124,10 +124,14 @@ instance lazily with `rt.GetNode(id)` inside `Receive`/`Start` and type-asserts 
 interface exported by the config package: `mqttbroker.Broker`, `tlsconfig.Provider`,
 `sqlitedb.Database`, `serialport.Port`,
 `httpproxy.Provider`; `websocketin`/`websocketout` reach `websocketlistener`/
-`websocketclient` the same way. Deploy instantiates nodes in map order and launches
-`Start` goroutines without ordering, so a config node must be usable right after its own
-`SetConfig`: `mqttbroker` connects, `websocketclient` dials and `websocketlistener`
-mounts its handler there, and they implement `Closeable`, not `Starter`.
+`websocketclient` the same way. Deploy launches `Start` goroutines without ordering, so a
+config node must be usable when `Open` (or `SetConfig`) returns: `mqttbroker` and
+`websocketclient` connect in `Open`, and they implement `Closeable`, not `Starter`.
+
+A config node may be shared by all flows (`internal/engine/shared.go`) and outlive the
+nodes that use it. Whatever a consumer registers on it must be taken back when the
+consumer's context ends: `Broker.Subscribe` and `OnMessage` return the function for it
+(`base.Handlers` keeps such a list). Callbacks must not wait for a flow.
 
 ## Inject schedules
 

@@ -62,7 +62,7 @@ func TestImportExpressions(t *testing.T) {
 func TestExpressionsRoundTrip(t *testing.T) {
 	first, err := Import([]byte(expressionFlow))
 	require.NoError(t, err)
-	exported := Export(first.Flows[0], nil)
+	exported := Export(first.Flows[0], nil, nil)
 
 	byID := map[string]Raw{}
 	for _, raw := range exported {
@@ -112,7 +112,7 @@ func TestSplitSeparatorRoundTrip(t *testing.T) {
 	flow := result.Flows[0]
 	assert.Equal(t, "\n", flow.Nodes["s"].Config["separator"])
 	assert.Equal(t, `\t`, flow.Nodes["c"].Config["delimiter"])
-	for _, raw := range Export(flow, nil) {
+	for _, raw := range Export(flow, nil, nil) {
 		switch raw["id"] {
 		case "s":
 			assert.Equal(t, `\n`, raw["splt"])

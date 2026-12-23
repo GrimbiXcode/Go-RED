@@ -1,3 +1,4 @@
+import { containerName } from './configNodes';
 import i18n from '../i18n';
 import type { FlowSummary, NodeMetadata, ProjectConflict, ProjectContent, ProjectResolution } from '../types/generated';
 import { errorMessage } from '../utils/errors';
@@ -79,9 +80,7 @@ export function conflictPlace(conflict: ProjectConflict, nodeTypes: NodeMetadata
       ? i18n.t('project.points')
       : kind === 'dashboard'
         ? dashboardTitle(id, name)
-        : kind === 'subflow'
-          ? i18n.t('search.inSubflow', { name: name || id })
-          : name || id;
+        : containerName({ kind, id, name: name || '' });
   const place = [container];
   if (itemKind || itemId) place.push(itemName || nodeTypes.find((type) => type.type === nodeType)?.name || nodeType || itemId || '');
   if (property) {

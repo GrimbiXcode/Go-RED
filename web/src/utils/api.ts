@@ -7,7 +7,7 @@ import type {
   NodeMetadata,
   DeployResponse,
 } from '../types/api';
-import type { AddTileRequest, ConfigNode, Dashboard, DashboardSummary, DeployAllResponse, DeployedFlow, Device, DeviceRequest, FlowMergeRequest, FlowMergeResult, LibraryEntry, LibraryItem, LinkTarget, PointDefinition, PointState, PointUsage, ProjectBranchRequest, ProjectContent, ProjectMergeRequest, ProjectMergeResult, ProjectRemoteRequest, ProjectStatus, ProjectVersion, RestoreRequest, SaveVersionRequest, ScheduleResponse, SearchResponse, Subflow, SubflowMergeRequest, SubflowMergeResult } from '../types/generated';
+import type { AddTileRequest, ConfigNode, Dashboard, DashboardSummary, DeployAllResponse, DeployedFlow, Device, DeviceRequest, FlowMergeRequest, FlowMergeResult, LibraryEntry, LibraryItem, LinkTarget, MoveConfigNodeResponse, PointDefinition, PointState, PointUsage, ProjectBranchRequest, ProjectContent, ProjectMergeRequest, ProjectMergeResult, ProjectRemoteRequest, ProjectStatus, ProjectVersion, RestoreRequest, SaveVersionRequest, ScheduleResponse, SearchResponse, Subflow, SubflowMergeRequest, SubflowMergeResult } from '../types/generated';
 
 import { authHeaders, authRequired } from '../lib/auth';
 import { OfflineError } from './errors';
@@ -195,6 +195,10 @@ export const searchNodes = (query: string): Promise<SearchResponse> => apiReques
 
 export const fetchConfigNodes = (): Promise<ConfigNode[]> => apiRequest<ConfigNode[]>('GET', '/config-nodes');
 
+/** Makes a config node of a flow belong to all flows, or a shared one to this flow; ApiError 409 when other flows use it. */
+export const moveConfigNode = (flowId: string, nodeId: string, toShared: boolean): Promise<MoveConfigNodeResponse> =>
+  apiRequest<MoveConfigNodeResponse>(toShared ? 'POST' : 'DELETE', `/flows/${flowId}/nodes/${encodeURIComponent(nodeId)}/shared`);
+
 /** What a running flow was deployed with; ApiError 409 when it does not run. */
 export const fetchDeployed = (flowId: string): Promise<DeployedFlow> => apiRequest<DeployedFlow>('GET', `/flows/${flowId}/deployed`);
 
@@ -331,6 +335,8 @@ export interface ImportResult {
   warnings: string[];
   /** The data points that came with a Go-RED flow: defined by the import, and left as they were because they exist with other settings. */
   points?: { created: string[]; kept: string[] };
+  /** The config nodes for all flows in the file: added, and left as they were because they are here already. */
+  shared?: { created: string[]; kept: string[] };
   message: string;
 }
 

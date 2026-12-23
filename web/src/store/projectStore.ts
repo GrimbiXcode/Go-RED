@@ -6,6 +6,7 @@ import { changedNames, compareContent } from '../lib/versionDiff';
 import { projectError, stoppedFlows, type Resolutions } from '../lib/project';
 import { useFlowStore } from './flowStore';
 import { useNodeTypesStore } from './nodeTypesStore';
+import { SHARED_FLOW_ID, useSharedStore } from './sharedStore';
 import { useSubflowStore } from './subflowStore';
 
 /** The page size of GET /api/project/versions. */
@@ -129,7 +130,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
 
   /** Everything the editor holds of the drafts, after the server replaced them. */
   const reloadDrafts = async () => {
-    await Promise.all([useFlowStore.getState().loadFlows(), useSubflowStore.getState().loadSubflows()]);
+    await Promise.all([useFlowStore.getState().loadFlows(), useSubflowStore.getState().loadSubflows(), useSharedStore.getState().load()]);
     const { flow, flows, subflow, selectedFlowId, reloadDocument, selectFlow } = useFlowStore.getState();
     const exists = subflow ? useSubflowStore.getState().subflows.some(({ id }) => id === subflow.id) : flows.some(({ id }) => id === selectedFlowId);
     if (exists && flow) await reloadDocument();
@@ -246,6 +247,7 @@ export const useProjectStore = create<ProjectState>((set, get) => {
       await get().load();
       if (kind === 'dashboard') return;
       if (kind === 'subflow') await useSubflowStore.getState().loadSubflows();
+      if (id === SHARED_FLOW_ID) await useSharedStore.getState().load();
       else await useFlowStore.getState().loadFlows();
       if (useFlowStore.getState().flow?.id === id) await useFlowStore.getState().reloadDocument();
     },

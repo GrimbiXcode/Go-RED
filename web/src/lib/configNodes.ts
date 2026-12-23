@@ -1,5 +1,11 @@
 import type { FlowNode } from '../types/flow';
 import type { NodeMetadata } from '../types/node';
+import type { NodeContainer } from '../types/generated';
+import i18n from '../i18n';
+
+/** What the editor calls the place of a node: a flow, a subflow or "All flows". */
+export const containerName = ({ kind, id, name }: NodeContainer): string =>
+  kind === 'shared' || id === '_shared' ? i18n.t('configNodes.shared') : kind === 'subflow' ? i18n.t('search.inSubflow', { name: name || id }) : name || id;
 
 function strings(value: unknown, out: Set<string>): void {
   if (typeof value === 'string') out.add(value);
