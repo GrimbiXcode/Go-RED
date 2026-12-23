@@ -87,6 +87,9 @@ type RuntimeOptions struct {
 	// SendWait is Send for messages from outside, see the function SendWait;
 	// nil means Send.
 	SendWait func(ctx context.Context, port int, msg Msg) error
+	// SendTracked and Wired: see the methods of NodeRuntime.
+	SendTracked func(ctx context.Context, port int, msg Msg, done func(error)) error
+	Wired       func(port int) bool
 	// Lost counts messages from outside that the node had to discard.
 	Lost func(n int)
 	// Deliver hands a message to another node's input (link nodes): a node
@@ -102,6 +105,8 @@ type RuntimeOptions struct {
 	Debug func(DebugOutput)
 	// Points takes values for the dashboards.
 	Points PointSink
+	// Queue opens the node's queue on disk.
+	Queue func() (Queue, error)
 	// Notices shows notices and questions on the dashboards.
 	Notices NoticeSink
 	// Error reports a failed message; nil publishes a NodeErrorEvent on

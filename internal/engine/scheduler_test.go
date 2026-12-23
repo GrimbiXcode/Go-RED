@@ -367,7 +367,7 @@ func TestScheduler_DeployOfAModifiedNodeCountsWhatWaitedForIt(t *testing.T) {
 	require.Eventually(t, func() bool { return e.GetMetrics("f")["n1"].Messages == 20 }, time.Second, time.Millisecond)
 	fr := runtimeOf(e, "f")
 	inst := fr.nodes()["n2"]
-	n := fr.sched.discard(inst)
+	n := len(fr.sched.discard(inst))
 	assert.Positive(t, n)
 	assert.Zero(t, fr.sched.length())
 	require.NoError(t, e.InjectMessage("f", "n2", registry.Msg{"n": 99}), "the lane works on")

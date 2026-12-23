@@ -55,6 +55,7 @@ type EventBus struct {
 	errors   atomic.Pointer[[]handler[NodeErrorEvent]]
 	statuses atomic.Pointer[[]handler[NodeStatusEvent]]
 	complete atomic.Pointer[[]handler[NodeCompleteEvent]]
+	failures atomic.Pointer[[]handler[NodeErrorEvent]]
 }
 
 // Subscription identifies a handler for Unsubscribe.
@@ -126,6 +127,16 @@ func (b *EventBus) OnComplete(fn func(NodeCompleteEvent)) Subscription {
 	return subscribe(b, &b.complete, fn)
 }
 
+// OnFailure registers a handler told of every failed message, like OnError,
+// that only watches: unlike an OnError handler it does not count as handling
+// the error, so a subflow still passes it on.
+func (b *EventBus) OnFailure(fn func(NodeErrorEvent)) Subscription {
+	return subscribe(b, &b.failures, fn)
+}
+
+// PublishFailure calls the OnFailure handlers.
+func (b *EventBus) PublishFailure(evt NodeErrorEvent) { publish(&b.failures, evt) }
+
 // Unsubscribe removes the handlers with the given subscriptions (the
 // engine does this for a node a deploy of modified nodes replaced).
 func (b *EventBus) Unsubscribe(subs ...Subscription) {
@@ -141,6 +152,7 @@ func (b *EventBus) Unsubscribe(subs ...Subscription) {
 	unsubscribe(&b.errors, drop)
 	unsubscribe(&b.statuses, drop)
 	unsubscribe(&b.complete, drop)
+	unsubscribe(&b.failures, drop)
 }
 
 // PublishError notifies all registered error handlers.
