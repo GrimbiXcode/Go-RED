@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -96,6 +97,9 @@ type NodeMetadata struct {
 	// DefaultName is the canvas label of a node that has no name; Name is
 	// used when it is empty.
 	DefaultName string `json:"defaultName,omitempty"`
+	// Blocked says that this server does not run the type (Block). Nodes of
+	// it stay in their flows and do nothing.
+	Blocked bool `json:"blocked,omitempty"`
 }
 
 // NodeType is a registered node type: its metadata and factory.
@@ -156,6 +160,31 @@ func (r *NodeRegistry) Lookup(nodeType string) (*NodeType, bool) {
 	return t, ok
 }
 
+// Block marks node types that must not run on this server. An entry is a
+// type, or the start of some followed by *. An entry that matches no type is
+// an error, so that a mistyped one does not go unnoticed.
+func (r *NodeRegistry) Block(entries ...string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, entry := range entries {
+		prefix, any := strings.CutSuffix(entry, "*")
+		found := false
+		for name, t := range r.types {
+			if name == entry || any && strings.HasPrefix(name, prefix) {
+				// A copy: readers may hold the old one.
+				blocked := *t
+				blocked.Metadata.Blocked = true
+				r.types[name] = &blocked
+				found = true
+			}
+		}
+		if !found {
+			return errors.New("no node type is called " + strconv.Quote(entry))
+		}
+	}
+	return nil
+}
+
 // GetMetadata returns the metadata of a registered type.
 func (r *NodeRegistry) GetMetadata(nodeType string) (NodeMetadata, error) {
 	t, ok := r.Lookup(nodeType)
@@ -185,6 +214,9 @@ func (r *NodeRegistry) InitializeNode(nodeType string, config map[string]any) (N
 	t, ok := r.Lookup(nodeType)
 	if !ok {
 		return nil, errors.New("node type not found: " + nodeType)
+	}
+	if t.Metadata.Blocked {
+		return nil, errors.New("node type is blocked on this server: " + nodeType)
 	}
 	node := t.Factory()
 	if err := node.SetConfig(config); err != nil {

@@ -124,7 +124,7 @@ no-op.
 | `Debug(registry.DebugOutput)` | – | debug sidebar entry (the debug node) |
 | `NodeContext`, `FlowContext`, `GlobalContext` | `context`, `flow`, `global` | `registry.ContextStore` (Get/Set/Delete/Keys) of the default store; context survives a redeploy |
 | `Context(scope, store)` | `flow.get(key, store)` | the same scope in a named context store (unknown name: default) |
-| `Env(name)` | `env.get` | flow environment first, then the process without the server's own `GORED_*` settings |
+| `Env(name)` | `env.get` | flow environment first, then what the server releases of the process environment |
 | `Deliver(nodeID, msg)` | – | hand a message to another node's input (link out); `flowId:nodeId` reaches a top-level `link in` of another running flow |
 | `FindLink(nameOrID)` | – | resolve a `link in` by ID or name, own scope first, then every running flow (dynamic link call) |
 | `GetNode(id)` | `RED.nodes.getNode` | a config node's live instance |
@@ -253,9 +253,13 @@ every message; `Value.Evaluate(r, extra)` runs a `jsonata` value with
 additional bindings (`{"A": acc}` binds `$A`).
 
 A node that reads the environment or opens a file a flow names does it
-through `internal/hostguard`: `hostguard.LookupEnv` and `hostguard.Environ`
-(for child processes) leave the server's `GORED_*` settings out,
-`hostguard.CheckFile` refuses the files that hold its secrets.
+through `internal/hostguard`, which knows what the administrator releases
+(`flows` in the configuration): `hostguard.LookupEnv` for a variable,
+`hostguard.File` for a path (open the path it returns, not the one the flow
+gave), `hostguard.Command` and `hostguard.CommandEnviron` for a program. Put
+`base.FilesHelp` into the help of a node that takes a path. Tests set limits
+with `nodetest.Release`; without it they reach files and variables, but no
+commands.
 
 ## Context cancellation
 

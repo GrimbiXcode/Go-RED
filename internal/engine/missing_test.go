@@ -40,3 +40,23 @@ func TestUnknownNodeTypeRunsAsPlaceholder(t *testing.T) {
 	require.Len(t, log, 1, "one warning, not one per message")
 	assert.Equal(t, DebugLevelWarn, log[0].Level)
 }
+
+func TestBlockedNodeTypeRunsAsPlaceholder(t *testing.T) {
+	reg := registry.NewNodeRegistry()
+	sink, danger := &captureSinkNode{}, &captureSinkNode{}
+	register(t, reg, "pass", oneInOneOut, passthrough)
+	registerSink(t, reg, "sink", sink)
+	registerSink(t, reg, "danger", danger)
+	require.NoError(t, reg.Block("dang*"))
+	e := newTestEngine(reg)
+	defer e.Stop()
+
+	require.NoError(t, e.Deploy(newFlow("m", map[string]string{"in": "pass", "x": "danger", "s": "sink"},
+		wire("in", "output", "x"), wire("in", "output", "s"))))
+	require.Eventually(t, func() bool { return e.GetNodeStatuses("m")["x"].Text == "blocked on the server" }, 2*time.Second, time.Millisecond)
+	require.NoError(t, e.InjectMessage("m", "in", registry.Msg{"payload": 1}))
+	sink.waitFor(t, 1)
+	require.NoError(t, e.InjectMessage("m", "x", registry.Msg{"payload": 1}))
+	require.NoError(t, e.Undeploy("m"))
+	assert.Zero(t, danger.receivedCount())
+}

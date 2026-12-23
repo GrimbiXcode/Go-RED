@@ -138,8 +138,8 @@ Function node) are looked up in this order: the built-ins `NR_NODE_ID`,
 `NR_SUBFLOW_PATH`; the node's groups, innermost first; inside a subflow the
 instance's overrides and the subflow's defaults, then everything that
 applies to the instance node itself; the flow's `config.environment`; the
-process environment, without the server's own settings (`GORED_*`), which
-read as unset. An `EnvVar` of type `env` names a variable that is
+process environment, as far as the server releases it to flows (setting
+`flows.env`); everything else, and always `GORED_*`, reads as unset. An `EnvVar` of type `env` names a variable that is
 looked up one level further out.
 
 **Secrets.** Config properties whose schema widget is `credential` (the
@@ -578,11 +578,12 @@ Server configuration comes from, in rising precedence, the defaults, a YAML
 file (`-config go-red.yaml` or `GORED_CONFIG`; keys `port`, `host`, `noAuth`, `tls`, `dataDir`,
 `webDir`, `maxInflight`, `maxMessages`, `logLevel`,
 `authToken`, `allowedOrigins`, `rateLimit`, `backupKeep`, `backupInterval`,
-`credentialSecret`, `contextStorage`, `contextFlushInterval`, `adminAuth`, `extensions` (`docs/EXTENSIONS.md`); unknown keys are an error), `GORED_*` environment variables
+`credentialSecret`, `contextStorage`, `contextFlushInterval`, `adminAuth`, `extensions` (`docs/EXTENSIONS.md`), `flows` (`docs/CONFIGURATION.md`); unknown keys are an error), `GORED_*` environment variables
 (`GORED_PORT`, `GORED_HOST`, `GORED_NO_AUTH`, `GORED_TLS_CERT`,
 `GORED_TLS_KEY`, `GORED_TLS_SELF_SIGNED`, `GORED_DATA_DIR`, `GORED_WEB_DIR`, `GORED_MAX_INFLIGHT`,
 `GORED_MAX_MESSAGES`, `GORED_LOG_LEVEL`,
 `GORED_AUTH_TOKEN`, `GORED_ALLOWED_ORIGINS`, `GORED_RATE_LIMIT`,
+`GORED_FLOW_FILES`, `GORED_FLOW_ENV`, `GORED_FLOW_COMMANDS`, `GORED_DENY_NODES`,
 `GORED_BACKUP_KEEP`, `GORED_BACKUP_INTERVAL`, `GORED_CREDENTIAL_SECRET`,
 `GORED_CONTEXT_STORAGE`,
 `GORED_CONTEXT_FLUSH_INTERVAL`) and the flags of the same
@@ -906,7 +907,7 @@ each type resolves to when the node runs:
 | `re` | a regular expression (Go RE2 syntax) | a compiled expression |
 | `date` | `""`, `iso` or `object` | the current time as milliseconds since 1970, an ISO 8601 string (UTC), or a date |
 | `jsonata` | a JSONata expression | the expression's result against the message, with `$flowContext(key[, store])`, `$globalContext(key[, store])`, `$env(name)` and `$clone(value)` bound |
-| `env` | a variable name | the variable (flow, group, subflow environment, then the process without `GORED_*`) |
+| `env` | a variable name | the variable (flow, group, subflow environment, then the process environment as far as it is released) |
 | `msg` | a property expression | the message property |
 | `flow`, `global` | a context key, optionally `#:(store)::key` | the context value |
 
@@ -930,7 +931,11 @@ the indexes `"0"`, `"1"`, …; `label` is a template such as
 `{{operator}} {{value.value}}` in which a select property renders its
 option label (a number property's ports are labelled 1, 2, …), `color` overrides the category color on the canvas, `help`
 is the node's documentation in Markdown and `defaultName` the canvas label
-of an unnamed node.
+of an unnamed node. `blocked: true` marks a type this server does not run
+(setting `flows.denyNodes`): the editor offers no new ones, and nodes in a
+flow are placeholders with the status `blocked on the server` that drop their
+messages, like nodes of an unknown type. The Node-RED admin API lists the
+type with `enabled: false`.
 
 The editor validates on every keystroke and only enables *Done* while the
 config passes; the server keeps its own checks in each node's `SetConfig`

@@ -18,6 +18,7 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
 	"github.com/GrimbiXcode/Go-RED/internal/extension"
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/GrimbiXcode/Go-RED/internal/state"
 )
@@ -81,6 +82,8 @@ type Config struct {
 	// (docs/EXTENSIONS.md); only the config file sets them.
 	Extensions []extension.Config `yaml:"extensions"`
 
+	// Flows is what flows may use of the server's computer.
+	Flows FlowsConfig `yaml:"flows"`
 	// HTTPNodes is what the server demands of the endpoints of flows.
 	HTTPNodes HTTPNodesConfig `yaml:"httpNodes"`
 
@@ -100,6 +103,34 @@ type Config struct {
 	SetAdmin string `yaml:"-"`
 	// File is the config file the values came from, empty without one.
 	File string `yaml:"-"`
+}
+
+// FlowsConfig is what flows may use of the computer the server runs on.
+// "*" in a list releases everything of its kind:
+//
+//	flows:
+//	  files: [/srv/plant, /mnt/reports]    # default: <dataDir>/files
+//	  env: [PLANT_*, MQTT_HOST]            # default: none
+//	  commands: [uptime, /opt/plant/bin/*] # default: none
+//	  denyNodes: ["tcp*", exec]            # default: none
+type FlowsConfig struct {
+	Files     []string `yaml:"files"`
+	Env       []string `yaml:"env"`
+	Commands  []string `yaml:"commands"`
+	DenyNodes []string `yaml:"denyNodes"`
+}
+
+// flowFilesDir is where flows keep their files unless flows.files says
+// otherwise.
+func (c Config) flowFilesDir() string { return filepath.Join(c.DataDir, "files") }
+
+// flowPolicy is the part of FlowsConfig that internal/hostguard enforces.
+func (c Config) flowPolicy() hostguard.Policy {
+	p := hostguard.Policy{Files: c.Flows.Files, Env: c.Flows.Env, Commands: c.Flows.Commands}
+	if p.Files == nil {
+		p.Files = []string{c.flowFilesDir()}
+	}
+	return p
 }
 
 // HTTPNodesConfig is the policy for "http in" and "websocket-listener"
@@ -244,7 +275,7 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	// keeps what file and environment said.
 	fs := flag.NewFlagSet("go-red", flag.ContinueOnError)
 	fs.SetOutput(flagOutput)
-	fs.String("config", file, "YAML config file (keys: port, host, noAuth, tls, dataDir, webDir, maxInflight, maxMessages, logLevel, authToken, allowedOrigins, rateLimit, backupKeep, backupInterval, credentialSecret, contextStorage, contextFlushInterval, adminAuth, extensions, httpNodes)")
+	fs.String("config", file, "YAML config file (keys: port, host, noAuth, tls, dataDir, webDir, maxInflight, maxMessages, logLevel, authToken, allowedOrigins, rateLimit, backupKeep, backupInterval, credentialSecret, contextStorage, contextFlushInterval, adminAuth, extensions, flows, httpNodes)")
 	fs.IntVar(&cfg.Port, "port", cfg.Port, "Port to listen on")
 	fs.StringVar(&cfg.Host, "host", cfg.Host, "Address to listen on, e.g. 0.0.0.0 or localhost (empty: all addresses if a login is needed, otherwise this computer only)")
 	fs.BoolVar(&cfg.NoAuth, "no-auth", cfg.NoAuth, "Let everybody who reaches the server do everything; only behind a proxy that asks for a login")
@@ -262,6 +293,10 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	fs.IntVar(&cfg.BackupKeep, "backup-keep", cfg.BackupKeep, "Backups to keep per flow file (0 disables)")
 	fs.DurationVar(&cfg.BackupInterval, "backup-interval", cfg.BackupInterval, "Minimum time between two backups of the same flow")
 	anonymous := fs.String("http-allow-anonymous", strings.Join(cfg.HTTPNodes.AllowAnonymous, ","), "Comma-separated paths of http in and websocket-listener nodes that need no access profile, e.g. /health,/public/*; * allows all")
+	listFlag(fs, &cfg.Flows.Files, "flow-files", "Comma-separated directories flows may read and write, * for all; relative names in flows start at the first (default: files in the data directory)")
+	listFlag(fs, &cfg.Flows.Env, "flow-env", "Comma-separated environment variables flows may read, e.g. PLANT_*,MQTT_HOST; * for all but the server's own")
+	listFlag(fs, &cfg.Flows.Commands, "flow-commands", "Comma-separated commands the exec node may run, as name, path or directory/*; * for all")
+	listFlag(fs, &cfg.Flows.DenyNodes, "deny-nodes", "Comma-separated node types that must not run on this server, e.g. exec,tcp*")
 	secretFlag(fs, &cfg.CredentialSecret, "credential-secret", "Key that encrypts node credentials in credentials.json (prefer GORED_CREDENTIAL_SECRET or the config file; empty: a generated key kept in the data directory)")
 	contextStorage := fs.String("context-storage", formatContextStorage(cfg.ContextStorage), "Context stores as name=module pairs (memory, localfilesystem), e.g. default=memory,file=localfilesystem; default=<name> makes another store the default")
 	fs.DurationVar(&cfg.ContextFlushInterval, "context-flush-interval", cfg.ContextFlushInterval, "How often localfilesystem context stores write changes")
@@ -303,6 +338,14 @@ func (c Config) secretFiles() []string {
 		files = append(files, c.File)
 	}
 	return files
+}
+
+// listFlag is a flag for a comma-separated list. An empty value empties it.
+func listFlag(fs *flag.FlagSet, dst *[]string, name, usage string) {
+	fs.Func(name, usage, func(v string) error {
+		*dst = append([]string{}, splitList(v)...)
+		return nil
+	})
 }
 
 // configFileFromArgs finds -config in args without parsing the rest, so the
@@ -376,6 +419,13 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 			return nil
 		}
 	}
+	setList := func(dst *[]string) func(string) error {
+		return func(v string) error { *dst = splitList(v); return nil }
+	}
+	// The switch from before there was a list.
+	if getenv("GORED_ENABLE_EXEC") != "" && cfg.Flows.Commands == nil {
+		cfg.Flows.Commands = []string{hostguard.Everything}
+	}
 	vars := []struct {
 		key   string
 		apply func(string) error
@@ -395,6 +445,10 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 		{"GORED_CREDENTIAL_SECRET", setString(&cfg.CredentialSecret)},
 		{"GORED_ALLOWED_ORIGINS", func(v string) error { cfg.AllowedOrigins = splitList(v); return nil }},
 		{"GORED_HTTP_ALLOW_ANONYMOUS", func(v string) error { cfg.HTTPNodes.AllowAnonymous = splitList(v); return nil }},
+		{"GORED_FLOW_FILES", setList(&cfg.Flows.Files)},
+		{"GORED_FLOW_ENV", setList(&cfg.Flows.Env)},
+		{"GORED_FLOW_COMMANDS", setList(&cfg.Flows.Commands)},
+		{"GORED_DENY_NODES", setList(&cfg.Flows.DenyNodes)},
 		{"GORED_RATE_LIMIT", setInt(&cfg.RateLimit)},
 		{"GORED_BACKUP_KEEP", setInt(&cfg.BackupKeep)},
 		{"GORED_BACKUP_INTERVAL", setDuration(&cfg.BackupInterval)},
@@ -471,6 +525,9 @@ func (c Config) validate() error {
 	}
 	if c.ContextFlushInterval < 0 {
 		return errors.New("context-flush-interval must not be negative")
+	}
+	if err := c.flowPolicy().Check(); err != nil {
+		return fmt.Errorf("flows: %w", err)
 	}
 	if err := c.HTTPNodes.policy().Check(); err != nil {
 		return fmt.Errorf("httpNodes: %w", err)

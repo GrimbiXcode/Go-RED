@@ -2,16 +2,15 @@
 // runs. A flow may read the environment and files of its host, but not the
 // server's settings: whoever can edit flows, or call an endpoint a flow
 // offers, must not learn the access token or the key of the credentials
-// that way.
+// that way. Everything else a flow finds on the host, files, variables and
+// commands, it only reaches as far as the administrator releases it (Policy).
 //
-// It is not a sandbox. Apart from these secrets a flow reaches every file
-// the server's user can, and a command started by the exec node (off by
-// default) is not restrained at all.
+// It is not a sandbox: a command the administrator releases is not
+// restrained, and neither are extensions.
 package hostguard
 
 import (
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"path"
@@ -23,7 +22,7 @@ import (
 // settingPrefix marks the environment variables that configure the server.
 const settingPrefix = "GORED_"
 
-// ErrProtected is returned by CheckFile for a file flows may not use.
+// ErrProtected is returned by File for a file flows may not use.
 var ErrProtected = errors.New("this file belongs to the server and is not available to flows")
 
 // warned holds the settings a flow asked for, to log each of them once.
@@ -35,12 +34,17 @@ func IsSetting(name string) bool {
 	return len(name) >= len(settingPrefix) && strings.EqualFold(name[:len(settingPrefix)], settingPrefix)
 }
 
-// LookupEnv is os.LookupEnv for flows: the server's settings read as unset.
+// LookupEnv is os.LookupEnv for flows: the server's settings, and what the
+// policy does not release, read as unset.
 func LookupEnv(name string) (string, bool) {
-	if IsSetting(name) {
+	if !envReleased(name) {
 		if _, ok := os.LookupEnv(name); ok {
 			if _, seen := warned.LoadOrStore(strings.ToUpper(name), true); !seen {
-				slog.Warn("a flow asked for a server setting; it reads as unset", "variable", name)
+				if IsSetting(name) {
+					slog.Warn("a flow asked for a server setting; it reads as unset", "variable", name)
+				} else {
+					slog.Warn("a flow asked for a variable that is not released to flows; it reads as unset (setting flows.env)", "variable", name)
+				}
 			}
 		}
 		return "", false
@@ -49,7 +53,7 @@ func LookupEnv(name string) (string, bool) {
 }
 
 // Environ is os.Environ without the server's settings, for processes
-// started on behalf of a flow or an extension.
+// the administrator configured, such as extensions.
 func Environ() []string {
 	all := os.Environ()
 	env := make([]string, 0, len(all))
@@ -82,14 +86,10 @@ func Protect(files ...string) {
 	}
 }
 
-// CheckFile returns ErrProtected if name is one of the server's secret
+// checkProtected returns ErrProtected if abs is one of the server's secret
 // files, by whatever path, link or spelling it is reached, or shows the
 // environment or command line of a process. The file need not exist.
-func CheckFile(name string) error {
-	abs, err := filepath.Abs(name)
-	if err != nil {
-		return fmt.Errorf("resolve %s: %w", name, err)
-	}
+func checkProtected(abs string) error {
 	resolved, err := filepath.EvalSymlinks(abs)
 	if err != nil {
 		// A new file, or one that cannot be opened either.

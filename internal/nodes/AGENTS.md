@@ -153,8 +153,10 @@ fake clock instead of sleeping.
   `SecretHeaders`, errors that name no secret, and comparisons in constant time.
 - `httpin.KeyResponseHandle` carries a `*httpin.ResponseHandle`
   on the message so `httpresponse` can answer the pending request.
-- `execnode` is disabled unless `GORED_ENABLE_EXEC` is set; it runs argv-based commands,
-  never a shell. `httprequest` enforces timeouts, a response-size cap and a redirect cap
+- Paths, variables and commands a flow names go through `internal/hostguard` (`File`,
+  `LookupEnv`, `Command`); `release_test.go` has the nodes that take a path. `sqlitedb` also
+  turns `ATTACH` off, because SQL would open files past it.
+- `execnode` runs only released commands (`flows.commands`), argv-based, never a shell. `httprequest` enforces timeouts, a response-size cap and a redirect cap
   but deliberately no URL block-list (see its package doc).
 
 ## Config schema rules (enforced by `schema_test.go`)

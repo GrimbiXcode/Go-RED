@@ -23,8 +23,8 @@ export function NodeComponent({ id, data, selected }: NodeProps<CanvasNode>) {
       color={metadata?.color}
       disabled={node.disabled}
       action={<EndpointLock node={node} metadata={metadata} />}
-      missing={missing}
-      title={missing ? t('canvas.missingType', { type: node.type }) : metadata?.description || `Node: ${metadata?.name || node.type}`}
+      missing={missing || metadata?.blocked}
+      title={missing ? t('canvas.missingType', { type: node.type }) : metadata?.blocked ? t('canvas.blockedType') : metadata?.description || `Node: ${metadata?.name || node.type}`}
     >
       <NodeHandles inputPorts={missing ? [{ id: 'input', name: '', description: '', required: false }] : metadata?.inputs || []} outputPorts={outputs} />
     </NodeShell>

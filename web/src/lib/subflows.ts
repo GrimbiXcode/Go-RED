@@ -124,7 +124,7 @@ export function placeableTypes(types: NodeMetadata[], subflows: Subflow[], openS
     size = loops.size;
     for (const sf of subflows) if (Object.values(sf.nodes || {}).some((node) => loops.has(subflowIdOf(node.type) ?? ''))) loops.add(sf.id);
   }
-  return types.filter((type) => !isHiddenType(type.type) && !loops.has(subflowIdOf(type.type) ?? ''));
+  return types.filter((type) => !type.blocked && !isHiddenType(type.type) && !loops.has(subflowIdOf(type.type) ?? ''));
 }
 
 /** Every node type the editor knows: the server's, the pseudo nodes and one per subflow. */

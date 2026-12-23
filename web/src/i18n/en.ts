@@ -139,6 +139,7 @@ const en = {
   },
   canvas: {
     missingType: 'Unknown node type "{{type}}": messages are dropped',
+    blockedType: 'This server does not run nodes of this type: messages are dropped',
     selectFlow: 'Select a flow to edit',
     zoomIn: 'Zoom in',
     zoomOut: 'Zoom out',

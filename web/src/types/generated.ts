@@ -777,6 +777,7 @@ export interface NodeMetadata {
   color?: string;
   help?: string;
   defaultName?: string;
+  blocked?: boolean;
 }
 
 export interface WebSocketMessage {

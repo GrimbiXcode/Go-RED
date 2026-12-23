@@ -18,6 +18,7 @@ the file are an error.
 | `-rate-limit` | `GORED_RATE_LIMIT` | `60` | import and deploy requests per client and minute (`0` turns it off) |
 | `-max-inflight` | `GORED_MAX_INFLIGHT` | `1024` | concurrent node executions per flow (a flow's `maxConcurrency` overrides it) |
 | `-max-messages` | `GORED_MAX_MESSAGES` | `1000` | messages that may wait in a flow before its sources wait, or lose messages if the flow is set to that |
+| `-flow-files`, `-flow-env`, `-flow-commands`, `-deny-nodes` | `GORED_FLOW_FILES`, `GORED_FLOW_ENV`, `GORED_FLOW_COMMANDS`, `GORED_DENY_NODES` | `<dataDir>/files`, –, –, – | what flows may use of this computer, comma-separated. See [What flows may use](#what-flows-may-use) |
 | `-backup-keep`, `-backup-interval` | `GORED_BACKUP_KEEP`, `GORED_BACKUP_INTERVAL` | `5`, `10m` | backups kept per flow and the minimum time between two |
 | `-credential-secret` | `GORED_CREDENTIAL_SECRET` | generated | key that encrypts node credentials in `<dataDir>/credentials.json`; without it a random key is kept in `<dataDir>/.credential-secret` (with a warning) |
 | `-context-storage` | `GORED_CONTEXT_STORAGE` | `default=memory` | named context stores as `name=module` (`memory`, `localfilesystem`), e.g. `default=memory,file=localfilesystem`; `default=<name>` makes another store the default (YAML: `contextStorage`, see below) |
@@ -95,8 +96,6 @@ Function node, `#:(file)::count` as a flow/global key in Change, Switch and
 other typed inputs. `localfilesystem` keeps its files under
 `<dataDir>/context/<store>/`.
 
-The `exec` node is off unless `GORED_ENABLE_EXEC` is set.
-
 ## Endpoints of flows
 
 `http in` and `websocket-listener` nodes listen on their own port,
@@ -124,14 +123,55 @@ separated by commas. Before this setting existed every endpoint was open;
 `-http-allow-anonymous '*'` brings that back until the endpoints have
 profiles.
 
-Flows do not get at the server's secrets: `GORED_*` variables read as unset
-in every node, a command of the `exec` node does not inherit them, and the
-file nodes refuse the config file, `credentials.json`,
-`.credential-secret`, `.sessions.json`, `.devices.json`, `.users.json` and the
-private keys of the editor's port as well as `environ` and `cmdline` below `/proc`. A flow that needs a value of its own
-gets a variable with another name, or one of its flow's environment. This is
-no sandbox: flows reach every other file the server's user can read, and with
-`GORED_ENABLE_EXEC` a command can do whatever that user can.
+## What flows may use
+
+Whoever can edit flows, or send them messages, could otherwise reach
+everything the server's user can. So flows get nothing of the server's
+computer but what the configuration releases:
+
+```yaml
+flows:
+  files: [/srv/plant, /mnt/reports]     # default: <dataDir>/files
+  env: [PLANT_*, MQTT_HOST]             # default: none
+  commands: [uptime, /opt/plant/bin/*]  # default: none
+  denyNodes: [exec, "tcp*"]             # default: none
+```
+
+| Setting | Applies to | Written as |
+|---|---|---|
+| `files` | `file`, `file in`, `watch`, SQLite databases, certificate files of `tls-config` | directories with all they contain, or single files. A relative name in a flow starts at the first entry. Links are followed: what they point to must be released as well. `[]` releases nothing |
+| `env` | the value type `env`, `env.get`, certificates from variables, commands of `exec` | names, with `*` at the end for any rest |
+| `commands` | `exec` | a name looked up in `PATH`, a path, or a directory with `/*` for the programs in it |
+| `denyNodes` | every node type, of extensions too | types as in the flow file, with `*` at the end for any rest. They leave the palette; nodes already in a flow are marked and drop their messages, the rest of the flow runs |
+
+`"*"` in `files`, `env` or `commands` releases everything of its kind.
+
+- What is not released fails with an error that names the setting, and the
+  node shows it in red. **A variable that is not released reads as unset**; the
+  log has a warning with its name.
+- `PATH`, `HOME`, `USER`, `HOSTNAME`, `TZ`, `LANG` and the like are always
+  released.
+- Never released, not even with `"*"`: `GORED_*` variables, the config file,
+  `credentials.json`, `.credential-secret`, `.sessions.json`, `.devices.json`,
+  `.users.json`, the private keys of the editor's port, and `environ` and
+  `cmdline` below `/proc`.
+- SQL cannot open other databases (`ATTACH`, `VACUUM INTO`) unless `files` is
+  `"*"`.
+- A released command does whatever it can do as the server's user, with the
+  arguments the flow gives it: `cat` reads every file, a shell or `python` runs
+  everything. Release programs made for the purpose. The server refuses to
+  start with a command in a directory that `files` lets flows write to.
+- Do not release the data directory itself: flows could then rewrite the files
+  of other flows.
+- Extensions are programs you install; these limits do not apply to them.
+
+**Coming from an older version**: flows reached every file and variable. Add
+the directories and variables they use, or set `files: ["*"]` and
+`env: ["*"]` to have it as before. Relative file names started at the
+server's working directory. `GORED_ENABLE_EXEC=1` still releases every
+command, unless there is a list.
+
+## Other sites and probes
 
 Cross-site browser requests are refused unless their origin is allowed.
 `GET /api/health` and `GET /api/version` never need the token. The REST and

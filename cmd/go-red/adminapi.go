@@ -598,7 +598,7 @@ func (s *server) nodeSets() []map[string]any {
 			"id":      adminModule + "/" + meta.Type,
 			"name":    meta.Type,
 			"types":   []string{meta.Type},
-			"enabled": true,
+			"enabled": !meta.Blocked,
 			"local":   false,
 			"user":    false,
 			"module":  adminModule,

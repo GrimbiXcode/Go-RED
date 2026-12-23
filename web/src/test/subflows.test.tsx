@@ -192,6 +192,8 @@ describe('placeableTypes', () => {
     const types = mergeNodeTypes([], subflows);
     expect(placeableTypes(types, subflows, 'open').map((type) => type.type)).toEqual(['subflow:free']);
     expect(placeableTypes(types, subflows, null)).toHaveLength(4);
+    // What the administrator blocked cannot be added.
+    expect(placeableTypes(types.map((type, i) => ({ ...type, blocked: i === types.length - 1 })), subflows, null)).toHaveLength(3);
   });
 });
 

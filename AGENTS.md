@@ -20,7 +20,7 @@ internal/nodes/*/      63 built-in nodes, one package each; base/ = shared helpe
                        httpserver/ = ports and access of HTTP endpoints
 internal/extension/    node types from other processes (JSON lines over stdin/stdout)
 extensions/            example extension and the host for Node-RED contrib nodes (JS)
-internal/hostguard/    keeps the server's own variables and secret files away from flows
+internal/hostguard/    what flows may use of the host: files, variables, commands (setting `flows`)
 internal/nodered/      Node-RED flows.json import and export
 internal/state/        data directory layout, flow store (schemaVersion, backups, quarantine)
 internal/points/       data points: named values flows write and dashboards show
@@ -74,7 +74,8 @@ docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, pl
   through DOMPurify.
 - **Security defaults.** Without a token or users the server listens on
   loopback only, or is locked until the first user is created (`setup.go`).
-  Cross-site browser requests are refused unless the
+  Flows reach only the files, variables and commands the server releases
+  (`internal/hostguard`). Cross-site browser requests are refused unless the
   origin is allowed; an optional bearer token guards the API, the WebSocket
   and `/metrics`; import and deploy are rate limited. Keep new endpoints
   behind the same middleware (`newRouter`).

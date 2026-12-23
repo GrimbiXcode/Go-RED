@@ -212,6 +212,11 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow }:
         onInputCapture={() => (typed.current = true)}
         className="flex-1 overflow-y-auto p-3"
       >
+        {tab === 'properties' && metadata?.blocked && (
+          <div className="mb-3 text-xs text-danger-text bg-danger-soft rounded p-2" data-testid="blocked-type">
+            {t('canvas.blockedType')}
+          </div>
+        )}
         {tab === 'properties' &&
           (hasSchema && schema ? (
             <PropertyFields schema={schema} config={config} onChange={handleChange} errors={errors} context={context} setInvalid={setInvalid} />

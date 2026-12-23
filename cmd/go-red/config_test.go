@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -234,4 +235,30 @@ func TestSecretsStayOutOfUsageText(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "flag-auth-token-0123456789", cfg.AuthToken)
 	assert.Equal(t, "env-credential-secret", cfg.CredentialSecret, "an unset secret flag keeps the environment's value")
+}
+
+func TestFlowLimits(t *testing.T) {
+	cfg, _, err := loadConfig([]string{"-data-dir", "d"}, envOf(nil))
+	require.NoError(t, err)
+	assert.Equal(t, hostguard.Policy{Files: []string{filepath.Join("d", "files")}}, cfg.flowPolicy(), "closed by default")
+
+	file := filepath.Join(t.TempDir(), "c.yaml")
+	require.NoError(t, os.WriteFile(file, []byte("flows:\n  files: []\n  env: [PLANT_*]\n  commands: [uptime]\n  denyNodes: [exec]\n"), 0o600))
+	cfg, _, err = loadConfig([]string{"-config", file}, envOf(map[string]string{"GORED_FLOW_ENV": "A, B", "GORED_ENABLE_EXEC": "1"}))
+	require.NoError(t, err)
+	assert.Empty(t, cfg.flowPolicy().Files, "an empty list releases nothing")
+	assert.Equal(t, []string{"A", "B"}, cfg.Flows.Env)
+	assert.Equal(t, []string{"uptime"}, cfg.Flows.Commands, "the list wins over the old switch")
+	assert.Equal(t, []string{"exec"}, cfg.Flows.DenyNodes)
+
+	cfg, _, err = loadConfig([]string{"-config", file, "-flow-files", "/a,/b", "-flow-commands", ""}, envOf(nil))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/a", "/b"}, cfg.flowPolicy().Files)
+	assert.Empty(t, cfg.flowPolicy().Commands)
+	cfg, _, err = loadConfig(nil, envOf(map[string]string{"GORED_ENABLE_EXEC": "1"}))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"*"}, cfg.flowPolicy().Commands)
+
+	_, _, err = loadConfig([]string{"-flow-env", "A=b"}, envOf(nil))
+	assert.ErrorContains(t, err, "flows: env")
 }

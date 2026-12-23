@@ -32,6 +32,12 @@ func TestEnvironLeavesServerSettingsOut(t *testing.T) {
 	assert.Contains(t, env, "HOSTGUARD_PLAIN=plain")
 }
 
+// checkFile is File without the path.
+func checkFile(name string) error {
+	_, err := File(name)
+	return err
+}
+
 // protect registers files for one test.
 func protect(t *testing.T, files ...string) {
 	t.Helper()
@@ -46,7 +52,7 @@ func protect(t *testing.T, files ...string) {
 	Protect(files...)
 }
 
-func TestCheckFileFindsProtectedFilesByAnyPath(t *testing.T) {
+func TestFileFindsProtectedFilesByAnyPath(t *testing.T) {
 	dir := t.TempDir()
 	secret := filepath.Join(dir, "secret.key")
 	plain := filepath.Join(dir, "plain.txt")
@@ -65,23 +71,23 @@ func TestCheckFileFindsProtectedFilesByAnyPath(t *testing.T) {
 		filepath.Join(dir, "later.key"),
 		filepath.Join(linkedDir, "later.key"),
 	} {
-		assert.ErrorIs(t, CheckFile(name), ErrProtected, name)
+		assert.ErrorIs(t, checkFile(name), ErrProtected, name)
 	}
 	for _, name := range []string{plain, filepath.Join(dir, "new.txt"), filepath.Join(dir, "missing", "later.key")} {
-		assert.NoError(t, CheckFile(name), name)
+		assert.NoError(t, checkFile(name), name)
 	}
 }
 
-func TestCheckFileFindsARelativePath(t *testing.T) {
+func TestFileFindsARelativePath(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 	require.NoError(t, os.WriteFile("secret.key", []byte("s"), 0o600))
 	protect(t, "secret.key")
-	assert.ErrorIs(t, CheckFile("./secret.key"), ErrProtected)
-	assert.ErrorIs(t, CheckFile(filepath.Join(dir, "secret.key")), ErrProtected)
+	assert.ErrorIs(t, checkFile("./secret.key"), ErrProtected)
+	assert.ErrorIs(t, checkFile(filepath.Join(dir, "secret.key")), ErrProtected)
 }
 
-func TestCheckFileRefusesTheEnvironmentOfProcesses(t *testing.T) {
+func TestFileRefusesTheEnvironmentOfProcesses(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("needs /proc")
 	}
@@ -89,9 +95,9 @@ func TestCheckFileRefusesTheEnvironmentOfProcesses(t *testing.T) {
 		"/proc/self/environ", "/proc/self/cmdline", "/proc/thread-self/environ",
 		"/proc/self/root/proc/self/environ", "/proc/1/environ",
 	} {
-		assert.ErrorIs(t, CheckFile(name), ErrProtected, name)
+		assert.ErrorIs(t, checkFile(name), ErrProtected, name)
 	}
 	for _, name := range []string{"/proc/loadavg", "/proc/cmdline", "/proc/self/status"} {
-		assert.NoError(t, CheckFile(name), name)
+		assert.NoError(t, checkFile(name), name)
 	}
 }

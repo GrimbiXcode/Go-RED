@@ -16,7 +16,7 @@ import (
 // context.Canceled - not as a "successful" run with exit code -1, and not
 // as this node's own TimeoutMs message.
 func TestNode_Receive_CancelledContext_KillsCommand(t *testing.T) {
-	t.Setenv(enableEnvVar, "1")
+	allowCommands(t)
 	n := &Node{Command: "sleep", Args: []string{"5"}, TimeoutMs: 10000}
 
 	ctx, cancel := context.WithCancel(context.Background())

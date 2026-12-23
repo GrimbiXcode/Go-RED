@@ -8,11 +8,13 @@ import (
 	"database/sql"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite" // the "sqlite" driver
+	"modernc.org/sqlite"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
@@ -31,6 +33,8 @@ type Database interface {
 type Node struct {
 	mode string
 	db   *sql.DB
+	// refused is why the server does not let flows use the file.
+	refused error
 }
 
 var modes = map[string]string{"RWC": "rwc", "RW": "rw", "RO": "ro"}
@@ -56,6 +60,15 @@ func (n *Node) SetConfig(config map[string]any) error {
 	if modes[n.mode] == "" {
 		return fmt.Errorf("sqlitedb: unknown mode %q", n.mode)
 	}
+	if path != ":memory:" {
+		file, err := hostguard.File(path)
+		if err != nil {
+			// The queries fail, the rest of the flow runs.
+			n.refused = fmt.Errorf("%s: %w", path, err)
+			return nil
+		}
+		path = file
+	}
 	db, err := sql.Open("sqlite", dsn(path, n.mode))
 	if err != nil {
 		return fmt.Errorf("sqlitedb: %w", err)
@@ -72,13 +85,53 @@ func (n *Node) Mode() string { return n.mode }
 
 // Exec implements Database.
 func (n *Node) Exec(ctx context.Context, script string) error {
-	_, err := n.db.ExecContext(ctx, script)
+	conn, err := n.conn(ctx, script)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	_, err = conn.ExecContext(ctx, script)
 	return err
+}
+
+// vacuum matches the statement that rebuilds the database in place.
+var vacuum = regexp.MustCompile(`(?i)^\s*vacuum\s*;?\s*$`)
+
+const (
+	limitAttached   = 7 // SQLITE_LIMIT_ATTACHED
+	defaultAttached = 10
+)
+
+// conn returns the connection to run query on. Where flows only reach some
+// files, SQL must not open others: ATTACH and VACUUM INTO are off. A plain
+// VACUUM attaches a temporary database itself, so it is let through.
+func (n *Node) conn(ctx context.Context, query string) (*sql.Conn, error) {
+	if n.refused != nil {
+		return nil, n.refused
+	}
+	conn, err := n.db.Conn(ctx)
+	if err != nil || !hostguard.FilesRestricted() {
+		return conn, err
+	}
+	limit := 0
+	if vacuum.MatchString(query) {
+		limit = defaultAttached
+	}
+	if _, err := sqlite.Limit(conn, limitAttached, limit); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 // Query implements Database.
 func (n *Node) Query(ctx context.Context, query string, args ...any) ([]any, error) {
-	rows, err := n.db.QueryContext(ctx, query, args...)
+	conn, err := n.conn(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	rows, err := conn.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +215,7 @@ func init() {
 			},
 			Required: []string{"db"},
 		},
-		Help: "**A SQLite database.** The file is opened by the first query. `:memory:` keeps the data in memory until the flow is undeployed.",
+		Help: "**A SQLite database.** The file is opened by the first query. `:memory:` keeps the data in memory until the flow is undeployed.\n\n" + base.FilesHelp + " Where it does, `ATTACH` and `VACUUM INTO` are off.",
 	})
 	if err != nil {
 		panic(err)

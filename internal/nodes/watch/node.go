@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/fsnotify/fsnotify"
@@ -58,7 +59,11 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 		if f == "" {
 			continue
 		}
-		if err := addWatch(watcher, f, n.Recursive); err != nil {
+		path, err := hostguard.File(f)
+		if err != nil {
+			return fmt.Errorf("watch: %s: %w", f, err)
+		}
+		if err := addWatch(watcher, path, n.Recursive); err != nil {
 			return fmt.Errorf("watch: %w", err)
 		}
 	}
@@ -189,7 +194,7 @@ func init() {
 			},
 			Required: []string{"files"},
 		},
-		Help: "**Watches files or directories** and emits a message for every change, with `msg.payload` set to the changed path and `msg.event` to the kind of change.\n\nSeveral paths are separated by commas. Subfolders that are created later are not watched.",
+		Help: "**Watches files or directories** and emits a message for every change, with `msg.payload` set to the changed path and `msg.event` to the kind of change.\n\nSeveral paths are separated by commas. Subfolders that are created later are not watched.\n\n" + base.FilesHelp,
 		Icon: "eye",
 		Tags: []string{"storage", "watch", "file", "inotify"},
 	})

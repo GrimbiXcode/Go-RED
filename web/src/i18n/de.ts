@@ -140,6 +140,7 @@ const de: TranslationResource = {
   },
   canvas: {
     missingType: 'Unbekannter Node-Typ „{{type}}“: Nachrichten werden verworfen',
+    blockedType: 'Dieser Server führt Nodes dieses Typs nicht aus: Nachrichten werden verworfen',
     selectFlow: 'Flow auswählen, um ihn zu bearbeiten',
     zoomIn: 'Vergrößern',
     zoomOut: 'Verkleinern',

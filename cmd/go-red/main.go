@@ -156,6 +156,10 @@ func main() {
 
 	// Before any flow runs.
 	hostguard.Protect(config.secretFiles()...)
+	if err := releaseToFlows(config); err != nil {
+		slog.Error("invalid flows settings", "err", err)
+		os.Exit(1)
+	}
 	if err := httpserver.SetPolicy(config.HTTPNodes.policy()); err != nil {
 		slog.Error("invalid httpNodes settings", "err", err)
 		os.Exit(1)
@@ -164,6 +168,10 @@ func main() {
 	nodeRegistry := registry.GetGlobalRegistry()
 	// Before anything reads the flows: the types say which fields are secret.
 	extensions := startExtensions(config.Extensions, nodeRegistry)
+	if err := nodeRegistry.Block(config.Flows.DenyNodes...); err != nil {
+		slog.Error("invalid flows.denyNodes setting", "err", err)
+		os.Exit(1)
+	}
 	slog.Info("node registry initialized", "nodeTypes", len(nodeRegistry.GetAllNodes()))
 
 	flowStore, subflowStore, err := openFlowStore(config, nodeRegistry)
@@ -317,6 +325,21 @@ func main() {
 		}
 	}
 	slog.Info("shutdown complete")
+}
+
+// releaseToFlows puts the limits of flows in force (FlowsConfig).
+func releaseToFlows(config Config) error {
+	policy := config.flowPolicy()
+	if config.Flows.Files == nil {
+		if err := os.MkdirAll(config.flowFilesDir(), 0o755); err != nil {
+			return err
+		}
+	}
+	if _, err := hostguard.SetPolicy(policy); err != nil {
+		return err
+	}
+	slog.Info("released to flows", "files", policy.Files, "env", policy.Env, "commands", policy.Commands, "deniedNodes", config.Flows.DenyNodes)
+	return nil
 }
 
 // startExtensions starts the configured extensions, all at once. One that
