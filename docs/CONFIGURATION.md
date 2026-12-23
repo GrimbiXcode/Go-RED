@@ -21,6 +21,7 @@ the file are an error.
 | `-flow-files`, `-flow-env`, `-flow-commands`, `-deny-nodes` | `GORED_FLOW_FILES`, `GORED_FLOW_ENV`, `GORED_FLOW_COMMANDS`, `GORED_DENY_NODES` | `<dataDir>/files`, –, –, – | what flows may use of this computer, comma-separated. See [What flows may use](#what-flows-may-use) |
 | `-backup-keep`, `-backup-interval` | `GORED_BACKUP_KEEP`, `GORED_BACKUP_INTERVAL` | `5`, `10m` | backups kept per flow and the minimum time between two |
 | `-credential-secret` | `GORED_CREDENTIAL_SECRET` | generated | key that encrypts node credentials in `<dataDir>/credentials.json`; without it a random key is kept in `<dataDir>/.credential-secret` (with a warning) |
+| – | `GORED_OIDC_CLIENT_SECRET` | – | client secret of the sign-in provider (YAML: `adminAuth.oidc.clientSecret`) |
 | `-context-storage` | `GORED_CONTEXT_STORAGE` | `default=memory` | named context stores as `name=module` (`memory`, `localfilesystem`), e.g. `default=memory,file=localfilesystem`; `default=<name>` makes another store the default (YAML: `contextStorage`, see below) |
 | `-context-flush-interval` | `GORED_CONTEXT_FLUSH_INTERVAL` | `30s` | how often `localfilesystem` stores write changed context (also on undeploy and shutdown) |
 | `-import-context <dir>` | – | – | one-off: copy a Node-RED `localfilesystem` context directory (`<userDir>/context`) into a `localfilesystem` store (`-import-context-store`, default `default`) and exit; run it with the server stopped, after importing the flows. Flows are matched by their node IDs, using the installation's `flows.json` next to the directory (or `-import-context-flows`) |
@@ -48,6 +49,13 @@ adminAuth:                 # like Node-RED's adminAuth (file only)
     - username: admin
       password: "$2a$10$..." # echo -n secret | go-red -hash-password
       permissions: "*"       # or read, or a list such as [dashboard:home:operate]
+  oidc:                      # sign-in through a provider (OpenID Connect), instead of or beside users
+    issuer: https://id.example
+    clientId: go-red
+    redirectUrl: https://red.example/auth/oidc/callback
+    users:
+      - group: admins        # or email, or subject
+        permissions: "*"
 ```
 
 ## Who can reach the server
@@ -88,8 +96,8 @@ the network. It now only answers on its own computer, or is locked in Docker.
 Create a user, or set `noAuth` if a proxy in front asks for a login.
 
 With `adminAuth` the editor asks for a user name and password and the API
-accepts the tokens of `POST /auth/token`; `PROTOCOL.md` (*Users*) has
-the details.
+accepts the tokens of `POST /auth/token`; `PROTOCOL.md` (*Users*,
+*OpenID Connect*) has the details.
 
 Nodes pick a context store per access: `flow.get("count", "file")` in a
 Function node, `#:(file)::count` as a flow/global key in Change, Switch and

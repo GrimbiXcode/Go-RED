@@ -161,6 +161,7 @@ func (c HTTPNodesConfig) policy() httpserver.Policy {
 //	      permissions: "*"        # or read, dashboard:<id>, dashboard:<id>:operate, or a list
 //	  default:
 //	    permissions: read         # what requests without a login may do
+//	  oidc: {...}                 # sign-in through a provider, see OIDCConfig
 type AdminAuthConfig struct {
 	Type              string            `yaml:"type"`
 	SessionExpiryTime int               `yaml:"sessionExpiryTime"`
@@ -168,6 +169,7 @@ type AdminAuthConfig struct {
 	Default           *struct {
 		Permissions any `yaml:"permissions"`
 	} `yaml:"default"`
+	OIDC *OIDCConfig `yaml:"oidc"`
 }
 
 // AdminUserConfig is one user of AdminAuthConfig.
@@ -186,7 +188,11 @@ func (a *AdminAuthConfig) users() (*adminauth.Users, adminauth.Permission, error
 	if a.SessionExpiryTime < 0 {
 		return nil, "", errors.New("adminAuth: sessionExpiryTime must not be negative")
 	}
-	if len(a.Users) == 0 {
+	if a.OIDC != nil {
+		if _, err := a.OIDC.settings(); err != nil {
+			return nil, "", err
+		}
+	} else if len(a.Users) == 0 {
 		return nil, "", errors.New("adminAuth: no users")
 	}
 	list := make([]adminauth.User, 0, len(a.Users))
@@ -443,6 +449,13 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 		{"GORED_LOG_LEVEL", setString(&cfg.LogLevel)},
 		{"GORED_AUTH_TOKEN", setString(&cfg.AuthToken)},
 		{"GORED_CREDENTIAL_SECRET", setString(&cfg.CredentialSecret)},
+		{"GORED_OIDC_CLIENT_SECRET", func(v string) error {
+			if cfg.AdminAuth == nil || cfg.AdminAuth.OIDC == nil {
+				return errors.New("the config file has no adminAuth.oidc")
+			}
+			cfg.AdminAuth.OIDC.ClientSecret = v
+			return nil
+		}},
 		{"GORED_ALLOWED_ORIGINS", func(v string) error { cfg.AllowedOrigins = splitList(v); return nil }},
 		{"GORED_HTTP_ALLOW_ANONYMOUS", func(v string) error { cfg.HTTPNodes.AllowAnonymous = splitList(v); return nil }},
 		{"GORED_FLOW_FILES", setList(&cfg.Flows.Files)},

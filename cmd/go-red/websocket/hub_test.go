@@ -2,10 +2,17 @@ package websocket
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestNewHub(t *testing.T) {
@@ -196,4 +203,38 @@ func TestClientUnregister(t *testing.T) {
 
 		assert.Equal(t, 0, hub.ClientCount())
 	})
+}
+
+func TestConnectionEndsWithItsLogin(t *testing.T) {
+	hub := NewHub()
+	hub.pingPeriod = 10 * time.Millisecond
+	var allowed atomic.Bool
+	allowed.Store(true)
+	hub.StillAllowed = func(r *http.Request) bool { return allowed.Load() && r.Header.Get("X-Test") == "yes" }
+	go hub.Run()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hub.ServeWebSocket(w, r, nil) }))
+	defer srv.Close()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), http.Header{"X-Test": {"yes"}})
+	require.NoError(t, err)
+	defer conn.Close()
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}()
+	select {
+	case <-closed:
+		t.Fatal("closed while the login holds")
+	case <-time.After(100 * time.Millisecond):
+	}
+	allowed.Store(false)
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("still open")
+	}
 }

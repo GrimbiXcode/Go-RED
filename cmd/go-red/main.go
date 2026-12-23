@@ -185,6 +185,11 @@ func main() {
 		slog.Error("failed to set up the users", "err", err)
 		os.Exit(1)
 	}
+	oidcSignIn, err := openOIDC(config)
+	if err != nil {
+		slog.Error("failed to set up the sign-in provider", "err", err)
+		os.Exit(1)
+	}
 	devices, err := adminauth.OpenDevices(filepath.Join(config.DataDir, devicesFile))
 	if err != nil {
 		slog.Error("failed to open the devices", "err", err)
@@ -279,6 +284,7 @@ func main() {
 			AnonymousPermission: access.Anonymous,
 			Setup:               access.Setup,
 			LocalOnly:           access.LocalOnly,
+			OIDC:                oidcSignIn,
 			Devices:             devices,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -488,6 +494,8 @@ type routerOptions struct {
 	Setup *setup
 	// LocalOnly refuses requests that did not come from this computer.
 	LocalOnly bool
+	// OIDC is the sign-in through a provider, if there is one.
+	OIDC *oidcAuth
 	// Devices are the paired devices; nil keeps them in memory.
 	Devices *adminauth.Devices
 }
@@ -514,6 +522,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 
 	s.auth = auth
 	pairings := newRateLimiter(pairingRate)
+	signIns := newRateLimiter(pairingRate)
 
 	mux := http.NewServeMux()
 	var patterns []string
@@ -621,7 +630,11 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	handle("POST /auth/setup", newRateLimiter(setupRate).limit(auth.handleSetup))
 	handle("POST /auth/token", logins.limit(auth.handleToken))
 	handle("POST /auth/revoke", auth.handleRevoke)
+	handle("GET "+oidcLoginPath, signIns.limit(auth.viaOIDC((*oidcAuth).handleLogin)))
+	handle("GET "+oidcCallbackPath, signIns.limit(auth.viaOIDC((*oidcAuth).handleCallback)))
+	handle("POST "+oidcTokenPath, auth.viaOIDC((*oidcAuth).handleToken))
 	if ws != nil {
+		ws.GetHub().StillAllowed = s.sameLogin
 		handle("GET /ws", ws.ServeWebSocket)
 	}
 	mux.Handle("/", s.web)

@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronDown, Menu, Monitor, Moon, Redo2, Sun, Undo2 } from 'lucide-react';
 import { SUPPORTED_LANGUAGES, setLanguage, type Language } from '../i18n';
 import { THEME_PREFERENCES, useThemeStore, type ThemePreference } from '../lib/theme';
-import { getUser, logout } from '../lib/auth';
+import { getUser, signOut } from '../lib/auth';
 import { WebSocketStatus } from './WebSocketStatus';
 import { DASHBOARD_URL } from '../lib/points';
 
@@ -302,7 +302,7 @@ export function Header({
                 <>
                   <div className="my-1 border-t border-line" />
                   <MenuSection label={t('auth.signedInAs', { user })} />
-                  <MenuItem onClick={runAndClose(() => void logout().then(() => window.location.reload()))}>{t('auth.signOut')}</MenuItem>
+                  <MenuItem onClick={runAndClose(() => void signOut())}>{t('auth.signOut')}</MenuItem>
                 </>
               )}
             </div>

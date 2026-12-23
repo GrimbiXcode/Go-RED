@@ -6,6 +6,7 @@ import { SignIn } from './components/SignIn';
 import { StyleGuide } from './pages/StyleGuide';
 import { leaveEditorIfClosed } from './lib/access';
 import { bindServerEvents } from './store/bindServerEvents';
+import { keepUnsaved } from './store/flowStore';
 
 function App() {
   useEffect(() => bindServerEvents(), []);
@@ -21,7 +22,7 @@ function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <ToastHost />
-      <SignIn />
+      <SignIn onLeave={keepUnsaved} />
     </div>
   );
 }

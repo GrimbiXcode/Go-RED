@@ -46,7 +46,7 @@ src/
   test/                  Vitest tests and setup.ts
   types/                 generated.ts (from Go) plus hand-written UI types
   utils/                 api.ts (REST client), errors.ts, id.ts, markdown.ts, nodeCategories.ts
-e2e/                     Playwright suites (editor.spec.ts, subflows.spec.ts, auth.spec.ts, setup.spec.ts (starts its own servers), dashboard.spec.ts, messages.spec.ts, project.spec.ts; fixtures/)
+e2e/                     Playwright suites (editor.spec.ts, subflows.spec.ts, auth.spec.ts, oidc.spec.ts with the provider oidcProvider.ts, setup.spec.ts (starts its own servers), dashboard.spec.ts, messages.spec.ts, project.spec.ts; fixtures/)
 ```
 
 ## Scripts (`package.json`)
@@ -109,8 +109,10 @@ ESLint rules to know: `no-console` (only `warn` and `error` allowed),
   after a 401 the prompt asks `GET /auth/login` how to log in: user name and
   password (`POST /auth/token`, client `node-red-editor`) when the server
   has users, the static token otherwise (with users, a link switches), checks
-  a token before it keeps it, and reloads the page once in. The main menu shows the user and signs out
-  (`POST /auth/revoke`). Vite proxies `/auth` like `/api`.
+  a token before it keeps it, and reloads the page once in. A sign-in provider is a button: the page
+  comes back with `#signed-in`, and `finishSignIn` fetches the token before anything renders.
+  `keepUnsaved` (`store/flowStore.ts`) carries unsaved edits over the reload. The main menu shows the
+  user and signs out (`signOut`: `POST /auth/revoke`, then the provider if the answer names it). Vite proxies `/auth` like `/api`.
 - Types (`src/types/`): `generated.ts` comes from
   `go generate ./internal/dto/...` and is never edited by hand; the other
   files re-export it and add UI-only types.

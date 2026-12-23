@@ -74,7 +74,8 @@ func tokenFromRequest(r *http.Request) string {
 // for probes, and the endpoints to log in or pair a device.
 func isPublicPath(p string) bool {
 	switch p {
-	case "/api/health", "/api/version", "/auth/login", "/auth/setup", "/auth/token", "/auth/revoke", "/auth/device", "/auth/device/token":
+	case "/api/health", "/api/version", "/auth/login", "/auth/setup", "/auth/token", "/auth/revoke", "/auth/device", "/auth/device/token",
+		oidcLoginPath, oidcCallbackPath, oidcTokenPath:
 		return true
 	}
 	return false
@@ -124,7 +125,8 @@ func identityOf(r *http.Request) (identity, bool) {
 
 // authenticator guards the protected paths. A request is let through with
 // the static token (-auth-token, full permission), with the token of a
-// user session (adminAuth), with the token of a paired device or, without
+// user session (adminAuth, or signed in through its OIDC provider), with the
+// token of a paired device or, without
 // any token, with the anonymous permission (adminAuth default). What the
 // permission does not allow (allowed) is 403.
 type authenticator struct {
@@ -133,6 +135,7 @@ type authenticator struct {
 	users     atomic.Pointer[adminauth.Users]
 	setup     *setup // nil unless the server started without protection
 	sessions  *adminauth.Sessions
+	oidc      *oidcAuth
 	devices   *adminauth.Devices
 	anonymous adminauth.Permission
 }
@@ -143,7 +146,7 @@ func newAuthenticator(opts routerOptions) *authenticator {
 	if opts.AuthToken == "" && opts.Users == nil && opts.Setup == nil {
 		return nil
 	}
-	a := &authenticator{setup: opts.Setup, sessions: opts.Sessions, devices: opts.Devices, anonymous: opts.AnonymousPermission}
+	a := &authenticator{setup: opts.Setup, sessions: opts.Sessions, oidc: opts.OIDC, devices: opts.Devices, anonymous: opts.AnonymousPermission}
 	a.users.Store(opts.Users)
 	if opts.AuthToken != "" {
 		a.static = []byte(opts.AuthToken)
@@ -173,6 +176,11 @@ func (a *authenticator) identify(r *http.Request) (identity, bool) {
 	if a.sessions != nil {
 		if sess, ok := a.sessions.Lookup(token); ok {
 			return identity{Username: sess.Username, Permission: sess.Permission}, true
+		}
+	}
+	if a.oidc != nil {
+		if user, _, ok := a.oidc.lookup(token); ok {
+			return identity{Username: user.name, Permission: user.permission}, true
 		}
 	}
 	if d, ok := a.devices.Lookup(token); ok {

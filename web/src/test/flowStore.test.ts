@@ -29,6 +29,7 @@ import { useNodeTypesStore } from '../store/nodeTypesStore';
 import {
   useFlowStore,
   __resetFlowStoreForTests,
+  keepUnsaved,
   AUTOSAVE_DELAY_MS,
   hasUndeployedChanges,
   isSummaryModified,
@@ -650,5 +651,30 @@ describe('flowStore with others editing', () => {
     vi.mocked(api.mergeSubflow).mockResolvedValue({ merged: { ...current, name: 'Mine' }, current, conflicts: [] });
     await store().flushSave();
     expect(store()).toMatchObject({ saveState: 'idle', subflow: { name: 'Mine', category: 'theirs', revision: 'r3' }, flow: { name: 'Mine' } });
+  });
+});
+
+describe('flowStore leaving the page to sign in', () => {
+  afterEach(() => window.sessionStorage.clear());
+
+  it('keeps unsaved edits and saves them against the version they were made on', async () => {
+    await openFlow(makeFlow({ revision: 'r1' }));
+    keepUnsaved();
+    expect(window.sessionStorage).toHaveLength(0);
+    const id = store().addNode('inject', { x: 0, y: 0 })!;
+    keepUnsaved();
+    expect(store().saveState).toBe('idle'); // the browser does not ask
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS + 1);
+    expect(api.updateFlow).not.toHaveBeenCalled();
+
+    __resetFlowStoreForTests();
+    await openFlow(makeFlow({ id: 'f2' }));
+    expect(store().flow!.nodes).toEqual({});
+    await openFlow(makeFlow({ revision: 'r2', status: 'running' }));
+    expect(Object.keys(store().flow!.nodes)).toEqual([id]);
+    expect(store().flow!.status).toBe('running');
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS + 1);
+    expect(vi.mocked(api.updateFlow).mock.lastCall![1].baseRevision).toBe('r1');
+    expect(window.sessionStorage).toHaveLength(0);
   });
 });

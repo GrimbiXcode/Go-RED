@@ -18,6 +18,7 @@ route, payload and WebSocket message) is in `docs/PROTOCOL.md`.
 | `login.go` | `GET /auth/login`, `POST /auth/token`, `POST /auth/revoke` (Node-RED's login endpoints), `openAdminAuth` (users and `.sessions.json` from `adminAuth`), `hashPasswordFromStdin` (`-hash-password`) |
 | `setup.go` | `openLogins` (users, and where to listen without protection), `setup` (`/auth/setup`, the first user, `.users.json`), `localOnly` (no DNS rebinding, no proxy, while the server is open), `logExposure`, `setAdmin` (`-set-admin`) |
 | `listen.go` | `TLSConfig`, `listen` (both loopback addresses for `localhost`), `serverTLS` (files read again every minute, or `selfSigned`) |
+| `oidc.go` | sign-in through an OpenID Connect provider: `OIDCConfig` (rules for permissions), `/auth/oidc/login`, `callback` and `token`, sessions in memory that `lookup` has the provider confirm every 5 min |
 | `devices.go` | `GET /api/me`, `/api/devices`, pairing (`/auth/device…`), `permissionOf`, `sameLogin` (a live socket ends with its login) |
 | `access_test.go` | calls every route (`buildRouter` returns them) as a dashboard user; a new route is closed unless `allowed` in `auth.go` opens it |
 | `pointhistory.go` | history of a point, for any point or only what a dashboard shows |
@@ -78,6 +79,9 @@ POST   /auth/token                public, rate limited; user name + password →
 POST   /auth/revoke               public; ends a token
 GET    /auth/setup                public; none, open or required
 POST   /auth/setup                public, own rate limit; creates the first user, with the code from the log
+GET    /auth/oidc/login           public; to the sign-in provider
+GET    /auth/oidc/callback        public; back from it
+POST   /auth/oidc/token           public; the access token, by cookie
 GET    /ws                        only when a WebSocketHandler was passed
 /                                 the editor (SPA fallback)
 ```

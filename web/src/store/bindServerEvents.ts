@@ -1,3 +1,5 @@
+import { fetchAccess } from '../lib/access';
+import { useAuthStore } from '../lib/auth';
 import { wsClient } from '../lib/wsClient';
 import { useFlowStore } from './flowStore';
 import { useRuntimeStore } from './runtimeStore';
@@ -107,6 +109,7 @@ export function bindServerEvents(): () => void {
   });
 
   let wasConnected = wsClient.getState().connected;
+  let attempts = 0;
   const unsubscribeConnection = wsClient.onStateChange((state) => {
     if (state.connected && !wasConnected && subscribedFlowId) {
       void wsClient.send('subscribe', { flowId: subscribedFlowId }).catch(() => undefined);
@@ -117,6 +120,9 @@ export function bindServerEvents(): () => void {
       if (saveState === 'error') void flushSave();
       else void syncDocument();
     }
+    // A socket does not say why it closed; the login may have ended.
+    if (state.attempts > attempts && !useAuthStore.getState().required) void fetchAccess();
+    attempts = state.attempts;
     wasConnected = state.connected;
   });
 

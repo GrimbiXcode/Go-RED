@@ -203,6 +203,28 @@ function opened(wire: Flow | Subflow, asSubflow: boolean): Pick<FlowState, 'flow
 
 const trayOpen = () => selectTrayOpen(useEditorStore.getState());
 
+/** Where unsaved edits wait while the page is left to sign in. */
+const UNSAVED_KEY = 'go-red.unsaved';
+
+interface Unsaved {
+  /** As in `wanted`. */
+  key: string;
+  base: Flow | Subflow;
+  document: Flow | Subflow;
+}
+
+/** The unsaved edits kept for the document `key`, once. */
+function takeUnsaved(key: string): Unsaved | null {
+  try {
+    const kept = JSON.parse(window.sessionStorage.getItem(UNSAVED_KEY) ?? 'null') as Unsaved | null;
+    if (kept?.key !== key) return null;
+    window.sessionStorage.removeItem(UNSAVED_KEY);
+    return kept;
+  } catch {
+    return null;
+  }
+}
+
 /** Merges of one save in a row, when others keep being faster. */
 const MAX_MERGES = 5;
 
@@ -356,6 +378,18 @@ export const useFlowStore = create<FlowState>((set, get) => {
     return true;
   };
 
+  /** Opens what the server sent, with the edits that were kept for it; saving merges them. */
+  const open = (key: string, wire: Flow | Subflow, asSubflow: boolean) => {
+    const kept = takeUnsaved(key);
+    if (!kept) {
+      set({ ...opened(wire, asSubflow), flowLoading: false });
+      return;
+    }
+    const document = asSubflow ? kept.document : { ...(kept.document as Flow), status: (wire as Flow).status, deployedAt: (wire as Flow).deployedAt };
+    set({ ...opened(document, asSubflow), base: kept.base, flowLoading: false, editVersion: 1, saveState: 'pending' });
+    autosave.schedule();
+  };
+
   const save = async (flowId: string, keepalive?: boolean): Promise<void> => {
     for (let merges = 0; ; merges++) {
       const { flow, subflow, editVersion: version } = get();
@@ -449,7 +483,7 @@ export const useFlowStore = create<FlowState>((set, get) => {
       try {
         const flow = await api.fetchFlow(flowId);
         if (wanted !== key || get().selectedFlowId !== flowId) return;
-        set({ ...opened(flow, false), flowLoading: false });
+        open(key, flow, false);
       } catch (error) {
         if (wanted !== key || get().selectedFlowId !== flowId) return;
         set({ flowLoading: false, flowError: errorMessage(error) });
@@ -465,7 +499,7 @@ export const useFlowStore = create<FlowState>((set, get) => {
       try {
         const subflow = await api.fetchSubflow(subflowId);
         if (wanted !== key) return;
-        set({ ...opened(subflow, true), flowLoading: false });
+        open(key, subflow, true);
       } catch (error) {
         if (wanted !== key) return;
         set({ flowLoading: false, flowError: errorMessage(error) });
@@ -912,4 +946,18 @@ export function __resetFlowStoreForTests(): void {
   deferred = false;
   wanted = null;
   useFlowStore.setState(initialState);
+}
+
+/** Keeps unsaved edits of the open document in this tab, for when it is opened again after signing in. */
+export function keepUnsaved(): void {
+  const { flow, subflow, base, editVersion, savedVersion } = useFlowStore.getState();
+  if (!flow || !base || editVersion === savedVersion) return;
+  const kept: Unsaved = { key: `${subflow ? 'subflow' : 'flow'}:${flow.id}`, base, document: wireOf(flow, subflow) };
+  try {
+    window.sessionStorage.setItem(UNSAVED_KEY, JSON.stringify(kept));
+  } catch {
+    return; // The browser asks before it leaves the page.
+  }
+  autosave.cancel();
+  useFlowStore.setState({ savedVersion: editVersion, saveState: 'idle' });
 }

@@ -32,13 +32,32 @@ func (a *authenticator) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"type": "credentials",
 		"prompts": []map[string]string{
 			{"id": "username", "type": "text", "label": "user.username"},
 			{"id": "password", "type": "password", "label": "user.password"},
 		},
-	})
+	}
+	if a.oidc != nil {
+		if a.users.Load().Len() == 0 {
+			out["type"] = "strategy"
+			out["prompts"] = []map[string]string{{"type": "button", "label": a.oidc.cfg.Name, "url": oidcLoginPath}}
+		}
+		out["oidc"] = map[string]string{"name": a.oidc.cfg.Name, "url": oidcLoginPath}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// viaOIDC serves h if the server has an OIDC provider.
+func (a *authenticator) viaOIDC(h func(*oidcAuth, http.ResponseWriter, *http.Request)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if a == nil || a.oidc == nil {
+			writeError(w, http.StatusNotFound, "no sign-in provider is configured")
+			return
+		}
+		h(a.oidc, w, r)
+	}
 }
 
 // loginForm reads the fields of a token or revoke request, sent as a form
@@ -73,7 +92,7 @@ func loginForm(w http.ResponseWriter, r *http.Request) (map[string]string, bool)
 // The token's permission is the user's, narrowed to the requested scope
 // ("read" asks for less).
 func (a *authenticator) handleToken(w http.ResponseWriter, r *http.Request) {
-	if a == nil || a.users.Load() == nil {
+	if a == nil || a.users.Load() == nil || a.users.Load().Len() == 0 {
 		writeError(w, http.StatusNotFound, "no users are configured")
 		return
 	}
@@ -125,7 +144,8 @@ func (a *authenticator) startSession(w http.ResponseWriter, user adminauth.User,
 }
 
 // handleRevoke answers POST /auth/revoke: the token in the body (or, if
-// there is none, the one the request is sent with) stops working.
+// there is none, the one the request is sent with) stops working. For a login
+// through the OIDC provider, logoutUrl says where the browser signs out there.
 func (a *authenticator) handleRevoke(w http.ResponseWriter, r *http.Request) {
 	if a == nil {
 		writeJSON(w, http.StatusOK, map[string]any{})
@@ -152,7 +172,25 @@ func (a *authenticator) handleRevoke(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{})
+	out := map[string]any{}
+	if a.oidc != nil {
+		if to := a.oidc.end(token); to != "" {
+			out["logoutUrl"] = to
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// openOIDC prepares sign-in through a provider; nil if none is configured.
+func openOIDC(config Config) (*oidcAuth, error) {
+	if config.AdminAuth == nil || config.AdminAuth.OIDC == nil {
+		return nil, nil
+	}
+	settings, err := config.AdminAuth.OIDC.settings()
+	if err != nil {
+		return nil, err
+	}
+	return newOIDCAuth(settings, config.AdminAuth.sessionExpiry()), nil
 }
 
 // devicesFile is where the paired devices live, in the data directory.

@@ -24,7 +24,7 @@ path. Components export only named symbols (no default exports).
 | `ToastNotification.tsx` | `ToastHost` renders `notificationStore` toasts at the bottom center, with their links (`toast-link`) and actions (`toast-action`). |
 | `SignIn.tsx` | What pages mount for a missing login: `SetupDialog` while the server is locked without users (`GET /auth/setup`), else `TokenPrompt`. |
 | `SetupDialog.tsx`, `OpenServerHint.tsx` | Creates the first user (`lib/setup.ts`), with the code from the log where the server wants it; the hint in the status bar of a server without a login opens it. |
-| `TokenPrompt.tsx` | Dialog shown while `useAuthStore.required`: user name and password when `GET /auth/login` offers credentials, else the static token (with users, a link switches); checks a token with `GET /api/me` before it stores it, then reloads. The dashboard page adds pairing (`pairing`). |
+| `TokenPrompt.tsx` | Dialog shown while `useAuthStore.required`: user name and password when `GET /auth/login` offers credentials, a button when it names a provider, else the static token (with users, a link switches); checks a token with `GET /api/me` before it stores it, then reloads. The dashboard page adds pairing (`pairing`). |
 | `WebSocketStatus.tsx` | Connection dot or label from `useConnectionState()`. |
 
 ## Canvas

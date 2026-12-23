@@ -115,6 +115,7 @@ type Client struct {
 	done           chan struct{}
 	closeOnce      sync.Once
 	messageHandler func(*Client, WebSocketMessage)
+	request        *http.Request // the handshake, for StillAllowed
 
 	// subscriptions are the flow IDs this client wants runtime events for.
 	subMu         sync.Mutex
@@ -182,6 +183,10 @@ type Hub struct {
 	// means same-origin only (see sameOrigin); main sets it from the
 	// configured allowed origins.
 	CheckOrigin func(r *http.Request) bool
+	// StillAllowed is asked with every ping whether the login of a client
+	// still holds; false closes the connection. nil means always.
+	StillAllowed func(r *http.Request) bool
+	pingPeriod   time.Duration
 
 	clients    map[*Client]bool
 	broadcast  chan outbound
@@ -193,6 +198,7 @@ type Hub struct {
 // NewHub creates a new Hub instance
 func NewHub() *Hub {
 	return &Hub{
+		pingPeriod: pingPeriod,
 		clients:    make(map[*Client]bool),
 		broadcast:  make(chan outbound, 1024),
 		register:   make(chan *Client),
@@ -379,7 +385,7 @@ func (c *Client) dispatch(message WebSocketMessage) {
 // writePump pumps messages from the hub to the WebSocket connection, one
 // WebSocketMessage per frame, and keeps the connection alive with pings.
 func (c *Client) writePump() {
-	ticker := time.NewTicker(pingPeriod)
+	ticker := time.NewTicker(c.hub.pingPeriod)
 	defer func() {
 		ticker.Stop()
 		c.conn.Close()
@@ -404,6 +410,9 @@ func (c *Client) writePump() {
 			return
 
 		case <-ticker.C:
+			if c.hub.StillAllowed != nil && !c.hub.StillAllowed(c.request) {
+				return
+			}
 			c.conn.SetWriteDeadline(time.Now().Add(writeWait))
 			if err := c.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return
@@ -453,6 +462,7 @@ func (h *Hub) ServeWebSocket(w http.ResponseWriter, r *http.Request, messageHand
 		send:           make(chan WebSocketMessage, sendBufferSize),
 		done:           make(chan struct{}),
 		messageHandler: messageHandler,
+		request:        r,
 	}
 
 	h.register <- client

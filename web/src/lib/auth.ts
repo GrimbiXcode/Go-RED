@@ -8,11 +8,14 @@ import { create } from 'zustand';
  * send it as a bearer header and the WebSocket handshake as a subprotocol
  * (browsers cannot set headers there). A 401 from the server flips
  * `required`, which shows the TokenPrompt dialog: a user name and password
- * when GET /auth/login offers credentials, the token otherwise.
+ * when GET /auth/login offers credentials, a button when it names a sign-in
+ * provider, the token otherwise.
  */
 
 const TOKEN_KEY = 'go-red.token';
 const USER_KEY = 'go-red.user';
+/** The fragment the server adds when it sends the browser back from the provider. */
+const SIGNED_IN = '#signed-in';
 const AUTH_BASE_URL = (import.meta as any).env?.VITE_AUTH_BASE_URL || '/auth';
 const API_BASE_URL = (import.meta as any).env?.VITE_API_BASE_URL || '/api';
 export const WS_PROTOCOL = 'gored';
@@ -69,18 +72,47 @@ export function setUser(user: string): void {
   }
 }
 
-/** How the server wants to be logged in to: user name and password, or (when it says nothing) a token. */
-export type LoginMethod = 'credentials' | 'token';
+/** The provider that signs in (OpenID Connect), and where that starts. */
+export interface SignInProvider {
+  name: string;
+  url: string;
+}
+
+/** How the server can be logged in to besides the access token. */
+export interface LoginOptions {
+  users: boolean;
+  provider?: SignInProvider;
+}
 
 /** Asks the server how to log in (GET /auth/login). */
-export async function fetchLoginMethod(): Promise<LoginMethod> {
+export async function fetchLoginOptions(): Promise<LoginOptions> {
   try {
     const response = await fetch(`${AUTH_BASE_URL}/login`);
-    if (!response.ok) return 'token';
-    const body = await response.json();
-    return body?.type === 'credentials' ? 'credentials' : 'token';
+    const body = response.ok ? await response.json() : null;
+    return { users: body?.type === 'credentials', provider: body?.oidc?.url ? body.oidc : undefined };
   } catch {
-    return 'token';
+    return { users: false };
+  }
+}
+
+/** Goes to the provider, which sends the browser back to this page. */
+export function goToProvider(provider: SignInProvider, go: (url: string) => void = (url) => window.location.assign(url)): void {
+  const { pathname, search } = window.location;
+  go(`${provider.url}?next=${encodeURIComponent(pathname + search)}`);
+}
+
+/** Back from the provider: fetches the token. Runs before anything else asks the server. */
+export async function finishSignIn(): Promise<void> {
+  if (window.location.hash !== SIGNED_IN) return;
+  window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+  try {
+    const response = await fetch(`${AUTH_BASE_URL}/oidc/token`, { method: 'POST' });
+    if (!response.ok) return;
+    const { access_token: token, user } = await response.json();
+    setToken(token);
+    setUser(user);
+  } catch {
+    // The first request that is refused asks again.
   }
 }
 
@@ -115,21 +147,31 @@ export async function login(username: string, password: string): Promise<void> {
   setUser(username);
 }
 
-/** Ends the session on the server (POST /auth/revoke) and forgets the token. */
-export async function logout(): Promise<void> {
+/** Ends the session on the server (POST /auth/revoke) and forgets the token. Returns where to sign out at the provider, too. */
+export async function logout(): Promise<string | undefined> {
   const token = getToken();
+  let provider: string | undefined;
   if (token) {
     try {
-      await fetch(`${AUTH_BASE_URL}/revoke`, {
+      const response = await fetch(`${AUTH_BASE_URL}/revoke`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: `Bearer ${token}` },
         body: new URLSearchParams({ token }),
       });
+      provider = (await response.json())?.logoutUrl;
     } catch {
       // The token is forgotten here either way.
     }
   }
   clearToken();
+  return provider;
+}
+
+/** Signs out and starts over. */
+export async function signOut(): Promise<void> {
+  const provider = await logout();
+  if (provider) window.location.assign(provider);
+  else window.location.reload();
 }
 
 /** Authorization header for REST calls, if a token is stored. */
