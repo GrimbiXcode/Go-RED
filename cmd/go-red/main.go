@@ -36,6 +36,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/GrimbiXcode/Go-RED/internal/notices"
 	"github.com/GrimbiXcode/Go-RED/internal/points"
+	"github.com/GrimbiXcode/Go-RED/internal/queue"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/state"
 	"github.com/GrimbiXcode/Go-RED/internal/timeline"
@@ -77,6 +78,7 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/mqttout"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/notify"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/point"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/queuenode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/rangenode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/rbe"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/serialin"
@@ -229,7 +231,16 @@ func main() {
 		os.Exit(1)
 	}
 
+	var queues registry.QueueStorage // nil: queue nodes report an error
+	queueStore, err := queue.Open(data)
+	if err != nil {
+		slog.Error("queue nodes cannot store messages", "err", err)
+	} else {
+		queues = queueStore
+	}
+
 	flowEngine := engine.NewFlowEngine(engine.EngineConfig{
+		Queues:              queues,
 		Points:              pointManager,
 		Notices:             noticeManager,
 		MessageBufferSize:   config.MaxMessages,
@@ -326,6 +337,11 @@ func main() {
 	flowEngine.Stop()
 	for _, x := range extensions {
 		x.Close()
+	}
+	if queueStore != nil {
+		if err := queueStore.Close(); err != nil {
+			slog.Warn("queues", "err", err)
+		}
 	}
 	if history != nil {
 		if err := history.Close(); err != nil {

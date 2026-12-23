@@ -79,6 +79,9 @@ Which interfaces a node implements follows from its ports, and
   acknowledge later). Never call it in `Receive`. A callback that must not
   wait, because it also serves others (a shared broker connection), puts its
   messages into a `base.Inbox`; `mqttin` is the reference.
+- A node that keeps a message until it is handled sends it with
+  `rt.SendTracked(ctx, port, msg, done)`: `done` gets the outcome once, on the
+  other node's goroutine, so it must not block. `queuenode` is the reference.
 - The node hands the message over: do not read or change `msg` after
   sending it. When one input produces several messages, every one but the
   last must be its own copy (`registry.CloneMsg`); see `switchnode`, `split`.

@@ -431,6 +431,9 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		// Node-RED flows from before authType had basic whenever a user
 		// was set.
 		copyProperties(requestProperties, raw, c)
+		if boolean(raw["senderr"]) {
+			c["senderr"] = true
+		}
 		c["authType"] = "none"
 		switch auth := str(raw["authType"]); auth {
 		case "basic", "digest", "bearer", "profile":
@@ -832,6 +835,7 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 			out["authType"] = ""
 		}
 		copyProperties(requestProperties, c, out)
+		out["senderr"] = boolean(c["senderr"])
 		if user := str(c["user"]); user != "" {
 			out["credentials"] = map[string]interface{}{"user": user}
 		}

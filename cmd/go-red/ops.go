@@ -11,6 +11,7 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/queuenode"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
 )
 
@@ -69,6 +70,22 @@ func (s *server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(&b, "gored_messages_dropped_total %d\n", s.engine.MessagesDropped())
 	header("gored_events_dropped_total", "Runtime events dropped because the event queue was full.", "counter")
 	fmt.Fprintf(&b, "gored_events_dropped_total %d\n", s.engine.EventsDropped())
+
+	backlogs := queuenode.Backlogs()
+	header("gored_queue_messages", "Messages on disk per running queue node.", "gauge")
+	for _, q := range backlogs {
+		fmt.Fprintf(&b, "gored_queue_messages{flow=%s,node=%s} %d\n", quoteLabel(q.FlowID), quoteLabel(q.NodeID), q.Messages)
+	}
+	header("gored_queue_bytes", "Size of these messages.", "gauge")
+	for _, q := range backlogs {
+		fmt.Fprintf(&b, "gored_queue_bytes{flow=%s,node=%s} %d\n", quoteLabel(q.FlowID), quoteLabel(q.NodeID), q.Bytes)
+	}
+	header("gored_queue_oldest_timestamp_seconds", "When the oldest of these messages came, since unix epoch in seconds.", "gauge")
+	for _, q := range backlogs {
+		if !q.Oldest.IsZero() {
+			fmt.Fprintf(&b, "gored_queue_oldest_timestamp_seconds{flow=%s,node=%s} %d\n", quoteLabel(q.FlowID), quoteLabel(q.NodeID), q.Oldest.Unix())
+		}
+	}
 
 	header("gored_http_requests_refused_total", "Requests refused before they reached a flow, per endpoint and reason.", "counter")
 	for _, r := range httpserver.RefusedRequests() {

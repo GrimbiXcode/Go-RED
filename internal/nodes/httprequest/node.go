@@ -96,6 +96,9 @@ type Node struct {
 	Retries      int
 	RetryDelayMs int64
 	RetryAll     bool
+	// FailOnStatus makes an answer other than 2xx an error (Node-RED's
+	// senderr) instead of a message.
+	FailOnStatus bool
 
 	// Paging fetches the further pages of a list, see paging.go. PageNext
 	// and PageItems are paths in the answer, PageParameter is a query
@@ -200,6 +203,9 @@ func (n *Node) request(ctx context.Context, msg registry.Msg, out registry.Outpu
 	got, err := c.send(ctx, address)
 	if err != nil {
 		return err
+	}
+	if n.FailOnStatus && (got.status < 200 || got.status > 299) {
+		return fmt.Errorf("the server answered %d %s", got.status, http.StatusText(got.status))
 	}
 	// A refusal has no pages; the flow sees it as without paging.
 	if n.paged() && got.status < 300 {
@@ -309,6 +315,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 	c := base.Config(config)
 	n.Login = c.String("login", "")
 	n.Retries, n.RetryDelayMs, n.RetryAll = c.Int("retries", 0), c.Int64("retryDelayMs", 0), c.Bool("retryAll", false)
+	n.FailOnStatus = c.Bool("senderr", false)
 	n.Paging = c.String("paging", PagingNone)
 	n.PageNext, n.PageParameter, n.PageItems = strings.TrimSpace(c.String("pageNext", "")), strings.TrimSpace(c.String("pageParameter", "")), strings.TrimSpace(c.String("pageItems", ""))
 	n.PageStart, n.MaxPages, n.PageEach = c.Int("pageStart", 1), c.Int("maxPages", 0), c.String("pageOutput", "all") == "each"
@@ -443,24 +450,26 @@ func init() {
 				"retryDelayMs": {Type: "number", Default: float64(1000), Min: base.FloatPtr(0), Label: "First wait", Group: "Repeat on failure", Order: 14, Widget: registry.WidgetDuration, Unit: "ms", Description: "Doubles each time, up to a minute"},
 				"retryAll": {Type: "boolean", Default: false, Label: "Also when POST or PATCH may have worked", Group: "Repeat on failure", Order: 15, Widget: registry.WidgetBoolean,
 					Description: "Only if the server copes with the same request twice"},
-				"paging": {Type: "string", Default: PagingNone, Label: "Next page", Group: "Pages", Order: 16, Widget: registry.WidgetSelect, Options: []registry.Option{
+				"senderr": {Type: "boolean", Default: false, Label: "An answer other than 2xx is an error", Group: "Repeat on failure", Order: 16, Widget: registry.WidgetBoolean,
+					Description: "For catch and queue nodes, instead of passing the answer on"},
+				"paging": {Type: "string", Default: PagingNone, Label: "Next page", Group: "Pages", Order: 17, Widget: registry.WidgetSelect, Options: []registry.Option{
 					{Value: PagingNone, Label: "Only one page"},
 					{Value: PagingLink, Label: "From the Link header"},
 					{Value: PagingURL, Label: "Address in the answer"},
 					{Value: PagingToken, Label: "Token in the answer"},
 					{Value: PagingNumber, Label: "Count up until a page is empty"},
 				}},
-				"pageNext": {Type: "string", Default: "", Label: "Where in the answer", Placeholder: "paging.next", Group: "Pages", Order: 17, Widget: registry.WidgetText,
+				"pageNext": {Type: "string", Default: "", Label: "Where in the answer", Placeholder: "paging.next", Group: "Pages", Order: 18, Widget: registry.WidgetText,
 					VisibleWhen: &registry.Condition{Property: "paging", Values: []string{PagingURL, PagingToken}}, Description: "Missing, empty or null: the last page"},
-				"pageParameter": {Type: "string", Default: "", Label: "Query parameter", Placeholder: "page", Group: "Pages", Order: 18, Widget: registry.WidgetText,
+				"pageParameter": {Type: "string", Default: "", Label: "Query parameter", Placeholder: "page", Group: "Pages", Order: 19, Widget: registry.WidgetText,
 					VisibleWhen: &registry.Condition{Property: "paging", Values: []string{PagingToken, PagingNumber}}},
-				"pageStart": {Type: "number", Default: float64(1), Label: "First page", Group: "Pages", Order: 19, Widget: registry.WidgetNumber,
+				"pageStart": {Type: "number", Default: float64(1), Label: "First page", Group: "Pages", Order: 20, Widget: registry.WidgetNumber,
 					VisibleWhen: &registry.Condition{Property: "paging", Values: []string{PagingNumber}}},
-				"pageItems": {Type: "string", Default: "", Label: "List in the answer", Placeholder: "data.items", Group: "Pages", Order: 20, Widget: registry.WidgetText,
+				"pageItems": {Type: "string", Default: "", Label: "List in the answer", Placeholder: "data.items", Group: "Pages", Order: 21, Widget: registry.WidgetText,
 					VisibleWhen: pages, Description: "Empty: the answer is the list"},
-				"pageOutput": {Type: "string", Default: "all", Label: "Send", Group: "Pages", Order: 21, Widget: registry.WidgetSelect, VisibleWhen: pages,
+				"pageOutput": {Type: "string", Default: "all", Label: "Send", Group: "Pages", Order: 22, Widget: registry.WidgetSelect, VisibleWhen: pages,
 					Options: []registry.Option{{Value: "all", Label: "One message with the list of all pages"}, {Value: "each", Label: "One message per page"}}},
-				"maxPages": {Type: "number", Default: float64(defaultMaxPages), Min: base.FloatPtr(1), Label: "Most pages", Group: "Pages", Order: 22, Widget: registry.WidgetNumber,
+				"maxPages": {Type: "number", Default: float64(defaultMaxPages), Min: base.FloatPtr(1), Label: "Most pages", Group: "Pages", Order: 23, Widget: registry.WidgetNumber,
 					VisibleWhen: pages, Description: "More are an error"},
 			},
 			Required: []string{"url"},

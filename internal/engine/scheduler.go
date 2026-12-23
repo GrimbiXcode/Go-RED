@@ -67,8 +67,15 @@ type task struct {
 type lane struct {
 	inst  *nodeInstance
 	topic string // with ProcessingTopic
-	queue fifo[registry.Msg]
+	queue fifo[letter]
 	busy  bool // a message has its turn, or the lane is in the ready queue
+}
+
+// letter is a waiting message and whom to tell what became of it (nil:
+// nobody), see nodeInstance.sendTracked.
+type letter struct {
+	msg  registry.Msg
+	done func(error)
 }
 
 // turn is a message's right to be the only one of its lane.
@@ -186,7 +193,7 @@ func (s *scheduler) pushLocked(d delivery) {
 	s.queued++
 	d.target.queued++
 	if d.target.held {
-		d.target.backlog = append(d.target.backlog, d.msg)
+		d.target.backlog = append(d.target.backlog, letter{d.msg, d.done})
 		return
 	}
 	l := d.target.laneFor(d.msg)
@@ -194,7 +201,7 @@ func (s *scheduler) pushLocked(d delivery) {
 		s.readyLocked(task{delivery: d})
 		return
 	}
-	l.queue.push(d.msg)
+	l.queue.push(letter{d.msg, d.done})
 	if !l.busy {
 		l.busy = true
 		s.readyLocked(task{lane: l})
@@ -233,7 +240,8 @@ func (s *scheduler) work() {
 		t := s.ready.pop()
 		d, current := t.delivery, (*turn)(nil)
 		if t.lane != nil {
-			d = delivery{target: t.lane.inst, msg: t.lane.queue.pop()}
+			next := t.lane.queue.pop()
+			d = delivery{target: t.lane.inst, msg: next.msg, done: next.done}
 			current = &turn{lane: t.lane}
 		}
 		s.queued--
@@ -300,6 +308,11 @@ func (s *scheduler) stop() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stopped = true
+	for s.ready.len() > 0 { // discard finds the rest in the lanes
+		if t := s.ready.pop(); t.lane == nil {
+			t.target.backlog = append(t.target.backlog, letter{t.msg, t.done})
+		}
+	}
 	s.ready, s.waiting = fifo[task]{}, fifo[*waiter]{}
 }
 
@@ -310,33 +323,33 @@ func (s *scheduler) full() bool {
 	return s.queued+s.reserved >= s.limit
 }
 
-// discard removes the messages waiting for inst and returns how many there
-// were. Later ones are refused by the instance itself (enter).
-func (s *scheduler) discard(inst *nodeInstance) int {
+// discard removes the messages waiting for inst and returns them. Later ones
+// are refused by the instance itself (enter).
+func (s *scheduler) discard(inst *nodeInstance) []letter {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := inst.queued
 	if n == 0 {
-		return 0
+		return nil
 	}
-	s.drainLocked(inst)
+	gone := append(inst.backlog, s.drainLocked(inst)...)
 	inst.backlog = nil
 	inst.queued = 0
 	s.queued -= n
 	s.grantLocked()
-	return n
+	return gone
 }
 
 // drainLocked takes the messages waiting for inst out of its lanes and the
 // ready queue, in order. They still count as queued.
-func (s *scheduler) drainLocked(inst *nodeInstance) []registry.Msg {
-	var out []registry.Msg
+func (s *scheduler) drainLocked(inst *nodeInstance) []letter {
+	var out []letter
 	var keep fifo[task]
 	for s.ready.len() > 0 {
 		t := s.ready.pop()
 		switch {
 		case t.lane == nil && t.target == inst:
-			out = append(out, t.msg)
+			out = append(out, letter{t.msg, t.done})
 		case t.lane != nil && t.lane.inst == inst:
 			t.lane.busy = false
 		default:
@@ -393,8 +406,8 @@ func (s *scheduler) release(inst *nodeInstance) {
 	if s.stopped {
 		return
 	}
-	for _, msg := range backlog {
-		s.pushLocked(delivery{target: inst, msg: msg})
+	for _, l := range backlog {
+		s.pushLocked(delivery{target: inst, msg: l.msg, done: l.done})
 	}
 }
 
@@ -411,10 +424,10 @@ func (s *scheduler) giveBack(d delivery) bool {
 		return false
 	}
 	if !inst.held {
-		s.pushLocked(delivery{target: inst, msg: d.msg})
+		s.pushLocked(delivery{target: inst, msg: d.msg, done: d.done})
 		return true
 	}
-	inst.backlog = append([]registry.Msg{d.msg}, inst.backlog...) // it was first
+	inst.backlog = append([]letter{{d.msg, d.done}}, inst.backlog...) // it was first
 	inst.queued++
 	s.queued++
 	return true

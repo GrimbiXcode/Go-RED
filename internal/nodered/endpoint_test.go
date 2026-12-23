@@ -55,7 +55,7 @@ func TestEndpointsKeepTheirAccess(t *testing.T) {
 // The same for how a request logs in and which pages it fetches.
 func TestRequestsKeepTheirLogin(t *testing.T) {
 	config := map[string]any{"method": "GET", "url": map[string]any{"type": "str", "value": "https://erp/x"}, "authType": "profile", "login": "erp",
-		"retries": 3.0, "retryAll": true, "paging": "url", "pageNext": "next", "pageItems": "data"}
+		"retries": 3.0, "retryAll": true, "senderr": true, "paging": "url", "pageNext": "next", "pageItems": "data"}
 	flow := &engine.Flow{ID: "t", Name: "T", Nodes: map[string]*engine.Node{"r": {ID: "r", Type: "http request", Config: config}}}
 	shared := []*engine.Node{
 		{ID: "erp", Type: "http-login", Config: map[string]any{"method": "oauth2", "tls": "ca"}},

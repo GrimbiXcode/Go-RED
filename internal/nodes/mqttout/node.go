@@ -72,7 +72,7 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("mqtt out: %w", err)
 	}
-	if err := broker.Refused(); err != nil {
+	if err := broker.Ready(ctx); err != nil {
 		return fmt.Errorf("mqtt out: %w", err)
 	}
 	release, err := broker.Reserve(ctx, n.QoS)
@@ -207,7 +207,7 @@ func init() {
 			},
 			Required: []string{"broker"},
 		},
-		Help: "**Publishes `msg.payload`** to an MQTT topic on the selected broker. Leave the topic empty to use `msg.topic`.\n\n*Retain* makes the broker keep the message for later subscribers.",
+		Help: "**Publishes `msg.payload`** to an MQTT topic on the selected broker. Leave the topic empty to use `msg.topic`. The message is passed on when it was sent; from QoS 1 that means when the broker has confirmed it.\n\nWithout a connection the node waits up to ten seconds for it and then reports an error: the message was not sent. To keep messages until the broker is back, put a `queue` node in front.\n\n*Retain* makes the broker keep the message for later subscribers.",
 		Icon: "radio",
 		Tags: []string{"network", "mqtt", "publish"},
 	})

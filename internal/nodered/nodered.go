@@ -13,11 +13,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
 // Raw is one element of a Node-RED export.
@@ -471,6 +473,9 @@ func outputPort(nodeType string, index int) string {
 	if numberedPorts(nodeType) {
 		return strconv.Itoa(index)
 	}
+	if ports := namedPorts(nodeType); index < len(ports) {
+		return ports[index]
+	}
 	if index == 0 {
 		return "output"
 	}
@@ -485,6 +490,32 @@ func outputPort(nodeType string, index int) string {
 func numberedPorts(nodeType string) bool {
 	_, instance := engine.SubflowID(nodeType)
 	return instance || nodeType == "switch" || nodeType == "function"
+}
+
+// namedPorts are the output ports of a node type that has several with names
+// of their own (ask, queue), nil for any other.
+func namedPorts(nodeType string) []string {
+	meta, err := registry.GetGlobalRegistry().GetMetadata(nodeType)
+	if err != nil || meta.OutputsFrom != nil || len(meta.Outputs) < 2 || numberedPorts(nodeType) {
+		return nil
+	}
+	ports := make([]string, len(meta.Outputs))
+	for i, port := range meta.Outputs {
+		ports[i] = port.ID
+	}
+	return ports
+}
+
+// portNumber is the inverse of outputPort; -1 for a port that is not there.
+func portNumber(nodeType, port string) int {
+	if named := namedPorts(nodeType); named != nil {
+		return slices.Index(named, port)
+	}
+	if numberedPorts(nodeType) || !knownType(nodeType) {
+		index, _ := strconv.Atoi(port)
+		return index
+	}
+	return 0
 }
 
 // wiresOf renders a node's outgoing connections as Node-RED wires.
@@ -512,8 +543,8 @@ func wiresOf(node *engine.Node, conns []engine.NodeConnection, subflowOutputs ma
 			outputs = 0
 		}
 	}
-	unknown := !knownType(node.Type)
-	if unknown {
+	outputs = max(outputs, len(namedPorts(node.Type)))
+	if !knownType(node.Type) {
 		for _, conn := range conns {
 			if n, err := strconv.Atoi(conn.SourcePort); err == nil && conn.SourceNode == node.ID && n >= outputs && n < maxUnknownOutputs {
 				outputs = n + 1
@@ -528,10 +559,7 @@ func wiresOf(node *engine.Node, conns []engine.NodeConnection, subflowOutputs ma
 		if conn.SourceNode != node.ID || conn.TargetNode == engine.SubflowOutputNode {
 			continue
 		}
-		index := 0
-		if numberedPorts(node.Type) || unknown {
-			index, _ = strconv.Atoi(conn.SourcePort)
-		}
+		index := portNumber(node.Type, conn.SourcePort)
 		if index < 0 || index >= len(wires) {
 			continue
 		}

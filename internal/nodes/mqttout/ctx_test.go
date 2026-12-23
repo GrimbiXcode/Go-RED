@@ -33,6 +33,7 @@ type blockingBroker struct{ client *blockingClient }
 
 func (b *blockingBroker) Client() mqtt.Client                           { return b.client }
 func (b *blockingBroker) Refused() error                                { return nil }
+func (b *blockingBroker) Ready(context.Context) error                   { return nil }
 func (b *blockingBroker) Reserve(context.Context, byte) (func(), error) { return func() {}, nil }
 func (b *blockingBroker) Subscribe(mqttbroker.Subscription) func()      { return func() {} }
 func (b *blockingBroker) SetConfig(map[string]any) error                { return nil }

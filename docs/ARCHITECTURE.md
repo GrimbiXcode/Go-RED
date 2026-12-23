@@ -23,7 +23,7 @@ flowchart LR
         WebUI["internal/webui<br/>embedded editor build"]
         Engine["internal/engine<br/>flows, dispatch, events"]
         Registry["internal/registry<br/>node types, schemas, NodeRuntime"]
-        Nodes["internal/nodes/*<br/>64 built-in nodes, shared base helpers"]
+        Nodes["internal/nodes/*<br/>65 built-in nodes, shared base helpers"]
         NodeRED["internal/nodered<br/>flows.json import/export"]
         State["internal/state<br/>flow files, backups, quarantine"]
     end
@@ -114,6 +114,13 @@ room only it can make; they may exceed the limit up to 100 times, which only a
 loop that multiplies messages reaches. Every loss, also of messages still
 queued when a flow stops or a node is replaced, is counted per node and shown
 in the debug sidebar.
+
+**Tracked messages.** `NodeRuntime.SendTracked` is `SendWait` for a node that
+keeps the message: the engine tells it once whether every node wired to the
+port completed it, failed, or never got it (flow stopped, node removed). A
+delivery carries this callback through lanes, deploys and handovers. The
+`queue` node builds on it: `internal/queue` keeps its messages in SQLite, with
+one writer that puts everything waiting into one transaction and one sync.
 
 **Endpoints.** `internal/nodes/httpserver` owns every port that flows listen
 on. `http in` and `websocket-listener` mount an endpoint with a listener and

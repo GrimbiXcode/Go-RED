@@ -108,6 +108,8 @@ type EngineConfig struct {
 
 	// Points takes the values nodes write to data points; nil drops them.
 	Points registry.PointSink
+	// Queues keeps the messages of queue nodes; nil refuses them.
+	Queues registry.QueueStorage
 	// Notices shows what nodes tell and ask on the dashboards.
 	Notices registry.NoticeSink
 }

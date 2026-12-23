@@ -48,7 +48,7 @@ laufenden Server geprüft.
 |---|---|---|---|---|---|
 | F1 ✔ | **Function-Node: Laufzeitgrenze** | Code wird bei Timeout und Undeploy unterbrochen; ein Node, der sich nicht unterbrechen lässt, hält Undeploy, API und Shutdown höchstens rund sechs Sekunden auf | Offen: ein solcher Node belegt noch bis zu einer Minute einen Prozessorkern; Grenze für den Speicherverbrauch | P0 | S |
 | F2 ◐ | **Function-Node: korrekte Laufzeitumgebung** | Natives `Math`, `flow`, `global`, `context`, `env`, `node.*`, Timer, mehrere Ausgänge | `Buffer` fehlt noch (siehe F11) | P1 | S |
-| F3 ◐ | **Zustellung ohne stillen Verlust** | Quellen warten, solange zu viele Nachrichten im Flow stehen, und geben das weiter (TCP liest nicht, MQTT ab QoS 1 bestätigt später, HTTP antwortet mit 503). Je Flow umstellbar auf Verwerfen. Jeder Verlust steht am Node, im Debug-Feed und in `/metrics`. 5000 Nachrichten in einem Schwung kommen alle an | Offen: Auslagern auf Platte und Überleben eines Neustarts, beides mit Z1; wartende Nachrichten gehen beim Stopp (sichtbar) verloren | P0 | L |
+| F3 ✔ | **Zustellung ohne stillen Verlust** | Quellen warten, solange zu viele Nachrichten im Flow stehen, und geben das weiter (TCP liest nicht, MQTT ab QoS 1 bestätigt später, HTTP antwortet mit 503). Je Flow umstellbar auf Verwerfen. Jeder Verlust steht am Node, im Debug-Feed und in `/metrics`. 5000 Nachrichten in einem Schwung kommen alle an | Was einen Neustart überstehen muss, geht durch den `queue`-Node (Z1); alles andere, was beim Stopp wartet, geht (sichtbar) verloren | P0 | L |
 | F4 ✔ | **Reihenfolge** | Je Node wählbar: wie sie ankommen (Voreinstellung), streng nacheinander, nacheinander je `msg.topic`, gleichzeitig. Drei Hops mit 5000 Nachrichten ohne Vertauschung | Offen: nach einem Node, der auf Antworten wartet (`http request`), zählt die Reihenfolge der Antworten; wer es strenger braucht, stellt ihn um | P0 | L |
 | F5 ◐ | **Secrets-Speicher** | Verschlüsselte `credentials.json` getrennt vom Flow; Export und API ohne Werte, alte Backups bereinigt | Weitere Anbieter: Datei (Docker/K8s-Secret), später Vault | P1 | M |
 | F6 ✔ | **Grenzen für Flows** | Erledigt: Der Administrator gibt Verzeichnisse, Variablen und Befehle frei und sperrt Node-Typen; ab Werk nur `<dataDir>/files`. Auch die Netzwerkziele lassen sich begrenzen (H6). `GORED_*` und die Dateien mit Geheimnissen des Servers bleiben immer gesperrt | Offen: Grenzen je Flow statt je Instanz | P0 | M |
@@ -203,7 +203,7 @@ gleichzeitig aktive Instanzen nicht sicher ausschließen; das gehört in die Dok
 
 | ID | Node | Zweck | Prio | Größe | Braucht |
 |---|---|---|---|---|---|
-| Z1 | `queue` | Pufferung auf Platte (SQLite), überlebt Neustart; Grenzen für Alter und Größe, Bestätigung durch nachfolgenden Node | P1 | M | F3, F4 |
+| Z1 ✔ | `queue` | Erledigt: Pufferung auf Platte (SQLite), übersteht Neustart, Absturz und Stromausfall; bestätigt durch den nächsten oder einen gewählten Node, sonst Wiederholung mit wachsender Pause; Grenzen für Anzahl, Größe, Alter und Versuche mit eigenem Ausgang; Füllstand in `/metrics`. Zustellung mindestens einmal | P1 | M | F3, F4 |
 | Z2 | Puffer an Ausgängen | Dieselbe Queue als Option in `mqtt out`, `http request` und SQL | P1 | M | Z1 |
 | Z3 | `retry` | Wiederholung mit Backoff und Obergrenze, danach Fehlerausgang | P1 | S | F10 |
 | Z4 | `circuit breaker` | Defektes Ziel schonen und nach Pause testen | P2 | S | – |
@@ -296,9 +296,9 @@ schon genannt:
 
 | Etappe | Inhalt | Fertig, wenn |
 |---|---|---|
-| **1 – Verlässlich** ✔ | F1, F3, F4, F6, F7 und das `join`-Zeitlimit sind erledigt; Auslagern auf Platte kommt mit Z1 | Hängender Code blockiert nichts dauerhaft; Lasttest ohne unbemerkten Verlust und in Reihenfolge; ohne Zugangsschutz ist der Server nur lokal erreichbar |
+| **1 – Verlässlich** ✔ | F1, F3, F4, F6, F7 und das `join`-Zeitlimit sind erledigt | Hängender Code blockiert nichts dauerhaft; Lasttest ohne unbemerkten Verlust und in Reihenfolge; ohne Zugangsschutz ist der Server nur lokal erreichbar |
 | **2 – Absicherbar** ✔ | F8, H1–H3, H5, H6, H10 und D4 (TLS) sind erledigt | Die vier Endpunkte aus 3.2 laufen in einer Instanz; ein Flow kann die Mindestregel nicht umgehen |
-| **3 – Erste Industrieversion** | F10, F11, F15, Reste von F2 und F5, Z1–Z3, Z5, Z7, G1, G5, D1, D2, D4 (Rest), H4, H7, A1, A2, A4, A7, B1, B3, B4, dazu P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
+| **3 – Erste Industrieversion** | Erledigt: Z1. Offen: F10, F11, F15, Reste von F2 und F5, Z2, Z3, Z5, Z7, G1, G5, D1, D2, D4 (Rest), H4, H7, A1, A2, A4, A7, B1, B3, B4, dazu P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
 | **4 – Firmentauglich** | F13, F14, M1–M3, M10, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
 | **5 – Flotte** | M5–M7, M12, M13, übrige P2 | 50 Edge-Instanzen gestaffelt aktualisiert, eine absichtlich fehlerhafte Version rollt zurück |
 

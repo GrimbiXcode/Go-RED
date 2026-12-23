@@ -114,7 +114,7 @@ type nodeInstance struct {
 	// While held, messages go to backlog; next took the instance's place.
 	// The scheduler's lock guards them, too.
 	held    bool
-	backlog []registry.Msg
+	backlog []letter
 	next    *nodeInstance
 
 	// lookups are the config nodes the node asked for: lookup ->
@@ -132,6 +132,17 @@ type delivery struct {
 	// does so when it takes the message, so that a deploy that replaces the
 	// node waits for it and the message keeps its place.
 	entered bool
+	// done, if set, is told once what became of the message.
+	done func(error)
+}
+
+// errLost is what becomes of a message that no node handled.
+var errLost = errors.New("the message was lost: the flow is full, or the node was stopped or removed")
+
+func (d delivery) lost() {
+	if d.done != nil {
+		d.done(errLost)
+	}
 }
 
 // nodeSpec and wireSpec are the flat graph a runtime is built from. IDs
@@ -288,10 +299,18 @@ func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, builtin
 				return storage.Open(scope, "")
 			}
 		},
-		Env:      withBuiltins(builtins, sc.nodeEnv(inst.local)),
-		Events:   sc.events,
-		Send:     inst.send,
-		SendWait: inst.sendWait,
+		Env:         withBuiltins(builtins, sc.nodeEnv(inst.local)),
+		Events:      sc.events,
+		Send:        inst.send,
+		SendWait:    inst.sendWait,
+		SendTracked: inst.sendTracked,
+		Wired:       func(port int) bool { return len(inst.targets(port, registry.Msg{})) > 0 },
+		Queue: func() (registry.Queue, error) {
+			if e.config.Queues == nil {
+				return nil, registry.ErrNoQueues
+			}
+			return e.config.Queues.OpenQueue(nodeContextID(fr.id, inst.id))
+		},
 		Lost:     func(n int) { fr.lose(inst, n) },
 		Deliver:  func(target string, msg registry.Msg) bool { return e.deliverLink(fr, sc, target, msg) },
 		FindLink: func(nameOrID string) (string, error) { return e.findLink(fr, sc, nameOrID) },
@@ -326,7 +345,7 @@ func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, builtin
 // It never waits: node code sends from Receive, from timers and while
 // holding locks. Only sendWait does, for messages from outside.
 func (inst *nodeInstance) send(port int, msg registry.Msg) {
-	inst.route(inst.targets(port, msg), msg, false)
+	inst.route(inst.targets(port, msg), msg, false, nil)
 }
 
 // sendWait is send for a message from outside the flow (registry.SendWait):
@@ -346,7 +365,37 @@ func (inst *nodeInstance) sendWait(ctx context.Context, port int, msg registry.M
 		}
 		return err
 	}
-	inst.route(targets, msg, true)
+	inst.route(targets, msg, true, nil)
+	return nil
+}
+
+// sendTracked is sendWait for a message its sender keeps until it is handled
+// (registry.NodeRuntime.SendTracked): done is told once, when every node it
+// went to is through with it. A message that is not sent is not lost.
+func (inst *nodeInstance) sendTracked(ctx context.Context, port int, msg registry.Msg, done func(error)) error {
+	targets := inst.targets(port, msg)
+	if len(targets) == 0 {
+		return registry.ErrNotWired
+	}
+	if err := inst.fr.sched.reserve(ctx, inst.ctx); err != nil {
+		return err
+	}
+	if len(targets) > 1 {
+		var mu sync.Mutex
+		left, first, all := len(targets), error(nil), done
+		done = func(err error) {
+			mu.Lock()
+			if left--; first == nil {
+				first = err
+			}
+			over, err := left == 0, first
+			mu.Unlock()
+			if over {
+				all(err)
+			}
+		}
+	}
+	inst.route(targets, msg, true, done)
 	return nil
 }
 
@@ -360,20 +409,30 @@ func (inst *nodeInstance) targets(port int, msg registry.Msg) []*nodeInstance {
 }
 
 // route queues msg for every target. With reserved set the scheduler holds
-// room for the first one.
-func (inst *nodeInstance) route(targets []*nodeInstance, msg registry.Msg, reserved bool) {
+// room for the first one. done, if set, is told for each target.
+func (inst *nodeInstance) route(targets []*nodeInstance, msg registry.Msg, reserved bool, done func(error)) {
 	if len(targets) == 0 {
 		return
 	}
 	if _, ok := msg["_msgid"]; !ok {
 		msg["_msgid"] = newMsgID()
 	}
-	for i, target := range targets {
-		m := msg
-		if i > 0 {
-			m = registry.CloneMsg(msg)
-		}
-		inst.fr.enqueue(target, m, reserved && i == 0)
+	enqueue := func(i int, m registry.Msg) {
+		inst.fr.enqueue(delivery{target: targets[i], msg: m, done: done}, reserved && i == 0)
+	}
+	if len(targets) == 1 {
+		enqueue(0, msg)
+		return
+	}
+	// All copies are made before the first target gets msg itself: it may
+	// change it at once.
+	copies := make([]registry.Msg, len(targets))
+	copies[0] = msg
+	for i := 1; i < len(targets); i++ {
+		copies[i] = registry.CloneMsg(msg)
+	}
+	for i, m := range copies {
+		enqueue(i, m)
 	}
 }
 
@@ -396,7 +455,7 @@ func (fr *flowRuntime) deliver(nodeID string, msg registry.Msg, outside bool) bo
 		msg["_msgid"] = newMsgID()
 	}
 	if !outside {
-		return fr.enqueue(target, msg, false)
+		return fr.enqueue(delivery{target: target, msg: msg}, false)
 	}
 	ok, full := fr.sched.pushWithin(delivery{target: target, msg: msg})
 	if full {
@@ -407,10 +466,13 @@ func (fr *flowRuntime) deliver(nodeID string, msg registry.Msg, outside bool) bo
 
 // enqueue queues a message for a node without waiting. A stopped flow
 // refuses it; beyond the scheduler's hard limit it is lost and counted.
-func (fr *flowRuntime) enqueue(target *nodeInstance, msg registry.Msg, reserved bool) bool {
-	ok, full := fr.sched.push(delivery{target: target, msg: msg}, reserved)
+func (fr *flowRuntime) enqueue(d delivery, reserved bool) bool {
+	ok, full := fr.sched.push(d, reserved)
 	if full {
-		fr.lose(target, 1)
+		fr.lose(d.target, 1)
+	}
+	if !ok {
+		d.lost()
 	}
 	return ok
 }
@@ -440,7 +502,7 @@ func (fr *flowRuntime) reportLosses(now time.Time) {
 		if lost == inst.lossShown || now.Sub(inst.lossShownAt) < lossInterval {
 			continue
 		}
-		fr.showLoss(inst, lost-inst.lossShown, "the flow has too many messages waiting")
+		fr.showLoss(inst, lost-inst.lossShown, "the flow has too many messages waiting, or the node gave them up")
 		inst.lossShown, inst.lossShownAt = lost, now
 	}
 }
@@ -551,7 +613,7 @@ func (fr *flowRuntime) execute(d delivery, t *turn) (held bool) {
 	// A strict order lasts until the message is complete; otherwise a node
 	// that waits for something may let the next message start.
 	strict := t != nil && inst.processing != ProcessingAuto
-	c := &completion{fr: fr, inst: inst, msg: snapshot}
+	c := &completion{fr: fr, inst: inst, msg: snapshot, done: d.done}
 	var allowNext func()
 	if strict {
 		c.turn = t
@@ -577,6 +639,7 @@ func (fr *flowRuntime) execute(d delivery, t *turn) (held bool) {
 func (fr *flowRuntime) passOn(d delivery) {
 	if !fr.sched.giveBack(d) {
 		fr.lose(d.target, 1)
+		d.lost()
 	}
 }
 
@@ -609,6 +672,8 @@ type completion struct {
 	turn     *turn // ends with the completion; nil if it does not wait for it
 	deferred atomic.Bool
 	once     sync.Once
+	// done is delivery.done.
+	done func(error)
 }
 
 func (c *completion) deferCompletion() func(error) {
@@ -619,6 +684,9 @@ func (c *completion) deferCompletion() func(error) {
 func (c *completion) finish(err error) {
 	c.once.Do(func() {
 		defer c.fr.sched.endTurn(c.turn)
+		if c.done != nil {
+			defer c.done(err)
+		}
 		if err != nil {
 			c.fr.fail(c.inst, c.msg, err)
 			return
@@ -646,14 +714,16 @@ func (fr *flowRuntime) fail(inst *nodeInstance, msg registry.Msg, err error) {
 		Level:    DebugLevelError,
 		Payload:  err.Error(),
 	})
-	inst.sc.publishError(registry.NodeErrorEvent{
+	evt := registry.NodeErrorEvent{
 		FlowID:    fr.id,
 		NodeID:    inst.local,
 		NodeType:  inst.typ,
 		Err:       err,
 		Msg:       msg,
 		Timestamp: time.Now().UTC(),
-	})
+	}
+	inst.sc.events.PublishFailure(evt)
+	inst.sc.publishError(evt)
 }
 
 // stop cancels the runtime, discards the messages that did not start yet,
@@ -684,9 +754,14 @@ func (fr *flowRuntime) discardQueued() {
 }
 
 func (fr *flowRuntime) discardQueuedFor(inst *nodeInstance, reason string) {
-	if n := fr.sched.discard(inst); n > 0 {
-		fr.lose(inst, n)
-		fr.showLoss(inst, uint64(n), reason)
+	gone := fr.sched.discard(inst)
+	if len(gone) == 0 {
+		return
+	}
+	fr.lose(inst, len(gone))
+	fr.showLoss(inst, uint64(len(gone)), reason)
+	for _, l := range gone {
+		delivery{done: l.done}.lost()
 	}
 }
 

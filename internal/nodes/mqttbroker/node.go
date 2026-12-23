@@ -12,6 +12,7 @@ package mqttbroker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -30,6 +31,11 @@ type Broker interface {
 	// Reserve waits until another message may be published with qos; call the
 	// returned function once the broker has confirmed it.
 	Reserve(ctx context.Context, qos byte) (release func(), err error)
+	// Ready waits for a connection, but not longer than an outage lasts
+	// maxOutage. Without one nothing may be published: the client library
+	// reports messages with QoS 0 as sent although they are lost, and sends
+	// the others later, after their sender was told that they failed.
+	Ready(ctx context.Context) error
 	// Subscribe delivers messages until the returned function is called,
 	// across reconnects.
 	Subscribe(sub Subscription) (cancel func())
@@ -43,6 +49,13 @@ type Broker interface {
 // Brokers limit them, Mosquitto to 20 unless configured otherwise, and stop
 // answering when there are more; the client library does not hold back.
 const maxUnconfirmed = 10
+
+// maxOutage is how long Ready waits for a lost connection to come back,
+// counted from the loss: later messages fail at once.
+const maxOutage = 10 * time.Second
+
+// ErrNotConnected is returned by Ready.
+var ErrNotConnected = errors.New("not connected to the broker")
 
 // Node holds an MQTT-broker node's configuration and shared client.
 type Node struct {
@@ -63,7 +76,39 @@ type Node struct {
 
 	mu     sync.Mutex
 	client mqtt.Client
-	subs   subscriptions
+	// down is since when there is no connection.
+	down time.Time
+	subs subscriptions
+}
+
+// Ready implements Broker.
+func (n *Node) Ready(ctx context.Context) error {
+	for {
+		n.mu.Lock()
+		client, down := n.client, n.down
+		n.mu.Unlock()
+		if err := n.Refused(); err != nil {
+			return err
+		}
+		if client != nil && client.IsConnectionOpen() {
+			return nil
+		}
+		if client == nil || time.Since(down) > maxOutage {
+			return ErrNotConnected
+		}
+		select {
+		case <-time.After(20 * time.Millisecond):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func (n *Node) lost(mqtt.Client, error) {
+	n.mu.Lock()
+	n.down = time.Now()
+	n.mu.Unlock()
+	n.subs.lost()
 }
 
 // Reserve implements Broker.
@@ -115,11 +160,11 @@ func (n *Node) newClient() {
 	opts.SetAutoAckDisabled(true) // "mqtt in" acknowledges what its flow took
 	opts.SetDefaultPublishHandler(n.subs.dispatch)
 	opts.SetOnConnectHandler(n.subs.connected)
-	opts.SetConnectionLostHandler(func(mqtt.Client, error) { n.subs.lost() })
+	opts.SetConnectionLostHandler(n.lost)
 	opts.SetConnectionNotificationHandler(n.notify)
 
 	n.mu.Lock()
-	n.client = mqtt.NewClient(opts)
+	n.client, n.down = mqtt.NewClient(opts), time.Now()
 	n.mu.Unlock()
 }
 

@@ -15,11 +15,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"net/url"
-	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -110,14 +107,9 @@ func Open(data state.DataDir) (*Store, error) {
 	var serr *sqlite.Error
 	damaged := errors.Is(err, errVersion) || errors.As(err, &serr) && (serr.Code()&0xff == sqlite3.SQLITE_NOTADB || serr.Code()&0xff == sqlite3.SQLITE_CORRUPT)
 	if damaged {
-		to := filepath.Join(data.Quarantine(), "history."+time.Now().UTC().Format("20060102T150405.000")+".db")
-		if err := os.MkdirAll(data.Quarantine(), 0o755); err != nil {
-			return nil, fmt.Errorf("quarantine: %w", err)
-		}
-		for _, suffix := range []string{"-wal", "-shm", ""} {
-			if err := os.Rename(file+suffix, to+suffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return nil, fmt.Errorf("quarantine: %w", err)
-			}
+		to, qerr := data.QuarantineDatabase(file)
+		if qerr != nil {
+			return nil, qerr
 		}
 		slog.Error("history file cannot be read, moved to quarantine; starting with an empty history", "file", to, "err", err)
 		s, err = open(file, time.Now)

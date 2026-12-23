@@ -45,6 +45,7 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/mqttout"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/notify"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/point"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/queuenode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/rangenode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/rbe"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/serialin"

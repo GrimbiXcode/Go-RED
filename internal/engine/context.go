@@ -188,7 +188,7 @@ func (e *FlowEngine) deleteContexts(scope ContextScope, id string) {
 // cleanContexts removes from every store the node contexts of flowID and
 // the flow contexts of its subflow instances that are not in nodes or
 // flows, the ids contextIDs gives for what the flow deploys now (nil for
-// none, when the flow goes).
+// none, when the flow goes). The queues of nodes that are gone go with them.
 func (e *FlowEngine) cleanContexts(flowID string, nodes, flows map[string]bool) {
 	keep := func(scope ContextScope, id string) bool {
 		if scope == ContextScopeNode {
@@ -198,6 +198,9 @@ func (e *FlowEngine) cleanContexts(flowID string, nodes, flows map[string]bool) 
 	}
 	for _, s := range e.storages() {
 		s.Clean(flowID, keep)
+	}
+	if e.config.Queues != nil {
+		e.config.Queues.CleanQueues(flowID, func(id string) bool { return nodes[id] })
 	}
 }
 
