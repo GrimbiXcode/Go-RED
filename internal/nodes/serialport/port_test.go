@@ -55,7 +55,8 @@ func port(t *testing.T, config map[string]any) *Node {
 	return n
 }
 
-// listen collects what n receives and its last status.
+// listen collects what n receives and its last status, and returns when n
+// listens.
 func listen(t *testing.T, n *Node) (messages chan any, status func() string) {
 	t.Helper()
 	messages = make(chan any, 100)
@@ -75,11 +76,14 @@ func listen(t *testing.T, n *Node) (messages chan any, status func() string) {
 		n.Listen(ctx, rt, func(p any) { messages <- p })
 	}()
 	t.Cleanup(func() { cancel(); <-done })
-	return messages, func() string {
+	status = func() string {
 		mu.Lock()
 		defer mu.Unlock()
 		return last
 	}
+	// The first status comes once n listens; what arrives before is lost.
+	require.Eventually(t, func() bool { return status() != "" }, 5*time.Second, time.Millisecond)
+	return messages, status
 }
 
 func next(t *testing.T, messages chan any) any {
