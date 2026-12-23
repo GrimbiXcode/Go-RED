@@ -22,6 +22,7 @@ route, payload and WebSocket message) is in `docs/PROTOCOL.md`.
 | `access_test.go` | calls every route (`buildRouter` returns them) as a dashboard user; a new route is closed unless `allowed` in `auth.go` opens it |
 | `pointhistory.go` | history of a point, for any point or only what a dashboard shows |
 | `project.go`, `projectgit.go`, `projectmerge.go`, `projectapply.go` | versions; branches, remote and error codes; merge, revert, pick, reset and what conflicts are about; writing a version into the drafts (all or nothing, secrets parked) |
+| `flowmerge.go` | `/merge` of flows and subflows: a draft whose save was overtaken, merged with the current one; saves nothing |
 | `dashboardedit.go` | create, publish, delete, export and import dashboards; `GET /api/point-usage`; points in flow exports |
 | `dashboards.go` | REST for data points and dashboards, `handleCommand` (operates a point), `handleLive` (`GET /api/dashboards/{id}/live`): one writer goroutine per socket that takes the newest values at most five times a second |
 | `ops.go` | `handleVersion` (`GET /api/version`), `handleMetrics` (`GET /metrics`, Prometheus text format written by hand) |
@@ -48,6 +49,7 @@ POST   /api/flows                 dto.FlowCreateRequest → 201 dto.Flow
 POST   /api/flows/import          rate limited; Go-RED JSON or Node-RED flows.json
 GET    /api/flows/{id}            dto.Flow
 PUT    /api/flows/{id}            dto.FlowUpdateRequest (partial) → dto.Flow
+POST   /api/flows/{id}/merge      dto.FlowMergeRequest → dto.FlowMergeResult (flowmerge.go)
 DELETE /api/flows/{id}
 POST   /api/flows/{id}/deploy     rate limited → dto.DeployResponse
 POST   /api/flows/{id}/undeploy   → dto.DeployResponse
@@ -56,6 +58,7 @@ GET    /api/subflows              []dto.Subflow                (subflows.go)
 POST   /api/subflows              dto.Subflow → 201 dto.Subflow
 GET    /api/subflows/{id}         dto.Subflow
 PUT    /api/subflows/{id}         dto.Subflow (full replace) → dto.Subflow
+POST   /api/subflows/{id}/merge   dto.SubflowMergeRequest → dto.SubflowMergeResult
 DELETE /api/subflows/{id}         409 while placed anywhere
 GET    /api/nodes                 []registry.NodeMetadata
 GET    /api/nodes/{type}

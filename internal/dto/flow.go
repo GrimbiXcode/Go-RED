@@ -142,6 +142,39 @@ type FlowUpdateRequest struct {
 	BaseRevision *string `json:"baseRevision,omitempty"`
 }
 
+// FlowMergeRequest is the body of POST /api/flows/{id}/merge, for a save
+// that was overtaken: Ours is the client's draft and Base the version it
+// started from. The third version is the current one.
+type FlowMergeRequest struct {
+	Base Flow `json:"base"`
+	Ours Flow `json:"ours"`
+	// Resolutions settle conflicts, by their key.
+	Resolutions map[string]ProjectResolution `json:"resolutions,omitempty"`
+}
+
+// FlowMergeResult answers POST /api/flows/{id}/merge. Nothing is saved:
+// Merged, which has Ours where Conflicts are open, is to be saved on the
+// revision of Current.
+type FlowMergeResult struct {
+	Merged    Flow              `json:"merged"`
+	Current   Flow              `json:"current"`
+	Conflicts []ProjectConflict `json:"conflicts"`
+}
+
+// SubflowMergeRequest is FlowMergeRequest for POST /api/subflows/{id}/merge.
+type SubflowMergeRequest struct {
+	Base        Subflow                      `json:"base"`
+	Ours        Subflow                      `json:"ours"`
+	Resolutions map[string]ProjectResolution `json:"resolutions,omitempty"`
+}
+
+// SubflowMergeResult is FlowMergeResult for subflows.
+type SubflowMergeResult struct {
+	Merged    Subflow           `json:"merged"`
+	Current   Subflow           `json:"current"`
+	Conflicts []ProjectConflict `json:"conflicts"`
+}
+
 // DeployResponse is the response body of POST /api/flows/{id}/deploy and
 // POST /api/flows/{id}/undeploy: the flow's status after the operation.
 type DeployResponse struct {

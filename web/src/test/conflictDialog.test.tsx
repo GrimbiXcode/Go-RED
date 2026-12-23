@@ -1,23 +1,19 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { ConflictDialog } from '../components/ConflictDialog';
 import { useFlowStore } from '../store/flowStore';
-import type { Flow } from '../types/flow';
+import type { ProjectConflict } from '../types/generated';
 
-const api = vi.hoisted(() => ({ fetchFlow: vi.fn() }));
-vi.mock('../utils/api', async (original) => ({ ...(await original<typeof import('../utils/api')>()), ...api }));
-
-const flow = (name: string) => ({ id: 'f', name, nodes: {}, connections: [], config: {} }) as unknown as Flow;
+const item = (property: string, theirs = 'Theirs'): ProjectConflict => ({ key: `flows/f.json#/nodes/n/${property}`, kind: 'flow', id: 'f', name: 'Flow', itemKind: 'node', itemId: 'n', property, ours: 'Mine', theirs });
 
 describe('ConflictDialog', () => {
   const resolveConflict = vi.fn(async () => {
-    useFlowStore.setState({ conflict: false });
+    useFlowStore.setState({ conflict: null });
   });
 
   beforeEach(() => {
     resolveConflict.mockClear();
-    api.fetchFlow.mockReset().mockResolvedValue(flow('Theirs'));
-    useFlowStore.setState({ conflict: false, resolveConflict, flow: flow('Mine') });
+    useFlowStore.setState({ conflict: null, resolveConflict });
   });
 
   it('stays hidden without a conflict', () => {
@@ -25,28 +21,29 @@ describe('ConflictDialog', () => {
     expect(screen.queryByTestId('conflict-dialog')).not.toBeInTheDocument();
   });
 
-  it('offers to reload or overwrite and closes once resolved', async () => {
-    useFlowStore.setState({ conflict: true });
+  it('saves once everything is decided; Escape is no way out', async () => {
+    useFlowStore.setState({ conflict: { revision: 'r2', items: [item('name'), item('description')] } });
     render(<ConflictDialog />);
-    expect(screen.getByRole('dialog', { name: 'The flow was changed elsewhere' })).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('conflict-overwrite'));
-    expect(resolveConflict).toHaveBeenCalledWith('overwrite');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    const save = screen.getByTestId('conflict-save');
+    fireEvent.click(screen.getAllByTestId('conflict-theirs')[0].querySelector('input')!);
+    expect(save).toBeDisabled();
+    fireEvent.click(screen.getAllByTestId('conflict-ours')[1].querySelector('input')!);
+    fireEvent.click(save);
+    expect(resolveConflict).toHaveBeenCalledWith({
+      [item('name').key]: { use: 'theirs', value: undefined },
+      [item('description').key]: { use: 'ours', value: undefined },
+    });
     await waitFor(() => expect(screen.queryByTestId('conflict-dialog')).not.toBeInTheDocument());
   });
 
-  it('shows the differences at once, and Escape is no way out', async () => {
-    useFlowStore.setState({ conflict: true });
+  it('keeps only decisions about what is still the same', () => {
+    useFlowStore.setState({ conflict: { revision: 'r2', items: [item('name'), item('description')] } });
     render(<ConflictDialog />);
-    expect(await screen.findByTestId('flow-diff')).toHaveTextContent('Theirs → Mine');
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(screen.getByTestId('conflict-dialog')).toBeInTheDocument();
-  });
-
-  it('can be resolved when the differences do not load', async () => {
-    api.fetchFlow.mockRejectedValue(new Error('no answer'));
-    useFlowStore.setState({ conflict: true });
-    render(<ConflictDialog />);
-    expect(await screen.findByText('no answer')).toBeInTheDocument();
-    expect(screen.getByTestId('conflict-reload')).toBeEnabled();
+    fireEvent.click(screen.getByTestId('conflict-all-mine'));
+    expect(screen.getByTestId('conflict-save')).toBeEnabled();
+    act(() => useFlowStore.setState({ conflict: { revision: 'r3', items: [item('name'), item('description', 'Newer')] } }));
+    const chosen = screen.getAllByTestId('conflict-ours').map((option) => option.querySelector('input')!.checked);
+    expect(chosen).toEqual([true, false]);
   });
 });

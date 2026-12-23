@@ -45,7 +45,8 @@ function canonical(value: unknown): string {
   ) ?? '';
 }
 
-const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
+/** Equal but for the order of properties. */
+export const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 const text = (value: unknown) => (value === undefined || value === null ? '' : value);
 
 function nodeChanges(before: FlowNode, after: FlowNode, secrets: string[], metadata?: NodeMetadata): PropertyChange[] {

@@ -33,7 +33,7 @@ var (
 	ErrFlowExists = errors.New("flow already exists")
 	// ErrConflict means an update was based on an older revision of the
 	// flow than the current one (someone else changed it meanwhile).
-	ErrConflict = errors.New("the flow was changed meanwhile; reload it")
+	ErrConflict = errors.New("it was changed meanwhile; reload it")
 	// ErrFlowNotDeployed means the flow is known but not currently running.
 	ErrFlowNotDeployed = errors.New("flow is not deployed")
 	// ErrInvalidFlowID means the ID does not match the allowed pattern.

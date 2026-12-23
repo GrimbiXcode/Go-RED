@@ -62,6 +62,12 @@ type Group struct {
 	H     float64        `json:"h"`
 }
 
+// Revision identifies the current version of the definition, like
+// Flow.Revision.
+func (s *Subflow) Revision() string {
+	return strconv.FormatInt(s.UpdatedAt.UnixNano(), 10)
+}
+
 // Clone returns a deep copy of g.
 func (g *Group) Clone() *Group {
 	c := *g

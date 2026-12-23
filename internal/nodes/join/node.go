@@ -163,6 +163,9 @@ func assemble(g *group, out registry.Msg) (registry.Msg, error) {
 	return out, nil
 }
 
+// payload is where the result goes.
+var payload = typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: "payload"}
+
 // reduce folds a complete group with ReduceExp and returns the completing
 // message carrying the result as its payload.
 func (n *Node) reduce(ctx context.Context, g *group, last registry.Msg) (registry.Msg, error) {
@@ -198,7 +201,9 @@ func (n *Node) reduce(ctx context.Context, g *group, last registry.Msg) (registr
 		acc = v
 	}
 	delete(last, "parts")
-	last["payload"] = acc
+	if err := payload.Set(typedvalue.PropertyResolver{Message: last}, acc); err != nil {
+		return nil, fmt.Errorf("join: %w", err)
+	}
 	return last, nil
 }
 

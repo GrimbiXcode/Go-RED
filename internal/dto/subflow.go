@@ -55,6 +55,9 @@ type Subflow struct {
 	Env         []EnvVar         `json:"env,omitempty"`
 	CreatedAt   string           `json:"createdAt,omitempty"`
 	UpdatedAt   string           `json:"updatedAt,omitempty"`
+	// Revision changes with every edit. PUT /api/subflows/{id} refuses a
+	// body with another one than the current; without one there is no check.
+	Revision string `json:"revision,omitempty"`
 }
 
 func envToWire(vars []engine.EnvVar) []EnvVar {
@@ -155,6 +158,7 @@ func SubflowToWire(sf *engine.Subflow) Subflow {
 		Env:         envToWire(sf.Env),
 		CreatedAt:   formatOptionalTime(sf.CreatedAt),
 		UpdatedAt:   formatOptionalTime(sf.UpdatedAt),
+		Revision:    sf.Revision(),
 	}
 }
 

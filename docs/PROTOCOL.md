@@ -36,6 +36,7 @@ the server log).
 | `POST /api/flows/import` | `Flow` (a Go-RED export) **or** a Node-RED `flows.json` array **or** `{flows: <flows.json array>, credentials?: <flows_cred.json>, credentialSecret?: string}` | `201 {status: "imported", format, flowId?, originalId?, name?, flows: [{flowId, originalId, name}], subflows: [{subflowId, originalId, name}], points?: {created, kept}, warnings: string[], message}` | `format` is `go-red` or `node-red`; every imported flow gets a fresh id, `originalId` echoes the file's; a Node-RED array yields one flow per tab (`flows`, first one in `flowId`) and `warnings` lists what could not be mapped (see *Node-RED import and export*). Data points in a Go-RED export are defined if they are missing (`points.created`); one that exists with another definition stays as it is (`points.kept`). Rate limited (`429`, see *Authentication and origins*) |
 | `GET /api/flows/{id}` | – | `Flow` | the **draft definition**, including `deployedAt` |
 | `PUT /api/flows/{id}` | `FlowUpdateRequest {name?, description?, nodes?, connections?, groups?, config?, order?, baseRevision?}` | `Flow` | saves the draft only; a running instance is untouched until the next deploy. A body with only `order` moves the tab and does not count as an edit (`updatedAt` and `revision` stay). With `baseRevision` (the `revision` of the `Flow` the change was made on) an update of a flow changed since is refused with `409`; without it there is no check |
+| `POST /api/flows/{id}/merge` | `FlowMergeRequest {base, ours, resolutions?}` | `FlowMergeResult {merged, current, conflicts}` | merges an overtaken draft with the current one and saves nothing, see *Deploy modes and revisions*; `422` when the versions or resolutions do not fit |
 | `DELETE /api/flows/{id}` | – | `{status: "deleted", flowId}` | stops the flow first |
 | `POST /api/flows/{id}/deploy[?mode=nodes]` | – | `DeployResponse {flowId, status, updatedAt?, deployedAt?, message?}` | runs a snapshot of the draft; `422` with the reason when it cannot run (or for an unknown `mode`); rate limited (`429`). `mode=nodes` restarts only the modified nodes of a running flow, see *Deploy modes* |
 | `POST /api/deploy` | `DeployRequest {mode}` | `DeployAllResponse {mode, results: DeployResponse[]}` | across flows, for the flows meant to run (status `running` or `error`): `full` restarts all of them, `flows` only those changed since their last deploy (and failed ones), `nodes` those with only their modified nodes. One result per flow; a failed one carries `message` and the flow's status; `400` for another mode; rate limited |
@@ -44,7 +45,8 @@ the server log).
 | `GET /api/subflows` | – | `Subflow[]` | every subflow definition, sorted by name |
 | `POST /api/subflows` | `Subflow` (`id` optional) | `201 Subflow` | a body without nodes, inputs and outputs gets one input and one output; `409` if the id exists, `422` if it is invalid (no name, more than one input, a connection to a missing node or output, a group listing missing members, an instance of itself, directly or through other subflows) |
 | `GET /api/subflows/{id}` | – | `Subflow` | |
-| `PUT /api/subflows/{id}` | `Subflow` | `Subflow` | replaces the definition (the editor's working copy); validated like `POST`. Flows using the subflow, directly or nested, get a new `updatedAt` (they now differ from what runs); running flows keep the version they were deployed with |
+| `PUT /api/subflows/{id}` | `Subflow` | `Subflow` | replaces the definition (the editor's working copy); validated like `POST`. Flows using the subflow, directly or nested, get a new `updatedAt` (they now differ from what runs); running flows keep the version they were deployed with. With `revision` in the body a subflow changed since is refused with `409` |
+| `POST /api/subflows/{id}/merge` | `SubflowMergeRequest` | `SubflowMergeResult` | like the merge of a flow |
 | `DELETE /api/subflows/{id}` | – | `{status: "deleted", subflowId}` | `409` while a flow or another subflow places it |
 | `GET /api/links` | – | `LinkTarget[]` (`flowId`, `flowName`, `nodeId`, `name?`) | the `link in` nodes at the top level of every flow (deployed or not), sorted by flow and node name; the editor's link pickers offer those of other flows as `flowId:nodeId` |
 | `GET /api/search?q=` | – | `SearchResponse` | nodes of every flow and subflow that match, see [Search](#search); at most 200 hits, `more` says that there are others |
@@ -782,7 +784,7 @@ was away.
 
 | `type` | `data` | When |
 |---|---|---|
-| `flow:status` | `FlowStatusEvent {flowId, status, updatedAt?, deployedAt?, error?}` | after every REST mutation of the flow and every runtime change: deploy, undeploy, a deploy that failed (`status: "error"` with the reason in `error`), a flow that failed to restore at start-up |
+| `flow:status` | `FlowStatusEvent {flowId, status, updatedAt?, deployedAt?, revision?, error?}` | after every REST mutation of the flow and every runtime change: deploy, undeploy, a deploy that failed (`status: "error"` with the reason in `error`), a flow that failed to restore at start-up |
 | `flow:list` | `{flows: FlowSummary[]}` | together with every `flow:status`, after create, import and delete |
 | `flow:delete` | `{flowId}` | after `DELETE /api/flows/{id}` |
 | `subflow:list` | `{subflows: Subflow[]}` | after every create, update and delete of a subflow, followed by `flow:list` |
@@ -951,11 +953,22 @@ previous version (`422`). A change that every node sees (the flow's name,
 environment or concurrency, its groups) and flows with subflow instances
 always deploy in full.
 
-Every `Flow` carries `revision`, which changes with every edit. The editor
-sends the revision its working copy is based on as `baseRevision`; a `409`
-means the flow was changed in another window or by another client. The
-editor then stops saving and asks whether to load the other version or to
-save its own over it (a save with the new `baseRevision`).
+Every `Flow` and `Subflow` carries `revision`, which changes with every
+edit. The editor sends the revision its working copy is based on
+(`baseRevision` for a flow, `revision` for a subflow); a `409` means it was
+changed in another window or by another client.
+
+It then posts the version it started from (`base`) and its own (`ours`) to
+`/merge`. The server merges them with the current one by content, like the
+project does: nodes, single settings, wires, groups, texts of several lines
+line by line. `conflicts` (`ProjectConflict[]`) has what both changed
+differently; `resolutions`, by their `key`, settle it. `merged` has *ours*
+where a conflict is open. The client saves it with the usual `PUT` on the
+revision of `current`; another `409` starts over. Two new values for the
+same secret are not noticed, because secrets are masked: the later save wins.
+
+A client without unsaved edits loads a flow again when `flow:status` has
+another `revision` than it knows, a subflow when `subflow:list` has.
 
 ## Links across flows
 

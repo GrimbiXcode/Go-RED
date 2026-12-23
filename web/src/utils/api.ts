@@ -7,7 +7,7 @@ import type {
   NodeMetadata,
   DeployResponse,
 } from '../types/api';
-import type { AddTileRequest, ConfigNode, Dashboard, DashboardSummary, DeployAllResponse, DeployedFlow, Device, DeviceRequest, LibraryEntry, LibraryItem, LinkTarget, PointDefinition, PointState, PointUsage, ProjectBranchRequest, ProjectContent, ProjectMergeRequest, ProjectMergeResult, ProjectRemoteRequest, ProjectStatus, ProjectVersion, RestoreRequest, SaveVersionRequest, ScheduleResponse, SearchResponse, Subflow } from '../types/generated';
+import type { AddTileRequest, ConfigNode, Dashboard, DashboardSummary, DeployAllResponse, DeployedFlow, Device, DeviceRequest, FlowMergeRequest, FlowMergeResult, LibraryEntry, LibraryItem, LinkTarget, PointDefinition, PointState, PointUsage, ProjectBranchRequest, ProjectContent, ProjectMergeRequest, ProjectMergeResult, ProjectRemoteRequest, ProjectStatus, ProjectVersion, RestoreRequest, SaveVersionRequest, ScheduleResponse, SearchResponse, Subflow, SubflowMergeRequest, SubflowMergeResult } from '../types/generated';
 
 import { authHeaders, authRequired } from '../lib/auth';
 import { OfflineError } from './errors';
@@ -110,6 +110,13 @@ export const updateFlow = async (
   }
   return response;
 };
+
+/** Merges a draft whose save was overtaken with the current one; saves nothing. */
+export const mergeFlow = (id: string, body: FlowMergeRequest): Promise<FlowMergeResult> =>
+  apiRequest<FlowMergeResult, FlowMergeRequest>('POST', `/flows/${id}/merge`, body);
+
+export const mergeSubflow = (id: string, body: SubflowMergeRequest): Promise<SubflowMergeResult> =>
+  apiRequest<SubflowMergeResult, SubflowMergeRequest>('POST', `/subflows/${id}/merge`, body);
 
 export const deleteFlow = async (flowId: string): Promise<void> => {
   await apiRequest<void>('DELETE', `/flows/${flowId}`);
