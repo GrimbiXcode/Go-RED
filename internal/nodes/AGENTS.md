@@ -29,7 +29,7 @@ Registered type, package and interfaces (`I` = `InputNode`, `S` = `Starter`,
 | `output` | `debug` (I) |
 | `function` | `function` (I S C, goja), `change` (I), `range` → `rangenode` (I), `rbe` (I), `template` (I), `delay` (I S C), `trigger` (I C), `exec` → `execnode` (I S) |
 | `parser` | `json` → `jsonnode`, `yaml` → `yamlnode`, `csv` → `csvnode`, `xml` → `xmlnode`, `html` → `htmlnode` (all I) |
-| `flow-control` | `junction` (I), `comment` (–), `catch` (S R), `status` (S R), `complete` (S R), `link in` → `linkin` (I, via Deliver), `link out` → `linkout` (I), `link call` → `linkcall` (I C), `switch` → `switchnode` (I), `split` (I), `join` (I C), `sort` → `sortnode` (I), `batch` (I S C) |
+| `flow-control` | `junction` (I), `comment` (–), `catch` (S R), `status` (S R), `complete` (S R), `link in` → `linkin` (I, via Deliver), `link out` → `linkout` (I), `link call` → `linkcall` (I C), `switch` → `switchnode` (I), `split` (I), `join` (I S C), `sort` → `sortnode` (I), `batch` (I S C) |
 | `storage` | `file` (I), `file in` → `filein` (I), `watch` (S), `sqlite` → `sqlitenode` (I) |
 | `network` | `http in` → `httpin` (S), `http response` → `httpresponse` (I), `http request` → `httprequest` (I), `mqtt in` → `mqttin` (S), `mqtt out` → `mqttout` (I), `websocket in` → `websocketin` (S), `websocket out` → `websocketout` (I), `tcp in` → `tcpin` (S), `tcp out` → `tcpout` (I), `tcp request` → `tcprequest` (I), `udp in` → `udpin` (S), `udp out` → `udpout` (I), `e-mail` → `emailout` (I), `e-mail in` → `emailin` (I S), `serial in` → `serialin` (S), `serial out` → `serialout` (I S), `serial request` → `serialrequest` (I S), `feedparse` (S) |
 | `dashboard` | `point` (I S), `command` (S), `notify` (I S), `ask` (I C) |
@@ -98,6 +98,7 @@ func init() {
   `sortnode`); the engine adds `_msgid`. `split` writes each part back into the
   msg property it split (a flow/global one goes to `payload`) and records the
   path in `parts.property`; `join` reads the parts and writes the result there.
+  With a time limit it marks what it sends too early with `msg.incomplete {received, count}`.
 
 `schema_test.go` checks that the implemented interfaces match the ports: a
 node with an input port is an `InputNode`, a source a `Starter`, a config

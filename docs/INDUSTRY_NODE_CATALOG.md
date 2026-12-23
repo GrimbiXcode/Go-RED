@@ -283,7 +283,7 @@ schon genannt:
 
 | Node | Ergänzung | Prio |
 |---|---|---|
-| `join` | Zeitlimit für unvollständige Gruppen (sie bleiben heute bis zum Undeploy im Speicher), manueller Modus. Falten mit JSONata ist vorhanden | P0 |
+| `join` ◐ | Vorhanden: Zeitlimit für unvollständige Sequenzen (ab Werk aus; meldet einen Fehler oder sendet, was da ist), Falten mit JSONata. Offen: manueller Modus (nach Anzahl oder `msg.complete`) | P1 |
 | `tcp in` / `out` / `request` | TLS, freies Trennzeichen oder feste Länge, Antwort auf derselben Verbindung | P1 |
 | `file` / `file in` | Dateirotation; große Dateien stückweise lesen | P1 |
 | `trigger` | Zurücksetzen, Verlängern, getrennt je Topic | P1 |
@@ -296,7 +296,7 @@ schon genannt:
 
 | Etappe | Inhalt | Fertig, wenn |
 |---|---|---|
-| **1 – Verlässlich** | `join`-Zeitlimit (F1, F3, F4, F6 und F7 erledigt; Auslagern auf Platte kommt mit Z1) | Hängender Code blockiert nichts dauerhaft; Lasttest ohne unbemerkten Verlust und in Reihenfolge; ohne Zugangsschutz ist der Server nur lokal erreichbar |
+| **1 – Verlässlich** ✔ | F1, F3, F4, F6, F7 und das `join`-Zeitlimit sind erledigt; Auslagern auf Platte kommt mit Z1 | Hängender Code blockiert nichts dauerhaft; Lasttest ohne unbemerkten Verlust und in Reihenfolge; ohne Zugangsschutz ist der Server nur lokal erreichbar |
 | **2 – Absicherbar** | F8, H1–H3, H5, H6, H10, D4 (TLS) | Die vier Endpunkte aus 3.2 laufen in einer Instanz; ein Flow kann die Mindestregel nicht umgehen |
 | **3 – Erste Industrieversion** | F10, F11, F15, Reste von F2 und F5, Z1–Z3, Z5, Z7, G1, G5, D1, D2, D4 (Rest), H4, H7, A1, A2, A4, A7, B1, B3, B4, dazu P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
 | **4 – Firmentauglich** | F13, F14, M1–M3, M10, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
