@@ -202,3 +202,39 @@ func TestDispatch_RedeployCyclesLeakNoGoroutines(t *testing.T) {
 	}, 3*time.Second, 50*time.Millisecond, "goroutines after 25 redeploys: %d, baseline %d", runtime.NumGoroutine(), baseline)
 	assert.Equal(t, 26, sink.receivedCount())
 }
+
+// slowNode takes longer than the engine's limit and says so.
+type slowNode struct {
+	contextProbeNode
+	limit time.Duration
+}
+
+func (n *slowNode) ReceiveTimeout() time.Duration { return n.limit }
+
+func (n *slowNode) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
+	select {
+	case <-ctx.Done():
+	case <-time.After(150 * time.Millisecond):
+	}
+	return n.contextProbeNode.Receive(ctx, msg, out)
+}
+
+func TestDispatch_ANodeMayBoundItselfLater(t *testing.T) {
+	for limit, want := range map[time.Duration]error{0: context.DeadlineExceeded, 5 * time.Second: nil} {
+		reg := registry.NewNodeRegistry()
+		slow := &slowNode{limit: limit}
+		require.NoError(t, reg.RegisterFactory("pass", passthrough, registry.NodeMetadata{Type: "pass"}))
+		require.NoError(t, reg.RegisterFactory("slow", func() registry.Node { return slow }, registry.NodeMetadata{Type: "slow"}))
+		e := NewFlowEngine(EngineConfig{DefaultTimeout: 30 * time.Millisecond}, reg)
+		require.NoError(t, e.Start())
+		require.NoError(t, e.Deploy(twoNodeFlow("slow", "pass", "slow")))
+		require.NoError(t, e.InjectMessage("slow", "src", map[string]interface{}{}))
+		require.Eventually(t, func() bool {
+			slow.mu.Lock()
+			defer slow.mu.Unlock()
+			return len(slow.errs) == 1
+		}, 2*time.Second, 5*time.Millisecond)
+		e.Stop()
+		assert.ErrorIs(t, slow.errs[0], want, limit)
+	}
+}

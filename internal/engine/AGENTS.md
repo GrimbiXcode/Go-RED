@@ -73,7 +73,8 @@ The flow store receives the real values; `internal/state` encrypts them.
 
 `EngineConfig`: `MessageBufferSize` (messages waiting per flow before sources
 wait, 1000),
-`MaxInflightPerFlow` (1024), `DefaultTimeout` (one `Receive`, 30 s),
+`MaxInflightPerFlow` (1024), `DefaultTimeout` (one `Receive`, 30 s;
+`registry.TimeLimited` nodes may ask for more),
 `ContextStores` (named `registry.ContextStorage`s; nil means one memory
 store) and `DefaultContextStore` (empty: `"default"`).
 

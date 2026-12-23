@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"time"
 )
 
 // Msg is a message as a node sees it: the Node-RED msg object, a JSON-like
@@ -76,6 +77,16 @@ type Starter interface {
 type Opener interface {
 	Node
 	Open(rt *NodeRuntime) error
+}
+
+// TimeLimited is an InputNode that bounds its Receive itself, because a
+// message may take longer than the engine allows by default: a request with a
+// long timeout, or one that is repeated. The engine gives Receive at least
+// this long, asked once after SetConfig. The message occupies one of the
+// flow's executions all the time, and its context still ends with the flow.
+type TimeLimited interface {
+	InputNode
+	ReceiveTimeout() time.Duration
 }
 
 // Closeable is a node holding resources (connections, timers, queued
