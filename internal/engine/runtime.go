@@ -368,12 +368,19 @@ func (inst *nodeInstance) route(targets []*nodeInstance, msg registry.Msg, reser
 	if _, ok := msg["_msgid"]; !ok {
 		msg["_msgid"] = newMsgID()
 	}
+	if len(targets) == 1 {
+		inst.fr.enqueue(targets[0], msg, reserved)
+		return
+	}
+	// All copies are made before the first target gets msg itself: it may
+	// change it at once.
+	copies := make([]registry.Msg, len(targets))
+	copies[0] = msg
+	for i := 1; i < len(targets); i++ {
+		copies[i] = registry.CloneMsg(msg)
+	}
 	for i, target := range targets {
-		m := msg
-		if i > 0 {
-			m = registry.CloneMsg(msg)
-		}
-		inst.fr.enqueue(target, m, reserved && i == 0)
+		inst.fr.enqueue(target, copies[i], reserved && i == 0)
 	}
 }
 
