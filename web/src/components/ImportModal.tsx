@@ -141,6 +141,8 @@ function ImportDialog({ onClose, onFlowImported }: ImportModalProps) {
       }
       const kept = result.points?.kept ?? [];
       if (kept.length > 0) notify('info', t('import.pointsKept', { count: kept.length, paths: kept.join(', ') }), 12000);
+      const added = result.shared?.created.length ?? 0;
+      if (added > 0) notify('info', t('import.sharedCreated', { count: added }), 12000);
       onFlowImported(result.flowId);
       onClose();
     } catch (err) {

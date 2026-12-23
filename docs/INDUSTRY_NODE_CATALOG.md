@@ -53,7 +53,7 @@ laufenden Server geprüft.
 | F5 ◐ | **Secrets-Speicher** | Verschlüsselte `credentials.json` getrennt vom Flow; Export und API ohne Werte, alte Backups bereinigt | Weitere Anbieter: Datei (Docker/K8s-Secret), später Vault | P1 | M |
 | F6 ✔ | **Grenzen für Flows** | Erledigt: Der Administrator gibt Verzeichnisse, Variablen und Befehle frei und sperrt Node-Typen; ab Werk nur `<dataDir>/files`. `GORED_*` und die Dateien mit Geheimnissen des Servers bleiben immer gesperrt | Offen: Grenzen je Flow statt je Instanz; Zielregeln fürs Netz (H6) | P0 | M |
 | F7 ✔ | **Sicher ab Werk** | Erledigt: ohne Zugangsschutz nur auf diesem Computer erreichbar; im Netz gesperrt, bis der erste Benutzer mit einem Code aus dem Log angelegt ist; HTTPS am Editor-Port mit eigenem oder selbst erzeugtem Zertifikat | Offen: weitere Benutzer im Editor verwalten, Zertifikate automatisch holen (ACME) | P0 | M |
-| F8 | **Globale Config-Nodes** | Config-Nodes gelten nur im eigenen Flow; der Import kopiert sie in jeden Flow. Jeder Flow baut also eigene Verbindungen auf | Instanzweite Verbindungen mit Verwendungsnachweis, von allen Flows nutzbar | P0 | L |
+| F8 ✔ | **Globale Config-Nodes** | Erledigt: Ein Config-Node gehört wahlweise einem Flow oder allen. Gemeinsame bestehen einmal (eine Verbindung, ein Port), zeigen ihre Verwendung und starten bei einer Änderung nur die Nodes neu, die sie benutzen. Der Import aus Node-RED legt Config-Nodes ohne Tab gemeinsam an | Offen: eine gemeinsame WebSocket-Verbindung wartet, solange einer ihrer Flows voll ist; eine gemeinsame SQLite-Datenbank ist eine einzige Verbindung, auch für Transaktionen | P0 | L |
 | F9 ✔ | **Persistenter Kontext** | Benannte Speicher (`memory`, `localfilesystem`), Kontext überlebt Redeploy und Neustart | Später extern, siehe M15 | – | – |
 | F10 | **Wiederholung und Fehlerablage** | Fehler erreichen `catch`, werden aber nicht aufgehoben oder wiederholt | Fehlerablage (Dead Letter) mit Ansehen und erneut Senden, Wiederholung je Flow | P1 | M |
 | F11 | **Binärdaten als eigener Typ** | Je nach Node Base64-Text oder Go-String | `[]byte` durchgängig, in Debug und JSON eindeutig dargestellt. Voraussetzung für G1, G4 und G5 | P1 | M |
@@ -126,15 +126,15 @@ Beim Bauen anders entschieden als geplant:
 - Eine doppelte Route oder ein Endpunkt ohne Zugang ist ein Fehler **am Node** (rot, mit Eintrag im
   Debug-Feed), kein Abbruch des Deploys. Sonst stünde nach einem Update der ganze Flow still.
 - Geforderte Rollen stehen am Endpunkt, nicht im Profil. So teilen sich Endpunkte ein Profil.
-- Listener und Profile gelten je Flow, bis es F8 gibt. Mehrere Flows können sich einen Port
-  teilen, wenn die TLS-Einstellungen gleich sind.
+- Listener und Profile gelten je Flow oder für alle Flows (F8). Auch getrennte Listener können sich
+  einen Port teilen, wenn die TLS-Einstellungen gleich sind.
 
 ### 3.3 Katalog
 
 | ID | Node | Art | Inhalt | Prio | Größe | Braucht |
 |---|---|---|---|---|---|---|
-| H1 ✔ | `http-listener` | Config | Port, Adresse, TLS mit Nachladen, Client-CA, CORS, Basispfad, vertrauenswürdige Proxys, Größen- und Zeitgrenzen. Offen: instanzweit nutzbar (F8) | P0 | M | F8 |
-| H2 ✔ | `http-auth` | Config | Basic, API-Key, Bearer, JWT/JWKS (OIDC), HMAC, mTLS; dazu IP-Liste, Rate-Limit, Rollen. Offen: instanzweit nutzbar (F8); Verlauf der Ablehnungen im Audit-Log (F14), heute Log und `/metrics` | P0 | M | F5, F8 |
+| H1 ✔ | `http-listener` | Config | Port, Adresse, TLS mit Nachladen, Client-CA, CORS, Basispfad, vertrauenswürdige Proxys, Größen- und Zeitgrenzen. Instanzweit nutzbar (F8) | P0 | M | F8 |
+| H2 ✔ | `http-auth` | Config | Basic, API-Key, Bearer, JWT/JWKS (OIDC), HMAC, mTLS; dazu IP-Liste, Rate-Limit, Rollen. Instanzweit nutzbar (F8). Offen: Verlauf der Ablehnungen im Audit-Log (F14), heute Log und `/metrics` | P0 | M | F5, F8 |
 | H3 ✔ | `http in` | erweitert | Listener- und Profilwahl, `HEAD`/`OPTIONS`, Uploads, Wildcards, JSON-Schema; doppelte Route ist ein Fehler am Node; zu große Bodys `413`; Schloss-Symbol am Node | P0 | M | H1, H2 |
 | H4 | `http response` | erweitern | Header und Cookies als Felder, Sicherheits-Header, Datei und Stream | P1 | S | – |
 | H5 ◐ | `websocket-listener` | erweitern | Vorhanden: dieselben Listener und Profile, Herkunftsprüfung. Offen: Senden an einzelne Clients, `msg.auth`, erneute Prüfung offener Verbindungen | P0 | S | H1, H2 |

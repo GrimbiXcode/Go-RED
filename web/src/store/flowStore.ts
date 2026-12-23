@@ -25,6 +25,7 @@ import {
 import { rebaseDocument } from '../lib/rebase';
 import { same } from '../lib/flowDiff';
 import { useSubflowStore } from './subflowStore';
+import { selectSharedModified, SHARED_FLOW_ID, useSharedStore } from './sharedStore';
 import { selectTrayOpen, useEditorStore } from './editorStore';
 import { createAutosave } from './autosave';
 import { type History, canRedo, canUndo, emptyHistory, pushHistory, redoHistory, undoHistory } from './history';
@@ -103,6 +104,8 @@ export interface FlowState {
   setSubflowPorts: (hasInput: boolean, outputs: number) => void;
   /** Moves the selected nodes into a new subflow and puts an instance in their place; returns the subflow. */
   createSubflowFromSelection: (ids: string[], name: string) => Promise<Subflow | null>;
+  /** Makes a config node of the open flow belong to all flows, or a shared one to this flow. Close its tray first. */
+  moveConfigNode: (nodeId: string, toShared: boolean) => Promise<void>;
   groupSelection: (ids: string[], name?: string) => string | null;
   ungroup: (groupId: string) => void;
   moveGroup: (groupId: string, dx: number, dy: number) => void;
@@ -123,7 +126,7 @@ export interface FlowState {
   flushSave: (options?: { keepalive?: boolean }) => Promise<void>;
   /** Deploys the open flow; `mode` overrides the chosen deploy mode. */
   deploy: (mode?: DeployMode) => Promise<void>;
-  /** Deploys the open flow (when it can be deployed) and every other running flow changed since its deploy; returns how many were deployed. */
+  /** Deploys the open flow (when it can be deployed), every other running flow changed since its deploy and the shared config nodes; returns how many flows were deployed. */
   deployAll: () => Promise<number>;
   /** Restarts every running flow in full (and retries failed ones); returns how many were deployed. */
   restartAll: () => Promise<number>;
@@ -302,10 +305,13 @@ export const useFlowStore = create<FlowState>((set, get) => {
     autosave.schedule();
   };
 
-  /** Applies the results of a deploy across flows; returns how many flows run now. */
+  /** Applies the results of a deploy across flows; returns how many flows run now. Throws when the shared config nodes could not be deployed. */
   const applyDeployResults = (results: DeployResponse[]): number => {
     for (const result of results) get().applyFlowStatus(result);
-    return results.filter((result) => result.status === 'running' && !result.message).length;
+    const shared = results.find((result) => result.flowId === SHARED_FLOW_ID);
+    if (shared) void useSharedStore.getState().load();
+    if (shared?.message) throw new Error(shared.message);
+    return results.filter((result) => result !== shared && result.status === 'running' && !result.message).length;
   };
 
   /** Saves before the document `next` is opened; false when yet another one is wanted meanwhile. */
@@ -569,6 +575,14 @@ export const useFlowStore = create<FlowState>((set, get) => {
       return created;
     },
 
+    moveConfigNode: async (nodeId, toShared) => {
+      const { flow, subflow } = get();
+      if (!flow || subflow) throw new Error('No flow selected');
+      await saveAll('Saving the flow failed');
+      const moved = await useSharedStore.getState().move(flow.id, nodeId, toShared);
+      if (get().flow?.id === flow.id) await get().syncDocument(moved.revision);
+    },
+
     groupSelection: (ids, name) => {
       const id = generateId();
       return commit((doc) => ops.groupItems(doc, ids, id, name || '')) ? id : null;
@@ -604,6 +618,7 @@ export const useFlowStore = create<FlowState>((set, get) => {
       const result = credentials ? await api.importFlow(file, credentials) : await api.importFlow(file);
       await get().loadFlows();
       if (result.subflows.length > 0) await useSubflowStore.getState().loadSubflows();
+      if (result.shared?.created.length) await useSharedStore.getState().load();
       return result;
     },
 
@@ -722,7 +737,7 @@ export const useFlowStore = create<FlowState>((set, get) => {
         await saveAll('Saving the subflow failed');
       }
       // The save of a subflow just now may have changed flows the list does not show as changed yet.
-      if (inSubflow || selectModifiedOtherFlows(get()).length > 0) {
+      if (inSubflow || selectModifiedOtherFlows(get()).length > 0 || selectSharedModified(useSharedStore.getState())) {
         const response = await api.deployAllFlows(get().deployMode === 'nodes' ? 'nodes' : 'flows');
         count += applyDeployResults(response.results.filter((result) => result.flowId !== get().selectedFlowId));
       }

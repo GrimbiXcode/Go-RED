@@ -676,10 +676,13 @@ test.describe('flow editor', () => {
     const imported = flows.find((f) => f.name === 'Credentials');
     expect(imported).toBeTruthy();
     const flow = await (await request.get(`/api/flows/${imported!.id}`)).json();
-    expect(flow.nodes.b0b0b0b0b0b0b0b0.config.username).toBe('mqtt-user');
-    expect(flow.nodes.b0b0b0b0b0b0b0b0.config.password).toBe('__PWRD__');
+    // A config node without a tab belongs to all flows.
+    const shared = await (await request.get('/api/flows/_shared')).json();
+    expect(shared.nodes.b0b0b0b0b0b0b0b0.config.username).toBe('mqtt-user');
+    expect(shared.nodes.b0b0b0b0b0b0b0b0.config.password).toBe('__PWRD__');
     expect(flow.nodes.d2d2d2d2d2d2d2d2.config.authType).toBe('digest');
     expect(flow.nodes.d2d2d2d2d2d2d2d2.config.password).toBe('__PWRD__');
+    await request.put('/api/flows/_shared', { data: { nodes: {} } });
   });
   test('a change rule set to a JSONata expression computes the value when the flow runs', async ({ page, request }) => {
     await seedFlow(

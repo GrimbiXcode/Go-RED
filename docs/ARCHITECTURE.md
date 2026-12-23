@@ -415,6 +415,12 @@ implementation:
 
 - **Search and config nodes** ask the server (`GET /api/search`,
   `GET /api/config-nodes`), because the editor holds only the open flow.
+- **Config nodes of all flows** (`store/sharedStore.ts`) are held beside the
+  open flow. They are saved at once, not with its autosave and not undoable;
+  an overtaken save is applied again, and an edit tray asks before it replaces
+  what somebody else changed in the same node. They are on no canvas: the
+  Config nodes tab adds, opens, deploys and deletes them, and the tray of a
+  config node moves it between "this flow" and "all flows".
 - **Comparison** (`lib/flowDiff.ts`) works on two flow documents. The same
   view shows the draft against the deployed snapshot and one saved version
   against another.

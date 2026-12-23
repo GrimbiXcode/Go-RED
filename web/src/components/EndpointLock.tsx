@@ -1,6 +1,7 @@
 import { Lock, LockOpen } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useFlowStore } from '../store/flowStore';
+import { useSharedStore } from '../store/sharedStore';
 import type { FlowNode } from '../types/flow';
 import type { NodeMetadata } from '../types/node';
 
@@ -12,7 +13,10 @@ import type { NodeMetadata } from '../types/node';
 export function EndpointLock({ node, metadata }: { node: FlowNode; metadata: NodeMetadata | null }) {
   const { t } = useTranslation();
   const isEndpoint = !!metadata?.configSchema?.properties?.auth?.nodeTypes?.includes('http-auth');
-  const profile = useFlowStore((state) => (isEndpoint ? state.flow?.nodes[String(node.config?.auth || '')] : undefined));
+  const profileId = isEndpoint ? String(node.config?.auth || '') : '';
+  const own = useFlowStore((state) => state.flow?.nodes[profileId]);
+  const shared = useSharedStore((state) => state.flow?.nodes[profileId]);
+  const profile = own ?? shared;
   if (!isEndpoint) return null;
   const guarded = !!profile && profile.config?.method !== 'none';
   const Icon = guarded ? Lock : LockOpen;

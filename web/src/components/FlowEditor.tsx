@@ -7,7 +7,8 @@ import { NodePalette } from './NodePalette';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
 import { FlowTabs } from './FlowTabs';
-import { NodeEditTray } from './NodeEditTray';
+import { NodeEditTray, type NodeScope } from './NodeEditTray';
+import { SharedNodeTray } from './SharedNodeTray';
 import { DebugPanel } from './DebugPanel';
 import { ContextPanel } from './ContextPanel';
 import { PointsPanel } from './PointsPanel';
@@ -41,12 +42,13 @@ import type { NodePatch } from '../lib/flowDocument';
 import { connectionsOnMissingPorts, outputPortIds } from '../schema/ports';
 import { useEditorStore, type SidebarTab } from '../store/editorStore';
 import { useProjectStore } from '../store/projectStore';
+import { selectSharedModified, useSharedStore } from '../store/sharedStore';
 import { notify } from '../store/notificationStore';
 import { errorMessage } from '../utils/errors';
 import { NoFlowsState } from './EmptyStates';
 import { ShortcutHelp } from './ShortcutHelp';
 import type { NodeContainer } from '../types/generated';
-import { copySelection, deployOpenFlow, duplicateSelection, insertFromLibrary, pasteClipboard } from '../store/editorActions';
+import { copySelection, deployOpenFlow, duplicateSelection, insertFromLibrary, pasteClipboard, shareConfigNode } from '../store/editorActions';
 import { useEditorShortcuts } from '../hooks/useEditorShortcuts';
 
 export function FlowEditor() {
@@ -98,6 +100,10 @@ export function FlowEditor() {
   const sidebarTab = useEditorStore((state) => state.sidebarTab);
   const toggleSidebarTab = useEditorStore((state) => state.toggleSidebarTab);
   const configNodeId = useEditorStore((state) => state.configNodeId);
+  const sharedConfigId = useEditorStore((state) => state.sharedConfigId);
+  const openSharedConfig = useEditorStore((state) => state.openSharedConfig);
+  const loadShared = useSharedStore((state) => state.load);
+  const sharedModified = useSharedStore(selectSharedModified);
   const closeConfig = useEditorStore((state) => state.closeConfig);
   const showExport = useEditorStore((state) => state.showExport);
   const showImport = useEditorStore((state) => state.showImport);
@@ -129,7 +135,8 @@ export function FlowEditor() {
     void loadFlows();
     void loadNodeTypes();
     void loadSubflows();
-  }, [loadFlows, loadNodeTypes, loadSubflows]);
+    void loadShared();
+  }, [loadFlows, loadNodeTypes, loadSubflows, loadShared]);
 
   // The URL is the source of truth for which flow or subflow is open.
   useEffect(() => {
@@ -156,14 +163,18 @@ export function FlowEditor() {
 
   const editSubflow = useCallback((id: string) => navigate(`/subflow/${id}`), [navigate]);
 
-  /** Shows a node of any flow or subflow on the canvas, opening its flow first. */
+  /** Shows a node of any flow or subflow on the canvas, opening its flow first. A config node of all flows is on no canvas: its tray opens. */
   const revealNode = useCallback(
     (container: NodeContainer, nodeId: string, openConfig = false) => {
       closeSearch();
+      if (container.kind === 'shared') {
+        openSharedConfig(nodeId);
+        return;
+      }
       requestReveal({ containerId: container.id, nodeIds: [nodeId], openConfig });
       if (container.id !== (subflowId ?? flowId)) navigate(`/${container.kind === 'subflow' ? 'subflow' : 'flow'}/${container.id}`);
     },
-    [closeSearch, requestReveal, subflowId, flowId, navigate]
+    [closeSearch, openSharedConfig, requestReveal, subflowId, flowId, navigate]
   );
   const openNode = useCallback((container: NodeContainer, nodeId: string) => revealNode(container, nodeId, true), [revealNode]);
 
@@ -285,12 +296,14 @@ export function FlowEditor() {
     [flows, flowId, deleteFlow, navigate, t]
   );
 
-  const modifiedFlows = useMemo(() => selectModifiedOtherFlows({ flows, selectedFlowId }), [flows, selectedFlowId]);
+  const otherModified = useMemo(() => selectModifiedOtherFlows({ flows, selectedFlowId }).length, [flows, selectedFlowId]);
+  /** What "deploy all" takes besides the open flow. */
+  const modifiedFlows = otherModified + (sharedModified ? 1 : 0);
 
   const handleDeployAll = useCallback(async () => {
     try {
       const count = await deployAll();
-      notify('success', t('toast.deployedAll', { count }));
+      notify('success', count > 0 ? t('toast.deployedAll', { count }) : t('configNodes.deployed'));
     } catch (error) {
       notify('error', t('toast.deployFailed', { message: errorMessage(error) }));
     }
@@ -298,7 +311,7 @@ export function FlowEditor() {
 
   const shortcutDeploy = useCallback(() => {
     if (subflow) {
-      if (modifiedFlows.length > 0) void handleDeployAll();
+      if (modifiedFlows > 0) void handleDeployAll();
     } else if (canDeploy) void deployOpenFlow();
   }, [subflow, modifiedFlows, handleDeployAll, canDeploy]);
 
@@ -348,7 +361,7 @@ export function FlowEditor() {
   const configGroup = configGroupId && flow?.groups ? flow.groups[configGroupId] : null;
 
   const handleSaveNodeConfig = useCallback(
-    (patch: NodePatch) => {
+    (patch: NodePatch, scope?: NodeScope) => {
       if (configNodeId && flow) {
         const metadata = nodeTypes.find((nt) => nt.type === flow.nodes[configNodeId]?.type);
         // Outputs can depend on the config (Switch rules): connections on
@@ -358,6 +371,7 @@ export function FlowEditor() {
         if (dangling.length > 0) notify('info', t('toast.connectionsRemoved', { count: dangling.length }));
       }
       closeConfig();
+      if (configNodeId && scope === 'shared') void shareConfigNode(configNodeId);
     },
     [configNodeId, flow, nodeTypes, updateNode, closeConfig, t]
   );
@@ -408,7 +422,7 @@ export function FlowEditor() {
         canUndeploy={canUndeploy}
         canUndo={canUndo}
         canRedo={canRedo}
-        modifiedFlows={modifiedFlows.length}
+        modifiedFlows={modifiedFlows}
         onDeploy={() => void deployOpenFlow()}
         onDeployAll={handleDeployAll}
         onRestartAll={handleRestartAll}
@@ -478,12 +492,15 @@ export function FlowEditor() {
         <NodeEditTray
           key={configNode.id}
           node={configNode}
+          scope={subflow ? undefined : 'flow'}
           onEditSubflow={configSubflowId ? () => editSubflow(configSubflowId) : undefined}
           onClose={closeConfig}
           onSave={handleSaveNodeConfig}
           onDelete={handleDeleteConfiguredNode}
         />
       )}
+
+      {sharedConfigId && <SharedNodeTray key={sharedConfigId} nodeId={sharedConfigId} onClose={closeConfig} />}
 
       {flow && !subflow && <ExportModal flowId={flow.id} flowName={flow.name} isOpen={showExport} onClose={() => setShowExport(false)} />}
 

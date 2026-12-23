@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Pause, Play, Trash2 } from 'lucide-react';
 import { useRuntimeStore, selectDebug } from '../store/runtimeStore';
 import { useFlowStore } from '../store/flowStore';
+import { SHARED_FLOW_ID } from '../store/sharedStore';
 import { JsonTree } from './JsonTree';
 import type { DebugMessage } from '../types/generated';
 
@@ -99,7 +100,13 @@ export function DebugEntry({ message, label }: DebugEntryProps) {
  */
 export function DebugPanel({ flowId }: DebugPanelProps) {
   const { t } = useTranslation();
-  const messages = useRuntimeStore(selectDebug(flowId));
+  const own = useRuntimeStore(selectDebug(flowId));
+  // The config nodes of all flows are on no canvas; what they report shows in every flow.
+  const shared = useRuntimeStore(selectDebug(SHARED_FLOW_ID));
+  const messages = useMemo(
+    () => (shared.length === 0 ? own : [...own, ...shared].sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp))),
+    [own, shared]
+  );
   const subscribed = useRuntimeStore((state) => (flowId ? !!state.subscribed[flowId] : false));
   const clearDebug = useRuntimeStore((state) => state.clearDebug);
   const nodes = useFlowStore((state) => state.flow?.nodes);
@@ -114,9 +121,10 @@ export function DebugPanel({ flowId }: DebugPanelProps) {
   const labelOf = useCallback(
     (msg: DebugMessage) => {
       const node = nodes?.[msg.nodeId];
-      return msg.nodeName || node?.name || msg.nodeType || node?.type || msg.nodeId;
+      const label = msg.nodeName || node?.name || msg.nodeType || node?.type || msg.nodeId;
+      return msg.flowId === SHARED_FLOW_ID ? `${label} · ${t('configNodes.shared')}` : label;
     },
-    [nodes]
+    [nodes, t]
   );
 
   const source = paused ? frozen.current : messages;
@@ -180,6 +188,7 @@ export function DebugPanel({ flowId }: DebugPanelProps) {
           className={toolButton}
           onClick={() => {
             if (flowId) clearDebug(flowId);
+            clearDebug(SHARED_FLOW_ID);
             frozen.current = [];
           }}
           disabled={!flowId || messages.length === 0}

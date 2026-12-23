@@ -94,7 +94,8 @@ ESLint rules to know: `no-console` (only `warn` and `error` allowed),
   and read-only queries only; every flow change goes through REST.
 - Stores (`src/store/`): `flowStore` (flow list, the open flow or subflow
   as an undoable working copy, import, deploy and deploy-all),
-  `subflowStore` (the subflow definitions), `nodeTypesStore` (the node type
+  `subflowStore` (the subflow definitions), `sharedStore` (the config nodes
+  of all flows, saved at once), `nodeTypesStore` (the node type
   catalogue: the server's types plus one synthetic type per subflow), `editorStore` (UI state),
   `runtimeStore` (server-owned node status, metrics, debug log),
   `notificationStore` (toasts). The edits on the open flow are pure

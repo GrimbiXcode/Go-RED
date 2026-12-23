@@ -9,6 +9,10 @@ import { fieldClass, smallButtonClass, type WidgetProps } from './types';
 import { formatWeekdays, parseWeekdays } from '../../lib/weekdays';
 import { fetchDashboards, fetchLinkTargets, fetchPoints } from '../../utils/api';
 import { useFlowStore } from '../../store/flowStore';
+import { notify } from '../../store/notificationStore';
+import { useSharedStore } from '../../store/sharedStore';
+import type { FlowNode } from '../../types/flow';
+import { errorMessage } from '../../utils/errors';
 import type { DashboardSummary, LinkTarget } from '../../types/generated';
 
 function TextWidget({ id, property, value, onChange, error }: WidgetProps) {
@@ -250,7 +254,7 @@ function KeyValueWidget({ id, value, onChange, error }: WidgetProps) {
 interface NodeCandidate {
   id: string;
   label: string;
-  /** The other flow's name, for targets across flows; absent for nodes of the open flow. */
+  /** Where it is: the other flow's name, for targets across flows, or "All flows"; absent for nodes of the open flow. */
   group?: string;
 }
 
@@ -282,29 +286,42 @@ function useCrossFlowTargets(enabled: boolean, ownFlowId: string | undefined): N
 
 function NodeSelectWidget({ id, property, value, onChange, error, required, context }: WidgetProps) {
   const { t } = useTranslation();
-  const local = useMemo<NodeCandidate[]>(() => {
-    const nodes = Object.values(context.flow?.nodes || {}).filter((node) => node.id !== context.nodeId);
+  const sharedNodes = useSharedStore((state) => state.flow?.nodes);
+  const [local, shared] = useMemo<[NodeCandidate[], NodeCandidate[]]>(() => {
+    const own = context.flow?.nodes || {};
     const types = property.nodeTypes || [];
-    const filtered = types.length > 0 ? nodes.filter((node) => types.includes(node.type)) : nodes;
-    return filtered
-      .map((node) => {
-        const typeName = context.nodeTypes.find((nt) => nt.type === node.type)?.name || node.type;
-        return { id: node.id, label: node.name ? `${node.name} (${typeName})` : `${typeName} · ${node.id.slice(0, 8)}` };
-      })
-      .sort((a, b) => a.label.localeCompare(b.label));
-  }, [context.flow, context.nodeId, context.nodeTypes, property.nodeTypes]);
+    const candidatesOf = (nodes: FlowNode[], group?: string) =>
+      nodes
+        .filter((node) => node.id !== context.nodeId && (types.length === 0 || types.includes(node.type)))
+        .map((node) => {
+          const typeName = context.nodeTypes.find((nt) => nt.type === node.type)?.name || node.type;
+          return { id: node.id, label: node.name ? `${node.name} (${typeName})` : `${typeName} · ${node.id.slice(0, 8)}`, group };
+        })
+        .sort((a, b) => a.label.localeCompare(b.label));
+    // A flow's own node hides a shared one with the same id.
+    const others = context.shared || types.length === 0 ? [] : Object.values(sharedNodes || {}).filter((node) => !own[node.id]);
+    return [candidatesOf(Object.values(own)), candidatesOf(others, t('configNodes.shared'))];
+  }, [context.flow, context.shared, context.nodeId, context.nodeTypes, property.nodeTypes, sharedNodes, t]);
   const remote = useCrossFlowTargets(Boolean(property.crossFlow), context.flow?.id);
-  const candidates = useMemo(() => [...local, ...remote], [local, remote]);
+  const candidates = useMemo(() => [...local, ...shared, ...remote], [local, shared, remote]);
   const groups = useMemo(() => {
-    const byFlow = new Map<string, NodeCandidate[]>();
+    const byFlow = new Map<string, NodeCandidate[]>(shared.length > 0 ? [[t('configNodes.shared'), shared]] : []);
     for (const candidate of remote) {
       const group = candidate.group || '';
       byFlow.set(group, [...(byFlow.get(group) || []), candidate]);
     }
     return [...byFlow.entries()];
-  }, [remote]);
+  }, [shared, remote, t]);
 
   const addConfigNode = (type: string) => {
+    if (context.shared) {
+      useSharedStore
+        .getState()
+        .addNode(type)
+        .then(onChange)
+        .catch((error) => notify('error', t('configNodes.saveFailed', { message: errorMessage(error) })));
+      return;
+    }
     const own = context.flow?.nodes[context.nodeId ?? '']?.position ?? { x: 0, y: 0 };
     const added = useFlowStore.getState().addNode(type, { x: own.x, y: own.y + 80 });
     if (added) onChange(added);
@@ -338,7 +355,7 @@ function NodeSelectWidget({ id, property, value, onChange, error, required, cont
                 onChange([...candidates.filter((c) => next.has(c.id)).map((c) => c.id), ...unknown]);
               }}
             />
-            <span className="truncate">{candidate.group ? t('widgets.inFlow', { node: candidate.label, flow: candidate.group }) : candidate.label}</span>
+            <span className="truncate">{shared.includes(candidate) ? `${candidate.label} · ${candidate.group}` : candidate.group ? t('widgets.inFlow', { node: candidate.label, flow: candidate.group }) : candidate.label}</span>
           </label>
         ))}
       </div>
@@ -352,7 +369,7 @@ function NodeSelectWidget({ id, property, value, onChange, error, required, cont
     </option>
   );
   // A config node (broker, database, port) that does not exist yet is added from here.
-  const missing = local.length === 0 ? context.nodeTypes.filter((type) => type.category === 'config' && property.nodeTypes?.includes(type.type)) : [];
+  const missing = local.length + shared.length === 0 ? context.nodeTypes.filter((type) => type.category === 'config' && property.nodeTypes?.includes(type.type)) : [];
   if (missing.length > 0 && current === '') {
     return (
       <div className="flex flex-wrap gap-x-3 gap-y-1" data-testid={`node-select-${id}`}>

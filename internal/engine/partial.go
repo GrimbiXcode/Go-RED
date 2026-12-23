@@ -359,7 +359,8 @@ func (e *FlowEngine) DeployFlows(changedOnly bool, mode DeployMode) []DeployResu
 		ids = append(ids, def.ID)
 	}
 	e.mu.RLock()
-	shared := !changedOnly && len(e.flows[SharedFlowID].Nodes) > 0 || len(e.changedSharedLocked()) > 0
+	def := e.flows[SharedFlowID]
+	shared := !changedOnly && len(def.Nodes) > 0 || def.UpdatedAt.After(def.DeployedAt) || len(e.changedSharedLocked()) > 0
 	e.mu.RUnlock()
 	if shared {
 		ids = slices.Insert(ids, 0, SharedFlowID)

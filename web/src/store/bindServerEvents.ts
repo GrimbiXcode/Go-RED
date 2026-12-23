@@ -3,6 +3,7 @@ import { useAuthStore } from '../lib/auth';
 import { wsClient } from '../lib/wsClient';
 import { useFlowStore } from './flowStore';
 import { useRuntimeStore } from './runtimeStore';
+import { SHARED_FLOW_ID, useSharedStore } from './sharedStore';
 import { notify } from './notificationStore';
 import { useSubflowStore } from './subflowStore';
 import { deployLink } from './editorActions';
@@ -19,7 +20,9 @@ import i18n from '../i18n';
 export function bindServerEvents(): () => void {
   const unsubscribers = [
     wsClient.subscribe('flow:status', (data) => {
-      if (data && typeof data.flowId === 'string' && typeof data.status === 'string') {
+      if (data?.flowId === SHARED_FLOW_ID) {
+        void useSharedStore.getState().sync(data.revision, data.deployedAt);
+      } else if (data && typeof data.flowId === 'string' && typeof data.status === 'string') {
         useFlowStore.getState().applyFlowStatus({
           flowId: data.flowId,
           status: data.status,
@@ -84,7 +87,9 @@ export function bindServerEvents(): () => void {
   ];
 
   // Runtime events only arrive for subscribed flows: follow the open flow
-  // and re-subscribe after every (re)connect.
+  // and re-subscribe after every (re)connect. What the shared config nodes
+  // report concerns whatever is open.
+  const subscribeToShared = () => void wsClient.send('subscribe', { flowId: SHARED_FLOW_ID }).catch(() => undefined);
   let subscribedFlowId: string | null = null;
   const subscribeTo = (flowId: string | null) => {
     if (subscribedFlowId && subscribedFlowId !== flowId) {
@@ -115,6 +120,8 @@ export function bindServerEvents(): () => void {
       void wsClient.send('subscribe', { flowId: subscribedFlowId }).catch(() => undefined);
     }
     if (state.connected && !wasConnected) {
+      subscribeToShared();
+      void useSharedStore.getState().load();
       // A save that failed while the server was away is made up for.
       const { saveState, flushSave, syncDocument } = useFlowStore.getState();
       if (saveState === 'error') void flushSave();
@@ -127,6 +134,7 @@ export function bindServerEvents(): () => void {
   });
 
   wsClient.connect();
+  if (wasConnected) subscribeToShared();
   subscribeTo(useFlowStore.getState().selectedFlowId);
 
   return () => {

@@ -3,6 +3,7 @@ import type { Dashboard, PointDefinition, ProjectContent } from '../types/genera
 import type { Flow } from '../types/flow';
 import type { NodeMetadata } from '../types/node';
 import { diffFlows, isEmptyDiff, type ChangeKind, type FlowDiff } from './flowDiff';
+import { containerName } from './configNodes';
 import { HOME_DASHBOARD } from './points';
 import { subflowToFlow } from './subflows';
 
@@ -108,7 +109,7 @@ export const dashboardTitle = (id: string, name: string) => i18n.t('versions.das
 /** The message of a version nobody describes: the names of what changed, without the skipped files. */
 export function changedNames({ items, dashboards, points }: Comparison, skipped: ReadonlySet<string> = new Set()): string {
   return [
-    ...items.filter((item) => !skipped.has(itemFile(item.kind, item.id))).map((item) => item.name),
+    ...items.filter((item) => !skipped.has(itemFile(item.kind, item.id))).map((item) => item.name || containerName(item)),
     ...dashboards.filter((d) => !skipped.has(itemFile('dashboard', d.id))).map((d) => dashboardTitle(d.id, d.name)),
     ...(points.length > 0 && !skipped.has(POINTS_FILE) ? [i18n.t('versions.points', { count: points.length })] : []),
   ]

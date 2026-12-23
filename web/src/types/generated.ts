@@ -191,6 +191,11 @@ export interface ConfigNode {
   changed?: boolean;
 }
 
+export interface MoveConfigNodeResponse {
+  flow: Flow;
+  shared: Flow;
+}
+
 export interface DeployedFlow {
   flow: Flow;
   changedSecrets: Record<string, string[]>;

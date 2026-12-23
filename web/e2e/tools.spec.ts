@@ -149,3 +149,51 @@ test.describe('editor tools', () => {
     expect((await (await request.get('/api/flows/tools-a')).json()).nodes['ta-fn'].name).toBe('Counter');
   });
 });
+
+test.describe('config nodes of all flows', () => {
+  const ids = ['shared-a', 'shared-b'];
+  const askNode = (id: string, tls: string) => node(id, 'http request', 'Ask', { url: { type: 'str', value: 'https://127.0.0.1:9' }, tls }, 100);
+  const clean = async (request: APIRequestContext) => {
+    for (const id of ids) await request.delete(`/api/flows/${id}`);
+    await request.put('/api/flows/_shared', { data: { nodes: {} } });
+    await request.post('/api/flows/_shared/deploy');
+  };
+
+  test.beforeEach(async ({ request }) => {
+    await clean(request);
+    await seed(request, 'shared-a', 'Shared A', [askNode('sa-req', 'sa-tls'), node('sa-tls', 'tls-config', 'Plant certs', {}, 100, 300)]);
+    await seed(request, 'shared-b', 'Shared B', [askNode('sb-req', '')]);
+  });
+  test.afterEach(({ request }) => clean(request));
+
+  test('a config node moves to all flows, is used by another one and deployed for both', async ({ page, request }) => {
+    await page.goto('/flow/shared-a');
+    await canvasNode(page, 'sa-tls').getByText('Plant certs').dblclick();
+    await page.locator('#node-scope').selectOption('shared');
+    await page.getByTestId('config-done').click();
+    await expect(canvasNode(page, 'sa-tls')).toBeHidden();
+    expect(Object.keys((await (await request.get('/api/flows/_shared')).json()).nodes)).toEqual(['sa-tls']);
+
+    await page.getByRole('tab', { name: 'Shared B' }).click();
+    await canvasNode(page, 'sb-req').getByText('Ask').dblclick();
+    await page.getByTestId('node-select-tls').selectOption('sa-tls');
+    await page.getByTestId('config-done').click();
+    await page.getByTestId('deploy-button').click();
+    await expect.poll(async () => (await (await request.get('/api/flows/shared-b')).json()).status).toBe('running');
+
+    await tab(page, 'Config nodes');
+    const row = page.getByTestId('config-node').filter({ hasText: 'Plant certs' });
+    await expect(row).toContainText('2 nodes in 2 flows');
+    await expect(page.getByTestId('deploy-shared')).toBeHidden(); // the deploy of the flow took it along
+
+    await row.getByText('Plant certs').click();
+    await page.locator('#node-name').fill('Plant certs 2');
+    await page.getByTestId('config-done').click();
+    await expect(page.getByTestId('config-node')).toContainText(['Plant certs 2']);
+    await expect(page.getByTestId('config-node').first()).toContainText('not deployed');
+    await page.getByTestId('deploy-shared').click();
+    await expect(page.getByTestId('deploy-shared')).toBeHidden();
+    const deployed = await (await request.get('/api/flows/_shared/deployed')).json();
+    expect(deployed.flow.nodes['sa-tls'].name).toBe('Plant certs 2');
+  });
+});

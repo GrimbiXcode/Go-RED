@@ -395,3 +395,16 @@ func TestShared_ChangesUnderLoad(t *testing.T) {
 		assert.Equal(t, "29", ask(t, e, sink, id)["conn"])
 	}
 }
+
+// A change that was taken back leaves nothing to deploy, but the draft is
+// newer than the deploy: "deploy all" settles that.
+func TestDeployFlows_SettlesASharedChangeThatWasTakenBack(t *testing.T) {
+	e := newTestEngine(registry.NewNodeRegistry())
+	t.Cleanup(func() { _ = e.Stop() })
+	for range 2 {
+		_, err := e.UpdateFlow(SharedFlowID, func(f *Flow) error { return nil })
+		require.NoError(t, err)
+	}
+	require.Len(t, e.DeployFlows(true, DeployNodes), 1)
+	assert.Empty(t, e.DeployFlows(true, DeployNodes))
+}
