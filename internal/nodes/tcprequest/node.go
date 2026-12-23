@@ -39,6 +39,16 @@ func (n *Node) Start(ctx context.Context, _ registry.Output) error {
 	return nil
 }
 
+func (n *Node) timeout() time.Duration {
+	if n.TimeoutMs <= 0 {
+		return defaultTimeout
+	}
+	return time.Duration(n.TimeoutMs) * time.Millisecond
+}
+
+// ReceiveTimeout implements registry.TimeLimited.
+func (n *Node) ReceiveTimeout() time.Duration { return n.timeout() + time.Second }
+
 // Receive implements registry.InputNode: it connects to Host:Port, writes
 // msg.payload, half-closes the connection, and reads the reply until the
 // peer closes its side, the reply exceeds maxReplyBytes, TimeoutMs elapses,
@@ -52,11 +62,7 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 		return fmt.Errorf("tcp request: %w", err)
 	}
 
-	timeout := time.Duration(n.TimeoutMs) * time.Millisecond
-	if timeout <= 0 {
-		timeout = defaultTimeout
-	}
-	deadline := time.Now().Add(timeout)
+	deadline := time.Now().Add(n.timeout())
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}

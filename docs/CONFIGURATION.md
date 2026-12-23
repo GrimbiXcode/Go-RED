@@ -223,7 +223,7 @@ flows:
 - A refused connection is an error of the node that names the settings. Nodes
   with a fixed target that can never work show it in red after the deploy.
 - This holds for all built-in nodes that connect to others: HTTP, MQTT,
-  WebSocket, TCP, UDP, e-mail, feeds and the keys of `http-auth`. It does not hold
+  WebSocket, TCP, UDP, e-mail, feeds, the keys of `http-auth` and the tokens of `http-login`. It does not hold
   for released commands, extensions, the sign-in provider and the Git remote.
   Ports that flows open themselves (`tcp in`, `udp in`, `http-listener`) are not
   covered either; `denyNodes` turns such nodes off.

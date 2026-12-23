@@ -76,6 +76,8 @@ type nodeInstance struct {
 	node  registry.Node
 	input registry.InputNode // nil for nodes without Receive
 	rt    *registry.NodeRuntime
+	// timeout bounds one Receive.
+	timeout time.Duration
 
 	// wires[port] are the instances a message sent on that output port goes
 	// to, in connection order. A deploy of modified nodes stores new wires.
@@ -201,6 +203,10 @@ func (fr *flowRuntime) newInstance(def *Flow, spec *nodeSpec) (*nodeInstance, er
 	inst := &nodeInstance{id: spec.id, local: spec.local, typ: spec.typ, name: spec.name, sc: spec.sc, config: spec.config, node: node, processing: spec.processing, fr: fr}
 	inst.lane.inst = inst
 	inst.input, _ = node.(registry.InputNode)
+	inst.timeout = fr.engine.config.DefaultTimeout
+	if n, ok := node.(registry.TimeLimited); ok {
+		inst.timeout = max(inst.timeout, n.ReceiveTimeout())
+	}
 	inst.ctx, inst.cancel = context.WithCancel(fr.ctx)
 	inst.rt = fr.engine.newNodeRuntime(fr, inst, builtinEnv(def, spec.sc, spec))
 	return inst, nil
@@ -552,7 +558,7 @@ func (fr *flowRuntime) execute(d delivery, t *turn) (held bool) {
 	} else if t != nil {
 		allowNext = func() { fr.sched.endTurn(t) }
 	}
-	ctx, cancel := context.WithTimeout(fr.ctx, fr.engine.config.DefaultTimeout)
+	ctx, cancel := context.WithTimeout(fr.ctx, inst.timeout)
 	defer cancel()
 	ctx = registry.WithRuntime(ctx, inst.rt)
 	ctx = registry.WithExecution(ctx, registry.Execution{Defer: c.deferCompletion, AllowNext: allowNext})

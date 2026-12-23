@@ -282,6 +282,8 @@ context holds undeploy up and can leak a goroutine, timer or connection:
 - never `time.Sleep`; select on a timer and `ctx.Done()`;
 - in `Start`, return when `ctx` is done and close listeners so accept and
   read loops return;
+- a `Receive` that may take longer than the engine's 30 seconds, such as a
+  request with its own timeout, implements `registry.TimeLimited`;
 - work that outlives `Receive` (timers, queues) must not use `Receive`'s
   context; stop it in `Close()` (delay, trigger, batch, join do);
 - wrap the context error so callers can `errors.Is(err, context.Canceled)`.

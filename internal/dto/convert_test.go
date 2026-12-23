@@ -2,6 +2,7 @@ package dto
 
 import (
 	"testing"
+	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
 	"github.com/stretchr/testify/assert"
@@ -123,4 +124,13 @@ func TestDeliverySettingsRoundTrip(t *testing.T) {
 
 	(&FlowUpdateRequest{Config: &FlowConfig{}}).ApplyTo(imported)
 	assert.Equal(t, engine.OverflowWait, imported.Config.Overflow)
+}
+
+// An edit in the second of the deploy must not look deployed.
+func TestTimesTellAnEditFromTheDeployBeforeIt(t *testing.T) {
+	deployed := time.Date(2026, 1, 2, 3, 4, 5, 100_000_000, time.UTC)
+	flow := &engine.Flow{ID: "f", CreatedAt: deployed, DeployedAt: deployed, UpdatedAt: deployed.Add(300 * time.Millisecond)}
+	full, summary := ToWire(flow), ToWireSummary(flow)
+	assert.Equal(t, []string{"2026-01-02T03:04:05.1Z", "2026-01-02T03:04:05.4Z"}, []string{full.DeployedAt, full.UpdatedAt})
+	assert.Equal(t, []string{full.DeployedAt, full.UpdatedAt}, []string{summary.DeployedAt, summary.UpdatedAt})
 }

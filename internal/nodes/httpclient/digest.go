@@ -1,4 +1,4 @@
-package httprequest
+package httpclient
 
 import (
 	"crypto/md5"
@@ -11,58 +11,19 @@ import (
 	"strings"
 )
 
-// Authentication types (Node.AuthType), as Node-RED's http request node
-// offers them.
-const (
-	AuthNone   = "none"
-	AuthBasic  = "basic"
-	AuthDigest = "digest"
-	AuthBearer = "bearer"
-)
-
-// authorize sets the Authorization header that needs no challenge: basic
-// with User and Password, bearer with Password as the token.
-func (n *Node) authorize(req *http.Request) {
-	switch n.AuthType {
-	case AuthBasic:
-		req.SetBasicAuth(n.User, n.Password)
-	case AuthBearer:
-		req.Header.Set("Authorization", "Bearer "+n.Password)
-	}
-}
-
-// digestRetry answers a 401 with a Digest challenge: it returns a copy of
-// req that carries the answer, or nil when resp is no such challenge.
-func (n *Node) digestRetry(req *http.Request, resp *http.Response) (*http.Request, error) {
-	if n.AuthType != AuthDigest || resp.StatusCode != http.StatusUnauthorized {
-		return nil, nil
-	}
-	var challenge map[string]string
+// answerDigest returns the Authorization header that answers the challenge
+// in resp, "" if there is none.
+func (l *Login) answerDigest(req *http.Request, resp *http.Response) (string, error) {
 	for _, h := range resp.Header.Values("WWW-Authenticate") {
 		if scheme, rest, _ := strings.Cut(strings.TrimSpace(h), " "); strings.EqualFold(scheme, "Digest") {
-			challenge = parseAuthParams(rest)
-			break
+			cnonce := make([]byte, 8)
+			if _, err := rand.Read(cnonce); err != nil {
+				return "", err
+			}
+			return digestAuthorization(parseAuthParams(rest), l.User, l.Secret, req.Method, req.URL.RequestURI(), hex.EncodeToString(cnonce))
 		}
 	}
-	if challenge == nil {
-		return nil, nil
-	}
-	cnonce := make([]byte, 8)
-	if _, err := rand.Read(cnonce); err != nil {
-		return nil, err
-	}
-	header, err := digestAuthorization(challenge, n.User, n.Password, req.Method, req.URL.RequestURI(), hex.EncodeToString(cnonce))
-	if err != nil {
-		return nil, err
-	}
-	retry := req.Clone(req.Context())
-	if req.GetBody != nil {
-		if retry.Body, err = req.GetBody(); err != nil {
-			return nil, err
-		}
-	}
-	retry.Header.Set("Authorization", header)
-	return retry, nil
+	return "", nil
 }
 
 // digestAuthorization computes the Authorization header answering a

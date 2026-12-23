@@ -58,7 +58,7 @@ const (
 // configTypes are Node-RED config nodes (no wires, shared by reference).
 var configTypes = map[string]bool{
 	"mqtt-broker": true, "tls-config": true, "websocket-listener": true, "websocket-client": true, "http proxy": true,
-	"sqlitedb": true, "serial-port": true, "http-listener": true, "http-auth": true,
+	"sqlitedb": true, "serial-port": true, "http-listener": true, "http-auth": true, "http-login": true,
 }
 
 // unknownConfigKey marks, in the config of a node of an unknown type, that
@@ -77,7 +77,7 @@ func knownType(typ string) bool {
 }
 
 // referenceProperties name the config properties that hold a config node id.
-var referenceProperties = []string{"broker", "server", "tls", "proxy", "mydb", "serial"}
+var referenceProperties = []string{"broker", "server", "tls", "proxy", "mydb", "serial", "login"}
 
 // endpointTypes are Node-RED types with properties only Go-RED has: who may
 // call the endpoint, and where it listens. They stay in an export, where
@@ -86,6 +86,11 @@ var endpointTypes = map[string]bool{"http in": true, "websocket-listener": true}
 
 // endpointProperties are those properties.
 var endpointProperties = []string{"listener", "auth", "roles", "subjectParam", "schema"}
+
+// requestProperties are those of "http request" that only Go-RED has. They
+// stay in an export too; "authType" is then a value Node-RED does not know,
+// and it logs in nowhere.
+var requestProperties = []string{"login", "retries", "retryDelayMs", "retryAll", "paging", "pageNext", "pageParameter", "pageStart", "pageItems", "pageOutput", "maxPages"}
 
 // IsExport reports whether data looks like a Node-RED export (a JSON array).
 func IsExport(data []byte) bool {

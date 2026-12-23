@@ -117,6 +117,9 @@ func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Out
 		n.groups = make(map[string]*group)
 	}
 	g := n.groups[id]
+	if g != nil && g.count == 0 { // whoever makes the sequence may know its length only at its end
+		g.count = count
+	}
 	if g != nil && g.expired {
 		if _, again := g.values[index]; !again {
 			g.values[index] = nil
@@ -261,7 +264,11 @@ func (n *Node) giveUp(ctx context.Context, g *group, out registry.Output) {
 	rt, _ := base.Runtime(ctx)
 	received := len(g.values)
 	if n.OnTimeout != TimeoutSend {
-		rt.Error(fmt.Errorf("join: sequence %q is incomplete after %s: %d of %d parts came", g.id, n.timeout(), received, g.count), g.last)
+		of := ""
+		if g.count > 0 {
+			of = fmt.Sprintf(" of %d", g.count)
+		}
+		rt.Error(fmt.Errorf("join: sequence %q is incomplete after %s: %d%s parts came", g.id, n.timeout(), received, of), g.last)
 		return
 	}
 	var msg registry.Msg

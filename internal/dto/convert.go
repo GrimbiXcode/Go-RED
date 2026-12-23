@@ -103,19 +103,21 @@ func ToWire(f *engine.Flow) Flow {
 			Environment:    f.Config.Environment,
 			Overflow:       string(f.Config.Overflow),
 		},
-		CreatedAt:  f.CreatedAt.Format(time.RFC3339),
-		UpdatedAt:  f.UpdatedAt.Format(time.RFC3339),
+		CreatedAt:  formatOptionalTime(f.CreatedAt),
+		UpdatedAt:  formatOptionalTime(f.UpdatedAt),
 		DeployedAt: formatOptionalTime(f.DeployedAt),
 		Revision:   f.Revision(),
 	}
 }
 
-// formatOptionalTime renders a zero time as "" (omitted on the wire).
+// formatOptionalTime formats t with its fractions of a second: clients compare
+// updatedAt with deployedAt, and an edit often follows a deploy within the
+// same second. The zero time is empty.
 func formatOptionalTime(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	return t.Format(time.RFC3339)
+	return t.Format(time.RFC3339Nano)
 }
 
 // ToWireSummary converts an engine Flow to its canonical wire summary
@@ -130,8 +132,8 @@ func ToWireSummary(f *engine.Flow) FlowSummary {
 		Order:       f.Order,
 		Status:      FlowStatusFromEngine(f.Status),
 		NodeCount:   len(f.Nodes),
-		CreatedAt:   f.CreatedAt.Format(time.RFC3339),
-		UpdatedAt:   f.UpdatedAt.Format(time.RFC3339),
+		CreatedAt:   formatOptionalTime(f.CreatedAt),
+		UpdatedAt:   formatOptionalTime(f.UpdatedAt),
 		DeployedAt:  formatOptionalTime(f.DeployedAt),
 	}
 }
