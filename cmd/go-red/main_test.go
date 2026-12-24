@@ -462,3 +462,14 @@ func TestFlowValidation(t *testing.T) {
 		assert.Contains(t, err.Error(), "non-existent")
 	})
 }
+
+// An unknown path of the API is an error, not the page of the editor.
+func TestUnknownAPIPath(t *testing.T) {
+	_, h := newTestServer(t)
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(method, "/api/flows/f/nothing", nil))
+		assert.Equal(t, http.StatusNotFound, rec.Code)
+		assert.JSONEq(t, `{"error":"not found"}`, rec.Body.String())
+	}
+}

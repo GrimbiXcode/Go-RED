@@ -19,7 +19,7 @@ Two channels:
 
 All bodies and responses are JSON. Errors are `ErrorResponse {error}` with a
 readable message; the status code is `400` for a malformed body or an
-unsafe flow id, `404` for an unknown flow or node type, `409` when a flow
+unsafe flow id, `404` for an unknown flow, node type or path, `409` when a flow
 with that id already exists, a flow that is not running is undeployed or an
 update was based on an older revision,
 `422` when a definition cannot run (the flow is left in status `error`),
