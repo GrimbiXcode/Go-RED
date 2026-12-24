@@ -42,6 +42,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/timeline"
 	"github.com/GrimbiXcode/Go-RED/internal/webui"
 
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/alarm"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/ask"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/batch"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/catch"

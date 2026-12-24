@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/alarm"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/ask"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/batch"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/catch"

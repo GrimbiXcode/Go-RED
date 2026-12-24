@@ -337,9 +337,15 @@ type Notice struct {
 	// Until is when it ends by itself, empty if it does not.
 	Until    string    `json:"until,omitempty"`
 	Question *Question `json:"question,omitempty"`
+	// Acknowledge asks for an acknowledgement (AnswerRequest with the ID and
+	// true). Acknowledged says that there is one, AcknowledgedBy from whom.
+	Acknowledge    bool   `json:"acknowledge,omitempty"`
+	Acknowledged   bool   `json:"acknowledged,omitempty"`
+	AcknowledgedBy string `json:"acknowledgedBy,omitempty"`
 }
 
-// AnswerRequest answers a question (POST /api/dashboards/{id}/answers).
+// AnswerRequest answers a question or acknowledges a notice (POST
+// /api/dashboards/{id}/answers).
 type AnswerRequest struct {
 	Question string `json:"question"`
 	Value    any    `json:"value"`
@@ -349,7 +355,10 @@ type AnswerRequest struct {
 func NoticesToWire(list []notices.Notice) []Notice {
 	out := make([]Notice, len(list))
 	for i, n := range list {
-		out[i] = Notice{ID: n.ID, Level: n.Level, Title: n.Title, Text: n.Text, At: n.At.Format(timeMillis)}
+		out[i] = Notice{
+			ID: n.ID, Level: n.Level, Title: n.Title, Text: n.Text, At: n.At.Format(timeMillis),
+			Acknowledge: n.Acknowledge, Acknowledged: n.Acknowledged, AcknowledgedBy: n.AcknowledgedBy,
+		}
 		if !n.Until.IsZero() {
 			out[i].Until = n.Until.Format(timeMillis)
 		}

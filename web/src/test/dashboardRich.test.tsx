@@ -82,6 +82,28 @@ describe('notices', () => {
   });
 });
 
+describe('an alarm', () => {
+  const alarm = (patch: Partial<Notice> = {}) => notice('a', { level: 'alarm', title: 'Oven', acknowledge: true, ...patch });
+
+  it('is acknowledged with its button and says by whom', async () => {
+    await show([point('p', { value: 1 })], undefined, [alarm()]);
+    fireEvent.click(screen.getByRole('button', { name: 'Acknowledge' }));
+    await act(async () => undefined);
+    expect(posted).toHaveBeenCalledWith('/api/dashboards/home/answers', { question: 'a', value: true });
+    tell([alarm({ acknowledge: undefined, acknowledged: true, acknowledgedBy: 'ada' })]);
+    expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull();
+    expect(screen.getByTestId('notice').textContent).toContain('acknowledged by ada');
+    expect(heading()).toBe('1 notice');
+  });
+
+  it('says when somebody else was faster', async () => {
+    posted.mockResolvedValue({ ok: false, status: 404 });
+    await show([point('p', { value: 1 })], undefined, [alarm()]);
+    fireEvent.click(screen.getByRole('button', { name: 'Acknowledge' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('This was acknowledged already or is over.');
+  });
+});
+
 describe('a question', () => {
   it('is answered with yes or no and says when it was too late', async () => {
     posted.mockResolvedValue({ ok: false, status: 404 });

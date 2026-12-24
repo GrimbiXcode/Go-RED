@@ -54,8 +54,15 @@ function QuestionCard({ notice, now, online }: { notice: Notice; now: number; on
   );
 }
 
-function NoticeCard({ notice, now, onHide }: { notice: Notice; now: number; onHide: () => void }) {
+function NoticeCard({ notice, now, online, onHide }: { notice: Notice; now: number; online: boolean; onHide: () => void }) {
   const { t, i18n } = useTranslation();
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<Refusal | null>(null);
+  const acknowledge = async () => {
+    setBusy(true);
+    setRefusal(await answerQuestion(notice.id, true));
+    setBusy(false);
+  };
   const Icon = ICONS[notice.level];
   return (
     <article className="db-notice" data-tone={notice.level} data-testid="notice">
@@ -64,7 +71,18 @@ function NoticeCard({ notice, now, onHide }: { notice: Notice; now: number; onHi
         {notice.level !== 'info' && <span className="sr-only">{t(`dashboard.levels.${notice.level}`)}: </span>}
         {notice.title && <h2>{notice.title}</h2>}
         {notice.text && <p>{notice.text}</p>}
-        <small>{formatAge(Math.max(0, now - Date.parse(notice.at)), i18n.language)}</small>
+        <small>
+          {formatAge(Math.max(0, now - Date.parse(notice.at)), i18n.language)}
+          {notice.acknowledged && ` · ${notice.acknowledgedBy ? t('dashboard.acknowledgedBy', { name: notice.acknowledgedBy }) : t('dashboard.acknowledged')}`}
+        </small>
+        {notice.acknowledge && (
+          <div className="db-row">
+            <button type="button" className="db-button" disabled={busy || !online} onClick={() => void acknowledge()}>
+              {t('dashboard.acknowledge')}
+            </button>
+          </div>
+        )}
+        {refusal && !notice.acknowledged && <p role="alert">{t(refusal === 'notTaken' ? 'dashboard.noticeClosed' : `dashboard.refused.${refusal}`)}</p>}
       </div>
       <button type="button" className="db-hide" aria-label={t('dashboard.hide')} title={t('dashboard.hide')} onClick={onHide}>
         <X className="db-icon" aria-hidden="true" />
@@ -110,7 +128,7 @@ export function Notices({ now, online }: { now: number; online: boolean }) {
         notice.question ? (
           <QuestionCard key={notice.id} notice={notice} now={now} online={online} />
         ) : (
-          <NoticeCard key={notice.id} notice={notice} now={now} onHide={() => setHidden((ids) => [...ids, notice.id])} />
+          <NoticeCard key={notice.id} notice={notice} now={now} online={online} onHide={() => setHidden((ids) => [...ids, notice.id])} />
         )
       )}
       {lasting.length > 0 && (

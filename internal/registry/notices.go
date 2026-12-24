@@ -51,6 +51,16 @@ type Notice struct {
 	Title, Text string
 	// For is how long the notice is shown; 0 means until it is withdrawn.
 	For time.Duration
+	// At is when it happened; zero means now.
+	At time.Time
+	// Acknowledge, if set, gives the notice a button for people who may
+	// operate the dashboard. It is called once, with who pressed it, and
+	// must not block; the node then posts what the notice says from now on.
+	Acknowledge func(Answer)
+	// AcknowledgedBy names who acknowledged; Acknowledged alone means
+	// somebody without a name.
+	Acknowledged   bool
+	AcknowledgedBy string
 }
 
 // QuestionKind is how a question is answered.

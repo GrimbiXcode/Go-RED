@@ -473,6 +473,9 @@ export interface Notice {
   at: string;
   until?: string;
   question?: Question;
+  acknowledge?: boolean;
+  acknowledged?: boolean;
+  acknowledgedBy?: string;
 }
 
 export interface LiveMessage {

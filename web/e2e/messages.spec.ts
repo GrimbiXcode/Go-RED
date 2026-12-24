@@ -45,6 +45,30 @@ test.describe('messages and custom tiles', () => {
     await expect(page.getByTestId('notice')).toHaveCount(0);
   });
 
+  test('an alarm is acknowledged on one page and stays until it is over', async ({ page, context, request }) => {
+    const nodes = {
+      hot: node('hot', 'inject', { injectOnce: true, payload: { payload: 95 } }),
+      alarm: node('alarm', 'alarm', { title: 'Oven', unit: '°C', alarmHigh: 90, warnHigh: 80, hysteresis: 2 }),
+    };
+    const connections = [wire('1', 'hot', 'output', 'alarm')];
+    expect((await request.put(`/api/flows/${FLOW}`, { data: { nodes, connections } })).ok()).toBeTruthy();
+    const other = await context.newPage();
+    await page.goto('/d/home');
+    await other.goto('/d/home');
+    expect((await request.post(`/api/flows/${FLOW}/deploy`)).ok()).toBeTruthy();
+    for (const p of [page, other]) await expect(p.getByTestId('notice')).toContainText('alarm, 95 °C (limit 90 °C)');
+    await page.getByRole('button', { name: 'Acknowledge' }).click();
+    for (const p of [page, other]) {
+      await expect(p.getByRole('button', { name: 'Acknowledge' })).toHaveCount(0);
+      await expect(p.getByTestId('notice')).toContainText('acknowledged');
+    }
+    await page.evaluate((flowId) => {
+      const socket = new WebSocket(`ws://${window.location.host}/ws`);
+      socket.onopen = () => socket.send(JSON.stringify({ type: 'message:send', data: { flowId, nodeId: 'alarm', payload: { payload: 50 } } }));
+    }, FLOW);
+    for (const p of [page, other]) await expect(p.getByTestId('notice')).toHaveCount(0);
+  });
+
   test('a custom tile shows its points and reaches nothing else', async ({ page, request }) => {
     // Another server that would notice a request.
     const seen: string[] = [];

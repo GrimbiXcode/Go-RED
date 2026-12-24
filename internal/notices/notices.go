@@ -37,6 +37,8 @@ const (
 	maxText  = 2000
 	// maxNotices per node: the oldest one gives way.
 	maxNotices = 20
+	// maxAlarms is maxNotices for the notices that can be acknowledged.
+	maxAlarms = 100
 	// maxQuestions per node that wait at the same time.
 	maxQuestions = 20
 	// MaxQuestionTime is how long a question may stand.
@@ -61,6 +63,10 @@ type Notice struct {
 	Until time.Time
 	// Question is set if an answer is wanted.
 	Question *registry.Question
+	// Acknowledge says that somebody has to acknowledge it, Acknowledged
+	// that somebody did, AcknowledgedBy who.
+	Acknowledge, Acknowledged bool
+	AcknowledgedBy            string
 }
 
 type entry struct {
@@ -70,6 +76,10 @@ type entry struct {
 	key      string
 	timer    *time.Timer
 	done     func(*registry.Answer)
+	// ack takes the acknowledgement of a notice.
+	ack func(registry.Answer)
+	// alarm marks the notices of maxAlarms, also once they are acknowledged.
+	alarm bool
 }
 
 // Manager keeps the notices and questions.
@@ -116,12 +126,22 @@ func (m *Manager) PostNotice(src registry.PointSource, n registry.Notice) error 
 	if n.Key != "" {
 		m.remove(func(e *entry) bool { return e.done == nil && e.src == src && e.key == n.Key })
 	}
-	own := func(e *entry) bool { return e.done == nil && e.src == src }
-	if m.count(own) >= maxNotices {
+	alarm, most := n.Acknowledge != nil || n.Acknowledged, maxNotices
+	if alarm {
+		most = maxAlarms
+	}
+	own := func(e *entry) bool { return e.done == nil && e.src == src && e.alarm == alarm }
+	if m.count(own) >= most {
 		oldest := m.entries[slices.IndexFunc(m.entries, own)]
 		m.remove(func(e *entry) bool { return e == oldest })
 	}
-	m.add(&entry{Notice: Notice{Level: level, Title: n.Title, Text: n.Text}, audience: n.Audience, src: src, key: n.Key}, n.For)
+	m.add(&entry{
+		Notice: Notice{
+			Level: level, Title: n.Title, Text: n.Text, At: n.At.UTC(),
+			Acknowledge: n.Acknowledge != nil, Acknowledged: n.Acknowledged, AcknowledgedBy: n.AcknowledgedBy,
+		},
+		audience: n.Audience, src: src, key: n.Key, ack: n.Acknowledge, alarm: alarm,
+	}, n.For)
 	return nil
 }
 
@@ -166,15 +186,27 @@ func (m *Manager) Ask(src registry.PointSource, q registry.Question, done func(*
 	}, nil
 }
 
-// Answer answers a question that List shows for this dashboard and user.
+// Answer answers a question that List shows for this dashboard and user, or
+// acknowledges a notice (value true).
 func (m *Manager) Answer(id, dashboard, user string, value any) error {
 	m.mu.Lock()
-	i := slices.IndexFunc(m.entries, func(e *entry) bool { return e.ID == id && e.done != nil && e.isFor(dashboard, user) })
+	i := slices.IndexFunc(m.entries, func(e *entry) bool { return e.ID == id && (e.done != nil || e.ack != nil) && e.isFor(dashboard, user) })
 	if i < 0 {
 		m.mu.Unlock()
 		return ErrClosed
 	}
 	e := m.entries[i]
+	if ack := e.ack; ack != nil {
+		if value != true {
+			m.mu.Unlock()
+			return points.ErrValue
+		}
+		e.ack, e.Acknowledge, e.Acknowledged, e.AcknowledgedBy = nil, false, true, user
+		m.wake()
+		m.mu.Unlock()
+		ack(registry.Answer{Value: true, User: user, At: time.Now().UTC()})
+		return nil
+	}
 	value, err := accept(e.Question, value)
 	if err != nil {
 		m.mu.Unlock()
@@ -203,14 +235,16 @@ func accept(q *registry.Question, value any) (any, error) {
 }
 
 // List returns what a user sees on a dashboard, in the order it came.
-// Questions are only for somebody who may answer.
+// Questions and the button to acknowledge are only for somebody who may answer.
 func (m *Manager) List(dashboard, user string, answers bool) []Notice {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []Notice
 	for _, e := range m.entries {
 		if e.isFor(dashboard, user) && (answers || e.Question == nil) {
-			out = append(out, e.Notice)
+			n := e.Notice
+			n.Acknowledge = n.Acknowledge && answers
+			out = append(out, n)
 		}
 	}
 	return out
@@ -248,9 +282,13 @@ func (m *Manager) count(which func(*entry) bool) int {
 }
 
 func (m *Manager) add(e *entry, life time.Duration) {
-	e.ID, e.At = uuid.NewString(), time.Now().UTC()
+	now := time.Now().UTC()
+	e.ID = uuid.NewString()
+	if e.At.IsZero() {
+		e.At = now
+	}
 	if life > 0 {
-		e.Until = e.At.Add(life)
+		e.Until = now.Add(life)
 		e.timer = time.AfterFunc(life, func() { m.expire(e) })
 	}
 	m.entries = append(m.entries, e)
