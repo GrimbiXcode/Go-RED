@@ -1215,6 +1215,49 @@ have no factor; a floating-point value that is not a number is `null`.
   apart: there the node waits for 100 ms of silence, so `timeoutMs` must be
   longer than the slowest answer.
 
+## SQL databases
+
+A `sql-connection` config node is a database (`kind`: `postgres`, `mysql`,
+`sqlserver`); `sql query` and `sql insert` use it, or a `sqlitedb` node. The
+nodes that name it share up to `connections` connections, which are made when
+they are needed. With `tls` the connection is always encrypted and the
+server's certificate is checked.
+
+- `sql query` runs the statement in `sql`; none is ever taken from a message.
+  SQL Server accepts several at once: the first result counts, an error in any
+  of them fails the message. Parameters are written `:name` for every database and looked up in
+  `parameters[]` (`{name, value, as}`), then `msg.params`, then `msg.payload`.
+  `msg.payload` is an array of objects. A statement that changes rows gives an
+  empty array and `msg.changed`. More than `maxRows` rows are an error.
+- `sql insert` adds rows to `table`: one for an object in `msg.payload`, one for
+  each element of an array. `columns[]` (`{name, value, as}`) are resolved with
+  the element as `msg.payload`; with `others`, further properties go into the
+  columns with their names. Names are taken as they are written, with upper and
+  lower case. A property that does not exist leaves the column out of the
+  statement. The rows of a message are stored all or not at all.
+- `conflict` is what happens to a row whose `keys` exist: `error`, `ignore`,
+  `update`. MySQL uses all unique keys of the table, whatever `keys` says.
+- With `batch` > 1 messages are collected for up to `waitMs` and stored
+  together; each completes when the database has its rows. If the database
+  refuses the batch, each message is stored on its own. A stopping flow stores
+  what waits, for up to two seconds.
+
+`as` is `""` (objects and arrays become JSON), `time` (milliseconds since 1970
+or a text, UTC without a zone) or `json`.
+
+| Column | Message value |
+|---|---|
+| whole numbers | number; beyond 2^53 an integer that keeps all digits inside the flow |
+| decimal, money | number, `null` for NaN; money of PostgreSQL is a text |
+| date and time with a zone, `TIMESTAMP` of MySQL | `2026-01-31T11:00:00Z` |
+| date and time without a zone | `2026-01-31T12:00:00.5` |
+| JSON | the value |
+| binary | buffer |
+| arrays, intervals and others of PostgreSQL | text as the database writes it |
+
+Statements are not repeated. An error after `timeoutMs` says that the database
+may have carried the statement out.
+
 ## Deploy modes and revisions
 
 A deploy in mode `full` (the default) stops a running flow and starts every

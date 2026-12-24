@@ -16,7 +16,7 @@ cmd/go-red/            server: main.go (wiring), config.go (flags/env/YAML),
 cmd/gentypes/          go generate: Go DTOs -> web/src/types/generated.ts
 internal/engine/       flows, per-flow dispatch, runtime events, benchmarks
 internal/registry/     node types, schema v2, NodeRuntime, context stores
-internal/nodes/*/      68 built-in nodes, one package each; base/ = shared helpers,
+internal/nodes/*/      71 built-in nodes, one package each; base/ = shared helpers,
                        httpserver/ = ports and access of HTTP endpoints
 internal/extension/    node types from other processes (JSON lines over stdin/stdout)
 extensions/            example extension and the host for Node-RED contrib nodes (JS)
@@ -28,6 +28,7 @@ internal/timeline/     history of the data points and log of commands (SQLite)
 internal/adminauth/    permissions, users, sessions, paired devices
 internal/queue/        messages of queue nodes on disk (SQLite)
 internal/modbus/       Modbus client (TCP, RTU) and the types of values; modbustest/ = a device for tests
+internal/sqldb/        SQL of PostgreSQL, MySQL, SQL Server and SQLite: parameters, values, inserting rows
 internal/notices/      notices and questions of flows, shown by the dashboards (memory only)
 internal/dashboard/    dashboards (sections of tiles), one JSON file each
 internal/history/      versions, branches and remote of the project in a Git repository (go-git)
@@ -46,6 +47,7 @@ docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, pl
 |---|---|
 | Everything CI checks | `make check` (gofmt, vet, race tests, generated types, web typecheck/lint/tests/build) |
 | Go tests | `go test -race ./...` |
+| SQL nodes on real databases | `GORED_TEST_POSTGRES=host:port GORED_TEST_MYSQL=host:port go test ./internal/nodes/sql...` (user, database `gored`, password `secret`; tables `gored_*` are dropped; CI does it. `GORED_TEST_SQLSERVER` does the same for SQL Server, not in CI) |
 | Benchmarks | `go test ./internal/engine -run '^$' -bench . -benchtime 20000x` (numbers in `docs/PERFORMANCE.md`) |
 | Editor checks | `cd web && npm run typecheck && npm run lint && npx vitest run` |
 | End-to-end | `cd web && npm run build && npx playwright test` (real server on port 8081) |

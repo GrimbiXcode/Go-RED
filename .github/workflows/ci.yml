@@ -13,6 +13,21 @@ jobs:
   go:
     name: Go (fmt, vet, race tests, generated types)
     runs-on: ubuntu-latest
+    # The SQL nodes are tested on real databases (internal/nodes/sqlinsert).
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: { POSTGRES_USER: gored, POSTGRES_PASSWORD: secret, POSTGRES_DB: gored }
+        ports: ["15432:5432"]
+        options: --health-cmd "pg_isready -U gored" --health-interval 2s --health-timeout 5s --health-retries 30
+      mysql:
+        image: mysql:8.4
+        env: { MYSQL_USER: gored, MYSQL_PASSWORD: secret, MYSQL_DATABASE: gored, MYSQL_RANDOM_ROOT_PASSWORD: "yes" }
+        ports: ["13306:3306"]
+        options: --health-cmd "mysqladmin ping -h 127.0.0.1 -u gored -psecret" --health-interval 2s --health-timeout 5s --health-retries 60
+    env:
+      GORED_TEST_POSTGRES: 127.0.0.1:15432
+      GORED_TEST_MYSQL: 127.0.0.1:13306
     steps:
       - uses: actions/checkout@v4
 
