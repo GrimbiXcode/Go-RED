@@ -129,6 +129,10 @@ func TestTypes(t *testing.T) {
 		{"mysql", "GORED_TEST_MYSQL", `SELECT 1 a, 9007199254740993 b, CAST(12.34 AS DECIMAL(10,2)) d, TIMESTAMP('2026-01-31 12:00:00.5') g, DATE('2026-01-31') h, CAST('ä' AS CHAR) i, x'01' k, NULL o, 1.5e0 q,
 			CAST(18446744073709551615 AS UNSIGNED) > 1 r, @@session.time_zone z`,
 			map[string]any{"a": 1.0, "b": int64(9007199254740993), "d": 12.34, "g": "2026-01-31T12:00:00.5", "h": "2026-01-31", "i": "ä", "k": []byte{1}, "o": nil, "q": 1.5, "r": 1.0, "z": "+00:00"}},
+		{"sqlserver", "GORED_TEST_SQLSERVER", `SELECT 1 a, CAST(9007199254740993 AS BIGINT) b, CAST(1.1 AS REAL) c, CAST(12.34 AS DECIMAL(10,2)) d, CAST(12.5 AS MONEY) e, CAST('2026-01-31T12:00:00+01:00' AS DATETIMEOFFSET) f,
+			CAST('2026-01-31T12:00:00.5' AS DATETIME2) g, CAST('2026-01-31' AS DATE) h, N'ä' i, 0x01 k, CAST('00112233-4455-6677-8899-aabbccddeeff' AS UNIQUEIDENTIFIER) m, NULL o, CAST('10:00' AS TIME) p, CAST(1.5 AS FLOAT) q, CAST(1 AS BIT) r`,
+			map[string]any{"a": 1.0, "b": int64(9007199254740993), "c": 1.1, "d": 12.34, "e": 12.5, "f": "2026-01-31T11:00:00Z", "g": "2026-01-31T12:00:00.5", "h": "2026-01-31", "i": "ä", "k": []byte{1},
+				"m": "00112233-4455-6677-8899-AABBCCDDEEFF", "o": nil, "p": "10:00:00", "q": 1.5, "r": true}},
 	} {
 		address := os.Getenv(tt.variable)
 		if address == "" {

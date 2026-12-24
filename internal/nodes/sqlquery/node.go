@@ -152,7 +152,16 @@ func (n *Node) run(ctx context.Context, db sqldb.Database, st sqldb.Statement, a
 	}
 	defer rows.Close()
 	out, err := db.Dialect().Rows(rows, n.most)
-	return out, 0, err
+	if err != nil {
+		return nil, 0, err
+	}
+	// SQL Server runs several statements at once. An error of a later one
+	// only shows when the results before it have been read.
+	for rows.NextResultSet() {
+		for rows.Next() {
+		}
+	}
+	return out, 0, rows.Err()
 }
 
 // arguments finds the values of the parameters: in the list of the node, in
@@ -218,12 +227,13 @@ func init() {
 			},
 			Required: []string{"database", "sql"},
 		},
-		Help: "**Runs one SQL statement** and puts the rows into `msg.payload`, an array of objects. A statement that changes rows gives an empty array, and `msg.changed` is their number.\n\n" +
+		Help: "**Runs a SQL statement** and puts the rows into `msg.payload`, an array of objects. A statement that changes rows gives an empty array, and `msg.changed` is their number.\n\n" +
 			"**Values are parameters**, written as `:name` for every database. A name is looked up in the list of the node, then in `msg.params`, then in `msg.payload`. The statement itself never comes from a message: that is how strangers get their SQL into a database.\n\n" +
 			"- Objects and arrays are passed as JSON.\n" +
 			"- *Date and time* takes milliseconds since 1970, as in `msg.timestamp`, or a text. A text without a zone is UTC.\n" +
 			"- PostgreSQL may need the type of a parameter: `:since::timestamptz`.\n\n" +
 			"Times in the result are texts like `2026-01-31T12:00:00Z`; columns without a zone have no `Z`. Decimal numbers arrive as numbers: cast them to text if every digit counts.\n\n" +
+			"SQL Server can run several statements at once: the first result counts, an error in any of them fails the message.\n\n" +
 			"A failed statement is not repeated by itself. To store many readings use `sql insert`.",
 	})
 	if err != nil {

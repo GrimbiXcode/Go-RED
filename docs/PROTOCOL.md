@@ -1223,8 +1223,9 @@ nodes that name it share up to `connections` connections, which are made when
 they are needed. With `tls` the connection is always encrypted and the
 server's certificate is checked.
 
-- `sql query` runs the one statement in `sql`; no statement is ever taken from
-  a message. Parameters are written `:name` for every database and looked up in
+- `sql query` runs the statement in `sql`; none is ever taken from a message.
+  SQL Server accepts several at once: the first result counts, an error in any
+  of them fails the message. Parameters are written `:name` for every database and looked up in
   `parameters[]` (`{name, value, as}`), then `msg.params`, then `msg.payload`.
   `msg.payload` is an array of objects. A statement that changes rows gives an
   empty array and `msg.changed`. More than `maxRows` rows are an error.

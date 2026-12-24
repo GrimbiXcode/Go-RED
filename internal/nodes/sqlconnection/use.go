@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
@@ -55,7 +56,7 @@ func Short(err error) string {
 		return "refused by the database"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
-	case tlsconfig.Failed(err):
+	case tlsconfig.Failed(err), strings.Contains(err.Error(), "TLS Handshake failed"): // SQL Server's driver hides the cause
 		return "TLS failed"
 	}
 	var network *net.OpError

@@ -24,9 +24,9 @@ import (
 )
 
 // eachDatabase runs test on SQLite, and on the servers that the variables
-// name: GORED_TEST_POSTGRES and GORED_TEST_MYSQL, each host:port of a
-// throw-away database "gored" with the user "gored" and the password
-// "secret". CI sets both.
+// name: GORED_TEST_POSTGRES, GORED_TEST_MYSQL and GORED_TEST_SQLSERVER, each
+// host:port of a throw-away database "gored" with the user "gored" and the
+// password "secret". CI sets the first two.
 func eachDatabase(t *testing.T, test func(t *testing.T, db *database)) {
 	t.Run("sqlite", func(t *testing.T) {
 		n := &sqlitedb.Node{}
@@ -34,7 +34,7 @@ func eachDatabase(t *testing.T, test func(t *testing.T, db *database)) {
 		t.Cleanup(func() { _ = n.Close() })
 		test(t, newDatabase(t, n, n))
 	})
-	for kind, variable := range map[string]string{"postgres": "GORED_TEST_POSTGRES", "mysql": "GORED_TEST_MYSQL"} {
+	for kind, variable := range map[string]string{"postgres": "GORED_TEST_POSTGRES", "mysql": "GORED_TEST_MYSQL", "sqlserver": "GORED_TEST_SQLSERVER"} {
 		address := os.Getenv(variable)
 		if address == "" {
 			continue
@@ -100,7 +100,7 @@ func item(name, path, as string) any {
 
 func TestRowsOfAMessage(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, d *database) {
-		when := map[sqldb.Dialect]string{sqldb.Postgres: "TIMESTAMPTZ", sqldb.MySQL: "TIMESTAMP(3) NULL", sqldb.SQLite: "DATETIME"}[d.d]
+		when := map[sqldb.Dialect]string{sqldb.Postgres: "TIMESTAMPTZ", sqldb.MySQL: "TIMESTAMP(3) NULL", sqldb.SQLite: "DATETIME", sqldb.SQLServer: "DATETIMEOFFSET(3)"}[d.d]
 		at := map[sqldb.Dialect]string{sqldb.SQLite: "2026-01-31 12:00:00.005"}[d.d]
 		if at == "" {
 			at = "2026-01-31T12:00:00.005Z"
@@ -189,9 +189,18 @@ func TestQuery(t *testing.T) {
 
 		_, err = d.query("SELECT :gone", registry.Msg{"payload": map[string]any{}})
 		assert.ErrorContains(t, err, "no value for :gone")
-		_, err = d.query("SELECT 1; SELECT 2", registry.Msg{})
-		if d.d != sqldb.SQLite {
+		switch d.d {
+		case sqldb.Postgres, sqldb.MySQL:
+			_, err = d.query("SELECT 1; SELECT 2", registry.Msg{})
 			assert.Error(t, err)
+		case sqldb.SQLServer:
+			msg, err = d.query("SELECT 1 AS a; SELECT 2 AS b", registry.Msg{})
+			require.NoError(t, err)
+			assert.Equal(t, []any{map[string]any{"a": 1.0}}, msg["payload"])
+			_, err = d.query("SELECT 1 AS a; SELECT 2 AS b; SELECT 1/0", registry.Msg{})
+			assert.ErrorContains(t, err, "zero")
+			_, err = d.query("UPDATE gored_q SET id = 1; SELECT * FROM gone", registry.Msg{})
+			assert.ErrorContains(t, err, "gone")
 		}
 		n := &sqlquery.Node{}
 		require.NoError(t, n.SetConfig(map[string]any{"database": "db", "sql": "SELECT * FROM gored_q", "maxRows": 1.0}))
@@ -202,7 +211,7 @@ func TestQuery(t *testing.T) {
 
 func TestQuery_EndsInTime(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, d *database) {
-		slow := map[sqldb.Dialect]string{sqldb.Postgres: "SELECT pg_sleep(20)", sqldb.MySQL: "SELECT SLEEP(20)",
+		slow := map[sqldb.Dialect]string{sqldb.Postgres: "SELECT pg_sleep(20)", sqldb.MySQL: "SELECT SLEEP(20)", sqldb.SQLServer: "WAITFOR DELAY '00:00:20'",
 			sqldb.SQLite: "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT max(x) FROM c"}[d.d]
 		n := &sqlquery.Node{}
 		require.NoError(t, n.SetConfig(map[string]any{"database": "db", "sql": slow, "timeoutMs": 100.0}))

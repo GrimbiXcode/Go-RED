@@ -47,7 +47,7 @@ docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, pl
 |---|---|
 | Everything CI checks | `make check` (gofmt, vet, race tests, generated types, web typecheck/lint/tests/build) |
 | Go tests | `go test -race ./...` |
-| SQL nodes on real databases | `GORED_TEST_POSTGRES=host:port GORED_TEST_MYSQL=host:port go test ./internal/nodes/sql...` (user, database `gored`, password `secret`; tables `gored_*` are dropped; CI does it) |
+| SQL nodes on real databases | `GORED_TEST_POSTGRES=host:port GORED_TEST_MYSQL=host:port go test ./internal/nodes/sql...` (user, database `gored`, password `secret`; tables `gored_*` are dropped; CI does it. `GORED_TEST_SQLSERVER` does the same for SQL Server, not in CI) |
 | Benchmarks | `go test ./internal/engine -run '^$' -bench . -benchtime 20000x` (numbers in `docs/PERFORMANCE.md`) |
 | Editor checks | `cd web && npm run typecheck && npm run lint && npx vitest run` |
 | End-to-end | `cd web && npm run build && npx playwright test` (real server on port 8081) |

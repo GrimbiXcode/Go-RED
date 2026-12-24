@@ -37,7 +37,7 @@ func TestArgument(t *testing.T) {
 	}
 }
 
-// SQL Server cannot run in the tests; these are the values its driver gives.
+// CI has no SQL Server; these are the values its driver gives.
 func TestValue_SQLServer(t *testing.T) {
 	at := time.Date(2026, 1, 31, 12, 0, 0, 5e8, time.UTC)
 	for _, tt := range []struct {
