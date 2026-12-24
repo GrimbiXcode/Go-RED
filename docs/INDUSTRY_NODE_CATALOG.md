@@ -252,10 +252,10 @@ bis es jemand ausdrücklich freigibt, und wird im Audit-Log festgehalten.
 | A1 ✔ | `alarm` | Erledigt: Grenzwerte mit Hysterese und Verzögerung oder wahr/falsch, ein Alarm je Topic, Quittieren am Dashboard oder per Nachricht, Zurückstellen mit Frist, Text für E-Mail. Offen: Überwachung, ob überhaupt Werte kommen; Liste und Verlauf der Alarme | P1 | M | F9 |
 | A2 ◐ | `notify` | Vorhanden: Hinweise und Rückfragen auf den Dashboards, E-Mail. Offen: Teams, Slack, Webhook; Eskalation nach Zeit und Bereitschaft | P1 | M | A1 |
 | A3 ◐ | `scheduler` | Vorhanden: Cron im `inject`. Offen: Zeitzone je Plan, Feiertage, Schichtplan | P2 | S | – |
-| A4 | `aggregate` | Mittel, Min, Max, Summe, Perzentil über Zeit- oder Zählfenster | P1 | S | F4 |
+| A4 ✔ | `aggregate` | Erledigt: Mittel, Min, Max, Summe, Anzahl, Median, Perzentil, Standardabweichung über Zeitfenster nach der Uhr (mit Messzeit, auch nach einem Ausfall), Zählfenster oder gleitend. Offen: zeitgewichtetes Mittel, Fenster über einen Tag | P1 | S | F4 |
 | A5 | `state machine` | Zustände und Übergänge als Konfiguration, mit Dauer je Zustand | P2 | M | F9 |
 | A6 | `oee` | Verfügbarkeit, Leistung, Qualität mit Stillstandsgründen | P2 | M | A3, A5 |
-| A7 | `counter` | Zählerstände mit Überlauf und Rücksetzen in Verbrauch umrechnen | P1 | S | F9 |
+| A7 ✔ | `counter` | Erledigt: Verbrauch aus Zählerständen, Überlauf, Zählertausch und Rücksetzen, einzelne falsche Ablesungen, höchster Verbrauch je Stunde | P1 | S | F9 |
 | A8 | `unit` | Einheiten umrechnen und mitführen | P2 | S | – |
 
 Regelkreise und Sicherheitsfunktionen gehören in die Steuerung, nicht in Go-RED.
@@ -298,7 +298,7 @@ schon genannt:
 |---|---|---|
 | **1 – Verlässlich** ✔ | F1, F3, F4, F6, F7 und das `join`-Zeitlimit sind erledigt | Hängender Code blockiert nichts dauerhaft; Lasttest ohne unbemerkten Verlust und in Reihenfolge; ohne Zugangsschutz ist der Server nur lokal erreichbar |
 | **2 – Absicherbar** ✔ | F8, H1–H3, H5, H6, H10 und D4 (TLS) sind erledigt | Die vier Endpunkte aus 3.2 laufen in einer Instanz; ein Flow kann die Mindestregel nicht umgehen |
-| **3 – Erste Industrieversion** | Erledigt: Z1, G1, D1, A1. Offen: F10, F11, F15, Reste von F2 und F5, Z2, Z3, Z5, Z7, G5, D2, D4 (Rest), H4, H7, A2, A4, A7, B1, B3, B4, dazu P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
+| **3 – Erste Industrieversion** | Erledigt: Z1, G1, D1, A1, A4, A7. Offen: F10, F11, F15, Reste von F2 und F5, Z2, Z3, Z5, Z7, G5, D2, D4 (Rest), H4, H7, A2, B1, B3, B4, dazu P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
 | **4 – Firmentauglich** | F13, F14, M1–M3, M10, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
 | **5 – Flotte** | M5–M7, M12, M13, übrige P2 | 50 Edge-Instanzen gestaffelt aktualisiert, eine absichtlich fehlerhafte Version rollt zurück |
 

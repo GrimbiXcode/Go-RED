@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/aggregate"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/alarm"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/ask"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/batch"
@@ -16,6 +17,7 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/command"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/comment"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/complete"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/counter"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/csvnode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/debug"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/delay"

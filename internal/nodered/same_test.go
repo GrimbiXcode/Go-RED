@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/counter"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/emailin"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/emailout"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/feedparse"
@@ -85,5 +86,22 @@ func TestContribNodesThatAreBuiltIn(t *testing.T) {
 	for id, node := range flow.Nodes {
 		delete(node.Config, "password")
 		assert.Equal(t, node.Config, again.Flows[0].Nodes[id].Config, id)
+	}
+}
+
+// A package for Node-RED has a node "counter" too, which counts messages.
+func TestSameNameForSomethingElse(t *testing.T) {
+	flow := func(settings string) []byte {
+		return []byte(`[{"id":"t","type":"tab","label":"T"},{"id":"c","type":"counter","z":"t","name":"Parts","x":100,"y":80,"wires":[[],[]]` + settings + `}]`)
+	}
+	result, err := Import(flow(`,"init":"0","step":"1","mode":"increment"`))
+	require.NoError(t, err)
+	require.Len(t, result.Warnings, 1)
+	assert.Contains(t, result.Warnings[0], `"Parts": Go-RED has its own node type "counter"`)
+
+	for _, own := range []string{"", `,"factor":0.001,"size":65536`} {
+		result, err = Import(flow(own))
+		require.NoError(t, err)
+		assert.Empty(t, result.Warnings)
 	}
 }
