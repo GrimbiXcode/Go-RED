@@ -14,15 +14,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"regexp"
-	"strings"
 
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
 )
-
-var tagPattern = regexp.MustCompile(`\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}`)
 
 // Node holds a Template node's configuration.
 type Node struct {
@@ -48,7 +44,7 @@ func (n *Node) Receive(_ context.Context, msg registry.Msg, out registry.Output)
 
 	rendered := n.Template
 	if n.Syntax != "plain" {
-		rendered = render(n.Template, msg)
+		rendered = base.RenderTemplate(n.Template, msg)
 	}
 
 	var result interface{} = rendered
@@ -66,16 +62,6 @@ func (n *Node) Receive(_ context.Context, msg registry.Msg, out registry.Output)
 	}
 	out.Send(0, msg)
 	return nil
-}
-
-// render replaces every {{path}} in tmpl with the string form of msg's
-// value at that dot-path (empty string if missing).
-func render(tmpl string, msg map[string]interface{}) string {
-	return tagPattern.ReplaceAllStringFunc(tmpl, func(match string) string {
-		path := strings.TrimSpace(tagPattern.FindStringSubmatch(match)[1])
-		val, _ := (typedvalue.Value{Type: typedvalue.TypeMsg, Value: path}).Resolve(typedvalue.Resolver{Message: msg})
-		return base.ToString(val)
-	})
 }
 
 // Validate checks the configuration.

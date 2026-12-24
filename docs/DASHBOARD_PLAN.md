@@ -381,7 +381,7 @@ Seit D5 braucht ein Dashboard-Benutzer keinen Zugang zum Editor mehr.
 - Kompatibilität mit Widgets oder Themes von Node-RED, freies CSS, Pixel-genaues Platzieren.
 - Dashboards über mehrere Go-RED-Server hinweg.
 - Push auf gesperrte Handys: bräuchte fremde Dienste; heute gehen dafür E-Mail und HTTP-Nodes.
-- Alarmverwaltung mit Quittieren und Schichtbuch. Grenzen und Hinweise ja, Leitsystem nein.
+- Schichtbuch und Leitsystem. Der `alarm`-Node meldet Alarme, die sich hier quittieren lassen.
   Sicherheitskritische Bedienung (Not-Halt) gehört nicht in dieses Dashboard.
 
 ## 7. Risiken

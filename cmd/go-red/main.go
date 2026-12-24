@@ -42,6 +42,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/timeline"
 	"github.com/GrimbiXcode/Go-RED/internal/webui"
 
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/alarm"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/ask"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/batch"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/catch"
@@ -664,6 +665,8 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 		ws.GetHub().StillAllowed = s.sameLogin
 		handle("GET /ws", ws.ServeWebSocket)
 	}
+	// Not the page of the editor: a client would take it for success.
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { writeError(w, http.StatusNotFound, "not found") })
 	mux.Handle("/", s.web)
 	guarded := corsMiddleware(opts.AllowedOrigins, auth.middleware(mux))
 	if opts.LocalOnly {

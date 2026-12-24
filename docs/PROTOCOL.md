@@ -19,7 +19,7 @@ Two channels:
 
 All bodies and responses are JSON. Errors are `ErrorResponse {error}` with a
 readable message; the status code is `400` for a malformed body or an
-unsafe flow id, `404` for an unknown flow or node type, `409` when a flow
+unsafe flow id, `404` for an unknown flow, node type or path, `409` when a flow
 with that id already exists, a flow that is not running is undeployed or an
 update was based on an older revision,
 `422` when a definition cannot run (the flow is left in status `error`),
@@ -385,6 +385,11 @@ and alarms count in the headline of the page. A notice with the same
 A node keeps 20 notices, the oldest gives way. Hiding a notice concerns one
 browser only and settles nothing.
 
+A notice of an `alarm` node has `acknowledge` while somebody has to
+acknowledge it; only somebody who may operate the dashboard gets that field.
+Afterwards it has `acknowledged` and, with a login, `acknowledgedBy`. These
+notices are counted apart: a node keeps 100 of them.
+
 A question has `question` (`kind` `yesno`, `choice` with `options`, or `form`
 with `fields`). Only somebody who may operate the dashboard sees it. The
 first answer counts and leaves the node at its first output, with `msg.answer`
@@ -393,8 +398,33 @@ time is up. A stopped flow withdraws its questions. A node can have 20 open
 ones.
 
 `POST /api/dashboards/{id}/answers` with `question` (the ID) and `value`
-answers `204`, `400` if the value does not fit, `403` without the right to
+(`true` to acknowledge a notice) answers `204`, `400` if the value does not fit, `403` without the right to
 operate, and `404` when the question is not open any more.
+
+#### Alarms
+
+An `alarm` node judges a value by up to four limits, or by true and false, and
+keeps one alarm per `msg.topic` (at most 1000). A limit counts from its value
+on; `hysteresis` is how far the value has to come back, `onDelay` and
+`offDelay` (seconds) how long it has to stay. The time runs without new
+values too.
+
+| Output | `msg.alarm.event` |
+|---|---|
+| 1 | `raised`: begins, becomes more urgent, changes the side, or is still there when it is no longer shelved |
+| 2 | `cleared` |
+| 3 | `lowered` (from alarm to warning), `acknowledged`, `shelved`, `unshelved` |
+
+`msg.payload` is a text, `msg.alarm` has `event`, `name`, `topic`, `level`,
+`value`, `unit`, `active`, `open` (somebody has to acknowledge it),
+`acknowledged`, `time`, `since` and, where they apply, `limit`, `side`
+(`high`, `low`), `shelvedUntil` and `user`.
+
+Commands are `msg.acknowledge` = `true` and `msg.shelve` = seconds (at most
+7 days, `0` ends it), for the alarm of `msg.topic` or without a topic for all;
+`msg.user`, else `msg.auth.subject`, says who. A shelved alarm sends nothing
+and has no notice. The state is in the node's context under `alarms`, in the
+store named by `store`: it outlives a deploy, and a restart if that store does.
 
 #### Live values
 

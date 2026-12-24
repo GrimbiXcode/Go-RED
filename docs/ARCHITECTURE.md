@@ -23,7 +23,7 @@ flowchart LR
         WebUI["internal/webui<br/>embedded editor build"]
         Engine["internal/engine<br/>flows, dispatch, events"]
         Registry["internal/registry<br/>node types, schemas, NodeRuntime"]
-        Nodes["internal/nodes/*<br/>71 built-in nodes, shared base helpers"]
+        Nodes["internal/nodes/*<br/>72 built-in nodes, shared base helpers"]
         NodeRED["internal/nodered<br/>flows.json import/export"]
         State["internal/state<br/>flow files, backups, quarantine"]
     end
@@ -475,6 +475,9 @@ the last writer went, which is how a chart knows a gap. The chart
 `Ask` returns at once and calls back with the answer or when the time is up;
 meanwhile the `ask` node keeps its message open with `registry.Defer`. Pictures of points do not travel through the socket:
 it carries an ID, and the page fetches the picture when it is ready for one.
+The `alarm` node posts notices with an `Acknowledge` callback; its state is
+in `internal/nodes/alarm/state.go`, free of clocks and messages, and is kept
+in the node's context.
 Custom tiles run in a sandboxed iframe (`web/src/dashboard/sandbox.ts`); the
 page passes them the points they list and takes nothing back but a height.
 

@@ -117,3 +117,39 @@ func TestQuestion(t *testing.T) {
 	_, err = m.Ask(src, registry.Question{Text: "?", Kind: registry.QuestionYesNo, For: time.Minute}, done)
 	assert.Error(t, err)
 }
+
+func TestAcknowledge(t *testing.T) {
+	m := NewManager()
+	var by []registry.Answer
+	at := time.Date(2026, 1, 31, 12, 0, 0, 0, time.UTC)
+	post := func(key string) {
+		require.NoError(t, m.PostNotice(src, registry.Notice{Key: key, Text: key, At: at, Acknowledge: func(a registry.Answer) { by = append(by, a) }}))
+	}
+	post("a")
+	assert.False(t, m.List("home", "", false)[0].Acknowledge, "only who may operate gets the button")
+	n := m.List("home", "", true)[0]
+	assert.True(t, n.Acknowledge)
+	assert.Equal(t, at, n.At)
+
+	assert.ErrorIs(t, m.Answer(n.ID, "home", "ada", false), points.ErrValue)
+	require.NoError(t, m.Answer(n.ID, "home", "ada", true))
+	assert.ErrorIs(t, m.Answer(n.ID, "home", "bob", true), ErrClosed)
+	require.Len(t, by, 1)
+	assert.Equal(t, "ada", by[0].User)
+	n = m.List("home", "", true)[0]
+	assert.Equal(t, []any{false, true, "ada"}, []any{n.Acknowledge, n.Acknowledged, n.AcknowledgedBy})
+
+	// A notice without the button cannot be acknowledged, and does not push
+	// alarms out.
+	for i := range maxNotices + 5 {
+		require.NoError(t, m.PostNotice(src, registry.Notice{Text: strconv.Itoa(i)}))
+		post(strconv.Itoa(i))
+	}
+	list := m.List("home", "", true)
+	assert.Len(t, list, 1+maxNotices+maxNotices+5)
+	for _, n := range list {
+		if !n.Acknowledge && !n.Acknowledged {
+			assert.ErrorIs(t, m.Answer(n.ID, "home", "ada", true), ErrClosed)
+		}
+	}
+}
