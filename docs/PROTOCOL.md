@@ -426,6 +426,42 @@ Commands are `msg.acknowledge` = `true` and `msg.shelve` = seconds (at most
 and has no notice. The state is in the node's context under `alarms`, in the
 store named by `store`: it outlives a deploy, and a restart if that store does.
 
+#### Meters and aggregates
+
+Both nodes keep one state per `msg.topic` (at most 1000) in the node's
+context, in the store named by `store`, and take `msg.timestamp` (milliseconds
+since 1970 or a text) as the time of a value, else now. `msg.reset` forgets
+the topic, or without one all.
+
+A `counter` node turns readings into consumption. `msg.counter` has `event`,
+`delta`, `total`, `reading`, `previous` and, if time has passed, `seconds` and
+`perHour`.
+
+| Output | `msg.counter.event` |
+|---|---|
+| 1, `msg.payload` = `delta` | empty, `overflow` (started over at `size`), `reset` (the reading follows from the odd one before, not from the last good one) |
+| 2, message unchanged | `first`, `lower`, `jump` (more than `perHour` allows); not counted |
+
+Without `perHour`, a lower reading is an overflow if the meter counted at most
+a tenth of `size`. With it, the limit decides, and at least one hour's worth
+is always possible.
+
+An `aggregate` node sends one `result` (`avg`, `min`, `max`, `sum`, `count`,
+`first`, `last`, `range`, `stddev` of a sample, `median`, `percentile`
+interpolated, `all`) of a number, or of every number in an object. `window` is
+
+| `window` | Sends |
+|---|---|
+| `time` | one result per period of `length` seconds, counted from midnight in the server's time zone |
+| `count` | one result per `count` values |
+| `lastTime`, `lastCount` | with every value the result of the newest `length` seconds or `count` values (at most 10,000) |
+
+A period ends with the first value of a later one, or `late` seconds after its
+end and after the last value that came. A value whose period was sent is an
+error, and so is one more than a minute in the future. `msg.aggregate` has
+`result`, `count`, `start` and `end` (UTC); for periods `msg.timestamp` is the
+start. The state is written every ten seconds and when the flow stops.
+
 #### Live values
 
 `GET /api/dashboards/{id}/live` is a WebSocket of its own (same
@@ -766,6 +802,7 @@ the file and the secret for a Node-RED export.
 | node `x`, `y` (center) | `position` (top-left, `x - 70`, `y - 15`); the export adds the offset back |
 | `wires[i][j]` | a connection from output port `i` to the target's `input`; port `0` is `output`, a switch's and a function's ports are `"0"`, `"1"`, … |
 | `d: true` | `disabled: true` |
+| a node of a package whose type is also one of Go-RED's own (`counter`, `aggregate`, `alarm`, `queue`) | becomes Go-RED's node; with a warning if it has none of its settings |
 | config nodes (`mqtt-broker`, `tls-config`, `websocket-listener`, `websocket-client`, `http proxy`, anything without `wires`) | without `z` a [shared config node](#shared-config-nodes); with the `z` of a tab or subflow a node of that flow or subflow, copied into others that reference it (`broker`, `server`, `tls`, `proxy`). The export writes `z` accordingly, and leaves it out for one that several tabs have a copy of. `global-config` (global environment variables) is not imported. `listener`, `auth`, `roles`, `subjectParam` and `schema` of `http in` and `websocket-listener` and the nodes they name are kept in both directions, as are the login profile, repeating and paging of `http request`, which has no login in Node-RED if it used a profile, and `clientCerts` of `tcp in`. **Node-RED ignores them: an endpoint exported to Node-RED is open there, and a `tcp in` accepts clients without a certificate** |
 | `subflow` | a `Subflow` with a fresh id `sf-<uuid>` (`name`, `info` → description, `category`, `color`, `icon`, `env`, `outputLabels` → output labels); its nodes (`z` = the subflow id) become the subflow's nodes; `in[0].wires` become connections from `$in`, `out[k].wires` connections to `$out` port `k` (a wire from the subflow's own id is `$in` → `$out`). A second input and the status output are dropped with a warning |
 | `subflow:<id>` | an instance node of type `subflow:<new id>`; `env` → `config.env`; output ports `"0"`, `"1"`, … |

@@ -4,9 +4,7 @@ package alarm
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"log/slog"
 	"math"
 	"slices"
 	"strconv"
@@ -72,21 +70,11 @@ func (n *Node) Open(rt *registry.NodeRuntime) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.rt = rt
-	if store := rt.Context(registry.ContextScopeNode, n.Store); store != nil {
-		if kept, ok := store.Get(stateKey); ok {
-			raw, err := json.Marshal(kept)
-			var list []*alarm
-			if err == nil {
-				err = json.Unmarshal(raw, &list)
-			}
-			if err != nil {
-				slog.Warn("alarm: the kept state is not readable and is ignored", "flow", rt.FlowID, "node", rt.NodeID, "error", err)
-			}
-			for _, a := range list {
-				if a != nil {
-					n.alarms[a.Topic] = a
-				}
-			}
+	var list []*alarm
+	base.LoadState(rt.Context(registry.ContextScopeNode, n.Store), stateKey, &list)
+	for _, a := range list {
+		if a != nil {
+			n.alarms[a.Topic] = a
 		}
 	}
 	return nil
@@ -241,30 +229,12 @@ func (n *Node) judgeable(raw any) (any, error) {
 		if f, ok := base.ToFloat(raw); ok && (f == 0 || f == 1) {
 			return f == 1, nil
 		}
-		return nil, fmt.Errorf("alarm: the value must be true or false, not %s", short(raw))
+		return nil, fmt.Errorf("alarm: the value must be true or false, not %s", base.Quoted(raw))
 	}
-	if text, ok := raw.(string); ok {
-		if f, err := strconv.ParseFloat(strings.TrimSpace(text), 64); err == nil {
-			raw = f
-		}
+	if f, ok := base.ToReading(raw); ok {
+		return f, nil
 	}
-	if _, isBool := raw.(bool); !isBool {
-		if f, ok := base.ToFloat(raw); ok && !math.IsNaN(f) && !math.IsInf(f, 0) {
-			return f, nil
-		}
-	}
-	return nil, fmt.Errorf("alarm: the value is not a number: %s", short(raw))
-}
-
-func short(v any) string {
-	if v == nil {
-		return "nothing"
-	}
-	text := []rune(base.ToString(v))
-	if len(text) > 40 {
-		text = append(text[:40], '…')
-	}
-	return strconv.Quote(string(text))
+	return nil, fmt.Errorf("alarm: the value is not a number: %s", base.Quoted(raw))
 }
 
 type command struct {
@@ -511,24 +481,15 @@ func (n *Node) keep() {
 	if store == nil {
 		return
 	}
+	if len(n.alarms) == 0 {
+		store.Delete(stateKey)
+		return
+	}
 	list := []*alarm{}
 	for _, a := range n.alarms {
 		list = append(list, a)
 	}
-	if len(list) == 0 {
-		store.Delete(stateKey)
-		return
-	}
-	raw, err := json.Marshal(list)
-	var plain any
-	if err == nil {
-		err = json.Unmarshal(raw, &plain)
-	}
-	if err != nil {
-		slog.Error("alarm: the state cannot be kept", "error", err)
-		return
-	}
-	store.Set(stateKey, plain)
+	base.KeepState(store, stateKey, list)
 }
 
 // report shows the counts at the node. It needs n.mu.

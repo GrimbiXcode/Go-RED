@@ -27,7 +27,7 @@ Registered type, package and interfaces (`I` = `InputNode`, `S` = `Starter`,
 |---|---|
 | `input` | `inject` (I S C) |
 | `output` | `debug` (I) |
-| `function` | `function` (I S C, goja), `change` (I), `range` → `rangenode` (I), `rbe` (I), `template` (I), `delay` (I S C), `trigger` (I C), `alarm` (I S O), `exec` → `execnode` (I S) |
+| `function` | `function` (I S C, goja), `change` (I), `range` → `rangenode` (I), `rbe` (I), `template` (I), `delay` (I S C), `trigger` (I C), `alarm` (I S O), `counter` (I O), `aggregate` (I S O C), `exec` → `execnode` (I S) |
 | `parser` | `json` → `jsonnode`, `yaml` → `yamlnode`, `csv` → `csvnode`, `xml` → `xmlnode`, `html` → `htmlnode` (all I) |
 | `flow-control` | `junction` (I), `comment` (–), `catch` (S R), `status` (S R), `complete` (S R), `link in` → `linkin` (I, via Deliver), `link out` → `linkout` (I), `link call` → `linkcall` (I C), `switch` → `switchnode` (I), `split` (I), `join` (I S C), `sort` → `sortnode` (I), `batch` (I S C) |
 | `storage` | `file` (I), `file in` → `filein` (I), `watch` (S), `sqlite` → `sqlitenode` (I), `sql query` → `sqlquery` (I S), `sql insert` → `sqlinsert` (I S C), `queue` → `queuenode` (I S O C) |
@@ -209,6 +209,8 @@ base.ToFloat, base.ParseFloat, base.ToInt, base.ToBool, base.ToString, base.ToBy
 base.ParseValue(raw)                           // {type, value} -> typedvalue.Value
 base.ParsePropertyRef(raw, def)                // {type, path}  -> typedvalue.PropertyRef
 base.Runtime(ctx)                              // *registry.NodeRuntime (ok == false in unit tests)
+base.ToReading(v), base.ReadingTime(msg, now)  // a measured value (also as text) and when: msg.timestamp or now
+base.KeepState(store, key, v), base.LoadState  // a struct in the node's context, as plain JSON values
 base.Resolvers(ctx, msg), base.Resolver(ctx, msg) // typedvalue resolvers over msg/flow/global/env
 ```
 

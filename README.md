@@ -30,7 +30,7 @@ only answers on your own computer until you
 
 ## What you get
 
-- **Editor** with 72 built-in nodes, subflows, undo, search and Git projects (branches, sync, merging by node), in
+- **Editor** with 74 built-in nodes, subflows, undo, search and Git projects (branches, sync, merging by node), in
   English and German.
 - **Dashboards** for phone, tablet and desktop: right-click a node and choose
   *Show on dashboard*.

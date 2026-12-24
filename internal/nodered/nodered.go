@@ -420,8 +420,10 @@ func convertNode(raw Raw, w *warnings) *engine.Node {
 		node.Name = str(raw["dname"]) // "name" is the recipient there
 	}
 	config, known := convertConfig(typ, raw, w)
-	if _, extension := extensionProperties(typ); !known && !extension {
+	if properties, registered := extensionProperties(typ); !known && !registered {
 		w.add("node type %q is not available in Go-RED; the node was kept and drops its messages", typ)
+	} else if builtinNames[typ] && foreign(raw, properties) {
+		w.add("node %q: Go-RED has its own node type %q with other settings; check what it does here", firstNonEmpty(node.Name, node.ID), typ)
 	}
 	if _, hasWires := raw["wires"]; !known && !hasWires {
 		config[unknownConfigKey] = true
@@ -431,6 +433,26 @@ func convertNode(raw Raw, w *warnings) *engine.Node {
 		node.Description = info
 	}
 	return node
+}
+
+// builtinNames are types of Go-RED's own whose names packages for Node-RED
+// use for something else.
+var builtinNames = map[string]bool{"aggregate": true, "alarm": true, "counter": true, "queue": true}
+
+// foreign reports whether a node has settings but none that its type has
+// here.
+func foreign(raw Raw, properties map[string]registry.Property) bool {
+	settings := false
+	for key := range raw {
+		if structuralKeys[key] {
+			continue
+		}
+		if _, ok := properties[key]; ok {
+			return false
+		}
+		settings = true
+	}
+	return settings
 }
 
 // convertWires turns a node's "wires" into connections.
