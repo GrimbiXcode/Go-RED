@@ -194,7 +194,7 @@ func init() {
 			},
 			Required: []string{"files"},
 		},
-		Help: "**Watches files or directories** and emits a message for every change, with `msg.payload` set to the changed path and `msg.event` to the kind of change.\n\nSeveral paths are separated by commas. Subfolders that are created later are not watched.\n\n" + base.FilesHelp,
+		Help: "**Watches files or directories** and emits a message for every change, with `msg.payload` set to the changed path and `msg.event` to the kind of change.\n\nA new file is reported twice: with the event `create`, when it is still empty, and with `write`. To read it, wait for `write`; a large file can come in several of them.\n\nSeveral paths are separated by commas. Subfolders that are created later are not watched.\n\n" + base.FilesHelp,
 		Icon: "eye",
 		Tags: []string{"storage", "watch", "file", "inotify"},
 	})

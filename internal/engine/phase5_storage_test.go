@@ -70,8 +70,10 @@ func TestPhase5_WriteWatchReadRoundTrip(t *testing.T) {
 
 	require.NoError(t, e.InjectMessage(flow.ID, "up", map[string]interface{}{"payload": "hello world"}))
 
-	require.Eventually(t, func() bool { return watchSink.receivedCount() >= 1 }, 2*time.Second, 10*time.Millisecond,
-		"watch node should fire after the file node writes to the watched directory")
+	// The first event is for the new file, which is still empty.
+	require.Eventually(t, func() bool {
+		return watchSink.receivedCount() >= 1 && watchSink.last()["size"] == float64(len("hello world"))
+	}, 2*time.Second, 10*time.Millisecond, "watch node should fire after the file node writes to the watched directory")
 	assert.Equal(t, path, watchSink.last()["filename"])
 
 	require.NoError(t, e.InjectMessage(flow.ID, "readTrigger", map[string]interface{}{}))
