@@ -10,6 +10,8 @@ import (
 	"time"
 
 	mssql "github.com/microsoft/go-mssqldb"
+
+	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
 )
 
 // How a message value is given to the database.
@@ -27,7 +29,7 @@ func (d Dialect) Argument(value any, as string) (any, error) {
 		if value == nil {
 			return nil, nil
 		}
-		t, err := toTime(value)
+		t, err := typedvalue.ToTime(value)
 		if err != nil {
 			return nil, err
 		}
@@ -101,31 +103,6 @@ func jsonText(value any) (any, error) {
 		return nil, fmt.Errorf("cannot be written as JSON: %w", err)
 	}
 	return string(data), nil
-}
-
-var timeLayouts = []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999999", "2006-01-02 15:04:05.999999999Z07:00", "2006-01-02 15:04:05.999999999", "2006-01-02"}
-
-// toTime reads a time. A text without a zone is UTC.
-func toTime(value any) (time.Time, error) {
-	switch v := value.(type) {
-	case time.Time:
-		return v, nil
-	case string:
-		for _, layout := range timeLayouts {
-			if t, err := time.Parse(layout, strings.TrimSpace(v)); err == nil {
-				return t, nil
-			}
-		}
-	case float64:
-		if math.Abs(v) < 1<<53 {
-			return time.UnixMicro(int64(math.Round(v * 1000))), nil
-		}
-	case int64:
-		return time.UnixMilli(v), nil
-	case int:
-		return time.UnixMilli(int64(v)), nil
-	}
-	return time.Time{}, fmt.Errorf("%v is not a time (milliseconds since 1970, or a text like 2026-01-31T12:00:00Z)", value)
 }
 
 // Rows reads all rows as objects. More than most are an error; 0 is no limit.
