@@ -66,6 +66,7 @@ type Node struct {
 	// testing against a self-signed peer, never recommended in production.
 	VerifyServerCert bool
 
+	rt       *registry.NodeRuntime
 	stop     chan struct{}
 	stopOnce sync.Once
 	closed   bool // guarded by watchedMu

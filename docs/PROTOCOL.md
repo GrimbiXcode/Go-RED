@@ -29,6 +29,7 @@ the server log).
 | Method and path | Body | Response | Notes |
 |---|---|---|---|
 | `GET /api/health` | – | `{status, version, flows, deployed, uptimeSeconds}` | liveness; always public |
+| `GET /api/ready` | – | `{status, failedFlows?, health?}` | readiness; always public. `200` `ready`, or `503` `not ready` while a flow whose deploy failed is not running or a critical `health` node has a fault. `failedFlows` (IDs) and `health` (`flow`, `node`, `name`, `healthy`, `critical`, `faults` with `topic`, `text`, `since`) only for logins that may read flows. A single node that could not start does not count |
 | `GET /api/version` | – | `{version, goVersion, os, arch}` | always public |
 | `GET /metrics` | – | Prometheus text format | see *Operations*; guarded by the token like the API |
 | `GET /api/flows` | – | `FlowSummary[]` | every known flow, running or not |
@@ -462,6 +463,41 @@ error, and so is one more than a minute in the future. `msg.aggregate` has
 `result`, `count`, `start` and `end` (UTC); for periods `msg.timestamp` is the
 start. The state is written every ten seconds and when the flow stops.
 
+#### Watching
+
+`watchdog` and `health` keep one state per `msg.topic` (at most 1000) in the
+node's context, in the store named by `store`; `msg.reset` forgets the topic,
+or without one all. Both go by the time a message arrives, and start it anew
+when the flow starts.
+
+A `watchdog` node sends when nothing came for `timeout` seconds (output 1) and
+when messages come again (output 2). With `changes` only another payload
+counts. `msg.payload` is a text, `msg.watchdog` has `event` (`missing`,
+`back`), `missing`, `name`, `topic`, `time`, `seconds` and, if there was one,
+`last`. `topics` limits it to these, which are expected from the start;
+`fromStart: false` waits for the first message of each. Without `topics` and
+before any message came, `topic` is empty.
+
+A `health` node reads true or false (`value`; `meaning` says whether true is
+`healthy` or a `fault`), and is healthy if all its topics are. It sends when
+that changes: `msg.payload` true or false, `msg.health` with `healthy`, `name`
+and `faults`. `timeout` makes silence a fault, `pending` the time before the
+first message. `critical: false` leaves `/api/ready` alone.
+
+A `certificate check` node looks ten seconds after the start, every `every`
+hours and with every message at the certificates of all running `tls-config`
+nodes and of the server (`own`), and at those that `hosts` show.
+
+| Output | Sends |
+|---|---|
+| 1 | a certificate that ends within `within` days or has ended: once for each, again every `repeat` days |
+| 2 | a reported one that is good again |
+| 3 | every certificate with every check, `msg.payload` = days left |
+
+`msg.certificate` has `name`, `kind` (`certificate`, `ca`, `server`, `host`),
+`state` (`ok`, `expiring`, `expired`), `days`, `ends` and, where they apply,
+`flow`, `node` and `host`.
+
 #### Live values
 
 `GET /api/dashboards/{id}/live` is a WebSocket of its own (same
@@ -506,7 +542,7 @@ clients send no `Origin` and are never affected.
 
 `-auth-token` (or `GORED_AUTH_TOKEN`; at least 16 characters of
 `A-Z a-z 0-9 . _ ~ -`) turns authentication on for everything under
-`/api/`, for `/ws` and for `/metrics`; `/api/health`, `/api/version` and
+`/api/`, for `/ws` and for `/metrics`; `/api/health`, `/api/ready`, `/api/version` and
 the editor's static files stay public. Clients present the token as
 
 | Where | How |
@@ -690,7 +726,9 @@ over the limit the answer is `429` with `Retry-After: 1`.
 | `gored_queue_messages`, `gored_queue_bytes` | `flow`, `node` | what waits on disk in a running `queue` node |
 | `gored_queue_oldest_timestamp_seconds` | `flow`, `node` | when the oldest of these messages came, in seconds since the epoch; absent for an empty queue |
 | `gored_http_requests_refused_total` | `flow`, `node`, `type`, `reason` | requests refused before they reached a flow |
-| `gored_certificate_expiry_timestamp_seconds` | `flow`, `node`, `kind` (`certificate`, `ca`) | when the certificates of a running `tls-config` end, in seconds since the epoch; alert on `… - time() < 14 * 86400` |
+| `gored_certificate_expiry_timestamp_seconds` | `flow`, `node`, `kind` (`certificate`, `ca`, `server`) | when the certificates of a running `tls-config` and of the editor's own HTTPS (`server`, without a flow) end, in seconds since the epoch; alert on `… - time() < 14 * 86400` |
+| `gored_ready` | – | what `/api/ready` answers, 1 or 0 |
+| `gored_health_status` | `flow`, `node`, `name`, `critical` | what every running `health` node says, 1 or 0 with a fault |
 | `gored_events_dropped_total` | – | runtime events dropped because the event queue was full |
 | `gored_websocket_clients` | – | connected editor clients |
 | `go_goroutines`, `process_start_time_seconds` | – | process health |
@@ -802,7 +840,7 @@ the file and the secret for a Node-RED export.
 | node `x`, `y` (center) | `position` (top-left, `x - 70`, `y - 15`); the export adds the offset back |
 | `wires[i][j]` | a connection from output port `i` to the target's `input`; port `0` is `output`, a switch's and a function's ports are `"0"`, `"1"`, … |
 | `d: true` | `disabled: true` |
-| a node of a package whose type is also one of Go-RED's own (`counter`, `aggregate`, `alarm`, `queue`) | becomes Go-RED's node; with a warning if it has none of its settings |
+| a node of a package whose type is also one of Go-RED's own (`counter`, `aggregate`, `alarm`, `queue`, `watchdog`, `health`) | becomes Go-RED's node; with a warning if it has none of its settings |
 | config nodes (`mqtt-broker`, `tls-config`, `websocket-listener`, `websocket-client`, `http proxy`, anything without `wires`) | without `z` a [shared config node](#shared-config-nodes); with the `z` of a tab or subflow a node of that flow or subflow, copied into others that reference it (`broker`, `server`, `tls`, `proxy`). The export writes `z` accordingly, and leaves it out for one that several tabs have a copy of. `global-config` (global environment variables) is not imported. `listener`, `auth`, `roles`, `subjectParam` and `schema` of `http in` and `websocket-listener` and the nodes they name are kept in both directions, as are the login profile, repeating and paging of `http request`, which has no login in Node-RED if it used a profile, and `clientCerts` of `tcp in`. **Node-RED ignores them: an endpoint exported to Node-RED is open there, and a `tcp in` accepts clients without a certificate** |
 | `subflow` | a `Subflow` with a fresh id `sf-<uuid>` (`name`, `info` → description, `category`, `color`, `icon`, `env`, `outputLabels` → output labels); its nodes (`z` = the subflow id) become the subflow's nodes; `in[0].wires` become connections from `$in`, `out[k].wires` connections to `$out` port `k` (a wire from the subflow's own id is `$in` → `$out`). A second input and the status output are dropped with a warning |
 | `subflow:<id>` | an instance node of type `subflow:<new id>`; `env` → `config.env`; output ports `"0"`, `"1"`, … |

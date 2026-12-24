@@ -207,7 +207,7 @@ gleichzeitig aktive Instanzen nicht sicher ausschließen; das gehört in die Dok
 | Z2 | Puffer an Ausgängen | Dieselbe Queue als Option in `mqtt out`, `http request` und SQL | P1 | M | Z1 |
 | Z3 | `retry` | Wiederholung mit Backoff und Obergrenze, danach Fehlerausgang | P1 | S | F10 |
 | Z4 | `circuit breaker` | Defektes Ziel schonen und nach Pause testen | P2 | S | – |
-| Z5 | `watchdog` | Meldet, wenn erwartete Nachrichten ausbleiben | P1 | S | – |
+| Z5 ✔ | `watchdog` | Erledigt: meldet je Topic, wenn Nachrichten ausbleiben oder ein Wert sich nicht mehr ändert, und wenn sie wieder kommen; Liste erwarteter Topics, Wiederholung | P1 | S | – |
 | Z6 | `deduplicate` | Wiederholte Nachrichten anhand eines Schlüssels im Zeitfenster verwerfen | P2 | S | F9 |
 | Z7 | `validate` | Nachricht gegen JSON-Schema prüfen, zweiter Ausgang für ungültige | P1 | S | – |
 
@@ -273,8 +273,8 @@ Regelkreise und Sicherheitsfunktionen gehören in die Steuerung, nicht in Go-RED
 |---|---|---|---|
 | B1 ◐ | Laufzeit je Node als Histogramm. Füllstand je Flow und Verluste je Node stehen in `/metrics` | P1 | S |
 | B2 | OpenTelemetry: Spur einer Nachricht durch den Flow, Übergabe an HTTP und MQTT | P2 | M |
-| B3 | `health`-Node und `/api/ready`: Flow meldet sich selbst als gesund oder gestört | P1 | S |
-| B4 | Zertifikate, die bald ablaufen, als Metrik und Ereignis | P1 | S |
+| B3 ✔ | Erledigt: `health`-Node, `/api/ready` und Metriken; ein Flow meldet sich selbst als gesund oder gestört | P1 | S |
+| B4 ✔ | Erledigt: `certificate check` meldet Zertifikate der `tls-config`-Nodes, des Servers und fremder Hosts, bevor sie ablaufen; dazu die Metrik | P1 | S |
 
 ## 6. Bestehende Nodes gezielt erweitern
 
@@ -298,7 +298,7 @@ schon genannt:
 |---|---|---|
 | **1 – Verlässlich** ✔ | F1, F3, F4, F6, F7 und das `join`-Zeitlimit sind erledigt | Hängender Code blockiert nichts dauerhaft; Lasttest ohne unbemerkten Verlust und in Reihenfolge; ohne Zugangsschutz ist der Server nur lokal erreichbar |
 | **2 – Absicherbar** ✔ | F8, H1–H3, H5, H6, H10 und D4 (TLS) sind erledigt | Die vier Endpunkte aus 3.2 laufen in einer Instanz; ein Flow kann die Mindestregel nicht umgehen |
-| **3 – Erste Industrieversion** | Erledigt: Z1, G1, D1, A1, A4, A7. Offen: F10, F11, F15, Reste von F2 und F5, Z2, Z3, Z5, Z7, G5, D2, D4 (Rest), H4, H7, A2, B1, B3, B4, dazu P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
+| **3 – Erste Industrieversion** | Erledigt: Z1, Z5, G1, D1, A1, A4, A7, B3, B4. Offen: F10, F11, F15, Reste von F2 und F5, Z2, Z3, Z7, G5, D2, D4 (Rest), H4, H7, A2, B1, dazu P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
 | **4 – Firmentauglich** | F13, F14, M1–M3, M10, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
 | **5 – Flotte** | M5–M7, M12, M13, übrige P2 | 50 Edge-Instanzen gestaffelt aktualisiert, eine absichtlich fehlerhafte Version rollt zurück |
 

@@ -34,6 +34,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodered"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
 	"github.com/GrimbiXcode/Go-RED/internal/notices"
 	"github.com/GrimbiXcode/Go-RED/internal/points"
 	"github.com/GrimbiXcode/Go-RED/internal/queue"
@@ -47,6 +48,7 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/ask"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/batch"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/catch"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/certcheck"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/change"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/command"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/comment"
@@ -104,11 +106,11 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/tcpout"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/tcprequest"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/template"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/trigger"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/udpin"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/udpout"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/watch"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/watchdog"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/websocketclient"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/websocketin"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/websocketlistener"
@@ -286,6 +288,15 @@ func main() {
 	if err != nil {
 		slog.Error("failed to set up TLS", "err", err)
 		os.Exit(1)
+	}
+	if tlsConfig != nil {
+		tlsconfig.WatchServer(func() (time.Time, error) {
+			cert, err := tlsConfig.GetCertificate(nil)
+			if err != nil {
+				return time.Time{}, err
+			}
+			return cert.Leaf.NotAfter, nil
+		})
 	}
 	server := &http.Server{
 		TLSConfig: tlsConfig,
@@ -559,6 +570,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 		mux.HandleFunc(pattern, h)
 	}
 	handle("GET /api/health", s.handleHealth)
+	handle("GET /api/ready", s.handleReady)
 	handle("GET /api/version", s.handleVersion)
 	handle("GET /metrics", s.handleMetrics)
 	handle("GET /api/flows", s.handleGetFlows)

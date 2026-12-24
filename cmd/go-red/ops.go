@@ -6,10 +6,12 @@ import (
 	"net/http"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/health"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/queuenode"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
@@ -23,6 +25,55 @@ func (s *server) handleVersion(w http.ResponseWriter, r *http.Request) {
 		"os":        runtime.GOOS,
 		"arch":      runtime.GOARCH,
 	})
+}
+
+// readiness is the answer of GET /api/ready. FailedFlows and Health are only
+// for those who may read the flows.
+type readiness struct {
+	Status string `json:"status"` // "ready" or "not ready"
+	// FailedFlows are the IDs of flows that should run but could not start.
+	FailedFlows []string       `json:"failedFlows,omitempty"`
+	Health      []healthReport `json:"health,omitempty"`
+}
+
+type healthReport struct {
+	Flow     string         `json:"flow"`
+	Node     string         `json:"node"`
+	Name     string         `json:"name,omitempty"`
+	Healthy  bool           `json:"healthy"`
+	Critical bool           `json:"critical"`
+	Faults   []health.Fault `json:"faults,omitempty"`
+}
+
+// ready says whether this server does its work: every flow that should run
+// does, and no critical health node has a fault.
+func (s *server) ready(reports []health.Report) bool {
+	if s.engine.FlowCounts()[engine.FlowStatusError] > 0 {
+		return false
+	}
+	return !slices.ContainsFunc(reports, func(r health.Report) bool { return r.Critical && len(r.Faults) > 0 })
+}
+
+// handleReady answers GET /api/ready, 200 or 503. Anyone may ask, since
+// probes have no login.
+func (s *server) handleReady(w http.ResponseWriter, r *http.Request) {
+	reports := health.Reports()
+	answer, status := readiness{Status: "ready"}, http.StatusOK
+	if !s.ready(reports) {
+		answer.Status, status = "not ready", http.StatusServiceUnavailable
+	}
+	if s.auth.mayRead(r) {
+		for _, flow := range s.engine.GetAllFlows() {
+			if flow.Status == engine.FlowStatusError {
+				answer.FailedFlows = append(answer.FailedFlows, flow.ID)
+			}
+		}
+		for _, h := range reports {
+			answer.Health = append(answer.Health, healthReport{Flow: h.FlowID, Node: h.NodeID, Name: h.Name, Healthy: len(h.Faults) == 0, Critical: h.Critical, Faults: h.Faults})
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, status, answer)
 }
 
 // handleMetrics answers GET /metrics in the Prometheus text exposition
@@ -44,6 +95,20 @@ func (s *server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	counts := s.engine.FlowCounts()
 	for _, status := range []engine.FlowStatus{engine.FlowStatusActive, engine.FlowStatusInactive, engine.FlowStatusError} {
 		fmt.Fprintf(&b, "gored_flows{status=%s} %d\n", quoteLabel(statusLabel(status)), counts[status])
+	}
+
+	bit := func(b bool) int {
+		if b {
+			return 1
+		}
+		return 0
+	}
+	reports := health.Reports()
+	header("gored_ready", "What /api/ready answers: 1 if every flow that should run does and no critical health node has a fault.", "gauge")
+	fmt.Fprintf(&b, "gored_ready %d\n", bit(s.ready(reports)))
+	header("gored_health_status", "What every running health node says, 1 or 0 with a fault.", "gauge")
+	for _, h := range reports {
+		fmt.Fprintf(&b, "gored_health_status{flow=%s,node=%s,name=%s,critical=%s} %d\n", quoteLabel(h.FlowID), quoteLabel(h.NodeID), quoteLabel(h.Name), quoteLabel(strconv.FormatBool(h.Critical)), bit(len(h.Faults) == 0))
 	}
 
 	stats := s.engine.NodeStats()
@@ -92,7 +157,7 @@ func (s *server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(&b, "gored_http_requests_refused_total{flow=%s,node=%s,type=%s,reason=%s} %d\n", quoteLabel(r.FlowID), quoteLabel(r.NodeID), quoteLabel(r.NodeType), quoteLabel(string(r.Reason)), r.Count)
 	}
 
-	header("gored_certificate_expiry_timestamp_seconds", "When the certificates of running tls-config nodes end, since unix epoch in seconds.", "gauge")
+	header("gored_certificate_expiry_timestamp_seconds", "When the certificates of running tls-config nodes and of the server (kind server) end, since unix epoch in seconds.", "gauge")
 	for _, c := range tlsconfig.Expiries() {
 		fmt.Fprintf(&b, "gored_certificate_expiry_timestamp_seconds{flow=%s,node=%s,kind=%s} %d\n", quoteLabel(c.FlowID), quoteLabel(c.NodeID), quoteLabel(c.Kind), c.Ends.Unix())
 	}

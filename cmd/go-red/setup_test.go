@@ -79,6 +79,7 @@ func TestLockedServerOpensWithTheCode(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, serve(h, request(http.MethodGet, path, nil)).Code, path)
 	}
 	assert.Equal(t, http.StatusOK, serve(h, request(http.MethodGet, "/api/health", nil)).Code)
+	assert.JSONEq(t, `{"status":"ready"}`, serve(h, request(http.MethodGet, "/api/ready", nil)).Body.String())
 
 	create := func(code, name, password string) (int, map[string]any) {
 		w := do(t, h, http.MethodPost, "/auth/setup", dto.SetupRequest{Code: code, Username: name, Password: password})
