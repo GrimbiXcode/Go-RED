@@ -366,6 +366,11 @@ func TestFlowEngineLoadAllFlows(t *testing.T) {
 		broken.Status = FlowStatusActive // no nodes: fails validation on deploy
 		sm.SaveFlow(broken)
 
+		failed := NewFlow("had-failed", "Had Failed")
+		failed.Nodes["node-1"] = &Node{ID: "node-1", Type: "debug"}
+		failed.Status = FlowStatusError // the reason is gone now
+		sm.SaveFlow(failed)
+
 		engine := createTestEngine()
 		engine.SetFlowStore(sm)
 		engine.Start()
@@ -373,7 +378,8 @@ func TestFlowEngineLoadAllFlows(t *testing.T) {
 
 		require.NoError(t, engine.LoadAllFlows())
 
-		assert.Len(t, engine.GetAllFlows(), 3, "every persisted flow is known")
+		assert.Len(t, engine.GetAllFlows(), 4, "every persisted flow is known")
+		assert.True(t, engine.IsDeployed("had-failed"))
 		assert.True(t, engine.IsDeployed("was-running"))
 		assert.False(t, engine.IsDeployed("was-idle"))
 		assert.False(t, engine.IsDeployed("was-broken"))
