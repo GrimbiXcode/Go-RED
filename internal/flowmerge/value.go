@@ -103,20 +103,20 @@ func canonical(number string) string {
 	if digits == "" {
 		return "0"
 	}
-	exp := 0
+	exp := int64(0) // int has 32 bits on small devices
 	if exponent != "" {
 		var err error
-		if exp, err = strconv.Atoi(exponent); err != nil || exp > 1<<40 || exp < -1<<40 {
+		if exp, err = strconv.ParseInt(exponent, 10, 64); err != nil || exp > 1<<40 || exp < -1<<40 {
 			return number
 		}
 	}
-	exp -= len(fraction)
+	exp -= int64(len(fraction))
 	trimmed := strings.TrimRight(digits, "0")
-	exp += len(digits) - len(trimmed)
+	exp += int64(len(digits) - len(trimmed))
 	if negative {
 		trimmed = "-" + trimmed
 	}
-	return trimmed + "e" + strconv.Itoa(exp)
+	return trimmed + "e" + strconv.FormatInt(exp, 10)
 }
 
 // file is one version of a file. root is its content if that has the shape
