@@ -60,6 +60,8 @@ type Publication struct {
 	Retain  bool
 	// Properties is nil if there are none; MQTT 3.1.1 does not send them.
 	Properties *Properties
+	// AtOnce makes Publish fail without a connection instead of waiting for it.
+	AtOnce bool
 }
 
 // Message is a Publication from the broker. Its receiver calls either Ack or

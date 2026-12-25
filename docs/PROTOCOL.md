@@ -731,7 +731,7 @@ over the limit the answer is `429` with `Retry-After: 1`.
 | `gored_node_dropped_total` | `flow`, `node`, `type` | messages lost at that node: the flow was full, or it was replaced |
 | `gored_flow_queued_messages` | `flow` | messages waiting in a running flow |
 | `gored_messages_dropped_total` | – | all lost messages since the server started, also those discarded when a flow stopped |
-| `gored_queue_messages`, `gored_queue_bytes` | `flow`, `node` | what waits on disk in a running `queue` node |
+| `gored_queue_messages`, `gored_queue_bytes` | `flow`, `node` | what waits on disk in a running `queue` node or in the buffer of a node |
 | `gored_queue_oldest_timestamp_seconds` | `flow`, `node` | when the oldest of these messages came, in seconds since the epoch; absent for an empty queue |
 | `gored_failed_messages` | `flow` | failed messages that wait for somebody, for flows that keep them |
 | `gored_http_requests_refused_total` | `flow`, `node`, `type`, `reason` | requests refused before they reached a flow |
@@ -1097,7 +1097,7 @@ if their TLS settings are the same.
   `insecureSkipVerify`.
 - `mqtt out` publishes only over an open connection. It waits up to 10 seconds
   for one, counted from its loss, and then fails; a message that failed this
-  way was not sent and is not sent later.
+  way was not sent and is not sent later, unless the node has a buffer.
 - With `cleanSession` off and a `clientId` the broker keeps the session: a stop
   ends no subscription, and a message is acknowledged only when a flow has it
   or is through with it (`confirm` of `mqtt in`: `taken`, `next`, `nodes` with
@@ -1372,6 +1372,41 @@ as lost. `msg.reset = true` empties the queue.
   messages stay for seven days. Undeploying a flow keeps them.
 - A damaged file is moved to `quarantine/`, and the queues start empty.
 
+### Buffer of an output node
+
+`mqtt out`, `http request`, `sql query` and `sql insert` can keep their messages
+the same way, without a `queue` node, in the same file:
+
+| Property | Default | Meaning |
+|---|---|---|
+| `buffer` | `false` | store every message first, and delete it when the node has completed it. `mqtt out` needs QoS 1 or 2 for it |
+| `bufferParallel` | 1 | `http request` only: messages under way at a time (up to 100); only 1 keeps the order |
+| `bufferAttempts` | 0 | failures until a message is given up, 0: never |
+| `bufferMaxAgeMs` | 0 | age at which a message is given up, 0: never |
+| `bufferMessages`, `bufferMB` | 100000, 100 | size of the buffer |
+| `bufferFull` | `reject` | as `full` of `queue` |
+
+- The buffer is part of its node: status, metrics, errors and failed messages
+  have the ID of the node. `complete` nodes hear of a message when it was sent.
+  A `queue`, `retry` or `mqtt in` that waits for this node is through with a
+  message as soon as the buffer has stored it.
+- After a failure the message is repeated with a growing pause and those behind
+  it wait, so none overtakes it. Each failed attempt reaches `catch` nodes.
+- A message at fault itself is given up at once: no topic or one with a
+  wildcard, a value the node cannot send, an address from the message that is
+  none, with `senderr` an HTTP status that no repetition changes (4xx except 401,
+  403, 407, 408, 421, 423, 425 and 429), a row the database will not take (a
+  duplicate key, a missing or unfit value), with MQTT 5 a message the broker
+  finds malformed or too large. A mistake in the settings of the node is not the
+  message's fault: the messages wait until it is repaired.
+- MQTT 3.1.1 has no refusals. A broker that ends the connection because of a
+  message gets it again and again; `bufferAttempts` limits that.
+- `http request` without `senderr` hands answers such as 404 on as before. With
+  the buffer, 401, 403, 407, 408, 421, 423, 425, 429 and 5xx are failures, too.
+- What is given up counts as failed at the node, for `catch` and the failed
+  messages of the flow.
+- Without `buffer`, or without the node, what is left stays for seven days.
+
 ## Failed messages
 
 With `Flow.config.keepFailed` the server stores the messages on which nodes of
@@ -1385,8 +1420,8 @@ case it comes back.
   Messages that were lost (a full flow, waiting when it stopped) are not
   failures; they are only counted. What a node was working on when the flow
   stopped has failed, if the node gave up because of that.
-- What a `queue` or `retry` node sends again is not stored, only what it gives
-  up: by `queue` if its second output is not wired and a node failed on the
+- What a `queue`, a buffer or a `retry` node sends again is not stored, only what
+  it gives up: by `queue` if its second output is not wired and a node failed on the
   last attempt, by `retry` as its own failure.
 - Sent again, a message goes to the node that failed, whose current settings
   count. It is deleted when that node is through with it. If the node fails

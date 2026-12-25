@@ -42,6 +42,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpclient"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
@@ -119,6 +120,9 @@ type Node struct {
 	PageStart, MaxPages                int
 	// PageEach sends every page as a part of a sequence.
 	PageEach bool
+
+	// buffered is set if there is a buffer in front (base.Buffer).
+	buffered bool
 }
 
 // Start implements registry.Starter: a fixed URL flows may not connect to
@@ -165,11 +169,14 @@ func (n *Node) request(ctx context.Context, msg registry.Msg, out registry.Outpu
 	}
 	urlStr, _ := rawURL.(string)
 	if urlStr == "" {
-		return errors.New("url is empty")
+		return n.fault(errors.New("url is empty"))
 	}
 	address, err := url.Parse(urlStr)
 	if err != nil {
-		return err
+		return n.fault(err)
+	}
+	if address.Scheme != "http" && address.Scheme != "https" || address.Host == "" {
+		return n.fault(fmt.Errorf("%q is not the address of a web server: it starts with http:// or https://", urlStr))
 	}
 	c := &call{node: n, method: n.Method, timeout: n.timeout()}
 	if c.method == "" {
@@ -177,7 +184,7 @@ func (n *Node) request(ctx context.Context, msg registry.Msg, out registry.Outpu
 	}
 	if c.method != http.MethodGet && c.method != http.MethodHead {
 		if c.body, err = requestBodyBytes(msg["payload"]); err != nil {
-			return err
+			return registry.Permanent(err)
 		}
 	}
 
@@ -212,11 +219,18 @@ func (n *Node) request(ctx context.Context, msg registry.Msg, out registry.Outpu
 		address = withParameter(address, n.PageParameter, strconv.Itoa(n.PageStart))
 	}
 	got, err := c.send(ctx, address)
+	if errors.Is(err, hostguard.ErrTargetNotReleased) {
+		return n.fault(err)
+	}
 	if err != nil {
 		return err
 	}
-	if n.FailOnStatus && (got.status < 200 || got.status > 299) {
-		return fmt.Errorf("the server answered %d %s", got.status, http.StatusText(got.status))
+	if later := n.buffered && mayWorkLater(got.status); later || n.FailOnStatus && (got.status < 200 || got.status > 299) {
+		err := fmt.Errorf("the server answered %d %s", got.status, http.StatusText(got.status))
+		if !later {
+			err = registry.Permanent(err)
+		}
+		return err
 	}
 	// A refusal has no pages; the flow sees it as without paging.
 	if n.paged() && got.status < 300 {
@@ -232,6 +246,15 @@ func (n *Node) request(ctx context.Context, msg registry.Msg, out registry.Outpu
 	msg["payload"] = payload
 	out.Send(0, msg)
 	return nil
+}
+
+// fault marks an error about the address as the message's fault if it comes
+// from there.
+func (n *Node) fault(err error) error {
+	if n.Url.Type == typedvalue.TypeString {
+		return err
+	}
+	return registry.Permanent(err)
 }
 
 func requestBodyBytes(payload interface{}) ([]byte, error) {
@@ -331,6 +354,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Password, _ = config["password"].(string)
 	c := base.Config(config)
 	n.Login = c.String("login", "")
+	n.buffered = c.Buffered()
 	n.Retries, n.RetryDelayMs, n.RetryAll = c.Int("retries", 0), c.Int64("retryDelayMs", 0), c.Bool("retryAll", false)
 	n.FailOnStatus = c.Bool("senderr", false)
 	n.Return = c.String("ret", ReturnAuto)
@@ -357,7 +381,8 @@ func init() {
 		Outputs: []registry.Port{
 			{ID: "output", Name: "Output", Description: "payload=response body, statusCode, headers", Required: true},
 		},
-		ConfigSchema: registry.Schema{
+		Buffer: base.Buffer(nil),
+		ConfigSchema: base.AddBuffer(registry.Schema{
 			Properties: map[string]registry.Property{
 				"method": {
 					Type:    "string",
@@ -497,8 +522,8 @@ func init() {
 					VisibleWhen: pages, Description: "More are an error"},
 			},
 			Required: []string{"url"},
-		},
-		Help: "**Sends an HTTP request** and emits the response: `msg.payload` is the body (parsed if it is JSON, a buffer if it is neither that nor text, or as you choose), `msg.statusCode` and `msg.headers` the rest. `msg.payload` of the incoming message is sent as the request body for POST/PUT/PATCH.\n\n**Authentication.** A *shared login profile* (`http-login`) offers API keys and OAuth 2.0, and is entered once for many nodes. *Digest* answers the challenge of the server, *Bearer token* sends the token. No login follows a redirect to another server.\n\n**Repeat on failure.** Repeated are requests that did not get through or were answered with 408, 429, 502, 503 or 504; if the server says how long to wait (`Retry-After`), that counts. A longer wait than a minute is not made. POST and PATCH are repeated only if the server certainly did not carry them out, unless you allow more. The timeout is for each try.\n\n**Pages.** Follows a list over several pages: `msg.payload` is one list with everything, `msg.pages` how many there were. *One message per page* suits long lists; the messages have `msg.parts`, and a `join` node knows when all are there. If a page is missing, the message ends as an error and never as a list that only looks complete. All pages together may take ten minutes.\n\nA chosen TLS configuration decides itself whether the certificate is checked; accept any certificate only for tests.\n\n" + base.NetworkHelp,
+		}, 25, true),
+		Help: "**Sends an HTTP request** and emits the response: `msg.payload` is the body (parsed if it is JSON, a buffer if it is neither that nor text, or as you choose), `msg.statusCode` and `msg.headers` the rest. `msg.payload` of the incoming message is sent as the request body for POST/PUT/PATCH.\n\n**Authentication.** A *shared login profile* (`http-login`) offers API keys and OAuth 2.0, and is entered once for many nodes. *Digest* answers the challenge of the server, *Bearer token* sends the token. No login follows a redirect to another server.\n\n**Repeat on failure.** Repeated are requests that did not get through or were answered with 408, 429, 502, 503 or 504; if the server says how long to wait (`Retry-After`), that counts. A longer wait than a minute is not made. POST and PATCH are repeated only if the server certainly did not carry them out, unless you allow more. The timeout is for each try.\n\n**Pages.** Follows a list over several pages: `msg.payload` is one list with everything, `msg.pages` how many there were. *One message per page* suits long lists; the messages have `msg.parts`, and a `join` node knows when all are there. If a page is missing, the message ends as an error and never as a list that only looks complete. All pages together may take ten minutes.\n\n" + base.BufferHelp + "With the buffer, answers that may be better later count as not sent, whatever is set above: 401, 403, 407, 408, 421, 423, 425, 429 and all from 500 on. The others go on, or are an error of the message if *An answer other than 2xx is an error* is on. If the addresses come from messages, limit the attempts, so that one bad address does not hold up the rest.\n\nA chosen TLS configuration decides itself whether the certificate is checked; accept any certificate only for tests.\n\n" + base.NetworkHelp,
 		Icon: "globe",
 		Tags: []string{"network", "http", "request", "client"},
 	})

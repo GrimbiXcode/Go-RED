@@ -252,3 +252,39 @@ func TestLoginStaysWithItsServer(t *testing.T) {
 	require.Error(t, err)
 	assert.False(t, strings.Contains(err.Error(), "geheim"), err)
 }
+
+func TestBuffer_TellsWhichAnswersAreWorthAnotherTry(t *testing.T) {
+	ask := func(status int, config map[string]any, msg registry.Msg) (registry.Msg, error) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+		defer srv.Close()
+		config["buffer"] = true
+		return nodetest.Single(t, context.Background(), configured(t, srv.URL, config), msg)
+	}
+	for _, status := range []int{401, 403, 408, 429, 500, 503} {
+		_, err := ask(status, map[string]any{}, registry.Msg{})
+		require.Error(t, err, status)
+		assert.False(t, registry.IsPermanent(err), status)
+	}
+	for _, status := range []int{200, 400, 404, 422} {
+		out, err := ask(status, map[string]any{}, registry.Msg{})
+		require.NoError(t, err)
+		assert.Equal(t, float64(status), out["statusCode"])
+	}
+	_, err := ask(422, map[string]any{"senderr": true}, registry.Msg{})
+	assert.True(t, registry.IsPermanent(err))
+	_, err = ask(200, map[string]any{"method": "POST"}, registry.Msg{"payload": func() {}})
+	assert.True(t, registry.IsPermanent(err))
+}
+
+func TestBuffer_ABadAddressIsTheFaultOfWhoeverSetIt(t *testing.T) {
+	for _, address := range []any{nil, "", "plant/api", "ftp://plant/x", "http://", "http://a b"} {
+		n := &Node{}
+		require.NoError(t, n.SetConfig(map[string]any{"url": map[string]any{"type": "msg", "path": "url", "value": "url"}, "buffer": true}))
+		_, err := nodetest.Single(t, context.Background(), n, registry.Msg{"url": address})
+		require.Error(t, err)
+		assert.True(t, registry.IsPermanent(err), "%v: %v", address, err)
+	}
+	_, err := nodetest.Single(t, context.Background(), configured(t, "plant/api", map[string]any{"buffer": true}), registry.Msg{})
+	require.Error(t, err)
+	assert.False(t, registry.IsPermanent(err), "the messages wait until the node is repaired")
+}

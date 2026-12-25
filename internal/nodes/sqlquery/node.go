@@ -4,6 +4,7 @@
 package sqlquery
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -55,7 +56,7 @@ func (n *Node) SetConfig(config map[string]any) error {
 			return fmt.Errorf("sql query: there are two parameters with the name %q", name)
 		}
 		p := parameter{value: base.ParseValue(fields["value"]), as: base.Config(fields).String("as", sqldb.AsIs)}
-		if err := p.value.Validate(); err != nil {
+		if err := cmp.Or(p.value.Validate(), sqldb.CheckAs(p.as)); err != nil {
 			return fmt.Errorf("sql query: parameter %s: %w", name, err)
 		}
 		n.parameters[name] = p
@@ -107,7 +108,7 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 	}
 	args, err := n.arguments(ctx, db.Dialect(), st, msg)
 	if err != nil {
-		return fmt.Errorf("sql query: %w", err)
+		return registry.Permanent(fmt.Errorf("sql query: %w", err))
 	}
 	limited, cancel := context.WithTimeout(ctx, n.timeout)
 	defer cancel()
@@ -121,7 +122,7 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 	}
 	n.reporter.Report(rt, text, err, sqlconnection.Short(err))
 	if err != nil {
-		return fmt.Errorf("sql query: %w", err)
+		return sqldb.Marked(fmt.Errorf("sql query: %w", err))
 	}
 	msg["payload"] = rows
 	delete(msg, "changed")
@@ -209,7 +210,8 @@ func init() {
 		Tags:        []string{"sql", "database", "select", "postgres", "timescaledb", "mysql", "mariadb", "mssql", "sqlite"},
 		Inputs:      []registry.Port{{ID: "input", Name: "Input", Description: "Message that runs the statement", Required: true}},
 		Outputs:     []registry.Port{{ID: "output", Name: "Output", Description: "The message with the rows in msg.payload"}},
-		ConfigSchema: registry.Schema{
+		Buffer:      base.Buffer(func(base.Config) int { return 1 }),
+		ConfigSchema: base.AddBuffer(registry.Schema{
 			Properties: map[string]registry.Property{
 				"database": sqlconnection.Property(1),
 				"sql": {Type: "string", Default: "", Label: "Statement", Order: 2, Widget: registry.WidgetCode, Language: "text",
@@ -226,7 +228,7 @@ func init() {
 				"timeoutMs": {Type: "number", Default: float64(30000), Min: base.FloatPtr(1), Label: "Time limit", Order: 5, Widget: registry.WidgetDuration, Unit: "ms"},
 			},
 			Required: []string{"database", "sql"},
-		},
+		}, 6, false),
 		Help: "**Runs a SQL statement** and puts the rows into `msg.payload`, an array of objects. A statement that changes rows gives an empty array, and `msg.changed` is their number.\n\n" +
 			"**Values are parameters**, written as `:name` for every database. A name is looked up in the list of the node, then in `msg.params`, then in `msg.payload`. The statement itself never comes from a message: that is how strangers get their SQL into a database.\n\n" +
 			"- Objects and arrays are passed as JSON.\n" +
@@ -234,7 +236,7 @@ func init() {
 			"- PostgreSQL may need the type of a parameter: `:since::timestamptz`.\n\n" +
 			"Times in the result are texts like `2026-01-31T12:00:00Z`; columns without a zone have no `Z`. Decimal numbers arrive as numbers: cast them to text if every digit counts.\n\n" +
 			"SQL Server can run several statements at once: the first result counts, an error in any of them fails the message.\n\n" +
-			"A failed statement is not repeated by itself. To store many readings use `sql insert`.",
+			"A failed statement is not repeated by itself. To store many readings use `sql insert`.\n\n" + base.BufferHelp,
 	})
 	if err != nil {
 		panic(err)

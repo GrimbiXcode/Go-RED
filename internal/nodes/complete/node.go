@@ -68,7 +68,7 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 	}
 
 	rt.OnComplete(func(evt registry.NodeCompleteEvent) {
-		if evt.NodeID == rt.NodeID || !n.inScope(evt.NodeID) {
+		if evt.Stored || evt.NodeID == rt.NodeID || !n.inScope(evt.NodeID) {
 			return
 		}
 		msg := registry.CloneMsg(evt.Msg)

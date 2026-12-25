@@ -18,7 +18,7 @@ func track(t *testing.T, nodes ...func(context.Context, registry.Msg, registry.O
 	told := make(chan error, 10)
 	e := schedEngine(t, 10, nil, func(ctx context.Context, _ registry.Output) {
 		rt, _ := registry.RuntimeFromContext(ctx)
-		if err := rt.SendTracked(ctx, 0, registry.Msg{}, registry.Kept, func(err error) { told <- err }); err != nil {
+		if err := rt.SendTracked(ctx, 0, registry.Msg{}, registry.Tracking{OnFailure: registry.Kept.Always(), Done: func(err error) { told <- err }}); err != nil {
 			told <- err
 		}
 	}, nodes...)
@@ -73,7 +73,7 @@ func TestSendTracked_TellsOfEveryMessageThatIsStopped(t *testing.T) {
 			}, func(ctx context.Context, _ registry.Output) {
 				rt, _ := registry.RuntimeFromContext(ctx)
 				for range 5 {
-					assert.NoError(t, rt.SendTracked(ctx, 0, registry.Msg{}, registry.Kept, func(err error) { told <- err }))
+					assert.NoError(t, rt.SendTracked(ctx, 0, registry.Msg{}, registry.Tracking{OnFailure: registry.Kept.Always(), Done: func(err error) { told <- err }}))
 				}
 				started <- struct{}{}
 			}, func(ctx context.Context, _ registry.Msg, _ registry.Output) error { <-ctx.Done(); return ctx.Err() })
@@ -99,7 +99,7 @@ func TestSendTracked_WaitsForEveryTarget(t *testing.T) {
 		rt, _ := registry.RuntimeFromContext(ctx)
 		assert.True(t, rt.Wired(0))
 		assert.False(t, rt.Wired(1))
-		assert.NoError(t, rt.SendTracked(ctx, 0, registry.Msg{}, registry.Kept, func(err error) { told <- err }))
+		assert.NoError(t, rt.SendTracked(ctx, 0, registry.Msg{}, registry.Tracking{OnFailure: registry.Kept.Always(), Done: func(err error) { told <- err }}))
 	}, func(context.Context, registry.Msg, registry.Output) error { return broken },
 		func(ctx context.Context, _ registry.Msg, _ registry.Output) error {
 			select {
@@ -129,7 +129,7 @@ func TestSendTracked_FollowsAReplacedNode(t *testing.T) {
 	<-first
 	fr := runtimeOf(e, "f")
 	done := make(chan error, 1)
-	require.NoError(t, runtimeOf(e, "f").nodes()["src"].sendTracked(fr.ctx, 0, registry.Msg{}, registry.Kept, func(err error) { done <- err }))
+	require.NoError(t, runtimeOf(e, "f").nodes()["src"].sendTracked(fr.ctx, 0, registry.Msg{}, registry.Tracking{OnFailure: registry.Kept.Always(), Done: func(err error) { done <- err }}))
 	_, err := e.UpdateFlow("f", func(f *Flow) error { f.Nodes["n1"].Config["x"] = 1.0; return nil })
 	require.NoError(t, err)
 	go func() { assert.NoError(t, e.DeployFlowMode("f", DeployNodes)) }()

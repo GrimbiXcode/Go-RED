@@ -97,6 +97,12 @@ type NodeMetadata struct {
 	// DefaultName is the canvas label of a node that has no name; Name is
 	// used when it is empty.
 	DefaultName string `json:"defaultName,omitempty"`
+	// Buffer is set if nodes of the type can have a buffer, a queue on disk in
+	// front of them. It returns the configuration of the queue node for a node
+	// with this configuration, nil for a node without a buffer. Such a node
+	// fails for as long as the other side cannot take a message, and marks
+	// errors that are the message's fault with Permanent. See nodes/base.
+	Buffer func(config map[string]any) map[string]any `json:"-"`
 	// Blocked says that this server does not run the type (Block). Nodes of
 	// it stay in their flows and do nothing.
 	Blocked bool `json:"blocked,omitempty"`

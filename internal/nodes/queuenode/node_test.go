@@ -160,13 +160,13 @@ func run(t *testing.T, s *store, config map[string]any) *flow {
 			f.warned = append(f.warned, fmt.Sprint(d.Payload))
 			f.mu.Unlock()
 		},
-		SendTracked: func(ctx context.Context, port int, msg registry.Msg, _ registry.Handling, done func(error)) error {
+		SendTracked: func(ctx context.Context, port int, msg registry.Msg, tr registry.Tracking) error {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			if !f.wired[port] {
 				return registry.ErrNotWired
 			}
-			f.out <- sent{msg, done}
+			f.out <- sent{msg, tr.Done}
 			return nil
 		},
 	})

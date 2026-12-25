@@ -328,8 +328,16 @@ func (e *FlowEngine) NodeStats() []NodeStats {
 
 	var out []NodeStats
 	for _, fr := range flows {
-		for id, inst := range fr.nodes() {
-			out = append(out, NodeStats{FlowID: fr.id, NodeID: id, NodeType: inst.typ, Messages: inst.messages.Load(), Errors: inst.errors.Load(), Dropped: inst.dropped.Load()})
+		nodes := fr.nodes()
+		for id, inst := range nodes {
+			if inst.isBuffer() {
+				continue
+			}
+			m := NodeMetrics{}.plus(inst)
+			if buffer := nodes[id+bufferSuffix]; buffer != nil {
+				m = m.plus(buffer)
+			}
+			out = append(out, NodeStats{FlowID: fr.id, NodeID: id, NodeType: inst.typ, Messages: m.Messages, Errors: m.Errors, Dropped: m.Dropped})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {

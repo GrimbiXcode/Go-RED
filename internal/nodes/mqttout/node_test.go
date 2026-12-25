@@ -106,3 +106,27 @@ func TestNode_Receive_Errors(t *testing.T) {
 		assert.Nil(t, msg, name)
 	}
 }
+
+func TestNode_Buffer(t *testing.T) {
+	assert.ErrorContains(t, (&Node{}).SetConfig(map[string]any{"broker": "b1", "buffer": true}), "QoS 1 or 2")
+	send := func(topic string, msg registry.Msg, broker *fakeBroker) error {
+		n := &Node{}
+		require.NoError(t, n.SetConfig(map[string]any{"broker": "b1", "topic": topic, "qos": 1.0, "buffer": true}))
+		_, err := nodetest.Single(t, runtimeWithBroker(broker), n, msg)
+		return err
+	}
+	broker := &fakeBroker{}
+	require.NoError(t, send("t", registry.Msg{}, broker))
+	assert.True(t, broker.got.AtOnce, "the buffer waits, not the node")
+	for name, msg := range map[string]registry.Msg{
+		"no topic": {}, "wildcard": {"topic": "a/#"}, "zero": {"topic": "a\x00"}, "payload": {"topic": "a", "payload": func() {}}, "property": {"topic": "a", "messageExpiryInterval": "soon"},
+	} {
+		err := send("", msg, &fakeBroker{})
+		require.Error(t, err, name)
+		assert.True(t, registry.IsPermanent(err), name)
+	}
+	for _, err := range []error{send("a/+", registry.Msg{}, &fakeBroker{}), send("t", registry.Msg{}, &fakeBroker{err: mqttbroker.ErrNotConnected})} {
+		require.Error(t, err)
+		assert.False(t, registry.IsPermanent(err), err)
+	}
+}

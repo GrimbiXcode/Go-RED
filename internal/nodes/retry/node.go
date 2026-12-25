@@ -157,13 +157,13 @@ func (n *Node) nextLocked(h *held) registry.Msg {
 // send hands an attempt on. The node reports a failure itself if it is the
 // last, so nobody else has to (registry.Quiet).
 func (n *Node) send(id int64, attempt int, msg registry.Msg) {
-	err := n.rt.ForwardTracked(0, msg, registry.Quiet, func(err error) {
+	err := n.rt.ForwardTracked(0, msg, registry.Tracking{OnFailure: registry.Quiet.Always(), Done: func(err error) {
 		if err != nil {
 			n.failed(id, attempt, err)
 		} else if n.Confirm != ConfirmNodes {
 			n.succeeded(id)
 		}
-	})
+	}})
 	if err != nil {
 		n.failed(id, attempt, err)
 	}

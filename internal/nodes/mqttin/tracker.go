@@ -84,13 +84,13 @@ func (t *tracker) send(ctx context.Context, inbox *base.Inbox, msg registry.Msg,
 		})
 	}
 	t.mu.Unlock()
-	err := t.rt.SendTracked(ctx, 0, msg, registry.Unhandled, func(err error) {
+	err := t.rt.SendTracked(ctx, 0, msg, registry.Tracking{Done: func(err error) {
 		if err != nil {
 			t.interrupted(id)
 		} else if t.node.Confirm == ConfirmNext {
 			t.done(id, true)
 		}
-	})
+	}})
 	if err == nil {
 		return
 	}

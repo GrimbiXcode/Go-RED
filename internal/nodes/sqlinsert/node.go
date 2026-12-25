@@ -4,6 +4,7 @@
 package sqlinsert
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -46,6 +47,7 @@ type Node struct {
 	batch    int
 	wait     time.Duration
 	timeout  time.Duration
+	buffered bool // there is a buffer in front (base.Buffer)
 	reporter base.Reporter
 
 	full chan struct{} // there are enough rows
@@ -62,6 +64,7 @@ func (n *Node) SetConfig(config map[string]any) error {
 	c := base.Config(config)
 	n.database, n.others = c.String("database", ""), c.Bool("others", true)
 	n.insert = sqldb.Insert{Table: strings.TrimSpace(c.String("table", "")), Conflict: c.String("conflict", sqldb.ConflictError), Keys: base.TrimmedList(c.StringSlice("keys"))}
+	n.buffered = c.Buffered()
 	n.batch, n.wait, n.timeout = c.Int("batch", 1), c.Duration("waitMs", time.Second), c.Duration("timeoutMs", 30*time.Second)
 	n.full, n.named, n.columns = make(chan struct{}, 1), map[string]bool{}, nil
 	switch {
@@ -81,7 +84,7 @@ func (n *Node) SetConfig(config map[string]any) error {
 		if n.named[col.name] {
 			return fmt.Errorf("sql insert: the column %q is there twice", col.name)
 		}
-		if err := col.value.Validate(); err != nil {
+		if err := cmp.Or(col.value.Validate(), sqldb.CheckAs(col.as)); err != nil {
 			return fmt.Errorf("sql insert: column %s: %w", col.name, err)
 		}
 		n.named[col.name] = true
@@ -104,7 +107,7 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 	}
 	rows, err := n.rowsOf(ctx, db.Dialect(), msg)
 	if err != nil {
-		return fmt.Errorf("sql insert: %w", err)
+		return registry.Permanent(fmt.Errorf("sql insert: %w", err))
 	}
 	if n.batch > 1 && len(rows) > 0 {
 		return n.hold(ctx, pending{msg: msg, rows: rows})
@@ -113,7 +116,7 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 		err = n.store(ctx, db, rows)
 		n.report(rt, len(rows), err)
 		if err != nil {
-			return fmt.Errorf("sql insert: %w", err)
+			return sqldb.Marked(fmt.Errorf("sql insert: %w", err))
 		}
 	}
 	out.Send(0, msg)
@@ -300,12 +303,13 @@ func (n *Node) storeBatch(ctx context.Context, db sqldb.Database, rt *registry.N
 		n.report(rt, len(rows), err)
 	}
 	for _, p := range batch {
-		if apart {
+		// With a buffer the messages behind one that comes again must wait.
+		if apart && (err == nil || !n.buffered || sqldb.Refused(err)) {
 			err = n.store(ctx, db, p.rows)
 			n.report(rt, len(p.rows), err)
 		}
 		if err != nil {
-			p.done(fmt.Errorf("sql insert: %w", err))
+			p.done(sqldb.Marked(fmt.Errorf("sql insert: %w", err)))
 			continue
 		}
 		out.Send(0, p.msg)

@@ -39,6 +39,10 @@ const (
 	Quiet
 )
 
+// Always returns a function for Tracking.OnFailure that says h of every
+// failure.
+func (h Handling) Always() func(error) Handling { return func(error) Handling { return h } }
+
 // Handle tells the engine that the handler takes care of the message. It must
 // be called before the handler returns.
 func (e NodeErrorEvent) Handle(h Handling) {
@@ -66,6 +70,9 @@ type NodeCompleteEvent struct {
 	NodeType  string
 	Msg       Msg
 	Timestamp time.Time
+	// Stored means that the node's buffer has the message now; the node is
+	// through with it later, with another event.
+	Stored bool
 }
 
 // EventBus is a thread-safe pub/sub for flow-wide error, status and

@@ -94,7 +94,7 @@ func (e *FlowEngine) redeployNodesLocked(fr *flowRuntime, def *Flow) error {
 		return fmt.Errorf("%w: %v", ErrInvalidFlow, err)
 	}
 	snapshot := def.Clone()
-	g, err := plan(snapshot, nil)
+	g, err := e.plan(snapshot, nil)
 	if err != nil {
 		node, err := errPlan(err)
 		return fmt.Errorf("%w %s: %v", ErrNodeInit, node, err)
@@ -115,7 +115,7 @@ func (e *FlowEngine) redeployNodesLocked(fr *flowRuntime, def *Flow) error {
 	}
 	sw.retire(e.stopTimeout())
 	shared.apply()
-	nodes, flows := contextIDs(snapshot, nil)
+	nodes, flows := e.contextIDs(snapshot, nil)
 	e.cleanContexts(fr.id, nodes, flows)
 	sw.install()
 	if shared != nil {
@@ -161,7 +161,7 @@ func (fr *flowRuntime) prepareSwap(snapshot *Flow, g planned, changed map[string
 		inst, err := fr.newInstance(snapshot, spec)
 		if err != nil {
 			sw.abandon()
-			return nil, &initError{spec.id, err}
+			return nil, &initError{ownerOf(spec.id), err}
 		}
 		sw.next[spec.id], sw.fresh[spec.id] = inst, inst
 	}
@@ -215,7 +215,7 @@ func (sw *nodeSwap) install() {
 	}
 	var removed int
 	for _, inst := range sw.gone {
-		fr.engine.clearNodeStatusOf(fr.id, inst.id)
+		fr.engine.clearNodeStatusOf(fr.id, inst.shown)
 		next, kept := sw.next[inst.id]
 		if !kept {
 			removed++
@@ -246,8 +246,8 @@ func changedNodes(old, next *Flow, specs []nodeSpec, running map[string]*nodeIns
 	changed := map[string]bool{}
 	for i := range specs {
 		id := specs[i].id
-		o, wasThere := old.Nodes[id]
-		n := next.Nodes[id]
+		o, wasThere := old.Nodes[ownerOf(id)]
+		n := next.Nodes[ownerOf(id)]
 		if _, ran := running[id]; !ran || !wasThere || users[id] || o.Type != n.Type || o.Name != n.Name || o.Processing != n.Processing || !reflect.DeepEqual(o.Config, n.Config) {
 			changed[id] = true
 		}
@@ -265,7 +265,7 @@ func changedNodes(old, next *Flow, specs []nodeSpec, running map[string]*nodeIns
 		grew = false
 		for i := range specs {
 			id := specs[i].id
-			if !changed[id] && refersTo(next.Nodes[id].Config, affected) {
+			if !changed[id] && refersTo(next.Nodes[ownerOf(id)].Config, affected) {
 				changed[id], affected[id], grew = true, true, true
 			}
 		}

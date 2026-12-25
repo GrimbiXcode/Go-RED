@@ -46,9 +46,9 @@ func run(t *testing.T, secondWired bool, config map[string]any) *flow {
 	rt := nodetest.Runtime(f.rec, registry.RuntimeOptions{
 		NodeID: "r", Events: f.bus,
 		Wired: func(port int) bool { return port == 0 || secondWired },
-		ForwardTracked: func(_ int, msg registry.Msg, onFailure registry.Handling, done func(error)) error {
-			assert.Equal(t, registry.Quiet, onFailure)
-			f.out <- attempt{msg, done}
+		ForwardTracked: func(_ int, msg registry.Msg, tr registry.Tracking) error {
+			assert.Equal(t, registry.Quiet, tr.OnFailure(nil))
+			f.out <- attempt{msg, tr.Done}
 			return nil
 		},
 	})

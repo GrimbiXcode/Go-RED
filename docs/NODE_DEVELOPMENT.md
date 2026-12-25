@@ -81,11 +81,18 @@ Which interfaces a node implements follows from its ports, and
   messages into a `base.Inbox`; `mqttin` is the reference. Its `Receipt` says
   what became of a message: taken, or returned because the flow stopped.
 - A node that keeps a message until it is handled sends it with
-  `rt.SendTracked(ctx, port, msg, onFailure, done)`: `done` gets the outcome
-  once, on the other node's goroutine, so it must not block. `onFailure` says
+  `rt.SendTracked(ctx, port, msg, registry.Tracking{…})`: `Done` gets the outcome
+  once, on the other node's goroutine, so it must not block. `OnFailure` says
   whether the node still has the message then (`registry.Kept`); otherwise the
   flow may store it as failed. `queuenode` is the reference. From `Receive` use
   `rt.ForwardTracked`, which does not wait; `retry` is the reference.
+- An output node offers a buffer on disk with two lines: `Buffer:
+  base.Buffer(…)` in its metadata and `base.AddBuffer` around its schema. It
+  then gets a message again until `Receive` returns no error, so it must
+  complete a message only when the other side has it, and return
+  `registry.Permanent(err)` when the message itself is at fault and trying again
+  is no use. A mistake in the node's settings is not permanent. `mqttout` is the
+  reference.
 - The node hands the message over: do not read or change `msg` after
   sending it. When one input produces several messages, every one but the
   last must be its own copy (`registry.CloneMsg`); see `switchnode`, `split`.
