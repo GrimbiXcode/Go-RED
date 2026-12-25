@@ -28,7 +28,8 @@ type remote struct {
 	mu   sync.Mutex
 	err  func(payload any) error
 	got  []any
-	info []any // msg.queue
+	info []any            // msg.queue
+	seen []registry.Entry // what each call was told about the entry, also of those that failed
 }
 
 func (r *remote) answer(f func(payload any) error) {
@@ -52,6 +53,8 @@ func (s sender) Receive(ctx context.Context, msg registry.Msg, out registry.Outp
 	rt.Status(registry.Status{Text: "sent " + fmt.Sprint(msg["payload"])})
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	entry, _ := registry.EntryOf(ctx)
+	s.seen = append(s.seen, entry)
 	if s.err != nil {
 		if err := s.err(msg["payload"]); err != nil {
 			return err
@@ -206,6 +209,30 @@ func TestBuffer_NoMessageOvertakesOneThatComesAgain(t *testing.T) {
 	p.put(0, 100)
 	p.arrive(100)
 	assert.Equal(t, numbers(100), p.payloads())
+}
+
+// A node can do the same again when a message comes again: it is told the
+// same entry.
+func TestBuffer_TellsTheEntry(t *testing.T) {
+	p := newPort(t)
+	failed := false
+	p.answer(func(any) error {
+		if !failed {
+			failed = true
+			return errors.New("not yet")
+		}
+		return nil
+	})
+	before := time.Now().Truncate(time.Millisecond)
+	p.deploy(nil, "")
+	p.put(0, 2)
+	p.arrive(2)
+	p.close()
+	seen := p.seen
+	require.Len(t, seen, 3)
+	assert.Equal(t, seen[0], seen[1])
+	assert.Greater(t, seen[2].ID, seen[1].ID)
+	assert.WithinRange(t, seen[0].At, before, time.Now())
 }
 
 func TestBuffer_GivesUpWhatIsTheMessagesFault(t *testing.T) {

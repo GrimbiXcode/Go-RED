@@ -31,11 +31,11 @@ Registered type, package and interfaces (`I` = `InputNode`, `S` = `Starter`,
 | `function` | `function` (I S C, goja), `change` (I), `range` → `rangenode` (I), `rbe` (I), `template` (I), `delay` (I S C), `trigger` (I C), `alarm` (I S O), `counter` (I O), `aggregate` (I S O C), `watchdog` (I S O), `validate` (I), `health` (I S O C), `exec` → `execnode` (I S) |
 | `parser` | `json` → `jsonnode`, `yaml` → `yamlnode`, `csv` → `csvnode`, `xml` → `xmlnode`, `html` → `htmlnode`, `buffer parser` → `bufferparser`, `buffer builder` → `bufferbuilder` (all I) |
 | `flow-control` | `junction` (I), `comment` (–), `catch` (S R), `status` (S R), `complete` (S R), `link in` → `linkin` (I, via Deliver), `link out` → `linkout` (I), `link call` → `linkcall` (I C), `switch` → `switchnode` (I), `split` (I), `join` (I S C), `sort` → `sortnode` (I), `batch` (I S C), `retry` (I S O) |
-| `storage` | `file` (I), `file in` → `filein` (I), `watch` (S), `sqlite` → `sqlitenode` (I), `sql query` → `sqlquery` (I S), `sql insert` → `sqlinsert` (I S C), `queue` → `queuenode` (I S O C) |
+| `storage` | `file` (I), `file in` → `filein` (I), `watch` (S), `sqlite` → `sqlitenode` (I), `sql query` → `sqlquery` (I S), `sql insert` → `sqlinsert` (I S C), `influxdb write` → `influxwrite` (I S C), `influxdb query` → `influxquery` (I S), `queue` → `queuenode` (I S O C) |
 | `network` | `http in` → `httpin` (S), `http response` → `httpresponse` (I), `http request` → `httprequest` (I), `mqtt in` → `mqttin` (S), `mqtt out` → `mqttout` (I), `websocket in` → `websocketin` (S), `websocket out` → `websocketout` (I), `tcp in` → `tcpin` (S), `tcp out` → `tcpout` (I), `tcp request` → `tcprequest` (I), `udp in` → `udpin` (S), `udp out` → `udpout` (I), `e-mail` → `emailout` (I), `e-mail in` → `emailin` (I S), `serial in` → `serialin` (S), `serial out` → `serialout` (I S), `serial request` → `serialrequest` (I S), `feedparse` (S) |
 | `dashboard` | `point` (I S), `command` (S), `notify` (I S), `ask` (I C) |
 | `protocol` | `modbus read` → `modbusread` (I S), `modbus write` → `modbuswrite` (I S) |
-| `config` | `http-listener` → `httplistener`, `http-auth` → `httpauth`, `http-login` → `httplogin` (O), `modbus-device` → `modbusdevice` (O C), `sql-connection` → `sqlconnection` (O C), `tls-config` → `tlsconfig` (O C), `http proxy` → `httpproxy`, `mqtt-broker` → `mqttbroker` (C), `websocket-listener` → `websocketlistener` (O C), `websocket-client` → `websocketclient` (C), `sqlitedb` (C), `serial-port` → `serialport` (C) |
+| `config` | `http-listener` → `httplistener`, `http-auth` → `httpauth`, `http-login` → `httplogin` (O), `modbus-device` → `modbusdevice` (O C), `sql-connection` → `sqlconnection` (O C), `influxdb-connection` → `influxconnection` (O C), `tls-config` → `tlsconfig` (O C), `http proxy` → `httpproxy`, `mqtt-broker` → `mqttbroker` (C), `websocket-listener` → `websocketlistener` (O C), `websocket-client` → `websocketclient` (C), `sqlitedb` (C), `serial-port` → `serialport` (C) |
 
 Package names differ from the registered type where the type is a Go keyword
 (`switch`, `range`) or would shadow an import (`exec`, `json`, `yaml`, `csv`, `xml`,
@@ -192,6 +192,9 @@ fake clock instead of sleeping.
 - `sqlconnection` and `sqlitedb` implement `sqldb.Database`. Values reach a database only as
   arguments made by `sqldb.Dialect.Argument`, names only through its quoting; never put text
   from a message into a statement. A test of SQL belongs into `eachDatabase` (`sqlinsert`).
+- `influxwrite` gives a point without a time the one of the entry (`registry.EntryOf`), so that a
+  message that comes again replaces its point instead of adding one. Everything about the
+  protocol, and what differs between the versions, is in `internal/influx`.
 - `execnode` runs only released commands (`flows.commands`), argv-based, never a shell. `httprequest` enforces timeouts, a response-size cap and a redirect cap.
 
 ## Config schema rules (enforced by `schema_test.go`)
@@ -221,6 +224,7 @@ base.ParsePropertyRef(raw, def)                // {type, path}  -> typedvalue.Pr
 base.Runtime(ctx)                              // *registry.NodeRuntime (ok == false in unit tests)
 base.ToReading(v), base.ReadingTime(msg, now)  // a measured value (also as text) and when: msg.timestamp or now
 base.KeepState(store, key, v), base.LoadState  // a struct in the node's context, as plain JSON values
+base.Batch[T]                                  // stores what many messages bring together; a bad one does not take the others with it
 base.Resolvers(ctx, msg), base.Resolver(ctx, msg) // typedvalue resolvers over msg/flow/global/env
 ```
 

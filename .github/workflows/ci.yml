@@ -25,9 +25,22 @@ jobs:
         env: { MYSQL_USER: gored, MYSQL_PASSWORD: secret, MYSQL_DATABASE: gored, MYSQL_RANDOM_ROOT_PASSWORD: "yes" }
         ports: ["13306:3306"]
         options: --health-cmd "mysqladmin ping -h 127.0.0.1 -u gored -psecret" --health-interval 2s --health-timeout 5s --health-retries 60
+      influx1:
+        image: influxdb:1.12-alpine
+        env: { INFLUXDB_DB: gored, INFLUXDB_HTTP_AUTH_ENABLED: "true", INFLUXDB_ADMIN_USER: gored, INFLUXDB_ADMIN_PASSWORD: secret }
+        ports: ["18086:8086"]
+        options: --health-cmd "wget -q -O /dev/null http://127.0.0.1:8086/health" --health-interval 2s --health-timeout 5s --health-retries 30
+      influx2:
+        image: influxdb:2.7-alpine
+        env: { DOCKER_INFLUXDB_INIT_MODE: setup, DOCKER_INFLUXDB_INIT_USERNAME: gored, DOCKER_INFLUXDB_INIT_PASSWORD: secretsecret, DOCKER_INFLUXDB_INIT_ORG: gored, DOCKER_INFLUXDB_INIT_BUCKET: gored, DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: secret-token }
+        ports: ["18087:8086"]
+        options: --health-cmd "wget -q -O /dev/null http://127.0.0.1:8086/health" --health-interval 2s --health-timeout 5s --health-retries 30
     env:
       GORED_TEST_POSTGRES: 127.0.0.1:15432
       GORED_TEST_MYSQL: 127.0.0.1:13306
+      GORED_TEST_INFLUX1: 127.0.0.1:18086
+      GORED_TEST_INFLUX2: 127.0.0.1:18087
+      GORED_TEST_INFLUX2_TOKEN: secret-token
     steps:
       - uses: actions/checkout@v4
 

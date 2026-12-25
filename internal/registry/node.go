@@ -191,13 +191,31 @@ func cloneValue(v any) any {
 }
 
 // Execution is what the engine attaches to the context of one Receive call.
-// Both hooks may be nil.
+// Everything may be nil.
 type Execution struct {
 	// Defer is called at most once, by the function Defer, and returns the
 	// completion function.
 	Defer func() func(error)
 	// AllowNext lets the node's next message start.
 	AllowNext func()
+	// Entry is set if the sender keeps the message on disk.
+	Entry *Entry
+}
+
+// Entry identifies a message that a queue or a buffer sends to a node. It is
+// the same when the message comes again.
+type Entry struct {
+	ID int64     // rises with every message
+	At time.Time // when it came, in milliseconds
+}
+
+// EntryOf returns the entry of the message whose Receive call has the context
+// ctx. A node uses it to do the same again when the message comes again.
+func EntryOf(ctx context.Context) (Entry, bool) {
+	if ex, ok := ctx.Value(executionKey{}).(*Execution); ok && ex.Entry != nil {
+		return *ex.Entry, true
+	}
+	return Entry{}, false
 }
 
 type executionKey struct{}

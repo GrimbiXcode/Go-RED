@@ -586,7 +586,7 @@ func (n *Node) sendNext(ctx context.Context) bool {
 			return n.round != round
 		}
 	}
-	err = n.rt.SendTracked(ctx, 0, msg, registry.Tracking{OnFailure: onFailure, Void: void, Done: func(err error) {
+	err = n.rt.SendTracked(ctx, 0, msg, registry.Tracking{Entry: &registry.Entry{ID: id, At: e.At}, OnFailure: onFailure, Void: void, Done: func(err error) {
 		switch {
 		case err != nil:
 			n.failed(id, attempt, err, !errors.Is(err, registry.ErrVoid))

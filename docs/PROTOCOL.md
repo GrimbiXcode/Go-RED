@@ -1374,7 +1374,7 @@ as lost. `msg.reset = true` empties the queue.
 
 ### Buffer of an output node
 
-`mqtt out`, `http request`, `sql query` and `sql insert` can keep their messages
+`mqtt out`, `http request`, `sql query`, `sql insert` and `influxdb write` can keep their messages
 the same way, without a `queue` node, in the same file:
 
 | Property | Default | Meaning |
@@ -1554,6 +1554,38 @@ or a text, UTC without a zone) or `json`.
 
 Statements are not repeated. An error after `timeoutMs` says that the database
 may have carried the statement out.
+
+## InfluxDB
+
+An `influxdb-connection` config node is a database of InfluxDB (`version`: `1`,
+`2` or `3`; `url`, `database`, and `org` and `token`, or `user`, `password` and
+`retention`). A redirect is an error: the address must be the right one.
+
+- `influxdb write` stores one point for `msg.payload`, or one for each element of
+  an array. A number, text or boolean becomes the field `value`; with `others`
+  the properties of an object become fields with their names. `tags[]`
+  (`{name, value}`) and `fields[]` (`{name, value, as}`) are resolved with the
+  element as `msg.payload` and replace properties with the same name. `null`
+  is left out, as is a tag without a value; objects and arrays become JSON.
+- `as` is `auto` (numbers are floats), `number`, `integer` or `text`. InfluxDB
+  keeps the type a field got first and refuses others.
+- The time of a point (`timeFrom`: `auto`) is `msg.payload.time`, then
+  `msg.timestamp` (milliseconds since 1970 or a text), then when the message
+  came. A message that a buffer, or a `queue` wired to the node, sends again
+  gets the same time as before, so there is still one point.
+- Two elements that would store the same field at the same time with the same
+  tags are an error, because InfluxDB would keep only the last one.
+- `batch`, `waitMs` and `timeoutMs` work as in `sql insert`. If the database refuses a batch,
+  it is parted until only the bad messages fail. Versions 1 and 2 may store the good points
+  of a refused message with several.
+- `influxdb query` runs `query` in `language` (`influxql`; `flux` for version 2;
+  `sql` for version 3); none is ever taken from a message. Parameters, written
+  `$name` or in Flux `params.name`, come from `parameters[]` (`{name, value, as}`
+  with `as`: `auto`, `time`, `integer`) and `msg.params`.
+- `msg.payload` is an array of objects, for `GROUP BY` with the tags in each row
+  and for InfluxQL with the measurement as `_measurement`. Times are texts
+  in UTC. With SQL only the column `time` gets its `Z`; InfluxDB does not say
+  which others are times. More than `maxRows` rows or 64 MB are an error.
 
 ## Deploy modes and revisions
 
