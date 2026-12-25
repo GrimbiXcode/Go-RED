@@ -15,7 +15,7 @@ import (
 
 // installGlobals sets up what the code can reach besides the ECMAScript
 // built-ins: the node object (passed as the node parameter), context, flow,
-// global, env, RED.util, console and the timer functions. Everything that
+// global, env, Buffer, RED.util, console and the timer functions. Everything that
 // needs the engine reads n.rt lazily, because the runtime is only known
 // once the node starts. There is no require, file system or network access.
 func (n *Node) installGlobals() {
@@ -43,6 +43,7 @@ func (n *Node) installGlobals() {
 	red := vm.NewObject()
 	_ = red.Set("util", util)
 	_ = vm.Set("RED", red)
+	n.installBuffer()
 
 	console := vm.NewObject()
 	for _, level := range []string{"log", "info", "warn", "error", "debug"} {

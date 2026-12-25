@@ -233,3 +233,32 @@ func TestNode_Receive_NonJSONResponse_StringPayload(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "plain text", out["payload"])
 }
+
+func TestNode_WhatTheAnswerBecomes(t *testing.T) {
+	for _, c := range []struct {
+		ret, contentType, body string
+		want                   any
+	}{
+		{"", "text/plain", "on", "on"},
+		{"", "image/png", "\x89PNG", []byte("\x89PNG")},
+		{"", "text/plain; charset=iso-8859-1", "20 \xb0C", "20 °C"},
+		{"", "text/plain; charset=nonsense", "20 °C", "20 °C"},
+		{"auto", "application/json", `{"a":1}`, map[string]any{"a": 1.0}},
+		{"txt", "application/json", `{"a":1}`, `{"a":1}`},
+		{"txt", "image/png", "\x89P", "\ufffdP"},
+		{"bin", "application/json", `{"a":1}`, []byte(`{"a":1}`)},
+		{"obj", "text/html", `{"a":1}`, map[string]any{"a": 1.0}},
+		{"obj", "text/html", `<p>`, "<p>"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", c.contentType)
+			_, _ = io.WriteString(w, c.body)
+		}))
+		n := &Node{}
+		require.NoError(t, n.SetConfig(map[string]any{"url": map[string]any{"type": "str", "value": srv.URL}, "ret": c.ret}))
+		out, err := nodetest.Single(t, context.Background(), n, registry.Msg{})
+		srv.Close()
+		require.NoError(t, err)
+		assert.Equal(t, c.want, out["payload"], "%+v", c)
+	}
+}

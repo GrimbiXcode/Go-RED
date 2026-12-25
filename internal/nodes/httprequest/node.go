@@ -59,6 +59,14 @@ const (
 // others are methods of httpclient.
 const AuthProfile = "profile"
 
+// What becomes of the answer (Node.Return), Node-RED's names but the first.
+const (
+	ReturnAuto   = "auto" // parsed if it is JSON, else text or a buffer
+	ReturnText   = "txt"
+	ReturnBuffer = "bin"
+	ReturnObject = "obj"
+)
+
 // Node holds an HTTP-request node's configuration.
 type Node struct {
 	// Url resolves to the request URL; usually a fixed string, optionally
@@ -67,6 +75,9 @@ type Node struct {
 	// Method defaults to "GET".
 	Method  string
 	Headers map[string]string
+	// Return is what msg.payload becomes; paging needs ReturnAuto and does
+	// not look at it.
+	Return string
 	// TimeoutMs bounds one request; default 30s.
 	TimeoutMs int64
 	// MaxRedirects bounds the redirect chain; default 5.
@@ -212,7 +223,13 @@ func (n *Node) request(ctx context.Context, msg registry.Msg, out registry.Outpu
 		return n.sendPages(ctx, c, got, address, msg, out)
 	}
 	got.describe(msg)
-	msg["payload"] = got.payload()
+	payload, err := got.as(n.Return)
+	if err != nil {
+		if rt, ok := base.Runtime(ctx); ok {
+			rt.Warn("http request: " + err.Error())
+		}
+	}
+	msg["payload"] = payload
 	out.Send(0, msg)
 	return nil
 }
@@ -316,6 +333,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Login = c.String("login", "")
 	n.Retries, n.RetryDelayMs, n.RetryAll = c.Int("retries", 0), c.Int64("retryDelayMs", 0), c.Bool("retryAll", false)
 	n.FailOnStatus = c.Bool("senderr", false)
+	n.Return = c.String("ret", ReturnAuto)
 	n.Paging = c.String("paging", PagingNone)
 	n.PageNext, n.PageParameter, n.PageItems = strings.TrimSpace(c.String("pageNext", "")), strings.TrimSpace(c.String("pageParameter", "")), strings.TrimSpace(c.String("pageItems", ""))
 	n.PageStart, n.MaxPages, n.PageEach = c.Int("pageStart", 1), c.Int("maxPages", 0), c.String("pageOutput", "all") == "each"
@@ -446,35 +464,41 @@ func init() {
 				},
 				"login": {Type: "string", Default: "", Label: "Login profile", Group: "Authentication", Order: 12, Widget: registry.WidgetNodeSelect,
 					NodeTypes: []string{"http-login"}, VisibleWhen: &registry.Condition{Property: "authType", Values: []string{AuthProfile}}, Description: "API key, OAuth 2.0 or a password, shared by many nodes"},
-				"retries":      {Type: "number", Default: float64(0), Min: base.FloatPtr(0), Max: base.FloatPtr(maxRetries), Label: "Repeat up to", Group: "Repeat on failure", Order: 13, Widget: registry.WidgetNumber, Description: "If the server is away, overloaded or slow; 0 = never"},
-				"retryDelayMs": {Type: "number", Default: float64(1000), Min: base.FloatPtr(0), Label: "First wait", Group: "Repeat on failure", Order: 14, Widget: registry.WidgetDuration, Unit: "ms", Description: "Doubles each time, up to a minute"},
-				"retryAll": {Type: "boolean", Default: false, Label: "Also when POST or PATCH may have worked", Group: "Repeat on failure", Order: 15, Widget: registry.WidgetBoolean,
+				"ret": {Type: "string", Default: ReturnAuto, Label: "Payload", Group: "Answer", Order: 13, Widget: registry.WidgetSelect, Options: []registry.Option{
+					{Value: ReturnAuto, Label: "JSON parsed, else text or a buffer"},
+					{Value: ReturnText, Label: "Text"},
+					{Value: ReturnBuffer, Label: "Buffer"},
+					{Value: ReturnObject, Label: "Parsed JSON, whatever the server calls it"},
+				}, VisibleWhen: &registry.Condition{Property: "paging", Values: []string{"", PagingNone}}},
+				"retries":      {Type: "number", Default: float64(0), Min: base.FloatPtr(0), Max: base.FloatPtr(maxRetries), Label: "Repeat up to", Group: "Repeat on failure", Order: 14, Widget: registry.WidgetNumber, Description: "If the server is away, overloaded or slow; 0 = never"},
+				"retryDelayMs": {Type: "number", Default: float64(1000), Min: base.FloatPtr(0), Label: "First wait", Group: "Repeat on failure", Order: 15, Widget: registry.WidgetDuration, Unit: "ms", Description: "Doubles each time, up to a minute"},
+				"retryAll": {Type: "boolean", Default: false, Label: "Also when POST or PATCH may have worked", Group: "Repeat on failure", Order: 16, Widget: registry.WidgetBoolean,
 					Description: "Only if the server copes with the same request twice"},
-				"senderr": {Type: "boolean", Default: false, Label: "An answer other than 2xx is an error", Group: "Repeat on failure", Order: 16, Widget: registry.WidgetBoolean,
+				"senderr": {Type: "boolean", Default: false, Label: "An answer other than 2xx is an error", Group: "Repeat on failure", Order: 17, Widget: registry.WidgetBoolean,
 					Description: "For catch and queue nodes, instead of passing the answer on"},
-				"paging": {Type: "string", Default: PagingNone, Label: "Next page", Group: "Pages", Order: 17, Widget: registry.WidgetSelect, Options: []registry.Option{
+				"paging": {Type: "string", Default: PagingNone, Label: "Next page", Group: "Pages", Order: 18, Widget: registry.WidgetSelect, Options: []registry.Option{
 					{Value: PagingNone, Label: "Only one page"},
 					{Value: PagingLink, Label: "From the Link header"},
 					{Value: PagingURL, Label: "Address in the answer"},
 					{Value: PagingToken, Label: "Token in the answer"},
 					{Value: PagingNumber, Label: "Count up until a page is empty"},
 				}},
-				"pageNext": {Type: "string", Default: "", Label: "Where in the answer", Placeholder: "paging.next", Group: "Pages", Order: 18, Widget: registry.WidgetText,
+				"pageNext": {Type: "string", Default: "", Label: "Where in the answer", Placeholder: "paging.next", Group: "Pages", Order: 19, Widget: registry.WidgetText,
 					VisibleWhen: &registry.Condition{Property: "paging", Values: []string{PagingURL, PagingToken}}, Description: "Missing, empty or null: the last page"},
-				"pageParameter": {Type: "string", Default: "", Label: "Query parameter", Placeholder: "page", Group: "Pages", Order: 19, Widget: registry.WidgetText,
+				"pageParameter": {Type: "string", Default: "", Label: "Query parameter", Placeholder: "page", Group: "Pages", Order: 20, Widget: registry.WidgetText,
 					VisibleWhen: &registry.Condition{Property: "paging", Values: []string{PagingToken, PagingNumber}}},
-				"pageStart": {Type: "number", Default: float64(1), Label: "First page", Group: "Pages", Order: 20, Widget: registry.WidgetNumber,
+				"pageStart": {Type: "number", Default: float64(1), Label: "First page", Group: "Pages", Order: 21, Widget: registry.WidgetNumber,
 					VisibleWhen: &registry.Condition{Property: "paging", Values: []string{PagingNumber}}},
-				"pageItems": {Type: "string", Default: "", Label: "List in the answer", Placeholder: "data.items", Group: "Pages", Order: 21, Widget: registry.WidgetText,
+				"pageItems": {Type: "string", Default: "", Label: "List in the answer", Placeholder: "data.items", Group: "Pages", Order: 22, Widget: registry.WidgetText,
 					VisibleWhen: pages, Description: "Empty: the answer is the list"},
-				"pageOutput": {Type: "string", Default: "all", Label: "Send", Group: "Pages", Order: 22, Widget: registry.WidgetSelect, VisibleWhen: pages,
+				"pageOutput": {Type: "string", Default: "all", Label: "Send", Group: "Pages", Order: 23, Widget: registry.WidgetSelect, VisibleWhen: pages,
 					Options: []registry.Option{{Value: "all", Label: "One message with the list of all pages"}, {Value: "each", Label: "One message per page"}}},
-				"maxPages": {Type: "number", Default: float64(defaultMaxPages), Min: base.FloatPtr(1), Label: "Most pages", Group: "Pages", Order: 23, Widget: registry.WidgetNumber,
+				"maxPages": {Type: "number", Default: float64(defaultMaxPages), Min: base.FloatPtr(1), Label: "Most pages", Group: "Pages", Order: 24, Widget: registry.WidgetNumber,
 					VisibleWhen: pages, Description: "More are an error"},
 			},
 			Required: []string{"url"},
 		},
-		Help: "**Sends an HTTP request** and emits the response: `msg.payload` is the body, `msg.statusCode` and `msg.headers` the rest. `msg.payload` of the incoming message is sent as the request body for POST/PUT/PATCH.\n\n**Authentication.** A *shared login profile* (`http-login`) offers API keys and OAuth 2.0, and is entered once for many nodes. *Digest* answers the challenge of the server, *Bearer token* sends the token. No login follows a redirect to another server.\n\n**Repeat on failure.** Repeated are requests that did not get through or were answered with 408, 429, 502, 503 or 504; if the server says how long to wait (`Retry-After`), that counts. A longer wait than a minute is not made. POST and PATCH are repeated only if the server certainly did not carry them out, unless you allow more. The timeout is for each try.\n\n**Pages.** Follows a list over several pages: `msg.payload` is one list with everything, `msg.pages` how many there were. *One message per page* suits long lists; the messages have `msg.parts`, and a `join` node knows when all are there. If a page is missing, the message ends as an error and never as a list that only looks complete. All pages together may take ten minutes.\n\nA chosen TLS configuration decides itself whether the certificate is checked; accept any certificate only for tests.\n\n" + base.NetworkHelp,
+		Help: "**Sends an HTTP request** and emits the response: `msg.payload` is the body (parsed if it is JSON, a buffer if it is neither that nor text, or as you choose), `msg.statusCode` and `msg.headers` the rest. `msg.payload` of the incoming message is sent as the request body for POST/PUT/PATCH.\n\n**Authentication.** A *shared login profile* (`http-login`) offers API keys and OAuth 2.0, and is entered once for many nodes. *Digest* answers the challenge of the server, *Bearer token* sends the token. No login follows a redirect to another server.\n\n**Repeat on failure.** Repeated are requests that did not get through or were answered with 408, 429, 502, 503 or 504; if the server says how long to wait (`Retry-After`), that counts. A longer wait than a minute is not made. POST and PATCH are repeated only if the server certainly did not carry them out, unless you allow more. The timeout is for each try.\n\n**Pages.** Follows a list over several pages: `msg.payload` is one list with everything, `msg.pages` how many there were. *One message per page* suits long lists; the messages have `msg.parts`, and a `join` node knows when all are there. If a page is missing, the message ends as an error and never as a list that only looks complete. All pages together may take ten minutes.\n\nA chosen TLS configuration decides itself whether the certificate is checked; accept any certificate only for tests.\n\n" + base.NetworkHelp,
 		Icon: "globe",
 		Tags: []string{"network", "http", "request", "client"},
 	})

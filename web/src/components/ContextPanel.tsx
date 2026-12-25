@@ -7,6 +7,7 @@ import { useFlowStore } from '../store/flowStore';
 import { notify } from '../store/notificationStore';
 import { errorMessage } from '../utils/errors';
 import type { ContextValue } from '../utils/api';
+import { HexDump, bytesOfHex } from './HexDump';
 import { JsonTree } from './JsonTree';
 
 /** Objects and arrays arrive as JSON text, cut off when long; whatever does not parse is shown as text. */
@@ -18,6 +19,8 @@ function Value({ value }: { value: ContextValue }) {
       // Cut off: shown as text below.
     }
   }
+  const buffer = /^buffer\[(\d+)\]$/.exec(value.format);
+  if (buffer) return <HexDump bytes={bytesOfHex(value.msg)} length={Number(buffer[1])} />;
   return <div className="font-mono text-2xs text-fg break-all whitespace-pre-wrap">{value.msg}</div>;
 }
 

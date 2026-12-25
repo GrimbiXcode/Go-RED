@@ -46,6 +46,8 @@ type converter struct {
 	pending  *lazyProperty
 
 	path []*goja.Object // the objects fromJS is inside of
+
+	buffer *buffers // see buffers()
 }
 
 // lazyProperty is the state behind the accessor of a property that has not
@@ -135,7 +137,7 @@ func countValues(v any, limit int) int {
 
 // toJS converts a Go message value into a native JavaScript value: maps
 // become plain objects (keys in sorted order, so JSON.stringify is stable),
-// slices become arrays and []byte an ArrayBuffer. Other values (numbers,
+// slices become arrays and []byte a Buffer. Other values (numbers,
 // strings, handles such as an HTTP response) go through vm.ToValue, so a Go
 // handle comes back unchanged when the object is exported again.
 //
@@ -169,7 +171,7 @@ func (c *converter) convert(v any, lazy bool, shape *[]string) goja.Value {
 		}
 		return c.vm.NewArray(items...)
 	case []byte:
-		return c.vm.ToValue(c.vm.NewArrayBuffer(append([]byte(nil), t...)))
+		return c.buffers().of(c.vm, append([]byte(nil), t...))
 	case nil:
 		return goja.Null()
 	default:
@@ -202,7 +204,7 @@ func sortedKeys(m map[string]any, shape *[]string) []string {
 
 // fromJS exports a JavaScript value as a Go message value of the shape the
 // rest of the engine expects (encoding/json's): integers become float64,
-// ArrayBuffers []byte, and functions are dropped. The result is a fresh
+// Buffers, Uint8Arrays and ArrayBuffers []byte, and functions are dropped. The result is a fresh
 // copy that shares neither the VM's objects nor the values toJS was given.
 //
 // It fails when a getter throws and for a value that contains itself, which

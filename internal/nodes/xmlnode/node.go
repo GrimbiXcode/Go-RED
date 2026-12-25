@@ -34,6 +34,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
@@ -44,8 +45,9 @@ type Node struct{}
 // string if it's an object, and sends the message on.
 func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
 	switch payload := msg["payload"].(type) {
-	case string:
-		parsed, err := parse(payload)
+	case string, []byte:
+		text, _ := base.AsText(payload)
+		parsed, err := parse(text)
 		if err != nil {
 			return fmt.Errorf("xml: %w", err)
 		}
@@ -236,7 +238,7 @@ func init() {
 			{ID: "output", Name: "Output", Description: "Message with the converted payload", Required: true},
 		},
 		ConfigSchema: registry.Schema{},
-		Help:         "**Converts between XML text and objects** in `msg.payload`: a string is parsed, an object is serialised.",
+		Help:         "**Converts between XML text and objects** in `msg.payload`: a string or a buffer is parsed, an object is serialised.",
 		Icon:         "file-code",
 		Tags:         []string{"parser", "xml"},
 	})

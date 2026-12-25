@@ -74,3 +74,29 @@ func TestRequestsKeepTheirLogin(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(data), `"oauth2"`)
 }
+
+// What becomes of received bytes has the same names in Node-RED; its default
+// is another one.
+func TestDatatypesBothWays(t *testing.T) {
+	nodes := map[string]*engine.Node{
+		"auto": {ID: "auto", Type: "http request", Config: map[string]any{"url": "http://x", "ret": "auto"}},
+		"bin":  {ID: "bin", Type: "http request", Config: map[string]any{"url": "http://x", "ret": "bin"}},
+		"mqtt": {ID: "mqtt", Type: "mqtt in", Config: map[string]any{"broker": "", "topic": "t", "datatype": "buffer"}},
+		"hook": {ID: "hook", Type: "http in", Config: map[string]any{"method": "POST", "path": "/x", "skipBodyParsing": true}},
+	}
+	data, err := json.Marshal(Export(&engine.Flow{ID: "t", Name: "T", Nodes: nodes}, nil, nil))
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"ret":"txt"`, "Node-RED has no auto")
+	result, err := Import(data)
+	require.NoError(t, err)
+	got := result.Flows[0].Nodes
+	assert.Equal(t, "auto", got["auto"].Config["ret"])
+	assert.Equal(t, "bin", got["bin"].Config["ret"])
+	assert.Equal(t, "buffer", got["mqtt"].Config["datatype"])
+	assert.Equal(t, true, got["hook"].Config["skipBodyParsing"])
+
+	result, err = Import([]byte(`[{"id":"t","type":"tab"},{"id":"r","type":"http request","z":"t","url":"http://x"},{"id":"m","type":"mqtt in","z":"t","topic":"a"}]`))
+	require.NoError(t, err)
+	assert.Equal(t, "txt", result.Flows[0].Nodes["r"].Config["ret"])
+	assert.Equal(t, "utf8", result.Flows[0].Nodes["m"].Config["datatype"])
+}

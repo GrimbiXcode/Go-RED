@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"golang.org/x/net/html"
 )
@@ -44,7 +45,7 @@ type Node struct {
 // Selector. A single match is written as a bare value; multiple matches (or
 // zero) are written as an array.
 func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
-	payload, ok := msg["payload"].(string)
+	payload, ok := base.AsText(msg["payload"])
 	if !ok {
 		return fmt.Errorf("html: payload must be a string, got %T", msg["payload"])
 	}

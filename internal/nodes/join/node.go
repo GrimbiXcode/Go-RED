@@ -25,6 +25,7 @@
 package join
 
 import (
+	"bytes"
 	"container/list"
 	"context"
 	"fmt"
@@ -297,9 +298,19 @@ func assemble(g *group, out registry.Msg) (registry.Msg, error) {
 	case "string":
 		pieces := make([]string, 0, len(g.values))
 		for _, i := range g.indexes() {
-			pieces = append(pieces, fmt.Sprintf("%v", g.values[i]))
+			pieces = append(pieces, joinText(g.values[i]))
 		}
 		joined = strings.Join(pieces, g.separator)
+	case "buffer":
+		pieces := make([][]byte, 0, len(g.values))
+		for _, i := range g.indexes() {
+			piece, err := base.ToBytes(g.values[i])
+			if err != nil {
+				return nil, fmt.Errorf("join: part %d: %w", i, err)
+			}
+			pieces = append(pieces, piece)
+		}
+		joined = bytes.Join(pieces, []byte(g.separator))
 	case "object":
 		obj := make(map[string]interface{}, len(g.values))
 		for _, i := range g.indexes() {
@@ -318,6 +329,14 @@ func assemble(g *group, out registry.Msg) (registry.Msg, error) {
 		return nil, fmt.Errorf("join: %w", err)
 	}
 	return out, nil
+}
+
+// joinText is a part of a text: a buffer as its text, the rest as before.
+func joinText(v any) string {
+	if s, ok := base.AsText(v); ok {
+		return s
+	}
+	return fmt.Sprintf("%v", v)
 }
 
 // payload is where the result goes.

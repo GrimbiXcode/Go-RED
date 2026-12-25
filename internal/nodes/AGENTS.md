@@ -206,6 +206,8 @@ host := c.String("host", "localhost")          // Duration (number = ms, or "1.5
                                                // StringSlice, Map, Slice
 base.Decode(config, &settings)                 // JSON round trip into a tagged struct
 base.ToFloat, base.ParseFloat, base.ToInt, base.ToBool, base.ToString, base.ToBytes, base.FloatPtr
+base.DecodeData(data, datatype), base.TextOrBuffer(data) // received bytes -> payload: never a string that is not UTF-8
+base.DataTypeProperty(order), base.AsText(v)   // its config property; the text of a string or []byte, for parsers
 base.ParseValue(raw)                           // {type, value} -> typedvalue.Value
 base.ParsePropertyRef(raw, def)                // {type, path}  -> typedvalue.PropertyRef
 base.Runtime(ctx)                              // *registry.NodeRuntime (ok == false in unit tests)

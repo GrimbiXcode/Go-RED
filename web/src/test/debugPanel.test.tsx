@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
-import { DebugPanel, formatPayload, filterDebug } from '../components/DebugPanel';
+import { DebugPanel, formatPayload, filterDebug, payloadTypeLabel } from '../components/DebugPanel';
+import { dumpRows, isBufferView } from '../components/HexDump';
+import { JsonTree } from '../components/JsonTree';
 import { useRuntimeStore } from '../store/runtimeStore';
 import { useFlowStore } from '../store/flowStore';
 import type { DebugMessage } from '../types/generated';
@@ -17,6 +19,33 @@ describe('formatPayload', () => {
     expect(formatPayload(null)).toEqual({ text: 'null', kind: 'null' });
     expect(formatPayload(undefined).kind).toBe('null');
     expect(formatPayload({ a: 1 })).toEqual({ text: '{\n  "a": 1\n}', kind: 'json' });
+  });
+});
+
+describe('buffers', () => {
+  const view = { type: 'Buffer', length: 5000, base64: btoa('Temp\xff\x00: 21') };
+
+  it('are named and searched as bytes', () => {
+    expect(payloadTypeLabel(view)).toBe('Buffer(5000)');
+    expect(formatPayload(view)).toEqual({ text: '54 65 6d 70 ff 00 3a 20 32 31', kind: 'buffer' });
+    expect(filterDebug([message('1', { payload: view }), message('2')], 'FF 00').map((m) => m.id)).toEqual(['1']);
+    expect(isBufferView({ ...view, unit: 'C' })).toBe(false);
+    expect(isBufferView({ type: 'Buffer', length: 1 })).toBe(false);
+  });
+
+  it('are shown as offset, hexadecimal and ASCII', () => {
+    expect(dumpRows(Uint8Array.from([0x54, 0x65, 0x6d, 0x70, 0xff, 0, 0x3a, 0x20, 0x32]))).toEqual([
+      { offset: '0000', hex: '54 65 6d 70 ff 00 3a 20', text: 'Temp..: ' },
+      { offset: '0008', hex: '32'.padEnd(23), text: '2' },
+    ]);
+  });
+
+  it('open inside of an object, and tell how much is missing', () => {
+    render(<JsonTree value={{ raw: view, n: 1 }} />);
+    expect(screen.queryByTestId('hex-dump')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Buffer(5000)'));
+    expect(screen.getByTestId('hex-dump')).toHaveTextContent('Temp..:');
+    expect(screen.getByTestId('hex-dump')).toHaveTextContent('… 4990 more bytes');
   });
 });
 

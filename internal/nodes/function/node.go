@@ -672,6 +672,7 @@ func init() {
 			"- `node.send(msg)` sends at any time, also from timers; `node.done()` completes the message when the code calls it.\n" +
 			"- `node.status({fill, shape, text})`, `node.warn(text)`, `node.error(err, msg)`, `node.log(text)`.\n" +
 			"- `context`, `flow` and `global` with `get(key)`, `set(key, value)` and `keys()`; keys may be paths (`a.b[0]`).\n" +
+			"- `Buffer`, as in Node.js: `msg.payload.readInt16BE(0)`, `Buffer.from(\"02\", \"hex\")`. Binary payloads arrive as one.\n" +
 			"- `env.get(name)` reads the flow's environment, then the process environment.\n" +
 			"- `setTimeout`, `setInterval` and their `clear` functions; timers stop when the flow stops.\n" +
 			"- `await` and returned promises: the result is sent when the promise settles.\n\n" +

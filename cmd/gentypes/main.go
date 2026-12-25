@@ -249,6 +249,7 @@ func main() {
 	g.ensureStruct(reflect.TypeOf(dto.FlowStatusEvent{}))
 	g.ensureStruct(reflect.TypeOf(dto.NodeStatusEvent{}))
 	g.ensureStruct(reflect.TypeOf(dto.DebugMessage{}))
+	g.ensureStruct(reflect.TypeOf(dto.BufferView{}))
 	g.ensureStruct(reflect.TypeOf(dto.FlowMetricsEvent{}))
 	g.ensureStruct(reflect.TypeOf(dto.FlowFailedEvent{}))
 	g.ensureStruct(reflect.TypeOf(dto.FailedMessages{}))

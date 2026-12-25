@@ -128,6 +128,9 @@ func boolean(v any) (bool, bool) {
 
 func text(v any) string {
 	s, ok := v.(string)
+	if data, isBytes := v.([]byte); isBytes {
+		s, ok = string(data), true // made valid below
+	}
 	if !ok {
 		data, err := json.Marshal(v)
 		if err != nil {

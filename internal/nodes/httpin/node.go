@@ -41,7 +41,9 @@ type Node struct {
 	SubjectParam string
 	// Upload splits multipart forms into fields and files.
 	Upload bool
-	schema *jsonschema.Schema // of the body, nil without one
+	// SkipBodyParsing makes the body a buffer, as it came.
+	SkipBodyParsing bool
+	schema          *jsonschema.Schema // of the body, nil without one
 }
 
 // Start serves the endpoint until ctx is cancelled; every request still
@@ -191,6 +193,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Roles = base.TrimmedList(c.StringSlice("roles"))
 	n.SubjectParam = strings.TrimPrefix(strings.TrimSpace(c.String("subjectParam", "")), ":")
 	n.Upload = c.Bool("upload", false)
+	n.SkipBodyParsing = c.Bool("skipBodyParsing", false)
 	n.schema = nil
 	if text := strings.TrimSpace(c.String("schema", "")); text != "" {
 		schema, err := compileSchema(text)
@@ -256,13 +259,22 @@ func init() {
 					Language:    "json",
 					Description: "Other bodies are refused",
 				},
+				"skipBodyParsing": {
+					Type:        "boolean",
+					Default:     false,
+					Label:       "Body as a buffer",
+					Group:       "Request",
+					Order:       9,
+					Widget:      "boolean",
+					Description: "Exactly as it came, also JSON and forms",
+				},
 				"responseTimeoutMs": {
 					Type:    "number",
 					Default: float64(30000),
 					Min:     base.FloatPtr(1),
 					Label:   "Response timeout",
 					Group:   "Request",
-					Order:   9,
+					Order:   10,
 					Widget:  "duration",
 					Unit:    "ms",
 				},
@@ -281,4 +293,4 @@ func init() {
 const helpText = "**Creates an HTTP endpoint.** Requests to the path become messages with `msg.payload` (body) and `msg.req` (headers, query, params, ip). Wire an `http response` node to answer; otherwise the request times out.\n\n" +
 	"`:id` in a path is a parameter: `/users/:id`. `*` at the end stands for the rest, `msg.req.params[\"0\"]`. Two endpoints cannot have the same method and path. `GET` also answers `HEAD`.\n\n" +
 	"**Access.** The profile (`http-auth`) says who may call; without one the endpoint stays closed unless the server's administrator allows its path. The flow finds the caller in `msg.auth` (`method`, `subject`, `scopes`, `claims`). *Required roles* and *Caller must be* narrow it further: with `/machines/:id/state` and `:id`, press-07 only gets to `/machines/press-07/state`. The listener (`http-listener`) sets port and TLS.\n\n" +
-	"**Request.** With *Accept file uploads*, the fields of a form are the payload and its files `msg.req.files` (`fieldname`, `originalname`, `mimetype`, `size`, `buffer`). A body that is too large is answered with 413, one that does not match the JSON schema with 422 and the reasons."
+	"**Request.** With *Accept file uploads*, the fields of a form are the payload and its files `msg.req.files` (`fieldname`, `originalname`, `mimetype`, `size`, `buffer`). JSON becomes an object, other text stays text, and what is neither becomes a buffer; *Body as a buffer* gives every body exactly as it came, for example to check a signature. A body that is too large is answered with 413, one that does not match the JSON schema with 422 and the reasons."

@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
@@ -329,7 +330,22 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 	case "split":
 		c["property"] = ref("msg", firstNonEmpty(str(raw["property"]), "payload"))
 		c["mode"] = ""
-		if str(raw["spltType"]) == "str" || str(raw["spltType"]) == "" {
+		switch kind := str(raw["spltType"]); kind {
+		case "bin":
+			var separator []int
+			data := []byte{}
+			err := json.Unmarshal([]byte(str(raw["splt"])), &separator)
+			for _, b := range separator {
+				data = append(data, byte(b))
+			}
+			if err != nil || !utf8.Valid(data) {
+				w.add("split: a separator of bytes that are no text is not supported; a line break was used")
+				data = []byte("\n")
+			}
+			c["separator"] = string(data)
+		case "len":
+			w.add("split: pieces of a fixed length are not supported; the text is split at line breaks")
+		case "str", "":
 			c["separator"] = strings.NewReplacer(`\n`, "\n", `\t`, "\t").Replace(str(raw["splt"]))
 		}
 	case "join":
@@ -411,6 +427,7 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		c["method"] = strings.ToUpper(firstNonEmpty(str(raw["method"]), "get"))
 		c["path"] = str(raw["url"])
 		c["upload"] = boolean(raw["upload"])
+		c["skipBodyParsing"] = boolean(raw["skipBodyParsing"])
 		copyProperties(endpointProperties, raw, c)
 	case "http request":
 		method := strings.ToUpper(str(raw["method"]))
@@ -422,6 +439,10 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		}
 		c["method"] = method
 		c["url"] = typed("str", str(raw["url"]))
+		c["ret"] = firstNonEmpty(str(raw["ret"]), "txt")
+		if boolean(raw["retAuto"]) { // from Go-RED, see the export
+			c["ret"] = "auto"
+		}
 		if tls := str(raw["tls"]); tls != "" {
 			c["tls"] = tls
 		}
@@ -462,6 +483,7 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		c["broker"] = str(raw["broker"])
 		c["topic"] = str(raw["topic"])
 		c["qos"] = num(raw["qos"])
+		c["datatype"] = firstNonEmpty(str(raw["datatype"]), "utf8")
 	case "mqtt out":
 		c["broker"] = str(raw["broker"])
 		c["topic"] = str(raw["topic"])
@@ -811,12 +833,17 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		out["method"] = strings.ToLower(str(c["method"]))
 		out["url"] = str(c["path"])
 		out["upload"] = boolean(c["upload"])
+		out["skipBodyParsing"] = boolean(c["skipBodyParsing"])
 		copyProperties(endpointProperties, c, out)
 	case "http request":
 		out["method"] = str(c["method"])
 		_, url := typedOf(c["url"])
 		out["url"] = url
-		out["ret"] = "txt"
+		// Node-RED has no "auto"; with text the flow sees most answers alike.
+		out["ret"] = str(c["ret"])
+		if ret := str(c["ret"]); ret == "" || ret == "auto" {
+			out["ret"], out["retAuto"] = "txt", true
+		}
 		out["tls"] = str(c["tls"])
 		out["proxy"] = str(c["proxy"])
 		var headers []interface{}
@@ -845,7 +872,7 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		out["broker"] = str(c["broker"])
 		out["topic"] = str(c["topic"])
 		out["qos"] = str(num(c["qos"]))
-		out["datatype"] = "auto-detect"
+		out["datatype"] = firstNonEmpty(str(c["datatype"]), "auto")
 	case "mqtt out":
 		out["broker"] = str(c["broker"])
 		out["topic"] = str(c["topic"])

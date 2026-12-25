@@ -1,7 +1,7 @@
 // Package split provides the Split node implementation.
 //
-// Split breaks a single message's property (an array, an object, or a
-// string) into one message per element and, like Node-RED, writes each
+// Split breaks a single message's property (an array, an object, a
+// string or a buffer) into one message per element and, like Node-RED, writes each
 // element back into that property. The elements of a flow or global property
 // go to msg.payload. Each part carries Node-RED-style msg.parts grouping
 // metadata - {id, index, count, type, property, ...}, property being the
@@ -16,6 +16,7 @@
 package split
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"sort"
@@ -31,10 +32,10 @@ import (
 type Node struct {
 	// Property is the value to split, default msg.payload.
 	Property typedvalue.PropertyRef
-	// Mode is "array", "string", or "object". Empty auto-detects from
+	// Mode is "array", "string", "buffer" or "object". Empty auto-detects from
 	// Property's resolved Go type.
 	Mode string
-	// Separator is used in "string" mode; default "\n".
+	// Separator is used in "string" and "buffer" mode; default "\n".
 	Separator string
 }
 
@@ -63,11 +64,19 @@ func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Out
 		}
 		parts = splitArray(arr)
 	case "string":
-		str, ok := val.(string)
+		str, ok := base.AsText(val)
 		if !ok {
 			return fmt.Errorf("split: property is not a string, got %T", val)
 		}
 		parts = n.splitString(str)
+	case "buffer":
+		data, ok := val.([]byte)
+		if !ok {
+			return fmt.Errorf("split: property is not a buffer, got %T", val)
+		}
+		for _, piece := range bytes.Split(data, []byte(n.separator())) {
+			parts = append(parts, part{value: piece})
+		}
 	case "object":
 		obj, ok := val.(map[string]interface{})
 		if !ok {
@@ -94,7 +103,7 @@ func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Out
 			"id": groupID, "index": float64(i), "count": float64(len(parts)), "type": mode, "property": target.Path,
 		}
 		switch mode {
-		case "string":
+		case "string", "buffer":
 			info["ch"] = n.separator()
 		case "object":
 			info["key"] = p.key
@@ -129,6 +138,8 @@ func detectMode(val interface{}) string {
 		return "object"
 	case string:
 		return "string"
+	case []byte:
+		return "buffer"
 	default:
 		return ""
 	}
@@ -171,7 +182,7 @@ func splitObject(obj map[string]interface{}) []part {
 
 func (n *Node) Validate() error {
 	switch n.Mode {
-	case "", "array", "string", "object":
+	case "", "array", "string", "buffer", "object":
 		return nil
 	default:
 		return fmt.Errorf("split: unsupported mode %q", n.Mode)
@@ -198,7 +209,7 @@ func init() {
 		ID:          "split",
 		Type:        "split",
 		Name:        "Split",
-		Description: "Splits an array, object or text into one message per element",
+		Description: "Splits an array, object, text or buffer into one message per element",
 		Category:    "flow-control",
 		Inputs: []registry.Port{
 			{ID: "input", Name: "Input", Description: "Message to split", Required: true},
@@ -222,7 +233,7 @@ func init() {
 					Label:   "Mode",
 					Order:   2,
 					Widget:  "select",
-					Options: []registry.Option{{Value: "", Label: "By payload type"}, {Value: "array", Label: "Array"}, {Value: "string", Label: "String"}, {Value: "object", Label: "Object"}},
+					Options: []registry.Option{{Value: "", Label: "By payload type"}, {Value: "array", Label: "Array"}, {Value: "string", Label: "String"}, {Value: "buffer", Label: "Buffer"}, {Value: "object", Label: "Object"}},
 				},
 				"separator": {
 					Type:        "string",
@@ -231,11 +242,11 @@ func init() {
 					Placeholder: "\\n",
 					Order:       3,
 					Widget:      "text",
-					VisibleWhen: &registry.Condition{Property: "mode", Values: []string{"", "string"}},
+					VisibleWhen: &registry.Condition{Property: "mode", Values: []string{"", "string", "buffer"}},
 				},
 			},
 		},
-		Help: "**Splits a property into a sequence** of messages: one per array element, per line or separator of a string, or per key of an object. Each message carries its element in the same property (`msg.payload` for flow and global values) and `msg.parts`, so a `join` node can reassemble them.\n\n*Separator* understands `\\n`, `\\r` and `\\t`.",
+		Help: "**Splits a property into a sequence** of messages: one per array element, per line or separator of a string or buffer, or per key of an object. Each message carries its element in the same property (`msg.payload` for flow and global values) and `msg.parts`, so a `join` node can reassemble them.\n\n*Separator* understands `\\n`, `\\r` and `\\t`.",
 		Icon: "scissors",
 		Tags: []string{"flow-control", "split", "sequence"},
 	})

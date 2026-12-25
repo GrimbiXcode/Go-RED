@@ -29,6 +29,26 @@ test.describe('editor tools', () => {
     for (const id of ['tools-a', 'tools-b']) await request.delete(`/api/flows/${id}`);
   });
 
+  test('a buffer is shown byte by byte', async ({ page, request }) => {
+    const code = "msg.payload = {raw: Buffer.concat([Buffer.from([0x02, 0xff]), Buffer.from('Temp')])}; global.set('toolsRaw', msg.payload.raw); return msg;";
+    const nodes = {
+      go: node('go', 'inject', 'Go', { injectOnce: true, payload: { payload: 1 } }),
+      frame: node('frame', 'function', 'Frame', { code }, 300),
+      out: node('out', 'debug', 'Out', {}, 500),
+    };
+    const wire = (id: string, sourceNode: string, sourcePort: string, targetNode: string) => ({ id, sourceNode, sourcePort, targetNode, targetPort: 'input' });
+    expect((await request.put('/api/flows/tools-a', { data: { nodes, connections: [wire('1', 'go', 'output', 'frame'), wire('2', 'frame', '0', 'out')] } })).ok()).toBeTruthy();
+    expect((await request.post('/api/flows/tools-a/deploy')).ok()).toBeTruthy();
+    await page.goto('/flow/tools-a');
+    await page.getByTestId('sidebar-tab-debug').click();
+    const entry = page.getByTestId('debug-message').first();
+    await entry.getByText('Buffer(6)').click();
+    await expect(entry.getByTestId('hex-dump')).toContainText('02 ff 54 65 6d 70');
+    await expect(entry.getByTestId('hex-dump')).toContainText('..Temp');
+    await page.getByTestId('sidebar-tab-context').click();
+    await expect(page.getByTestId('context-entry').filter({ hasText: 'toolsRaw' })).toContainText('02 ff 54 65 6d 70');
+  });
+
   test('search opens the other flow with the node in view', async ({ page }) => {
     await page.goto('/flow/tools-a');
     await expect(canvasNode(page, 'ta-fn')).toBeVisible();

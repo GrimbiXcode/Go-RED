@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
+import { HexDump, bytesOf, isBufferView } from './HexDump';
 
 export interface JsonTreeProps {
   value: unknown;
@@ -28,10 +29,11 @@ function Primitive({ value }: { value: unknown }) {
   }
 }
 
-/** Collapsible rendering of a JSON value, one row per key, in the debug feed. */
+/** Collapsible rendering of a JSON value, one row per key; buffers open as a hex dump. */
 export function JsonTree({ value, name, depth = 0, expandDepth = 1 }: JsonTreeProps) {
   const [open, setOpen] = useState(depth < expandDepth);
   const isArray = Array.isArray(value);
+  const buffer = isBufferView(value) ? value : null;
   const isObject = isPlainObject(value);
 
   if (!isArray && !isObject) {
@@ -43,8 +45,8 @@ export function JsonTree({ value, name, depth = 0, expandDepth = 1 }: JsonTreePr
     );
   }
 
-  const entries: [string, unknown][] = isArray ? (value as unknown[]).map((item, i) => [String(i), item]) : Object.entries(value as Record<string, unknown>);
-  const summary = isArray ? `Array(${entries.length})` : `Object{${entries.length}}`;
+  const entries: [string, unknown][] = buffer ? [] : isArray ? (value as unknown[]).map((item, i) => [String(i), item]) : Object.entries(value as Record<string, unknown>);
+  const summary = buffer ? `Buffer(${buffer.length})` : isArray ? `Array(${entries.length})` : `Object{${entries.length}}`;
   const Chevron = open ? ChevronDown : ChevronRight;
 
   return (
@@ -61,6 +63,11 @@ export function JsonTree({ value, name, depth = 0, expandDepth = 1 }: JsonTreePr
         {name !== undefined && <span className="text-muted">{name}:</span>}
         <span className="text-fg">{summary}</span>
       </button>
+      {open && buffer && (
+        <div style={{ paddingLeft: depth * 12 + 12 }}>
+          <HexDump bytes={bytesOf(buffer)} length={buffer.length} />
+        </div>
+      )}
       {open && entries.map(([key, child]) => <JsonTree key={key} name={key} value={child} depth={depth + 1} expandDepth={expandDepth} />)}
     </div>
   );

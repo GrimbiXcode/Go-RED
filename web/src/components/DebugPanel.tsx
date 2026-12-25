@@ -4,6 +4,7 @@ import { Pause, Play, Trash2 } from 'lucide-react';
 import { useRuntimeStore, selectDebug } from '../store/runtimeStore';
 import { useFlowStore } from '../store/flowStore';
 import { SHARED_FLOW_ID } from '../store/sharedStore';
+import { HexDump, bytesOf, isBufferView, toHex } from './HexDump';
 import { JsonTree } from './JsonTree';
 import type { DebugMessage } from '../types/generated';
 
@@ -11,7 +12,7 @@ interface DebugPanelProps {
   flowId?: string;
 }
 
-export type PayloadKind = 'string' | 'number' | 'boolean' | 'null' | 'json';
+export type PayloadKind = 'string' | 'number' | 'boolean' | 'null' | 'buffer' | 'json';
 
 /** Renders a payload the way the debug sidebar shows it. */
 export function formatPayload(payload: unknown): { text: string; kind: PayloadKind } {
@@ -19,13 +20,15 @@ export function formatPayload(payload: unknown): { text: string; kind: PayloadKi
   if (typeof payload === 'string') return { text: payload, kind: 'string' };
   if (typeof payload === 'number') return { text: String(payload), kind: 'number' };
   if (typeof payload === 'boolean') return { text: String(payload), kind: 'boolean' };
+  if (isBufferView(payload)) return { text: toHex(bytesOf(payload)), kind: 'buffer' };
   return { text: JSON.stringify(payload, null, 2), kind: 'json' };
 }
 
-/** "string", "number", "Object{3}", "Array(2)": the type label next to the node name. */
+/** "string", "number", "Object{3}", "Array(2)", "Buffer(16)": the type label next to the node name. */
 export function payloadTypeLabel(payload: unknown): string {
   if (payload === null || payload === undefined) return 'null';
   if (Array.isArray(payload)) return `Array(${payload.length})`;
+  if (isBufferView(payload)) return `Buffer(${payload.length})`;
   if (typeof payload === 'object') return `Object{${Object.keys(payload as object).length}}`;
   return typeof payload;
 }
@@ -85,6 +88,8 @@ export function DebugEntry({ message, label }: DebugEntryProps) {
       <div className="mt-1">
         {payload.kind === 'json' ? (
           <JsonTree value={message.payload} />
+        ) : isBufferView(message.payload) ? (
+          <HexDump bytes={bytesOf(message.payload)} length={message.payload.length} />
         ) : (
           <pre className={`whitespace-pre-wrap break-words font-mono text-2xs leading-4 ${isError ? 'text-danger-text' : 'text-fg'}`}>{payload.text}</pre>
         )}

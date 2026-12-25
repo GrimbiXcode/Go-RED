@@ -1,7 +1,6 @@
 package dto
 
 import (
-	"math"
 	"strconv"
 	"time"
 
@@ -30,7 +29,7 @@ type FailedMessage struct {
 	// UnderWay is set while the message is being sent again.
 	UnderWay bool `json:"underWay,omitempty"`
 	// Msg is the message, only in the answer for a single one. Buffers are
-	// {type: "Buffer", length, base64}.
+	// a BufferView.
 	Msg map[string]interface{} `json:"msg,omitempty"`
 }
 
@@ -61,38 +60,6 @@ func FailedToWire(m engine.FailedMessage) FailedMessage {
 		Resent:   m.Resent,
 		LeftOut:  m.LeftOut,
 		UnderWay: m.UnderWay,
-		Msg:      viewable(m.Msg),
+		Msg:      viewableMsg(m.Msg),
 	}
-}
-
-// viewable returns a message as JSON can show it.
-func viewable(msg map[string]interface{}) map[string]interface{} {
-	if msg == nil {
-		return nil
-	}
-	return viewableValue(msg).(map[string]interface{})
-}
-
-func viewableValue(v interface{}) interface{} {
-	switch v := v.(type) {
-	case float64:
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return strconv.FormatFloat(v, 'g', -1, 64)
-		}
-	case []byte:
-		return map[string]interface{}{"type": "Buffer", "length": len(v), "base64": v}
-	case []interface{}:
-		out := make([]interface{}, len(v))
-		for i, item := range v {
-			out[i] = viewableValue(item)
-		}
-		return out
-	case map[string]interface{}:
-		out := make(map[string]interface{}, len(v))
-		for k, item := range v {
-			out[k] = viewableValue(item)
-		}
-		return out
-	}
-	return v
 }

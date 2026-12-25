@@ -37,8 +37,9 @@ type DebugMessage struct {
 	NodeName string `json:"nodeName,omitempty"`
 	NodeType string `json:"nodeType,omitempty"`
 	// Level is "debug", "warn" or "error".
-	Level     string      `json:"level"`
-	Topic     string      `json:"topic,omitempty"`
+	Level string `json:"level"`
+	Topic string `json:"topic,omitempty"`
+	// Payload has a BufferView for each buffer, with up to MaxShownBytes.
 	Payload   interface{} `json:"payload"`
 	Timestamp string      `json:"timestamp"`
 }
@@ -124,7 +125,7 @@ func DebugToWire(ev engine.DebugEvent) DebugMessage {
 		NodeType:  ev.NodeType,
 		Level:     string(ev.Level),
 		Topic:     ev.Topic,
-		Payload:   ev.Payload,
+		Payload:   Viewable(ev.Payload, MaxShownBytes),
 		Timestamp: ev.Timestamp.UTC().Format(time.RFC3339Nano),
 	}
 }

@@ -1,17 +1,21 @@
 package httprequest
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"golang.org/x/text/encoding/htmlindex"
 
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpclient"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
@@ -293,10 +297,45 @@ func (a *answer) describe(msg registry.Msg) {
 	msg["headers"] = headerToMap(a.header)
 }
 
-// payload is the body, parsed if it is JSON.
+// payload is the body: parsed if it is JSON, else text, or a buffer if it is
+// none.
 func (a *answer) payload() (v interface{}) {
 	if isJSON(a.header.Get("Content-Type")) && json.Unmarshal(a.body, &v) == nil {
 		return v
 	}
-	return string(a.body)
+	if text, ok := a.text(); ok {
+		return text
+	}
+	return a.body
+}
+
+// text is the body in the character set the server names, or UTF-8. ok is
+// false if it is not text in that.
+func (a *answer) text() (s string, ok bool) {
+	if _, params, err := mime.ParseMediaType(a.header.Get("Content-Type")); err == nil && params["charset"] != "" {
+		if set, err := htmlindex.Get(params["charset"]); err == nil {
+			if decoded, err := set.NewDecoder().Bytes(a.body); err == nil && !bytes.ContainsRune(decoded, utf8.RuneError) {
+				return string(decoded), true
+			}
+		}
+	}
+	return strings.ToValidUTF8(string(a.body), "\uFFFD"), utf8.Valid(a.body)
+}
+
+// as is the body as the node is set to return it. An error comes with what
+// payload makes of it.
+func (a *answer) as(ret string) (v interface{}, err error) {
+	switch ret {
+	case ReturnText:
+		text, _ := a.text()
+		return text, nil
+	case ReturnBuffer:
+		return a.body, nil
+	case ReturnObject:
+		if err := json.Unmarshal(a.body, &v); err != nil {
+			return a.payload(), fmt.Errorf("the answer is not JSON: %w", err)
+		}
+		return v, nil
+	}
+	return a.payload(), nil
 }

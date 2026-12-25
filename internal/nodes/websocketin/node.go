@@ -70,7 +70,7 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 		// While the flow is full the connection is not read, which makes
 		// the peer wait.
 		_ = registry.SendWait(ctx, out, 0, registry.Msg{
-			"payload": string(data),
+			"payload": payload(data, isText),
 			"isText":  isText,
 		})
 	})()
@@ -108,12 +108,20 @@ func (n *Node) listen(ctx context.Context, rt *registry.NodeRuntime, l *websocke
 			return
 		}
 		msg := from.Msg()
-		msg["payload"], msg["isText"] = string(data), isText
+		msg["payload"], msg["isText"] = payload(data, isText), isText
 		// While the flow is full the connection is not read, which makes
 		// the client wait.
 		_ = registry.SendWait(ctx, out, 0, msg)
 	})
 	return func() { removeMessages(); removeClients() }
+}
+
+// payload is the content of a message: a buffer if it was sent as binary.
+func payload(data []byte, isText bool) any {
+	if isText {
+		return base.TextOrBuffer(data)
+	}
+	return data
 }
 
 func (n *Node) tell(ctx context.Context, out registry.Output, e websocketlistener.Event) {
@@ -186,7 +194,7 @@ func init() {
 			},
 			Required: []string{"server"},
 		},
-		Help: "**Receives WebSocket messages** from the selected listener or client connection. `msg.payload` is the message text.\n\n" +
+		Help: "**Receives WebSocket messages** from the selected listener or client connection. `msg.payload` is the message text, or a buffer for a binary message.\n\n" +
 			"From a listener the message also tells who sent it: `msg.auth` (`method`, `subject`, `scopes`, `claims`) if its access profile asks for credentials, `msg.req` (`url`, `query`, `params`, `ip`), and `msg._session`, with which `websocket out` answers this client. Keep it if you build a new message.\n\n" +
 			"**Who connects and disconnects**: `msg.payload` is `connected` or `disconnected` and `msg.clients` how many are connected; `msg.reason` says why a connection ended. When the flow starts, those already connected are told too.",
 		Icon: "plug",

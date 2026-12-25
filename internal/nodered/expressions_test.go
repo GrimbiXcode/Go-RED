@@ -2,6 +2,7 @@ package nodered
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -119,5 +120,19 @@ func TestSplitSeparatorRoundTrip(t *testing.T) {
 		case "c":
 			assert.Equal(t, `\t`, raw["sep"])
 		}
+	}
+}
+
+func TestSplitAtBytes(t *testing.T) {
+	for _, c := range []struct{ kind, at, want, warning string }{
+		{"bin", "[13,10]", "\r\n", ""},
+		{"bin", "[255]", "\n", "bytes that are no text"},
+		{"len", "4", "", "fixed length"},
+	} {
+		result, err := Import([]byte(`[{"id":"t","type":"tab"},{"id":"s","type":"split","z":"t","splt":"` + c.at + `","spltType":"` + c.kind + `"}]`))
+		require.NoError(t, err)
+		got, _ := result.Flows[0].Nodes["s"].Config["separator"].(string)
+		assert.Equal(t, c.want, got)
+		assert.Contains(t, strings.Join(result.Warnings, "\n"), c.warning)
 	}
 }

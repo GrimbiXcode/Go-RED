@@ -140,14 +140,15 @@ func ToBool(v interface{}) (bool, bool) {
 // ToString renders a message value the way Node-RED's template node
 // does: nil is "", a string is returned as is, a float64 is formatted
 // without an exponent (1000000, not 1e+06) and without trailing zeros,
-// a bool is "true"/"false", and anything else (maps, slices, other
+// a bool is "true"/"false", a []byte is its text, and anything else (maps, slices, other
 // numbers) is JSON. A value JSON cannot encode falls back to fmt's %v.
 func ToString(v interface{}) string {
 	switch t := v.(type) {
 	case nil:
 		return ""
-	case string:
-		return t
+	case string, []byte:
+		s, _ := AsText(t)
+		return s
 	case float64:
 		return strconv.FormatFloat(t, 'f', -1, 64)
 	case bool:

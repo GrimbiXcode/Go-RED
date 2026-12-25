@@ -74,7 +74,8 @@ path. Components export only named symbols (no default exports).
 | `PointControlSettings.tsx` | How the point is operated (switch, button, slider, selection); sets the kind the control needs (then `PointSettings` hides the kind) and suggests a control for a `command` node. |
 | `SchedulePreview.tsx` | Next times of an inject node in the tray; a schedule the server refuses blocks Done. |
 | `ShortcutHelp.tsx` | Keyboard reference opened with `?` or from the main menu (`shortcut-help`). |
-| `JsonTree.tsx` | Collapsible JSON view used by debug entries. |
+| `JsonTree.tsx` | Collapsible JSON view of debug entries, context values and failed messages; a `BufferView` in it opens as a hex dump. |
+| `HexDump.tsx` | Bytes as offset, hexadecimal and ASCII, and the helpers for `BufferView`. |
 
 ## `config/` (edit-tray widgets)
 

@@ -31,6 +31,7 @@ func TestEncodeContextValue(t *testing.T) {
 		{[]string{"x"}, true, `["x"]`, "array[1]"},
 		{map[string]any{"a": 1.0}, true, `{"a":1}`, "Object"},
 		{[]byte{0xca, 0xfe}, true, "cafe", "buffer[2]"},
+		{map[string]any{"raw": []byte{0xca}}, true, `{"raw":{"type":"Buffer","length":1,"base64":"yg=="}}`, "Object"},
 	}
 	for _, c := range cases {
 		got := encodeContextValue(c.value, c.present)
