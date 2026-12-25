@@ -278,6 +278,8 @@ func isEmpty(v interface{}) bool {
 		return true
 	case string:
 		return t == ""
+	case []byte:
+		return len(t) == 0
 	case []interface{}:
 		return len(t) == 0
 	case map[string]interface{}:

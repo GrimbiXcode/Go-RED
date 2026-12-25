@@ -697,6 +697,12 @@ export interface DebugMessage {
   timestamp: string;
 }
 
+export interface BufferView {
+  type: string;
+  length: number;
+  base64: string;
+}
+
 export interface NodeMetrics {
   messages: number;
   errors: number;

@@ -162,3 +162,48 @@ func TestNode_AcknowledgesOnceTheFlowTookTheMessage(t *testing.T) {
 	}
 	assert.Equal(t, 1, flow.Len())
 }
+
+func TestNode_PayloadTypes(t *testing.T) {
+	receive := func(datatype string, payload []byte) (*nodetest.Recorder, chan struct{}, []error) {
+		broker := &fakeBroker{}
+		rec := &nodetest.Recorder{}
+		var failed []error
+		n := &Node{Broker: "b1", Topic: "t", Datatype: datatype}
+		rt := registry.NewNodeRuntime(registry.RuntimeOptions{
+			FlowID: "f1", NodeID: "in",
+			GetNode: func(string) (registry.Node, bool) { return broker, true },
+			Error:   func(err error, _ registry.Msg) { failed = append(failed, err) },
+		})
+		nodetest.Start(t, n, rt, rec)
+		acked := make(chan struct{})
+		broker.wait(t).Message(ackMessage{fakeMessage{topic: "t", payload: payload, qos: 1}, acked})
+		select {
+		case <-acked:
+		case <-time.After(5 * time.Second):
+			t.Fatal("not acknowledged")
+		}
+		return rec, acked, failed
+	}
+	for _, c := range []struct {
+		datatype string
+		payload  []byte
+		want     any
+	}{
+		{"", []byte("on"), "on"},
+		{"", []byte{0x08, 0xff}, []byte{0x08, 0xff}},
+		{"json", []byte(`{"v":1}`), map[string]any{"v": 1.0}},
+		{"buffer", []byte("on"), []byte("on")},
+	} {
+		rec, _, failed := receive(c.datatype, c.payload)
+		assert.Empty(t, failed)
+		assert.Equal(t, c.want, rec.WaitFor(t, 1, time.Second)[0].Msg["payload"])
+	}
+
+	// What cannot be read is an error, not sent again by the broker.
+	rec, _, failed := receive("json", []byte("on"))
+	require.Len(t, failed, 1)
+	assert.ErrorContains(t, failed[0], "not JSON")
+	assert.Zero(t, rec.Len())
+
+	assert.Error(t, (&Node{}).SetConfig(map[string]any{"broker": "b", "topic": "t", "datatype": "xml"}))
+}

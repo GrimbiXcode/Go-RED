@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
+	"github.com/GrimbiXcode/Go-RED/internal/msgcodec"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
@@ -33,7 +34,8 @@ const DefaultContextFlushInterval = 30 * time.Second
 // scope instance); changed instances are written every flush interval, on
 // Flush and on Close, through WriteFileAtomic with mode 0600. Values are
 // deep-copied on Set and Get, so nothing outside the store can change a
-// value while it is being written. A value JSON cannot encode is kept in
+// value while it is being written. Buffers and times survive a restart as what
+// they are (msgcodec). A value JSON cannot encode is kept in
 // memory and left out of the file, with a warning.
 type FileContextStorage struct {
 	dir string
@@ -154,7 +156,7 @@ func (c *fileContext) load() {
 		return
 	}
 	if err == nil {
-		err = json.Unmarshal(raw, &c.data)
+		err = c.decode(raw)
 	}
 	if err != nil {
 		slog.Error("failed to read context file, starting empty", "file", c.path, "err", err)
@@ -163,6 +165,25 @@ func (c *fileContext) load() {
 	if c.data == nil {
 		c.data = map[string]any{}
 	}
+}
+
+func (c *fileContext) decode(raw []byte) error {
+	var values map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &values); err != nil {
+		return err
+	}
+	for k, data := range values {
+		v, err := msgcodec.DecodeValue(data)
+		if err != nil {
+			// Files from before buffers were stored may hold an object that
+			// only looks like one.
+			if err := json.Unmarshal(data, &v); err != nil {
+				return err
+			}
+		}
+		c.data[k] = v
+	}
+	return nil
 }
 
 // Delete implements registry.ContextStorage: the values and the file go.
@@ -293,7 +314,10 @@ func (c *fileContext) flush() error {
 	}
 	encoded := make(map[string]json.RawMessage, len(snapshot))
 	for k, v := range snapshot {
-		raw, err := json.Marshal(v)
+		raw, err := msgcodec.EncodeValue(v)
+		if err != nil {
+			raw, err = json.Marshal(v) // e.g. a struct, which becomes an object
+		}
 		if err != nil {
 			slog.Warn("context value cannot be stored in a file, kept in memory only", "file", c.path, "key", k, "err", err)
 			continue

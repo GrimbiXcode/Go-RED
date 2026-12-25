@@ -258,6 +258,12 @@ property expression or JSONata syntax error fails the deploy rather than
 every message; `Value.Evaluate(r, extra)` runs a `jsonata` value with
 additional bindings (`{"A": acc}` binds `$A`).
 
+Bytes a node receives become a payload through `base.DecodeData(data, datatype)`
+or `base.TextOrBuffer(data)`, never through `string(data)`: a string in a
+message is always valid UTF-8, anything else is a `[]byte`
+(docs/PROTOCOL.md, "Binary data"). `base.DataTypeProperty` lets the user
+choose. A node that parses text reads it with `base.AsText`, which takes both.
+
 A node that reads the environment or opens a file a flow names does it
 through `internal/hostguard`, which knows what the administrator releases
 (`flows` in the configuration): `hostguard.LookupEnv` for a variable,

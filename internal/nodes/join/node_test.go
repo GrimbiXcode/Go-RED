@@ -137,6 +137,20 @@ func TestNode_Receive_ReassemblesWhatSplitProduced(t *testing.T) {
 
 // A source that reads until there is no more only knows the length with the
 // last part, which need not arrive last.
+func TestNode_Receive_Buffers(t *testing.T) {
+	splitter := &split.Node{}
+	require.NoError(t, splitter.SetConfig(map[string]any{"separator": ","}))
+	parts := &nodetest.Recorder{}
+	require.NoError(t, splitter.Receive(nodetest.Context(nil), registry.Msg{"payload": []byte("\xff,b")}, parts))
+	require.Equal(t, 2, parts.Len())
+	n, joined := &Node{}, &nodetest.Recorder{}
+	for _, part := range parts.All() {
+		assert.IsType(t, []byte{}, part.Msg["payload"])
+		require.NoError(t, n.Receive(nodetest.Context(nil), part.Msg, joined))
+	}
+	assert.Equal(t, []byte("\xff,b"), joined.Last()["payload"])
+}
+
 func TestNode_Receive_LengthComesWithTheLastPart(t *testing.T) {
 	for _, order := range [][3]int{{0, 1, 2}, {2, 0, 1}, {0, 2, 1}} {
 		n := &Node{}

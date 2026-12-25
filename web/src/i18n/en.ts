@@ -187,6 +187,10 @@ const en = {
       dropHint: 'Messages that come in then are thrown away and counted.',
     },
   },
+  buffer: {
+    more_one: '… {{count}} more byte',
+    more_other: '… {{count}} more bytes',
+  },
   debug: {
     title: 'Debug',
     live: 'Live',

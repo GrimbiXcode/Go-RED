@@ -174,3 +174,15 @@ func TestAClosedEndpointSaysSo(t *testing.T) {
 	resp.Body.Close()
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
 }
+
+func TestBinaryBodies(t *testing.T) {
+	url, msgs := start(t, map[string]interface{}{"method": "post", "path": "/binary", "auth": ""}, nil)
+	post(t, url+"/binary", "application/octet-stream", "\xff\x00")
+	assert.Equal(t, []byte{0xff, 0}, (<-msgs)["payload"])
+	post(t, url+"/binary", "text/plain", "on")
+	assert.Equal(t, "on", (<-msgs)["payload"])
+
+	url, msgs = start(t, map[string]interface{}{"method": "post", "path": "/raw", "auth": "", "skipBodyParsing": true}, nil)
+	post(t, url+"/raw", "application/json", `{ "a": 1 }`)
+	assert.Equal(t, []byte(`{ "a": 1 }`), (<-msgs)["payload"])
+}

@@ -185,7 +185,7 @@ func init() {
 					Label:   "Data type",
 					Order:   3,
 					Widget:  "select",
-					Options: []registry.Option{{Value: "buffer", Label: "Buffer (base64)"}, {Value: "utf8", Label: "Text (UTF-8)"}},
+					Options: []registry.Option{{Value: "buffer", Label: "Buffer"}, {Value: "utf8", Label: "Text (UTF-8)"}},
 				},
 				"timeoutMs": {
 					Type:    "number",

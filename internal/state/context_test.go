@@ -50,6 +50,32 @@ func TestFileContextPersistsAcrossRestart(t *testing.T) {
 	assert.Equal(t, []string{"count"}, s.Open(registry.ContextScopeFlow, "f1").Keys())
 }
 
+func TestFileContextKeepsBuffersAndTimes(t *testing.T) {
+	dir := t.TempDir()
+	at := time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC)
+	values := map[string]any{"raw": []byte{0xff, 0}, "deep": []any{map[string]any{"b": []byte("x")}}, "at": at, "$": map[string]any{"$bytes": "no"}}
+	s := openContextStorage(t, dir)
+	for k, v := range values {
+		s.Open(registry.ContextScopeGlobal, "").Set(k, v)
+	}
+	require.NoError(t, s.Close())
+	s = openContextStorage(t, dir)
+	for k, want := range values {
+		v, _ := s.Open(registry.ContextScopeGlobal, "").Get(k)
+		assert.Equal(t, want, v, k)
+	}
+	require.NoError(t, s.Close())
+
+	// A file of an older version, with an object that only looks like a time.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "context/file/global.json"), []byte(`{"n":1,"odd":{"$time":"noon"}}`), 0o600))
+	s = openContextStorage(t, dir)
+	defer s.Close()
+	v, _ := s.Open(registry.ContextScopeGlobal, "").Get("odd")
+	assert.Equal(t, map[string]any{"$time": "noon"}, v)
+	v, _ = s.Open(registry.ContextScopeGlobal, "").Get("n")
+	assert.Equal(t, 1.0, v)
+}
+
 func TestFileContextWritesLazily(t *testing.T) {
 	dir := t.TempDir()
 	s := openContextStorage(t, dir)

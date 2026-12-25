@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 )
 
@@ -40,6 +41,9 @@ func (n *Node) payload(w http.ResponseWriter, r *httpserver.Request) (payload an
 			return nil, nil, false
 		}
 	}
+	if n.SkipBodyParsing {
+		return body, nil, true
+	}
 	if n.Upload {
 		if kind, params, err := mime.ParseMediaType(contentType); err == nil && kind == "multipart/form-data" {
 			fields, files, err := readParts(body, params["boundary"])
@@ -56,7 +60,7 @@ func (n *Node) payload(w http.ResponseWriter, r *httpserver.Request) (payload an
 			return v, nil, true
 		}
 	}
-	return string(body), nil, true
+	return base.TextOrBuffer(body), nil, true
 }
 
 // readParts splits a form with files as Node-RED does: the fields are the
@@ -80,7 +84,7 @@ func readParts(body []byte, boundary string) (map[string]any, []any, error) {
 			return nil, nil, err
 		}
 		if part.FileName() == "" {
-			fields[part.FormName()] = string(data)
+			fields[part.FormName()] = base.TextOrBuffer(data)
 			continue
 		}
 		files = append(files, map[string]any{

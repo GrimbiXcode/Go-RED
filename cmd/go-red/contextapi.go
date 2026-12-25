@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
+	"github.com/GrimbiXcode/Go-RED/internal/dto"
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
 	"github.com/GrimbiXcode/Go-RED/internal/nodered"
 )
@@ -27,7 +28,8 @@ import (
 const contextMaxLength = 1000
 
 // encodeContextValue renders a context value as Node-RED does
-// (util.encodeObject): msg is always a string, format names the type.
+// (util.encodeObject): msg is always a string, format names the type. A buffer
+// is hexadecimal; inside of an object or array it is a dto.BufferView.
 func encodeContextValue(v any, present bool) map[string]any {
 	if !present {
 		return map[string]any{"msg": "(undefined)", "format": "undefined"}
@@ -55,16 +57,16 @@ func encodeContextValue(v any, present bool) map[string]any {
 		shown := v
 		if len(v) > contextMaxLength {
 			shown = v[:contextMaxLength]
-			data, _ := json.Marshal(map[string]any{"__enc__": true, "type": "array", "data": shown, "length": len(v)})
+			data, _ := json.Marshal(map[string]any{"__enc__": true, "type": "array", "data": dto.Viewable(shown, contextMaxLength), "length": len(v)})
 			return map[string]any{"msg": string(data), "format": "array[" + strconv.Itoa(len(v)) + "]"}
 		}
-		data, err := json.Marshal(shown)
+		data, err := json.Marshal(dto.Viewable(shown, contextMaxLength))
 		if err != nil {
 			return map[string]any{"msg": "[unencodable]", "format": "array[" + strconv.Itoa(len(v)) + "]"}
 		}
 		return map[string]any{"msg": string(data), "format": "array[" + strconv.Itoa(len(v)) + "]"}
 	}
-	data, err := json.Marshal(v)
+	data, err := json.Marshal(dto.Viewable(v, contextMaxLength))
 	if err != nil {
 		return map[string]any{"msg": "[unencodable]", "format": fmt.Sprintf("%T", v)}
 	}

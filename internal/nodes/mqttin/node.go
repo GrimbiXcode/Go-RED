@@ -23,6 +23,8 @@ type Node struct {
 	Broker string
 	Topic  string
 	QoS    byte
+	// Datatype is what the payload becomes, see base.DecodeData.
+	Datatype string
 }
 
 // Start implements registry.Starter: it subscribes at the broker node and
@@ -56,12 +58,19 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 				msg.Ack()
 				return
 			}
-			inbox.Put(registry.Msg{
-				"topic":   msg.Topic(),
-				"payload": string(msg.Payload()),
-				"qos":     float64(msg.Qos()),
-				"retain":  msg.Retained(),
-			}, msg.Ack)
+			out := registry.Msg{
+				"topic":  msg.Topic(),
+				"qos":    float64(msg.Qos()),
+				"retain": msg.Retained(),
+			}
+			var err error
+			if out["payload"], err = base.DecodeData(msg.Payload(), n.Datatype); err != nil {
+				out["payload"] = base.TextOrBuffer(msg.Payload())
+				rt.Error(fmt.Errorf("mqtt in: message on %q: %w", msg.Topic(), err), out)
+				msg.Ack()
+				return
+			}
+			inbox.Put(out, msg.Ack)
 		},
 		Connected: func(connected bool) {
 			switch {
@@ -101,6 +110,9 @@ func (n *Node) Validate() error {
 	if n.QoS > 2 {
 		return fmt.Errorf("mqtt in: qos must be 0, 1, or 2")
 	}
+	if n.Datatype != "" && !base.ValidDataType(n.Datatype) {
+		return fmt.Errorf("mqtt in: unknown payload type %q", n.Datatype)
+	}
 	return nil
 }
 
@@ -115,6 +127,7 @@ func (n *Node) SetConfig(config map[string]any) error {
 	if v, ok := config["qos"].(float64); ok {
 		n.QoS = byte(v)
 	}
+	n.Datatype = base.Config(config).String("datatype", base.DataAuto)
 	return n.Validate()
 }
 
@@ -159,10 +172,11 @@ func init() {
 					Order:   3,
 					Widget:  "number",
 				},
+				"datatype": base.DataTypeProperty(4),
 			},
 			Required: []string{"broker", "topic"},
 		},
-		Help: "**Subscribes to an MQTT topic** on the selected broker. Each received message has `msg.payload` (the message body) and `msg.topic`. Wildcards `+` and `#` are allowed.",
+		Help: "**Subscribes to an MQTT topic** on the selected broker. Each received message has `msg.payload` (the message body, as text or as a buffer if it is none; or parsed, see *Payload*) and `msg.topic`. Wildcards `+` and `#` are allowed.",
 		Icon: "radio-tower",
 		Tags: []string{"network", "mqtt", "subscribe"},
 	})

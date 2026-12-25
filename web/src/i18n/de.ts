@@ -188,6 +188,10 @@ const de: TranslationResource = {
       dropHint: 'Nachrichten, die dann ankommen, werden verworfen und gezählt.',
     },
   },
+  buffer: {
+    more_one: '… {{count}} weiteres Byte',
+    more_other: '… {{count}} weitere Bytes',
+  },
   debug: {
     title: 'Debug',
     live: 'Live',

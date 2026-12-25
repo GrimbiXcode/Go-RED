@@ -140,7 +140,8 @@ Abweichungen vom Plan:
 - Durchsatz `BenchmarkFunctionChain` 92–103 k msg/s gegen 100–105 k vorher auf derselben
   Maschine (`docs/PERFORMANCE.md`): Nachricht in native Objekte und zurück, Interrupt für
   Abbruch und Timeout, Promise-Prüfung.
-- Nicht enthalten: `require`/`libs`, `node.on('close')`, `Buffer`, `msg._msgid`.
+- Nicht enthalten: `require`/`libs`, `node.on('close')`, `msg._msgid`. `Buffer` kam später dazu (F11 im
+  `INDUSTRY_NODE_CATALOG.md`).
 
 ### Phase 2 — Subflows und Gruppen (L1, L2, L10)
 

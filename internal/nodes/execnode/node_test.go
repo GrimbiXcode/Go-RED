@@ -171,7 +171,7 @@ func TestLimitedBuffer(t *testing.T) {
 		n, err := w.Write([]byte("hello world"))
 		require.NoError(t, err)
 		assert.Equal(t, len("hello world"), n, "reports all bytes consumed even though only some were kept")
-		assert.Equal(t, "hello", w.String())
+		assert.Equal(t, "hello", string(w.Bytes()))
 	})
 
 	t.Run("further writes past the cap are discarded", func(t *testing.T) {
@@ -180,7 +180,7 @@ func TestLimitedBuffer(t *testing.T) {
 		_, _ = w.Write([]byte("hello"))
 		_, err := w.Write([]byte(" world"))
 		require.NoError(t, err)
-		assert.Equal(t, "hello", w.String())
+		assert.Equal(t, "hello", string(w.Bytes()))
 	})
 
 	t.Run("writes under the cap accumulate normally", func(t *testing.T) {
@@ -188,7 +188,7 @@ func TestLimitedBuffer(t *testing.T) {
 		w.max = 100
 		_, _ = w.Write([]byte("a"))
 		_, _ = w.Write([]byte("b"))
-		assert.Equal(t, "ab", w.String())
+		assert.Equal(t, "ab", string(w.Bytes()))
 	})
 }
 

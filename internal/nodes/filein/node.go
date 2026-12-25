@@ -183,7 +183,7 @@ func init() {
 					Label:   "Output",
 					Order:   2,
 					Widget:  "select",
-					Options: []registry.Option{{Value: "", Label: "Buffer (base64)"}, {Value: "utf8", Label: "Text (UTF-8)"}, {Value: "lines", Label: "One message per line"}},
+					Options: []registry.Option{{Value: "", Label: "Buffer"}, {Value: "utf8", Label: "Text (UTF-8)"}, {Value: "lines", Label: "One message per line"}},
 				},
 				"allProps": {
 					Type:        "boolean",

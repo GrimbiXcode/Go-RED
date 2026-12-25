@@ -1,6 +1,6 @@
 // Package msgcodec writes messages as JSON and reads them back as they were:
-// buffers, times and large integers stay what they are. Queues and the
-// failed messages of a flow are stored like this.
+// buffers, times and large integers stay what they are. Queues, the
+// failed messages of a flow and context on disk are stored like this.
 package msgcodec
 
 import (
@@ -71,6 +71,25 @@ func Decode(data []byte) (registry.Msg, error) {
 		msg[k] = d
 	}
 	return msg, nil
+}
+
+// EncodeValue returns a single value as Encode stores the properties of a
+// message.
+func EncodeValue(v any) ([]byte, error) {
+	packed, err := pack(v, 0)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(packed)
+}
+
+// DecodeValue reads what EncodeValue wrote.
+func DecodeValue(data []byte) (any, error) {
+	var v any
+	if err := json.Unmarshal(data, &v); err != nil {
+		return nil, err
+	}
+	return unpack(v)
 }
 
 func pack(v any, depth int) (any, error) {

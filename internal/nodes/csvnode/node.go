@@ -37,8 +37,9 @@ type Node struct {
 // string if it's an array, and sends the message on.
 func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
 	switch payload := msg["payload"].(type) {
-	case string:
-		parsed, err := n.parse(payload)
+	case string, []byte:
+		text, _ := base.AsText(payload)
+		parsed, err := n.parse(text)
 		if err != nil {
 			return fmt.Errorf("csv: %w", err)
 		}
@@ -227,7 +228,7 @@ func init() {
 				},
 			},
 		},
-		Help: "**Converts between CSV text and objects.** A CSV string becomes an array of objects; an array of objects becomes CSV text.\n\nWith *First row is the header* the names come from the first row, and a header row is written; otherwise *Column names* are used. When writing, *Column names* also set the order. `\\t` as the delimiter is a tab.",
+		Help: "**Converts between CSV text and objects.** A CSV string or buffer becomes an array of objects; an array of objects becomes CSV text.\n\nWith *First row is the header* the names come from the first row, and a header row is written; otherwise *Column names* are used. When writing, *Column names* also set the order. `\\t` as the delimiter is a tab.",
 		Icon: "table",
 		Tags: []string{"parser", "csv"},
 	})

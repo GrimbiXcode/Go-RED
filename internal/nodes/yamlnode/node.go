@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"gopkg.in/yaml.v3"
 )
@@ -22,9 +23,10 @@ type Node struct{}
 // string otherwise, and sends the message on.
 func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
 	switch payload := msg["payload"].(type) {
-	case string:
+	case string, []byte:
+		text, _ := base.AsText(payload)
 		var parsed interface{}
-		if err := yaml.Unmarshal([]byte(payload), &parsed); err != nil {
+		if err := yaml.Unmarshal([]byte(text), &parsed); err != nil {
 			return fmt.Errorf("yaml: %w", err)
 		}
 		msg["payload"] = normalize(parsed)
@@ -90,7 +92,7 @@ func init() {
 			{ID: "output", Name: "Output", Description: "Message with the converted payload", Required: true},
 		},
 		ConfigSchema: registry.Schema{},
-		Help:         "**Converts between YAML text and objects** in `msg.payload`: a string is parsed, an object is serialised.",
+		Help:         "**Converts between YAML text and objects** in `msg.payload`: a string or a buffer is parsed, an object is serialised.",
 		Icon:         "list-tree",
 		Tags:         []string{"parser", "yaml"},
 	})

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
@@ -20,13 +21,14 @@ type Node struct {
 	Pretty bool
 }
 
-// Receive parses msg.payload if it's a string, or marshals it to a JSON
+// Receive parses msg.payload if it's a string or a buffer, or marshals it to a JSON
 // string otherwise, and sends the message on.
 func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Output) error {
 	switch payload := msg["payload"].(type) {
-	case string:
+	case string, []byte:
+		text, _ := base.AsText(payload)
 		var parsed interface{}
-		if err := json.Unmarshal([]byte(payload), &parsed); err != nil {
+		if err := json.Unmarshal([]byte(text), &parsed); err != nil {
 			return fmt.Errorf("json: %w", err)
 		}
 		msg["payload"] = parsed
@@ -84,7 +86,7 @@ func init() {
 				},
 			},
 		},
-		Help: "**Converts between JSON text and objects** in `msg.payload`: a string is parsed, anything else is serialised.",
+		Help: "**Converts between JSON text and objects** in `msg.payload`: a string or a buffer is parsed, anything else is serialised.",
 		Icon: "braces",
 		Tags: []string{"parser", "json"},
 	})

@@ -165,8 +165,8 @@ func (n *Node) run(parent context.Context, msg registry.Msg) (registry.Msg, erro
 	if msg == nil {
 		msg = registry.Msg{}
 	}
-	msg["payload"] = stdout.String()
-	msg["stderr"] = stderr.String()
+	msg["payload"] = base.TextOrBuffer(stdout.Bytes())
+	msg["stderr"] = base.TextOrBuffer(stderr.Bytes())
 	msg["exitCode"] = float64(exitCode)
 	return msg, nil
 }
@@ -218,7 +218,7 @@ func (w *limitedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (w *limitedBuffer) String() string { return w.buf.String() }
+func (w *limitedBuffer) Bytes() []byte { return w.buf.Bytes() }
 
 // Validate checks the configuration.
 func (n *Node) Validate() error {
@@ -306,7 +306,7 @@ func init() {
 			},
 			Required: []string{"command"},
 		},
-		Help: "**Runs a system command** and emits its output: `msg.payload` is stdout, `msg.stderr` and `msg.exitCode` carry stderr and the exit code.\n\nThe command is never taken from the message and runs without a shell; every argument is passed as it is. *Append msg.payload* takes a string or an array of strings. Only commands that the server releases run (setting `flows.commands`), and they see only the environment variables released to flows.",
+		Help: "**Runs a system command** and emits its output: `msg.payload` is stdout, `msg.stderr` and `msg.exitCode` carry stderr and the exit code. Output that is no text comes as a buffer.\n\nThe command is never taken from the message and runs without a shell; every argument is passed as it is. *Append msg.payload* takes a string or an array of strings. Only commands that the server releases run (setting `flows.commands`), and they see only the environment variables released to flows.",
 		Icon: "terminal",
 		Tags: []string{"function", "exec", "command", "shell"},
 	})

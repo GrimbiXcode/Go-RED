@@ -855,7 +855,7 @@ the file and the secret for a Node-RED export.
 | `subflow:<id>` | an instance node of type `subflow:<new id>`; `env` → `config.env`; output ports `"0"`, `"1"`, … |
 | `group` | a `Group` of its tab or subflow (`nodes`, `style`, `env`, `x`, `y`, `w`, `h`); members on another tab are dropped with a warning |
 | `env` entries | `EnvVar {name, type, value}`; types other than `str`, `num`, `bool`, `json`, `env` (e.g. `cred`, `jsonata`) become `str` with a warning |
-| known types (inject, debug, function, switch, change, template, delay, trigger, exec, range, rbe, batch, split, join, link in/out/call, catch, status, complete, comment, sort, csv, html, json, xml, yaml, file, file in, watch, http in/request/response, mqtt in/out, tcp in/out/request, udp in/out, websocket in/out, junction) | properties are mapped field by field (`mapping.go`), e.g. `payload`/`payloadType` → typed `payload`; value types `str`, `num`, `bool`, `json`, `bin`, `re`, `date`, `jsonata`, `env`, `msg`, `flow`, `global` carry over; inject `props` → literal values in the `payload` message and the other types (`date`, `jsonata`, `bin`, `env`, `flow`, `global`) in `props` (export writes `props` plus the legacy `payload`/`payloadType`/`topic`), switch `propertyType` `jsonata`/`env` and the `jsonata_exp` operator, split `property` → a `msg` property (default `payload`; `msg.parts.property` tells join where the parts are), join `mode: reduce` with `reduceExp`/`reduceInit`/`reduceInitType`/`reduceRight`/`reduceFixup` (manual mode becomes automatic, with a warning), sort `seqKey`/`seqKeyType` (`msg` or `jsonata`; sorting an array inside a message is not supported, with a warning), inject `repeat`/`crontab`/`once`/`onceDelay` → `repeat` (`interval`, `time` for the *at a specific time* crontab `MM HH * * days`, `between` for `*/N H1-H2 * * days`, `cron` for anything else) with `interval`/`at`/`days`/`betweenEvery`/`betweenStart`/`betweenEnd`/`crontab`/`injectOnce`/`onceDelay` (export writes the same crontab shapes, weekday ranges expanded to lists), function `func`/`outputs`/`initialize`/`finalize`/`timeout` → `code`/`outputs`/`initialize`/`finalize`/`timeout` (`libs` is dropped with a warning), switch `rules[].t/v/vt` → `operator/value{type,value}`; an unsupported switch operator stays in place so the ports keep lining up, with a warning |
+| known types (inject, debug, function, switch, change, template, delay, trigger, exec, range, rbe, batch, split, join, link in/out/call, catch, status, complete, comment, sort, csv, html, json, xml, yaml, file, file in, watch, http in/request/response, mqtt in/out, tcp in/out/request, udp in/out, websocket in/out, junction) | properties are mapped field by field (`mapping.go`), e.g. `payload`/`payloadType` → typed `payload`; value types `str`, `num`, `bool`, `json`, `bin`, `re`, `date`, `jsonata`, `env`, `msg`, `flow`, `global` carry over; inject `props` → literal values in the `payload` message and the other types (`date`, `jsonata`, `bin`, `env`, `flow`, `global`) in `props` (export writes `props` plus the legacy `payload`/`payloadType`/`topic`), switch `propertyType` `jsonata`/`env` and the `jsonata_exp` operator, `http request` `ret`, `mqtt in` `datatype` and `http in` `skipBodyParsing` (a missing `ret` or `datatype` is text there; `ret: auto` is exported as `txt` with `retAuto`, which brings it back), split `property` → a `msg` property (default `payload`; `msg.parts.property` tells join where the parts are), join `mode: reduce` with `reduceExp`/`reduceInit`/`reduceInitType`/`reduceRight`/`reduceFixup` (manual mode becomes automatic, with a warning), sort `seqKey`/`seqKeyType` (`msg` or `jsonata`; sorting an array inside a message is not supported, with a warning), inject `repeat`/`crontab`/`once`/`onceDelay` → `repeat` (`interval`, `time` for the *at a specific time* crontab `MM HH * * days`, `between` for `*/N H1-H2 * * days`, `cron` for anything else) with `interval`/`at`/`days`/`betweenEvery`/`betweenStart`/`betweenEnd`/`crontab`/`injectOnce`/`onceDelay` (export writes the same crontab shapes, weekday ranges expanded to lists), function `func`/`outputs`/`initialize`/`finalize`/`timeout` → `code`/`outputs`/`initialize`/`finalize`/`timeout` (`libs` is dropped with a warning), switch `rules[].t/v/vt` → `operator/value{type,value}`; an unsupported switch operator stays in place so the ports keep lining up, with a warning |
 | link targets (`link out` `links`, `link call` `links[0]`) | a target on the same tab stays a node ID; a target on another tab becomes `flowId:nodeId` with the new flow ID of that tab (Node-RED IDs are global, Go-RED's per flow); a target missing from the export is kept with a warning. `link out` `mode` (`link`/`return`), `link call` `linkType` (`static`/`dynamic`) and `timeout` (seconds, default 30) carry over; the export drops the flow part again |
 | `credentials` on a node (an export made with credentials) | `mqtt-broker` `user`/`password` and `http proxy` `username`/`password` → `username`/`password`, `http request` `user`/`password` → `user`/`password`, `tls-config` `passphrase` → `passphrase` (secrets go to the credential store); the files uploaded to a TLS config (`certdata`, `keydata`, `cadata`) become `certType: "pem"` with `cert`, the secret `keyPem` and `ca` (paths set beside them are dropped with a warning), and the export gives `certdata`/`cadata` back, never the key; `certType` `pfx` with a path becomes `p12` and `env` stays, in both directions (an uploaded PKCS#12 file is not imported, with a warning); other credentials are dropped with a warning. `http request` `authType` (`basic`, `digest`, `bearer`; also `profile`, which only Go-RED knows) carries over; without one a user means `basic`, as in older Node-RED. The export writes the user name back as `credentials.user` (`username` for `http proxy`), never a password |
 | unknown types | kept with their raw properties (minus `id`, `type`, `z`, `x`, `y`, `wires`, `credentials`) and reported in `warnings`. All outputs are kept (ports `output`, `"1"`, `"2"`, …), and so are the config nodes that any of their text properties names; one without `wires` carries `_configNode: true` in its config and is exported as a config node again. A type that an extension provides is not unknown: its credentials are taken over too, under the names its schema has. The flow deploys: a node of an unknown type is a placeholder with the status `unknown type: <type>` that drops its messages (one warning in the debug log; Complete nodes do not fire) |
@@ -917,7 +917,7 @@ updates the same flows; two IDs that collide that way are `400`.
 Context values are shown as Node-RED's debug sidebar shows them: `msg` is
 always a string, `format` its type: `string[<length>]` (cut at 1000
 characters with `...`), `number`, `boolean`, `null`, `array[<length>]` and
-`Object` (as JSON), `buffer[<length>]` (hex). `{id}` of a flow is its ID
+`Object` (as JSON, buffers as in [Binary data](#binary-data)), `buffer[<length>]` (hex). `{id}` of a flow is its ID
 (old-style IDs as above), of a node the ID of a node on a flow's top level;
 an unknown flow or node is `404`, an unknown store `400`. Only top-level
 keys are read or deleted (`a.b` is the key `a.b`).
@@ -1143,12 +1143,39 @@ A first answer that is an error goes on as without paging. If a later page
 fails, is on another server or there are more than `maxPages` (100), the
 message ends as an error; with `each`, the pages before it are out already.
 
+## Binary data
+
+Bytes that are not text are a buffer in a message (`[]byte` in Go, `Buffer` in
+a function node), never a string: a string is always valid UTF-8. What a node
+makes of the bytes it receives:
+
+| Node | Property | Values |
+|---|---|---|
+| `mqtt in` | `datatype` | `auto` (default): text, or a buffer if it is not UTF-8; `auto-detect`: the same, with JSON parsed; `utf8`: always text, other bytes become U+FFFD; `buffer`; `json`: parsed, anything else is an error for `catch` and is acknowledged; `base64` |
+| `http request` | `ret` | `auto` (default): JSON parsed if the server calls it that, else text, else a buffer; `txt`; `bin`; `obj`: parsed JSON, or as `auto` with a warning. A `charset` the server names is decoded. With paging always `auto` |
+| `http in` | `skipBodyParsing` | `false` (default): as `auto` above; `true`: a buffer with the body as it came |
+| `websocket in` | – | text frame: text; binary frame: a buffer |
+| `tcp in`, `tcp request`, `udp in` | `datatype` | `buffer` (default), `utf8` |
+| `file in` | `format` | empty: a buffer; `utf8`; `lines` |
+| `exec` | – | output as `auto` |
+
+Nodes that send take a string or a buffer and send its bytes; `websocket out`
+sends a buffer as a binary frame. `json`, `yaml`, `csv`, `xml` and `html` parse
+a buffer as text. `split` cuts a buffer at its separator and `join` puts it
+together again (`msg.parts.type` `buffer`).
+
+JSON has no such type. Where the API shows a value (debug entries, objects and
+arrays in the context, failed messages) a buffer in it is
+`{type: "Buffer", length, base64}`. In debug entries and the context, `base64`
+holds the first 1024 or 1000 bytes at most, `length` is the real size.
+
 ## Debug node
 
 Configuration `output`: `payload` (default) sends `msg.payload` when the
 message has one, otherwise the whole message; `full` always sends the whole
 message. `console: true` additionally prints the entry to the server's
-stderr. `topic` is copied from `msg.topic`.
+stderr. `topic` is copied from `msg.topic`. Buffers in the payload are shown as
+above, numbers JSON does not have as text (`"NaN"`, `"+Inf"`).
 
 ## Node schemas (the editor contract)
 

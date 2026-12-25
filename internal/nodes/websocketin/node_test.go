@@ -86,6 +86,11 @@ func TestNode_Start_SendsOnMessage(t *testing.T) {
 	assert.Equal(t, 0, sent[0].Port)
 	assert.Equal(t, "hello", sent[0].Msg["payload"])
 	assert.Equal(t, true, sent[0].Msg["isText"])
+
+	fs.fire([]byte("hello"), false)
+	sent = rec.WaitFor(t, 2, time.Second)
+	assert.Equal(t, []byte("hello"), sent[1].Msg["payload"], "a binary message is a buffer, also if it is text")
+	assert.Equal(t, false, sent[1].Msg["isText"])
 }
 
 func TestNode_Start_NoRuntime_Errors(t *testing.T) {
