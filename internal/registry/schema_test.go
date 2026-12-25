@@ -91,6 +91,18 @@ func TestSchemaValidate(t *testing.T) {
 	problems = schema.Validate(map[string]interface{}{"url": "http://x", "list": []interface{}{1}, "mode": "b"})
 	assert.Equal(t, []string{"count is required"}, problems)
 
+	// What hangs on a hidden property is hidden, too.
+	chain := Schema{Properties: map[string]Property{
+		"shared": {Type: "string", Default: ""},
+		"auth":   {Type: "string", VisibleWhen: &Condition{Property: "shared", Values: []string{""}}},
+		"user":   {Type: "string", VisibleWhen: &Condition{Property: "auth", Values: []string{"basic"}}},
+	}, Required: []string{"user"}}
+	require.NoError(t, chain.Check())
+	assert.Equal(t, []string{"user is required"}, chain.Validate(map[string]interface{}{"auth": "basic"}))
+	assert.Nil(t, chain.Validate(map[string]interface{}{"auth": "basic", "shared": "erp"}))
+	chain.Properties["shared"] = Property{VisibleWhen: &Condition{Property: "user", Values: []string{"x"}}}
+	assert.ErrorContains(t, chain.Check(), "circle")
+
 	// Empty strings and empty collections count as missing.
 	problems = schema.Validate(map[string]interface{}{"url": "  ", "list": []interface{}{}})
 	assert.Equal(t, []string{"list is required", "url is required"}, problems)

@@ -32,10 +32,10 @@ Registered type, package and interfaces (`I` = `InputNode`, `S` = `Starter`,
 | `parser` | `json` → `jsonnode`, `yaml` → `yamlnode`, `csv` → `csvnode`, `xml` → `xmlnode`, `html` → `htmlnode`, `buffer parser` → `bufferparser`, `buffer builder` → `bufferbuilder` (all I) |
 | `flow-control` | `junction` (I), `comment` (–), `catch` (S R), `status` (S R), `complete` (S R), `link in` → `linkin` (I, via Deliver), `link out` → `linkout` (I), `link call` → `linkcall` (I C), `switch` → `switchnode` (I), `split` (I), `join` (I S C), `sort` → `sortnode` (I), `batch` (I S C), `retry` (I S O) |
 | `storage` | `file` (I), `file in` → `filein` (I), `watch` (S), `sqlite` → `sqlitenode` (I), `sql query` → `sqlquery` (I S), `sql insert` → `sqlinsert` (I S C), `influxdb write` → `influxwrite` (I S C), `influxdb query` → `influxquery` (I S), `queue` → `queuenode` (I S O C) |
-| `network` | `http in` → `httpin` (S), `http response` → `httpresponse` (I), `http request` → `httprequest` (I), `mqtt in` → `mqttin` (S), `mqtt out` → `mqttout` (I), `websocket in` → `websocketin` (S), `websocket out` → `websocketout` (I), `tcp in` → `tcpin` (S), `tcp out` → `tcpout` (I), `tcp request` → `tcprequest` (I), `udp in` → `udpin` (S), `udp out` → `udpout` (I), `e-mail` → `emailout` (I), `e-mail in` → `emailin` (I S), `serial in` → `serialin` (S), `serial out` → `serialout` (I S), `serial request` → `serialrequest` (I S), `feedparse` (S) |
+| `network` | `http in` → `httpin` (S), `http response` → `httpresponse` (I S), `http request` → `httprequest` (I S), `mqtt in` → `mqttin` (S), `mqtt out` → `mqttout` (I), `websocket in` → `websocketin` (S), `websocket out` → `websocketout` (I), `tcp in` → `tcpin` (S), `tcp out` → `tcpout` (I), `tcp request` → `tcprequest` (I), `udp in` → `udpin` (S), `udp out` → `udpout` (I), `e-mail` → `emailout` (I), `e-mail in` → `emailin` (I S), `serial in` → `serialin` (S), `serial out` → `serialout` (I S), `serial request` → `serialrequest` (I S), `feedparse` (S) |
 | `dashboard` | `point` (I S), `command` (S), `notify` (I S), `ask` (I C) |
 | `protocol` | `modbus read` → `modbusread` (I S), `modbus write` → `modbuswrite` (I S) |
-| `config` | `http-listener` → `httplistener`, `http-auth` → `httpauth`, `http-login` → `httplogin` (O), `modbus-device` → `modbusdevice` (O C), `sql-connection` → `sqlconnection` (O C), `influxdb-connection` → `influxconnection` (O C), `tls-config` → `tlsconfig` (O C), `http proxy` → `httpproxy`, `mqtt-broker` → `mqttbroker` (C), `websocket-listener` → `websocketlistener` (O C), `websocket-client` → `websocketclient` (C), `sqlitedb` (C), `serial-port` → `serialport` (C) |
+| `config` | `http-listener` → `httplistener`, `http-auth` → `httpauth`, `http-login` → `httplogin` (O), `http-client` → `httpclientnode` (O C), `modbus-device` → `modbusdevice` (O C), `sql-connection` → `sqlconnection` (O C), `influxdb-connection` → `influxconnection` (O C), `tls-config` → `tlsconfig` (O C), `http proxy` → `httpproxy`, `mqtt-broker` → `mqttbroker` (C), `websocket-listener` → `websocketlistener` (O C), `websocket-client` → `websocketclient` (C), `sqlitedb` (C), `serial-port` → `serialport` (C) |
 
 Package names differ from the registered type where the type is a Go keyword
 (`switch`, `range`) or would shadow an import (`exec`, `json`, `yaml`, `csv`, `xml`,
@@ -153,6 +153,11 @@ fake clock instead of sleeping.
 
 ## Shared process-wide services
 
+- `httpclient` (no node) is how `http request` and others reach a server: `Connection`
+  (TLS, proxy), `Login`, and `Shared`, the client of `http-client` with its base address,
+  connections and pause after failures.
+- `http response` never writes to the client itself: it hands a `httpin.Reply` to the
+  `ResponseHandle` in the message, and the goroutine of the request in `httpin` writes it.
 - `httpserver` (no node) owns the ports of `http in` and `websocket-listener`:
   `GORED_HTTP_NODE_PORT` (default 1880, `0` for a random port in tests), separate from the
   editor's `-port`, and those of `http-listener` nodes. A node that serves HTTP takes its

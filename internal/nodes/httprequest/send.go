@@ -32,6 +32,7 @@ const (
 type call struct {
 	node    *Node
 	client  *http.Client
+	shared  *httpclient.Shared // nil without an http-client node
 	login   *httpclient.Login
 	method  string
 	body    []byte // nil: none
@@ -56,8 +57,7 @@ func (e loginError) Unwrap() error { return e.error }
 // when that may help.
 func (c *call) send(ctx context.Context, address *url.URL) (*answer, error) {
 	for try := 0; ; try++ {
-		got, err := c.once(ctx, address)
-		err = c.login.Redact(err)
+		got, err := c.permitted(ctx, address)
 		if ctx.Err() != nil && err != nil {
 			return nil, err
 		}
@@ -85,6 +85,47 @@ func (c *call) send(ctx context.Context, address *url.URL) (*answer, error) {
 	}
 }
 
+// permitted sends the request once, when the server it shares with other nodes
+// allows it.
+func (c *call) permitted(ctx context.Context, address *url.URL) (*answer, error) {
+	if c.shared == nil {
+		got, err := c.once(ctx, address)
+		return got, c.login.Redact(err)
+	}
+	leave, err := c.shared.Enter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	outcome, reason := httpclient.Unknown, ""
+	defer func() { leave(outcome, reason) }()
+	got, err := c.once(ctx, address)
+	err = c.login.Redact(err)
+	c.shared.Seen(err)
+	switch {
+	case err == nil:
+		outcome = httpclient.Answered
+		switch got.status {
+		case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			outcome, reason = httpclient.Down, fmt.Sprintf("%d %s", got.status, http.StatusText(got.status))
+		}
+	case ctx.Err() == nil && !errors.As(err, new(loginError)) && !errors.Is(err, hostguard.ErrTargetNotReleased):
+		outcome, reason = httpclient.Down, cause(err)
+	}
+	return got, err
+}
+
+// cause is err without the address, for a status.
+func cause(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "no answer in time"
+	}
+	var failed *url.Error
+	if errors.As(err, &failed) {
+		err = failed.Err
+	}
+	return err.Error()
+}
+
 // once sends the request and reads the answer.
 func (c *call) once(ctx context.Context, address *url.URL) (*answer, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
@@ -96,6 +137,11 @@ func (c *call) once(ctx context.Context, address *url.URL) (*answer, error) {
 	req, err := http.NewRequestWithContext(ctx, c.method, address.String(), body)
 	if err != nil {
 		return nil, err
+	}
+	if c.shared != nil {
+		for k, v := range c.shared.Headers {
+			req.Header.Set(k, v)
+		}
 	}
 	for k, v := range c.node.Headers {
 		req.Header.Set(k, v)

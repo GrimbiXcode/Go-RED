@@ -175,6 +175,13 @@ func (p Property) check(parent Schema) error {
 		if len(p.VisibleWhen.Values) == 0 {
 			return fmt.Errorf("visibleWhen needs values")
 		}
+		seen := 0
+		for next := &p; next.VisibleWhen != nil; seen++ {
+			other := parent.Properties[next.VisibleWhen.Property]
+			if next = &other; seen > len(parent.Properties) {
+				return fmt.Errorf("visibleWhen goes in a circle")
+			}
+		}
 	}
 	return nil
 }
@@ -233,9 +240,14 @@ func (p Property) visible(parent Schema, config map[string]interface{}) bool {
 	if p.VisibleWhen == nil {
 		return true
 	}
+	// What a hidden property says does not count.
+	other := parent.Properties[p.VisibleWhen.Property]
+	if !other.visible(parent, config) {
+		return false
+	}
 	actual, ok := config[p.VisibleWhen.Property]
 	if !ok {
-		actual = parent.Properties[p.VisibleWhen.Property].Default
+		actual = other.Default
 	}
 	return contains(p.VisibleWhen.Values, fmt.Sprint(actual))
 }

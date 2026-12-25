@@ -136,10 +136,10 @@ Beim Bauen anders entschieden als geplant:
 | H1 ✔ | `http-listener` | Config | Port, Adresse, TLS mit Nachladen, Client-CA, CORS, Basispfad, vertrauenswürdige Proxys, Größen- und Zeitgrenzen. Instanzweit nutzbar (F8) | P0 | M | F8 |
 | H2 ✔ | `http-auth` | Config | Basic, API-Key, Bearer, JWT/JWKS (OIDC), HMAC, mTLS; dazu IP-Liste, Rate-Limit, Rollen. Instanzweit nutzbar (F8). Offen: Verlauf der Ablehnungen im Audit-Log (F14), heute Log und `/metrics` | P0 | M | F5, F8 |
 | H3 ✔ | `http in` | erweitert | Listener- und Profilwahl, `HEAD`/`OPTIONS`, Uploads, Wildcards, JSON-Schema; doppelte Route ist ein Fehler am Node; zu große Bodys `413`; Schloss-Symbol am Node | P0 | M | H1, H2 |
-| H4 | `http response` | erweitern | Header und Cookies als Felder, Sicherheits-Header, Datei und Stream | P1 | S | – |
+| H4 ✔ | `http response` | erweitert | Header und Cookies als Felder, `msg.cookies` und `msg.req.cookies`; Schutz im Browser (Standard, Daten, Seite); Datei oder ganzer Ordner mit Teilabruf, als Download; Antwort in Stücken; Live-Ereignisse (SSE) an alle verbundenen Clients | P1 | S | – |
 | H5 ✔ | `websocket-listener` | erweitert | Dieselben Listener und Profile, Herkunftsprüfung; Antwort an den Absender, an einen Benutzer oder ein Gerät oder an alle; `msg.auth` und `msg.req`; Meldung, wer kommt und geht; offene Verbindungen enden mit dem Token oder Zertifikat, stumme werden getrennt | P0 | S | H1, H2 |
 | H6 ✔ | `http request` | erweitert | Erledigt: Basic, Digest, Bearer; wiederverwendbares Anmeldeprofil `http-login` mit API-Key und OAuth 2.0 (Client Credentials), instanzweit nutzbar; Wiederholung mit wachsendem Abstand und `Retry-After`; seitenweises Abrufen (Link-Header, Adresse oder Token in der Antwort, Seitenzahl); Zielregeln der Instanz gegen SSRF, für alle Nodes, die Verbindungen aufbauen (`flows.network`) | P0 | M | F5, F6 |
-| H7 | `http-client` | neu, Config | Basis-URL, Anmeldung, Verbindungspool, Circuit Breaker gemeinsam für viele Requests | P1 | S | F8, H6 |
+| H7 ✔ | `http-client` | neu, Config | Basisadresse, die kein Request verlässt, Anmeldung, Header, TLS und Proxy, gemeinsame Verbindungen mit Obergrenze, Pause nach mehreren Fehlern in Folge (Circuit Breaker), für alle `http request`-Nodes zusammen; instanzweit nutzbar | P1 | S | F8, H6 |
 | H8 | `openapi` | neu | Endpunkte aus einer Spezifikation erzeugen, bestehende als OpenAPI ausgeben | P2 | M | H3 |
 | H9 | `idempotency` | neu | Doppelte Anfragen anhand eines Schlüssels erkennen und die alte Antwort liefern | P2 | S | F9 |
 | H10 ✔ | `tls-config` | erweitern | Gebaut: Passphrase, privater Schlüssel im Secrets-Speicher, PKCS#12-Datei, eigene CA und Client-Zertifikat für HTTP, MQTT, WebSocket und TCP (auch `tcp in` als Server mit Pflicht zum Client-Zertifikat). Der Node zeigt, wie lange die Zertifikate gelten, gelb ab 30 Tagen vor Ablauf, dazu `/metrics`. Erneuerte Dateien wirken ohne Deploy | P0 | M | F5, F8 |
@@ -298,7 +298,7 @@ schon genannt:
 |---|---|---|
 | **1 – Verlässlich** ✔ | F1, F3, F4, F6, F7 und das `join`-Zeitlimit sind erledigt | Hängender Code blockiert nichts dauerhaft; Lasttest ohne unbemerkten Verlust und in Reihenfolge; ohne Zugangsschutz ist der Server nur lokal erreichbar |
 | **2 – Absicherbar** ✔ | F8, H1–H3, H5, H6, H10 und D4 (TLS) sind erledigt | Die vier Endpunkte aus 3.2 laufen in einer Instanz; ein Flow kann die Mindestregel nicht umgehen |
-| **3 – Erste Industrieversion** | Erledigt: F2, F10, F11, Z1, Z2, Z3, Z5, Z7, G1, G5, D1, A1, A4, A7, B3, B4, D2, D4. Offen: F15, Rest von F5, H4, H7, A2, B1, dazu P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
+| **3 – Erste Industrieversion** | Erledigt: F2, F10, F11, Z1, Z2, Z3, Z5, Z7, G1, G5, D1, A1, A4, A7, B3, B4, D2, D4, H4, H7. Offen: F15, Rest von F5, A2, B1, dazu P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
 | **4 – Firmentauglich** | F13, F14, M1–M3, M10, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
 | **5 – Flotte** | M5–M7, M12, M13, übrige P2 | 50 Edge-Instanzen gestaffelt aktualisiert, eine absichtlich fehlerhafte Version rollt zurück |
 

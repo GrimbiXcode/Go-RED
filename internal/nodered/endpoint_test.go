@@ -9,6 +9,7 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpauth"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpclientnode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpin"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httplistener"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httplogin"
@@ -73,6 +74,35 @@ func TestRequestsKeepTheirLogin(t *testing.T) {
 	data, err = json.Marshal(result)
 	require.NoError(t, err)
 	assert.Contains(t, string(data), `"oauth2"`)
+}
+
+// A shared server comes along, with its login; so do headers and what only
+// Go-RED can answer with.
+func TestClientsAndAnswersBothWays(t *testing.T) {
+	response := map[string]any{"statusCode": 201.0, "headers": map[string]any{"X-A": "1"}, "send": "file", "folder": "public", "protection": "page",
+		"file": map[string]any{"type": "msg", "path": "name"}, "cookies": []any{map[string]any{"name": "a"}}}
+	flow := &engine.Flow{ID: "t", Name: "T", Nodes: map[string]*engine.Node{
+		"r": {ID: "r", Type: "http request", Config: map[string]any{"method": "GET", "url": map[string]any{"type": "str", "value": "/orders"}, "client": "api"}},
+		"a": {ID: "a", Type: "http response", Config: response},
+	}}
+	shared := []*engine.Node{
+		{ID: "api", Type: "http-client", Config: map[string]any{"url": "https://erp/x", "login": "erp"}},
+		{ID: "erp", Type: "http-login", Config: map[string]any{"method": "basic"}},
+	}
+	data, err := json.Marshal(Export(flow, nil, shared))
+	require.NoError(t, err)
+	result, err := Import(data)
+	require.NoError(t, err)
+	assert.Empty(t, result.Warnings)
+	assert.Equal(t, "api", result.Flows[0].Nodes["r"].Config["client"])
+	got := result.Flows[0].Nodes["a"].Config
+	for name, want := range response {
+		assert.Equal(t, want, got[name], name)
+	}
+	data, err = json.Marshal(result)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"https://erp/x"`)
+	assert.Contains(t, string(data), `"basic"`)
 }
 
 // What becomes of received bytes has the same names in Node-RED; its default

@@ -850,7 +850,7 @@ the file and the secret for a Node-RED export.
 | `wires[i][j]` | a connection from output port `i` to the target's `input`; port `0` is `output`, a switch's and a function's ports are `"0"`, `"1"`, … |
 | `d: true` | `disabled: true` |
 | a node of a package whose type is also one of Go-RED's own (`counter`, `aggregate`, `alarm`, `queue`, `watchdog`, `health`, `retry`, `validate`) | becomes Go-RED's node; with a warning if it has none of its settings |
-| config nodes (`mqtt-broker`, `tls-config`, `websocket-listener`, `websocket-client`, `http proxy`, anything without `wires`) | without `z` a [shared config node](#shared-config-nodes); with the `z` of a tab or subflow a node of that flow or subflow, copied into others that reference it (`broker`, `server`, `tls`, `proxy`). The export writes `z` accordingly, and leaves it out for one that several tabs have a copy of. `global-config` (global environment variables) is not imported. `listener`, `auth`, `roles`, `subjectParam` and `schema` of `http in` and `websocket-listener` and the nodes they name are kept in both directions, as are the login profile, repeating and paging of `http request`, which has no login in Node-RED if it used a profile, and `clientCerts` of `tcp in`. **Node-RED ignores them: an endpoint exported to Node-RED is open there, and a `tcp in` accepts clients without a certificate** |
+| config nodes (`mqtt-broker`, `tls-config`, `websocket-listener`, `websocket-client`, `http proxy`, anything without `wires`) | without `z` a [shared config node](#shared-config-nodes); with the `z` of a tab or subflow a node of that flow or subflow, copied into others that reference it (`broker`, `server`, `tls`, `proxy`). The export writes `z` accordingly, and leaves it out for one that several tabs have a copy of. `global-config` (global environment variables) is not imported. `listener`, `auth`, `roles`, `subjectParam` and `schema` of `http in` and `websocket-listener` and the nodes they name are kept in both directions, as are the login profile, repeating and paging of `http request`, which has no login in Node-RED if it used a profile and no address if it used an `http-client`, what only Go-RED's `http response` can answer with, and `clientCerts` of `tcp in`. **Node-RED ignores them: an endpoint exported to Node-RED is open there, and a `tcp in` accepts clients without a certificate** |
 | `subflow` | a `Subflow` with a fresh id `sf-<uuid>` (`name`, `info` → description, `category`, `color`, `icon`, `env`, `outputLabels` → output labels); its nodes (`z` = the subflow id) become the subflow's nodes; `in[0].wires` become connections from `$in`, `out[k].wires` connections to `$out` port `k` (a wire from the subflow's own id is `$in` → `$out`). A second input and the status output are dropped with a warning |
 | `subflow:<id>` | an instance node of type `subflow:<new id>`; `env` → `config.env`; output ports `"0"`, `"1"`, … |
 | `group` | a `Group` of its tab or subflow (`nodes`, `style`, `env`, `x`, `y`, `w`, `h`); members on another tab are dropped with a warning |
@@ -1174,6 +1174,17 @@ and used by all nodes until shortly before it ends; after a `401` one new token
 is tried. A redirect to another name, port or protocol (other than from `http`
 to `https`) never gets the login, and `hosts` of the profile limits it further.
 
+With `client`, the ID of an `http-client` node, `url` is a path below its `url`,
+and its `login`, `tls` and `proxy` count instead of those of the node; its
+`headers` are sent too, those of the node win. An address that leads out of the
+base address is an error of the message. All nodes with the same client share its
+connections and send at most `parallel` requests at a time (10; 0: any number).
+After `failures` failed requests in a row (5; 0: off), requests fail without being
+sent for `pauseMs` (30 s); then a single one tries, and its answer ends the pause or
+begins a new one. Failed is what got no answer in time or 502, 503 or 504; each try
+of `retries` counts. A request that was not sent is not repeated by `retries`, but
+by the buffer.
+
 `retries` (0 to 10) repeats a request that did not get through or was answered
 with 408, 429, 502, 503 or 504. `retryDelayMs` is the first wait; it doubles up
 to a minute, and `Retry-After` can make it longer, but not above that. POST and
@@ -1289,7 +1300,7 @@ string → text), so older schemas keep working.
 | `items` | schema of one element of a `list` array |
 | `nodeTypes`, `multiple` | `nodeSelect` offers nodes of these types from the same flow; with `multiple` the value is an array of IDs |
 | `crossFlow` | `nodeSelect` also offers the `link in` nodes of other flows (`GET /api/links`), stored as `flowId:nodeId` |
-| `visibleWhen` | `{property, values}`: shown only while the other property's value, as a string, is one of `values` |
+| `visibleWhen` | `{property, values}`: shown only while the other property is shown and its value, as a string, is one of `values` |
 
 ### Typed values
 

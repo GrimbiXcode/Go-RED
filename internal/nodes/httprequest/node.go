@@ -70,6 +70,10 @@ const (
 
 // Node holds an HTTP-request node's configuration.
 type Node struct {
+	// Client is the ID of an http-client node. Url is then a path below its
+	// address, and its login, TLS configuration and proxy count instead of
+	// those here.
+	Client string
 	// Url resolves to the request URL; usually a fixed string, optionally
 	// msg/flow/global/env-sourced.
 	Url typedvalue.Value
@@ -171,14 +175,24 @@ func (n *Node) request(ctx context.Context, msg registry.Msg, out registry.Outpu
 	if urlStr == "" {
 		return n.fault(errors.New("url is empty"))
 	}
-	address, err := url.Parse(urlStr)
-	if err != nil {
-		return n.fault(err)
-	}
-	if address.Scheme != "http" && address.Scheme != "https" || address.Host == "" {
-		return n.fault(fmt.Errorf("%q is not the address of a web server: it starts with http:// or https://", urlStr))
-	}
+	rt, _ := registry.RuntimeFromContext(ctx)
 	c := &call{node: n, method: n.Method, timeout: n.timeout()}
+	var address *url.URL
+	if n.Client != "" {
+		if c.shared, err = httpclient.FindShared(rt, n.Client); err != nil {
+			return err
+		}
+		if address, err = c.shared.Address(urlStr); err != nil {
+			return n.fault(err)
+		}
+	} else {
+		if address, err = url.Parse(urlStr); err != nil {
+			return n.fault(err)
+		}
+		if address.Scheme != "http" && address.Scheme != "https" || address.Host == "" {
+			return n.fault(fmt.Errorf("%q is not the address of a web server: it starts with http:// or https://", urlStr))
+		}
+	}
 	if c.method == "" {
 		c.method = http.MethodGet
 	}
@@ -188,20 +202,15 @@ func (n *Node) request(ctx context.Context, msg registry.Msg, out registry.Outpu
 		}
 	}
 
-	rt, _ := registry.RuntimeFromContext(ctx)
-	c.login = &httpclient.Login{Method: n.AuthType, User: n.User, Secret: n.Password}
-	if n.AuthType == AuthProfile {
-		if c.login, err = httpclient.FindLogin(rt, n.Login); err != nil {
-			return err
-		}
-	}
-	transport, err := httpclient.Connection{TLS: n.TLS, Proxy: n.Proxy, Insecure: n.InsecureSkipVerify}.Transport(rt)
+	transport, err := n.connect(rt, c)
 	if err != nil {
 		return err
 	}
-	// The transport is made for this message; its connections (and the two
-	// goroutines behind each) must not outlive it.
-	defer transport.CloseIdleConnections()
+	if c.shared == nil {
+		// The transport is made for this message; its connections (and the
+		// two goroutines behind each) must not outlive it.
+		defer transport.CloseIdleConnections()
+	}
 	maxRedirects := n.MaxRedirects
 	if maxRedirects <= 0 {
 		maxRedirects = defaultMaxRedirects
@@ -211,6 +220,11 @@ func (n *Node) request(ctx context.Context, msg registry.Msg, out registry.Outpu
 			return fmt.Errorf("stopped after %d redirects", maxRedirects)
 		}
 		c.login.Redirect(via[0], req)
+		if c.shared != nil && !httpclient.SameServer(via[0].URL, req.URL) {
+			for name := range c.shared.Headers {
+				req.Header.Del(name) // may be a key
+			}
+		}
 		return nil
 	}}
 
@@ -246,6 +260,23 @@ func (n *Node) request(ctx context.Context, msg registry.Msg, out registry.Outpu
 	msg["payload"] = payload
 	out.Send(0, msg)
 	return nil
+}
+
+// connect finds out how c logs in, and over what it goes.
+func (n *Node) connect(rt *registry.NodeRuntime, c *call) (transport *http.Transport, err error) {
+	if c.shared != nil {
+		if c.login, err = c.shared.Login(); err != nil {
+			return nil, err
+		}
+		return c.shared.Transport()
+	}
+	c.login = &httpclient.Login{Method: n.AuthType, User: n.User, Secret: n.Password}
+	if n.AuthType == AuthProfile {
+		if c.login, err = httpclient.FindLogin(rt, n.Login); err != nil {
+			return nil, err
+		}
+	}
+	return httpclient.Connection{TLS: n.TLS, Proxy: n.Proxy, Insecure: n.InsecureSkipVerify}.Transport(rt)
 }
 
 // fault marks an error about the address as the message's fault if it comes
@@ -354,6 +385,9 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Password, _ = config["password"].(string)
 	c := base.Config(config)
 	n.Login = c.String("login", "")
+	if n.Client = c.String("client", ""); n.Client != "" {
+		n.AuthType = httpclient.MethodNone // what was entered before
+	}
 	n.buffered = c.Buffered()
 	n.Retries, n.RetryDelayMs, n.RetryAll = c.Int("retries", 0), c.Int64("retryDelayMs", 0), c.Bool("retryAll", false)
 	n.FailOnStatus = c.Bool("senderr", false)
@@ -384,13 +418,15 @@ func init() {
 		Buffer: base.Buffer(nil),
 		ConfigSchema: base.AddBuffer(registry.Schema{
 			Properties: map[string]registry.Property{
+				"client": {Type: "string", Default: "", Label: "Server", Group: "Request", Order: 1, Widget: registry.WidgetNodeSelect, NodeTypes: []string{"http-client"},
+					Description: "Shared address, login and connections"},
 				"method": {
 					Type:    "string",
 					Default: "GET",
 					Enum:    []string{"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD"},
 					Label:   "Method",
 					Group:   "Request",
-					Order:   1,
+					Order:   2,
 					Widget:  "select",
 				},
 				"url": {
@@ -398,7 +434,7 @@ func init() {
 					Default:    map[string]interface{}{"type": "str", "value": ""},
 					Label:      "URL",
 					Group:      "Request",
-					Order:      2,
+					Order:      3,
 					Widget:     "typedInput",
 					TypedInput: &registry.TypedInputOptions{Types: registry.ValueTypes, Default: "str"},
 				},
@@ -407,7 +443,7 @@ func init() {
 					Default: map[string]interface{}{},
 					Label:   "Headers",
 					Group:   "Request",
-					Order:   3,
+					Order:   4,
 					Widget:  "keyValue",
 				},
 				"timeoutMs": {
@@ -416,7 +452,7 @@ func init() {
 					Min:     base.FloatPtr(0),
 					Label:   "Timeout",
 					Group:   "Connection",
-					Order:   4,
+					Order:   5,
 					Widget:  "duration",
 					Unit:    "ms",
 				},
@@ -426,44 +462,47 @@ func init() {
 					Min:     base.FloatPtr(0),
 					Label:   "Maximum redirects",
 					Group:   "Connection",
-					Order:   5,
+					Order:   6,
 					Widget:  "number",
 				},
 				"tls": {
-					Type:      "string",
-					Default:   "",
-					Label:     "TLS configuration",
-					Group:     "Connection",
-					Order:     6,
-					Widget:    "nodeSelect",
-					NodeTypes: []string{"tls-config"},
+					Type:        "string",
+					Default:     "",
+					Label:       "TLS configuration",
+					Group:       "Connection",
+					Order:       7,
+					Widget:      "nodeSelect",
+					NodeTypes:   []string{"tls-config"},
+					VisibleWhen: &registry.Condition{Property: "client", Values: []string{""}},
 				},
 				"proxy": {
-					Type:      "string",
-					Default:   "",
-					Label:     "Proxy",
-					Group:     "Connection",
-					Order:     7,
-					Widget:    "nodeSelect",
-					NodeTypes: []string{"http proxy"},
+					Type:        "string",
+					Default:     "",
+					Label:       "Proxy",
+					Group:       "Connection",
+					Order:       8,
+					Widget:      "nodeSelect",
+					NodeTypes:   []string{"http proxy"},
+					VisibleWhen: &registry.Condition{Property: "client", Values: []string{""}},
 				},
 				"insecureSkipVerify": {
 					Type:    "boolean",
 					Default: false,
 					Label:   "Accept any certificate (insecure)",
 					Group:   "Connection",
-					Order:   8,
+					Order:   9,
 					Widget:  "boolean",
 					// A tls-config node decides itself.
 					VisibleWhen: &registry.Condition{Property: "tls", Values: []string{""}},
 				},
 				"authType": {
-					Type:    "string",
-					Default: httpclient.MethodNone,
-					Label:   "Authentication",
-					Group:   "Authentication",
-					Order:   9,
-					Widget:  "select",
+					Type:        "string",
+					Default:     httpclient.MethodNone,
+					Label:       "Authentication",
+					VisibleWhen: &registry.Condition{Property: "client", Values: []string{""}},
+					Group:       "Authentication",
+					Order:       10,
+					Widget:      "select",
 					Options: []registry.Option{
 						{Value: httpclient.MethodNone, Label: "None"}, {Value: AuthProfile, Label: "Shared login profile"}, {Value: httpclient.MethodBasic, Label: "Basic"},
 						{Value: httpclient.MethodDigest, Label: "Digest"}, {Value: httpclient.MethodBearer, Label: "Bearer token"},
@@ -474,7 +513,7 @@ func init() {
 					Default:     "",
 					Label:       "User",
 					Group:       "Authentication",
-					Order:       10,
+					Order:       11,
 					Widget:      "text",
 					VisibleWhen: &registry.Condition{Property: "authType", Values: []string{httpclient.MethodBasic, httpclient.MethodDigest}},
 				},
@@ -483,47 +522,47 @@ func init() {
 					Default:     "",
 					Label:       "Password / token",
 					Group:       "Authentication",
-					Order:       11,
+					Order:       12,
 					Widget:      "credential",
 					VisibleWhen: &registry.Condition{Property: "authType", Values: []string{httpclient.MethodBasic, httpclient.MethodDigest, httpclient.MethodBearer}},
 				},
-				"login": {Type: "string", Default: "", Label: "Login profile", Group: "Authentication", Order: 12, Widget: registry.WidgetNodeSelect,
+				"login": {Type: "string", Default: "", Label: "Login profile", Group: "Authentication", Order: 13, Widget: registry.WidgetNodeSelect,
 					NodeTypes: []string{"http-login"}, VisibleWhen: &registry.Condition{Property: "authType", Values: []string{AuthProfile}}, Description: "API key, OAuth 2.0 or a password, shared by many nodes"},
-				"ret": {Type: "string", Default: ReturnAuto, Label: "Payload", Group: "Answer", Order: 13, Widget: registry.WidgetSelect, Options: []registry.Option{
+				"ret": {Type: "string", Default: ReturnAuto, Label: "Payload", Group: "Answer", Order: 14, Widget: registry.WidgetSelect, Options: []registry.Option{
 					{Value: ReturnAuto, Label: "JSON parsed, else text or a buffer"},
 					{Value: ReturnText, Label: "Text"},
 					{Value: ReturnBuffer, Label: "Buffer"},
 					{Value: ReturnObject, Label: "Parsed JSON, whatever the server calls it"},
 				}, VisibleWhen: &registry.Condition{Property: "paging", Values: []string{"", PagingNone}}},
-				"retries":      {Type: "number", Default: float64(0), Min: base.FloatPtr(0), Max: base.FloatPtr(maxRetries), Label: "Repeat up to", Group: "Repeat on failure", Order: 14, Widget: registry.WidgetNumber, Description: "If the server is away, overloaded or slow; 0 = never"},
-				"retryDelayMs": {Type: "number", Default: float64(1000), Min: base.FloatPtr(0), Label: "First wait", Group: "Repeat on failure", Order: 15, Widget: registry.WidgetDuration, Unit: "ms", Description: "Doubles each time, up to a minute"},
-				"retryAll": {Type: "boolean", Default: false, Label: "Also when POST or PATCH may have worked", Group: "Repeat on failure", Order: 16, Widget: registry.WidgetBoolean,
+				"retries":      {Type: "number", Default: float64(0), Min: base.FloatPtr(0), Max: base.FloatPtr(maxRetries), Label: "Repeat up to", Group: "Repeat on failure", Order: 15, Widget: registry.WidgetNumber, Description: "If the server is away, overloaded or slow; 0 = never"},
+				"retryDelayMs": {Type: "number", Default: float64(1000), Min: base.FloatPtr(0), Label: "First wait", Group: "Repeat on failure", Order: 16, Widget: registry.WidgetDuration, Unit: "ms", Description: "Doubles each time, up to a minute"},
+				"retryAll": {Type: "boolean", Default: false, Label: "Also when POST or PATCH may have worked", Group: "Repeat on failure", Order: 17, Widget: registry.WidgetBoolean,
 					Description: "Only if the server copes with the same request twice"},
-				"senderr": {Type: "boolean", Default: false, Label: "An answer other than 2xx is an error", Group: "Repeat on failure", Order: 17, Widget: registry.WidgetBoolean,
+				"senderr": {Type: "boolean", Default: false, Label: "An answer other than 2xx is an error", Group: "Repeat on failure", Order: 18, Widget: registry.WidgetBoolean,
 					Description: "For catch and queue nodes, instead of passing the answer on"},
-				"paging": {Type: "string", Default: PagingNone, Label: "Next page", Group: "Pages", Order: 18, Widget: registry.WidgetSelect, Options: []registry.Option{
+				"paging": {Type: "string", Default: PagingNone, Label: "Next page", Group: "Pages", Order: 19, Widget: registry.WidgetSelect, Options: []registry.Option{
 					{Value: PagingNone, Label: "Only one page"},
 					{Value: PagingLink, Label: "From the Link header"},
 					{Value: PagingURL, Label: "Address in the answer"},
 					{Value: PagingToken, Label: "Token in the answer"},
 					{Value: PagingNumber, Label: "Count up until a page is empty"},
 				}},
-				"pageNext": {Type: "string", Default: "", Label: "Where in the answer", Placeholder: "paging.next", Group: "Pages", Order: 19, Widget: registry.WidgetText,
+				"pageNext": {Type: "string", Default: "", Label: "Where in the answer", Placeholder: "paging.next", Group: "Pages", Order: 20, Widget: registry.WidgetText,
 					VisibleWhen: &registry.Condition{Property: "paging", Values: []string{PagingURL, PagingToken}}, Description: "Missing, empty or null: the last page"},
-				"pageParameter": {Type: "string", Default: "", Label: "Query parameter", Placeholder: "page", Group: "Pages", Order: 20, Widget: registry.WidgetText,
+				"pageParameter": {Type: "string", Default: "", Label: "Query parameter", Placeholder: "page", Group: "Pages", Order: 21, Widget: registry.WidgetText,
 					VisibleWhen: &registry.Condition{Property: "paging", Values: []string{PagingToken, PagingNumber}}},
-				"pageStart": {Type: "number", Default: float64(1), Label: "First page", Group: "Pages", Order: 21, Widget: registry.WidgetNumber,
+				"pageStart": {Type: "number", Default: float64(1), Label: "First page", Group: "Pages", Order: 22, Widget: registry.WidgetNumber,
 					VisibleWhen: &registry.Condition{Property: "paging", Values: []string{PagingNumber}}},
-				"pageItems": {Type: "string", Default: "", Label: "List in the answer", Placeholder: "data.items", Group: "Pages", Order: 22, Widget: registry.WidgetText,
+				"pageItems": {Type: "string", Default: "", Label: "List in the answer", Placeholder: "data.items", Group: "Pages", Order: 23, Widget: registry.WidgetText,
 					VisibleWhen: pages, Description: "Empty: the answer is the list"},
-				"pageOutput": {Type: "string", Default: "all", Label: "Send", Group: "Pages", Order: 23, Widget: registry.WidgetSelect, VisibleWhen: pages,
+				"pageOutput": {Type: "string", Default: "all", Label: "Send", Group: "Pages", Order: 24, Widget: registry.WidgetSelect, VisibleWhen: pages,
 					Options: []registry.Option{{Value: "all", Label: "One message with the list of all pages"}, {Value: "each", Label: "One message per page"}}},
-				"maxPages": {Type: "number", Default: float64(defaultMaxPages), Min: base.FloatPtr(1), Label: "Most pages", Group: "Pages", Order: 24, Widget: registry.WidgetNumber,
+				"maxPages": {Type: "number", Default: float64(defaultMaxPages), Min: base.FloatPtr(1), Label: "Most pages", Group: "Pages", Order: 25, Widget: registry.WidgetNumber,
 					VisibleWhen: pages, Description: "More are an error"},
 			},
 			Required: []string{"url"},
-		}, 25, true),
-		Help: "**Sends an HTTP request** and emits the response: `msg.payload` is the body (parsed if it is JSON, a buffer if it is neither that nor text, or as you choose), `msg.statusCode` and `msg.headers` the rest. `msg.payload` of the incoming message is sent as the request body for POST/PUT/PATCH.\n\n**Authentication.** A *shared login profile* (`http-login`) offers API keys and OAuth 2.0, and is entered once for many nodes. *Digest* answers the challenge of the server, *Bearer token* sends the token. No login follows a redirect to another server.\n\n**Repeat on failure.** Repeated are requests that did not get through or were answered with 408, 429, 502, 503 or 504; if the server says how long to wait (`Retry-After`), that counts. A longer wait than a minute is not made. POST and PATCH are repeated only if the server certainly did not carry them out, unless you allow more. The timeout is for each try.\n\n**Pages.** Follows a list over several pages: `msg.payload` is one list with everything, `msg.pages` how many there were. *One message per page* suits long lists; the messages have `msg.parts`, and a `join` node knows when all are there. If a page is missing, the message ends as an error and never as a list that only looks complete. All pages together may take ten minutes.\n\n" + base.BufferHelp + "With the buffer, answers that may be better later count as not sent, whatever is set above: 401, 403, 407, 408, 421, 423, 425, 429 and all from 500 on. The others go on, or are an error of the message if *An answer other than 2xx is an error* is on. If the addresses come from messages, limit the attempts, so that one bad address does not hold up the rest.\n\nA chosen TLS configuration decides itself whether the certificate is checked; accept any certificate only for tests.\n\n" + base.NetworkHelp,
+		}, 26, true),
+		Help: "**Sends an HTTP request** and emits the response: `msg.payload` is the body (parsed if it is JSON, a buffer if it is neither that nor text, or as you choose), `msg.statusCode` and `msg.headers` the rest. `msg.payload` of the incoming message is sent as the request body for POST/PUT/PATCH.\n\n**Server.** If several nodes ask the same server, choose an `http-client`: it holds the first part of the address, the login, TLS and proxy for all of them, and the URL here is only the rest, for example `/orders?open=1`. The nodes share its connections, and if the server is down their requests fail at once instead of waiting.\n\n**Authentication.** A *shared login profile* (`http-login`) offers API keys and OAuth 2.0, and is entered once for many nodes. *Digest* answers the challenge of the server, *Bearer token* sends the token. No login follows a redirect to another server.\n\n**Repeat on failure.** Repeated are requests that did not get through or were answered with 408, 429, 502, 503 or 504; if the server says how long to wait (`Retry-After`), that counts. A longer wait than a minute is not made. POST and PATCH are repeated only if the server certainly did not carry them out, unless you allow more. The timeout is for each try.\n\n**Pages.** Follows a list over several pages: `msg.payload` is one list with everything, `msg.pages` how many there were. *One message per page* suits long lists; the messages have `msg.parts`, and a `join` node knows when all are there. If a page is missing, the message ends as an error and never as a list that only looks complete. All pages together may take ten minutes.\n\n" + base.BufferHelp + "With the buffer, answers that may be better later count as not sent, whatever is set above: 401, 403, 407, 408, 421, 423, 425, 429 and all from 500 on. The others go on, or are an error of the message if *An answer other than 2xx is an error* is on. If the addresses come from messages, limit the attempts, so that one bad address does not hold up the rest.\n\nA chosen TLS configuration decides itself whether the certificate is checked; accept any certificate only for tests.\n\n" + base.NetworkHelp,
 		Icon: "globe",
 		Tags: []string{"network", "http", "request", "client"},
 	})

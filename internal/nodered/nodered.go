@@ -60,7 +60,7 @@ const (
 // configTypes are Node-RED config nodes (no wires, shared by reference).
 var configTypes = map[string]bool{
 	"mqtt-broker": true, "tls-config": true, "websocket-listener": true, "websocket-client": true, "http proxy": true,
-	"sqlitedb": true, "serial-port": true, "http-listener": true, "http-auth": true, "http-login": true,
+	"sqlitedb": true, "serial-port": true, "http-listener": true, "http-auth": true, "http-login": true, "http-client": true,
 }
 
 // unknownConfigKey marks, in the config of a node of an unknown type, that
@@ -79,7 +79,7 @@ func knownType(typ string) bool {
 }
 
 // referenceProperties name the config properties that hold a config node id.
-var referenceProperties = []string{"broker", "server", "tls", "proxy", "mydb", "serial", "login"}
+var referenceProperties = []string{"broker", "server", "tls", "proxy", "mydb", "serial", "login", "client"}
 
 // endpointTypes are Node-RED types with properties only Go-RED has: who may
 // call the endpoint, and where it listens. They stay in an export, where
