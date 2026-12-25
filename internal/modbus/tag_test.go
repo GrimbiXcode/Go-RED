@@ -77,7 +77,7 @@ func TestEncodeRefusesWhatDoesNotFit(t *testing.T) {
 			assert.Error(t, err, "%s %v", typ, v)
 		}
 	}
-	for typ, v := range map[string]float64{Uint16: 65535, Int16: -32768, Uint32: 1<<32 - 1, Int32: -1 << 31, Uint64: maxExact} {
+	for typ, v := range map[string]float64{Uint16: 65535, Int16: -32768, Uint32: 1<<32 - 1, Int32: -1 << 31, Uint64: 1 << 53} {
 		_, err := Tag{Name: "x", Type: typ, Scale: 1}.encodeNumber(v)
 		assert.NoError(t, err, "%s %v", typ, v)
 	}

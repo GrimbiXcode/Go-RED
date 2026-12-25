@@ -1169,6 +1169,42 @@ arrays in the context, failed messages) a buffer in it is
 `{type: "Buffer", length, base64}`. In debug entries and the context, `base64`
 holds the first 1024 or 1000 bytes at most, `length` is the real size.
 
+### Telegrams: `buffer parser` and `buffer builder`
+
+`buffer parser` makes an object with named values of a buffer, `buffer builder`
+the reverse. Both have the same description of the bytes:
+
+| Property | Default | Meaning |
+|---|---|---|
+| `property` | `msg.payload` | where the buffer (parser) or the values (builder) are, and where the result goes |
+| `order` | `ABCD` | byte order of numbers, unless the field has its own: `ABCD` big endian, `DCBA` little endian, `CDAB` pairs swapped, `BADC` bytes in pairs swapped |
+| `fields[]` | – | in the order of the bytes |
+| `checksum` | `none` | after all fields: `crc16-modbus`, `crc16-ccitt`, `crc16-xmodem`, `crc32`, `crc8`, `sum8`, `lrc`, `xor8` |
+| `checksumOrder` | as usual | `high` or `low` byte first; usual is `low` for `crc16-modbus` and `high` for the others |
+| `checksumFrom` | 0 | first byte that counts |
+
+| Property of a field | Meaning |
+|---|---|
+| `name` | unique; not needed for `fixed` and `unused` |
+| `type` | `uint8` to `uint64`, `int8` to `int64` (also 24 bits), `float32`, `float64`, `bits`, `bcd`, `string`, `hex`, `buffer`, `fixed`, `unused` |
+| `at` | first byte from 0; empty: after the field before |
+| `length` | bytes, or the name of a number before it that holds them; empty: 1 for `bits` and `bcd`, else up to the end |
+| `bit`, `count` | the lowest bit (0) and how many; one is a boolean. Fields of bits next to each other share their bytes until a bit is taken twice |
+| `scale`, `offset` | value = number in the bytes × `scale` + `offset` |
+| `order` | byte order of this field |
+| `value` | the bytes of a `fixed`, hexadecimal |
+
+- Parser: `output` is `object` (default) or `each` (a message per value, name in
+  `msg.topic`, value in `msg.payload`). `records` `many` reads the fields again
+  and again up to the end and gives an array; positions count from the start of
+  each repetition. `exact` makes bytes after the last field an error. NaN and
+  infinity become `null`; whole numbers beyond 2^53 keep all digits if there is
+  no factor. A string is taken as its bytes.
+- Builder: an array of objects gives the fields once for each. Values that are
+  missing or do not fit are an error. A field that holds the length of another
+  is worked out.
+- Neither finds out where a telegram begins and ends in a stream.
+
 ## Debug node
 
 Configuration `output`: `payload` (default) sends `msg.payload` when the

@@ -5,23 +5,21 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
-	"math"
 	"slices"
-	"strconv"
-	"strings"
-	"unicode/utf8"
+
+	"github.com/GrimbiXcode/Go-RED/internal/frame"
 )
 
 // Types of values in registers.
 const (
-	Int16   = "int16"
-	Uint16  = "uint16"
-	Int32   = "int32"
-	Uint32  = "uint32"
-	Int64   = "int64"
-	Uint64  = "uint64"
-	Float32 = "float32"
-	Float64 = "float64"
+	Int16   = frame.Int16
+	Uint16  = frame.Uint16
+	Int32   = frame.Int32
+	Uint32  = frame.Uint32
+	Int64   = frame.Int64
+	Uint64  = frame.Uint64
+	Float32 = frame.Float32
+	Float64 = frame.Float64
 	Bit     = "bit"
 	String  = "string"
 )
@@ -80,8 +78,9 @@ func (t Tag) Check() error {
 		return fmt.Errorf("%s: a register has the bits 0 to 15", t.Name)
 	case t.Address < 0 || t.Address+t.Count() > 1<<16:
 		return fmt.Errorf("%s: there is no such address", t.Name)
-	case t.Scale == 0 || math.IsNaN(t.Scale+t.Offset) || math.IsInf(t.Scale+t.Offset, 0):
-		return fmt.Errorf("%s: the factor must not be 0", t.Name)
+	}
+	if err := t.number().CheckScale(); err != nil {
+		return fmt.Errorf("%s: %w", t.Name, err)
 	}
 	return nil
 }
@@ -106,112 +105,28 @@ func arrange(data []byte, order string) []byte {
 	return out
 }
 
-const maxExact = 1 << 53
+func (t Tag) number() frame.Number {
+	return frame.Number{Type: t.Type, Scale: t.Scale, Offset: t.Offset}
+}
 
 // decode returns the value of the tag's registers: a number, a boolean for a
-// Bit, a string, or nil for a floating-point number that is none (devices
-// say so that they have no value). Numbers are float64, except whole ones of
-// 64 bits that would lose digits.
+// Bit, a string, or nil for a floating-point number that is none.
 func (t Tag) decode(data []byte) any {
 	switch t.Type {
 	case String:
-		if i := slices.Index(data, 0); i >= 0 {
-			data = data[:i]
-		}
-		if utf8.Valid(data) {
-			return strings.TrimRight(string(data), " ")
-		}
-		runes := make([]rune, len(data)) // Latin-1
-		for i, b := range data {
-			runes[i] = rune(b)
-		}
-		return strings.TrimRight(string(runes), " ")
+		return frame.Text(data)
 	case Bit:
 		return binary.BigEndian.Uint16(data)>>t.Bit&1 == 1
 	}
-	data = arrange(data, t.Order)
-	plain := t.Scale == 1 && t.Offset == 0
-	var v float64
-	switch t.Type {
-	case Int16:
-		v = float64(int16(binary.BigEndian.Uint16(data)))
-	case Uint16:
-		v = float64(binary.BigEndian.Uint16(data))
-	case Int32:
-		v = float64(int32(binary.BigEndian.Uint32(data)))
-	case Uint32:
-		v = float64(binary.BigEndian.Uint32(data))
-	case Int64:
-		n := int64(binary.BigEndian.Uint64(data))
-		if plain && (n > maxExact || n < -maxExact) {
-			return n
-		}
-		v = float64(n)
-	case Uint64:
-		n := binary.BigEndian.Uint64(data)
-		if plain && n > maxExact {
-			return n
-		}
-		v = float64(n)
-	case Float32:
-		// 23.1 and not 23.100000381469727, which is the same number here.
-		f := math.Float32frombits(binary.BigEndian.Uint32(data))
-		v, _ = strconv.ParseFloat(strconv.FormatFloat(float64(f), 'g', -1, 32), 64)
-	case Float64:
-		v = math.Float64frombits(binary.BigEndian.Uint64(data))
-	}
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return nil
-	}
-	if plain {
-		return v
-	}
-	return t.scaled(v)
-}
-
-// scaled applies the factor. One like 0.1 divides by 10 instead: 3 tenths
-// are 0.3 and not 0.30000000000000004.
-func (t Tag) scaled(v float64) float64 {
-	if inverse := math.Round(1 / t.Scale); math.Abs(inverse) > 1 && math.Abs(1/t.Scale-inverse) < 1e-9 {
-		return v/inverse + t.Offset
-	}
-	return v*t.Scale + t.Offset
+	return t.number().Decode(arrange(data, t.Order))
 }
 
 // encodeNumber returns the registers for v, which must fit the tag's type: it
 // is an error and not cut off if it does not.
 func (t Tag) encodeNumber(v float64) ([]byte, error) {
-	raw := (v - t.Offset) / t.Scale
-	if math.IsNaN(raw) || math.IsInf(raw, 0) {
-		return nil, fmt.Errorf("%s: this is not a number", t.Name)
-	}
-	var data []byte
-	switch t.Type {
-	case Float32:
-		if math.Abs(raw) > math.MaxFloat32 {
-			return nil, fmt.Errorf("%s: %v is out of range", t.Name, v)
-		}
-		data = binary.BigEndian.AppendUint32(nil, math.Float32bits(float32(raw)))
-	case Float64:
-		data = binary.BigEndian.AppendUint64(nil, math.Float64bits(raw))
-	default:
-		raw = math.Round(raw)
-		bits := 16 * sizes[t.Type]
-		low, high := 0.0, math.Ldexp(1, bits)
-		if t.Type[0] == 'i' {
-			low, high = -math.Ldexp(1, bits-1), math.Ldexp(1, bits-1)
-		}
-		if raw < low || raw >= high {
-			return nil, fmt.Errorf("%s: %v is out of range", t.Name, v)
-		}
-		if math.Abs(raw) > maxExact {
-			return nil, fmt.Errorf("%s: %v has more digits than a message can carry exactly", t.Name, v)
-		}
-		whole := uint64(raw)
-		if raw < 0 {
-			whole = uint64(int64(raw))
-		}
-		data = binary.BigEndian.AppendUint64(nil, whole)[8-2*sizes[t.Type]:]
+	data, err := t.number().Encode(v)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", t.Name, err)
 	}
 	return arrange(data, t.Order), nil
 }
