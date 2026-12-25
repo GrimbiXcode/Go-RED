@@ -9,7 +9,6 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/mqttbroker"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
-	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,11 +21,8 @@ type fakeBroker struct {
 	ended bool
 }
 
-func (b *fakeBroker) Client() mqtt.Client { return nil }
-
-func (b *fakeBroker) Refused() error                                { return nil }
-func (b *fakeBroker) Ready(context.Context) error                   { return nil }
-func (b *fakeBroker) Reserve(context.Context, byte) (func(), error) { return func() {}, nil }
+func (b *fakeBroker) Refused() error                                                { return nil }
+func (b *fakeBroker) Publish(context.Context, mqttbroker.Publication, func()) error { return nil }
 func (b *fakeBroker) Subscribe(sub mqttbroker.Subscription) func() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -66,22 +62,29 @@ func runtimeWith(id string, node registry.Node) *registry.NodeRuntime {
 	})
 }
 
-// fakeMessage implements mqtt.Message for driving a subscription's
-// callback directly in tests.
-type fakeMessage struct {
-	topic    string
-	payload  []byte
-	qos      byte
-	retained bool
+// message is one from the broker, with what became of it: "ack" or "back".
+func message(p mqttbroker.Publication) (*mqttbroker.Message, chan string) {
+	end := make(chan string, 1)
+	return mqttbroker.NewMessage(p, func(taken bool) bool {
+		if taken {
+			end <- "ack"
+		} else {
+			end <- "back"
+		}
+		return !taken
+	}), end
 }
 
-func (m fakeMessage) Duplicate() bool   { return false }
-func (m fakeMessage) Qos() byte         { return m.qos }
-func (m fakeMessage) Retained() bool    { return m.retained }
-func (m fakeMessage) Topic() string     { return m.topic }
-func (m fakeMessage) MessageID() uint16 { return 0 }
-func (m fakeMessage) Payload() []byte   { return m.payload }
-func (m fakeMessage) Ack()              {}
+func soon(t *testing.T, end chan string) string {
+	t.Helper()
+	select {
+	case got := <-end:
+		return got
+	case <-time.After(5 * time.Second):
+		t.Fatal("nothing became of the message")
+		return ""
+	}
+}
 
 func TestNode_SetConfig(t *testing.T) {
 	n := &Node{}
@@ -107,7 +110,8 @@ func TestNode_Start_SubscribesAndEmitsOnMessage(t *testing.T) {
 	sub := broker.wait(t)
 	assert.Equal(t, "sensors/temp", sub.Filter)
 	assert.Equal(t, byte(1), sub.QoS)
-	sub.Message(fakeMessage{topic: "sensors/temp", payload: []byte("21.5"), qos: 1, retained: true})
+	msg, _ := message(mqttbroker.Publication{Topic: "sensors/temp", Payload: []byte("21.5"), QoS: 1, Retain: true})
+	sub.Message(msg)
 
 	sent := rec.WaitFor(t, 1, time.Second)
 	assert.Equal(t, 0, sent[0].Port)
@@ -131,13 +135,6 @@ func TestNode_Start_UnknownBroker_Errors(t *testing.T) {
 	assert.Error(t, err)
 }
 
-type ackMessage struct {
-	fakeMessage
-	acked chan struct{}
-}
-
-func (m ackMessage) Ack() { close(m.acked) }
-
 // The broker sends no more than a few unacknowledged messages, so
 // acknowledging late is what slows it down.
 func TestNode_AcknowledgesOnceTheFlowTookTheMessage(t *testing.T) {
@@ -147,24 +144,20 @@ func TestNode_AcknowledgesOnceTheFlowTookTheMessage(t *testing.T) {
 	nodetest.Start(t, n, runtimeWith("b1", broker), flow)
 	sub := broker.wait(t)
 
-	msg := ackMessage{fakeMessage{topic: "t", qos: 1}, make(chan struct{})}
+	msg, end := message(mqttbroker.Publication{Topic: "t", QoS: 1})
 	sub.Message(msg) // returns although the flow is full
 	select {
-	case <-msg.acked:
+	case <-end:
 		t.Fatal("acknowledged before the flow took it")
 	case <-time.After(30 * time.Millisecond):
 	}
 	flow.Open()
-	select {
-	case <-msg.acked:
-	case <-time.After(time.Second):
-		t.Fatal("not acknowledged")
-	}
+	assert.Equal(t, "ack", soon(t, end))
 	assert.Equal(t, 1, flow.Len())
 }
 
 func TestNode_PayloadTypes(t *testing.T) {
-	receive := func(datatype string, payload []byte) (*nodetest.Recorder, chan struct{}, []error) {
+	receive := func(datatype string, payload []byte) (*nodetest.Recorder, []error) {
 		broker := &fakeBroker{}
 		rec := &nodetest.Recorder{}
 		var failed []error
@@ -175,14 +168,10 @@ func TestNode_PayloadTypes(t *testing.T) {
 			Error:   func(err error, _ registry.Msg) { failed = append(failed, err) },
 		})
 		nodetest.Start(t, n, rt, rec)
-		acked := make(chan struct{})
-		broker.wait(t).Message(ackMessage{fakeMessage{topic: "t", payload: payload, qos: 1}, acked})
-		select {
-		case <-acked:
-		case <-time.After(5 * time.Second):
-			t.Fatal("not acknowledged")
-		}
-		return rec, acked, failed
+		msg, end := message(mqttbroker.Publication{Topic: "t", Payload: payload, QoS: 1})
+		broker.wait(t).Message(msg)
+		assert.Equal(t, "ack", soon(t, end))
+		return rec, failed
 	}
 	for _, c := range []struct {
 		datatype string
@@ -194,13 +183,13 @@ func TestNode_PayloadTypes(t *testing.T) {
 		{"json", []byte(`{"v":1}`), map[string]any{"v": 1.0}},
 		{"buffer", []byte("on"), []byte("on")},
 	} {
-		rec, _, failed := receive(c.datatype, c.payload)
+		rec, failed := receive(c.datatype, c.payload)
 		assert.Empty(t, failed)
 		assert.Equal(t, c.want, rec.WaitFor(t, 1, time.Second)[0].Msg["payload"])
 	}
 
 	// What cannot be read is an error, not sent again by the broker.
-	rec, _, failed := receive("json", []byte("on"))
+	rec, failed := receive("json", []byte("on"))
 	require.Len(t, failed, 1)
 	assert.ErrorContains(t, failed[0], "not JSON")
 	assert.Zero(t, rec.Len())

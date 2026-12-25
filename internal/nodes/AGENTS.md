@@ -177,7 +177,11 @@ fake clock instead of sleeping.
   turns `ATTACH` off, because SQL would open files past it.
 - Every outgoing connection goes through `hostguard.Dial` (or `tlsconfig.Dial`), `Transport` or `Proxy`
   (`flows.network`), never `net.Dial` or `http.DefaultClient`; `network_test.go` has the
-  nodes. `mqttbroker/dial.go` replaces the dialing of the client library for that.
+  nodes. `mqttbroker/dial.go` replaces the dialing of the client libraries for that.
+- `mqttbroker` has a `link` per version of MQTT (`link3.go`, `link5.go`, each with its own
+  library); consumers only see `Broker`, `Publication` and `Message`. Whoever gets a `Message`
+  ends it with `Ack` or `Return`. A kept session never unsubscribes in a stop and never
+  acknowledges what no node has taken, see `subscriptions.go`.
 - `modbusdevice` keeps one `modbus.Line` per connection and counts its users; `modbus.Client`
   decides what may be repeated: never a write that may have arrived. A protocol for another
   kind of controller belongs into a package beside `internal/modbus`, with the same pattern:

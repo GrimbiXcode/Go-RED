@@ -29,7 +29,7 @@ func TestNode_SetConfig(t *testing.T) {
 	assert.Equal(t, 30, n.KeepAliveSec)
 	assert.True(t, n.UseTLS)
 	assert.True(t, n.InsecureSkipVerify)
-	assert.NotNil(t, n.Client(), "SetConfig should have built the underlying client")
+	assert.NotNil(t, n.link)
 	require.NoError(t, n.Close())
 }
 
@@ -53,16 +53,16 @@ func TestNode_LimitsWhatIsUnconfirmed(t *testing.T) {
 	var release func()
 	for range maxUnconfirmed {
 		var err error
-		release, err = n.Reserve(context.Background(), 2)
+		release, err = n.reserve(context.Background(), 2)
 		require.NoError(t, err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
-	_, err := n.Reserve(ctx, 2)
+	_, err := n.reserve(ctx, 2)
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
-	_, err = n.Reserve(context.Background(), 1)
+	_, err = n.reserve(context.Background(), 1)
 	assert.NoError(t, err, "only QoS 2 is limited")
 	release()
-	_, err = n.Reserve(context.Background(), 2)
+	_, err = n.reserve(context.Background(), 2)
 	assert.NoError(t, err)
 }

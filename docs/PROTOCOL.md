@@ -1098,6 +1098,24 @@ if their TLS settings are the same.
 - `mqtt out` publishes only over an open connection. It waits up to 10 seconds
   for one, counted from its loss, and then fails; a message that failed this
   way was not sent and is not sent later.
+- With `cleanSession` off and a `clientId` the broker keeps the session: a stop
+  ends no subscription, and a message is acknowledged only when a flow has it
+  or is through with it (`confirm` of `mqtt in`: `taken`, `next`, `nodes` with
+  `nodes` and `timeoutMs`). The connection starts when the nodes have
+  subscribed, 5 seconds after the start at the latest. While it stays open, up
+  to 500 messages per filter wait 30 seconds for a node that is deployed anew;
+  then they are lost, counted at the broker node, and the subscription ends.
+  Without a `clientId` the session is not kept, with an error at the node.
+  After a crash or a lost connection a message can come twice.
+- `birthTopic`, `closeTopic` and `willTopic` (each with `Payload`, `Qos`,
+  `Retain`) are messages after connecting, before an orderly end, and the one
+  the broker sends when the connection is lost.
+- `protocolVersion` is `3.1.1` (default) or `5`. Only with 5 do messages have
+  `contentType`, `responseTopic`, `correlationData` (buffer),
+  `messageExpiryInterval` (seconds) and `userProperties` (texts; lists for
+  names that occur more than once), and `sessionExpirySec` says how long the
+  broker keeps the session (7 days). A broker that does not know MQTT 5 is an
+  error at the nodes; there is no way back to 3.1.1 by itself.
 - At most 10 messages with QoS 2 per `mqtt-broker` wait for the broker's
   confirmation; the others wait for their turn. Brokers limit how many are
   open (Mosquitto to 20) and stop answering beyond that.

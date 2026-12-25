@@ -78,7 +78,8 @@ Which interfaces a node implements follows from its ports, and
   getting lost. Pass that on where the protocol can (stop reading,
   acknowledge later). Never call it in `Receive`. A callback that must not
   wait, because it also serves others (a shared broker connection), puts its
-  messages into a `base.Inbox`; `mqttin` is the reference.
+  messages into a `base.Inbox`; `mqttin` is the reference. Its `Receipt` says
+  what became of a message: taken, or returned because the flow stopped.
 - A node that keeps a message until it is handled sends it with
   `rt.SendTracked(ctx, port, msg, onFailure, done)`: `done` gets the outcome
   once, on the other node's goroutine, so it must not block. `onFailure` says

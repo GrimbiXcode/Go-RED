@@ -2,81 +2,35 @@ package mqttout
 
 import (
 	"context"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/mqttbroker"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
-	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-type fakeToken struct{ err error }
-
-func (t fakeToken) Wait() bool                     { return true }
-func (t fakeToken) WaitTimeout(time.Duration) bool { return true }
-func (t fakeToken) Done() <-chan struct{}          { ch := make(chan struct{}); close(ch); return ch }
-func (t fakeToken) Error() error                   { return t.err }
-
-// fakeClient records the last Publish call.
-type fakeClient struct {
-	mu              sync.Mutex
-	publishedTopic  string
-	publishedQoS    byte
-	publishedRetain bool
-	publishedData   interface{}
-	publishErr      error
-}
-
-func (c *fakeClient) IsConnected() bool       { return true }
-func (c *fakeClient) IsConnectionOpen() bool  { return true }
-func (c *fakeClient) Connect() mqtt.Token     { return fakeToken{} }
-func (c *fakeClient) Disconnect(quiesce uint) {}
-func (c *fakeClient) Publish(topic string, qos byte, retained bool, payload interface{}) mqtt.Token {
-	c.mu.Lock()
-	c.publishedTopic = topic
-	c.publishedQoS = qos
-	c.publishedRetain = retained
-	c.publishedData = payload
-	c.mu.Unlock()
-	return fakeToken{err: c.publishErr}
-}
-func (c *fakeClient) Subscribe(string, byte, mqtt.MessageHandler) mqtt.Token { return fakeToken{} }
-func (c *fakeClient) SubscribeMultiple(map[string]byte, mqtt.MessageHandler) mqtt.Token {
-	return fakeToken{}
-}
-func (c *fakeClient) Unsubscribe(...string) mqtt.Token        { return fakeToken{} }
-func (c *fakeClient) AddRoute(string, mqtt.MessageHandler)    {}
-func (c *fakeClient) OptionsReader() mqtt.ClientOptionsReader { return mqtt.ClientOptionsReader{} }
-
+// fakeBroker records the last message.
 type fakeBroker struct {
-	client *fakeClient
-	// slots limits what is under way, if set.
-	slots chan struct{}
-	down  error
+	got *mqttbroker.Publication
+	err error
+	// wait makes Publish wait for the end of the context.
+	wait bool
 }
 
-func (b *fakeBroker) Reserve(ctx context.Context, _ byte) (func(), error) {
-	if b.slots == nil {
-		return func() {}, nil
+func (b *fakeBroker) Publish(ctx context.Context, p mqttbroker.Publication, sent func()) error {
+	b.got = &p
+	sent()
+	if b.wait {
+		<-ctx.Done()
+		return ctx.Err()
 	}
-	select {
-	case b.slots <- struct{}{}:
-		return func() { <-b.slots }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
+	return b.err
 }
-
-func (b *fakeBroker) Client() mqtt.Client                      { return b.client }
 func (b *fakeBroker) Refused() error                           { return nil }
-func (b *fakeBroker) Ready(context.Context) error              { return b.down }
 func (b *fakeBroker) Subscribe(mqttbroker.Subscription) func() { return func() {} }
-
-func (b *fakeBroker) SetConfig(map[string]any) error { return nil }
+func (b *fakeBroker) SetConfig(map[string]any) error           { return nil }
 
 func runtimeWithBroker(broker *fakeBroker) context.Context {
 	rt := registry.NewNodeRuntime(registry.RuntimeOptions{FlowID: "f1", NodeID: "mqttout-1", NodeType: "mqtt out", GetNode: func(nodeID string) (registry.Node, bool) {
@@ -103,104 +57,52 @@ func TestNode_Validate(t *testing.T) {
 	assert.NoError(t, (&Node{Broker: "b1"}).Validate())
 }
 
-func TestNode_Receive_PublishesConfiguredTopic(t *testing.T) {
-	fc := &fakeClient{}
-	ctx := runtimeWithBroker(&fakeBroker{client: fc})
-
-	n := &Node{Broker: "b1", Topic: "out/topic", QoS: 1, Retain: true}
-	out, err := nodetest.Single(t, ctx, n, registry.Msg{"payload": "hello", "topic": "ignored"})
+func publish(t *testing.T, n *Node, msg registry.Msg) (*mqttbroker.Publication, registry.Msg) {
+	t.Helper()
+	broker := &fakeBroker{}
+	out, err := nodetest.Single(t, runtimeWithBroker(broker), n, msg)
 	require.NoError(t, err)
+	return broker.got, out
+}
+
+func TestNode_Receive(t *testing.T) {
+	got, out := publish(t, &Node{Broker: "b1", Topic: "out/topic", QoS: 1, Retain: true}, registry.Msg{"payload": "hello", "topic": "ignored"})
 	assert.Equal(t, "hello", out["payload"])
+	assert.Equal(t, &mqttbroker.Publication{Topic: "out/topic", Payload: []byte("hello"), QoS: 1, Retain: true}, got)
 
-	fc.mu.Lock()
-	defer fc.mu.Unlock()
-	assert.Equal(t, "out/topic", fc.publishedTopic)
-	assert.Equal(t, byte(1), fc.publishedQoS)
-	assert.True(t, fc.publishedRetain)
-	assert.Equal(t, []byte("hello"), fc.publishedData)
+	got, _ = publish(t, &Node{Broker: "b1"}, registry.Msg{"payload": "x", "topic": "from-msg"})
+	assert.Equal(t, "from-msg", got.Topic)
+
+	got, _ = publish(t, &Node{Broker: "b1", Topic: "t"}, registry.Msg{"payload": map[string]any{"a": 1.0}})
+	assert.JSONEq(t, `{"a":1}`, string(got.Payload))
 }
 
-func TestNode_Receive_FallsBackToMsgTopic(t *testing.T) {
-	fc := &fakeClient{}
-	ctx := runtimeWithBroker(&fakeBroker{client: fc})
+func TestNode_Receive_Properties(t *testing.T) {
+	expiry := uint32(60)
+	got, _ := publish(t, &Node{Broker: "b1", Topic: "t"}, registry.Msg{"payload": "x", "contentType": "text/plain", "responseTopic": "answers",
+		"correlationData": []byte{1}, "messageExpiryInterval": 60.0, "userProperties": map[string]any{"b": []any{"1", "2"}, "a": 3.0}})
+	assert.Equal(t, &mqttbroker.Properties{ContentType: "text/plain", ResponseTopic: "answers", CorrelationData: []byte{1}, Expiry: &expiry,
+		User: []mqttbroker.UserProperty{{Name: "a", Value: "3"}, {Name: "b", Value: "1"}, {Name: "b", Value: "2"}}}, got.Properties)
 
-	n := &Node{Broker: "b1"}
-	_, err := nodetest.Single(t, ctx, n, registry.Msg{"payload": "x", "topic": "from-msg"})
-	require.NoError(t, err)
-
-	fc.mu.Lock()
-	defer fc.mu.Unlock()
-	assert.Equal(t, "from-msg", fc.publishedTopic)
+	broker := &fakeBroker{}
+	_, err := nodetest.Single(t, runtimeWithBroker(broker), &Node{Broker: "b1", Topic: "t"}, registry.Msg{"messageExpiryInterval": "soon"})
+	assert.ErrorContains(t, err, "messageExpiryInterval")
+	assert.Nil(t, broker.got)
 }
 
-func TestNode_Receive_NoTopic_Errors(t *testing.T) {
-	fc := &fakeClient{}
-	ctx := runtimeWithBroker(&fakeBroker{client: fc})
-
-	n := &Node{Broker: "b1"}
-	_, err := nodetest.Single(t, ctx, n, registry.Msg{"payload": "x"})
-	assert.Error(t, err)
-}
-
-func TestNode_Receive_JSONPayload(t *testing.T) {
-	fc := &fakeClient{}
-	ctx := runtimeWithBroker(&fakeBroker{client: fc})
-
-	n := &Node{Broker: "b1", Topic: "t"}
-	_, err := nodetest.Single(t, ctx, n, registry.Msg{"payload": map[string]interface{}{"a": float64(1)}})
-	require.NoError(t, err)
-
-	fc.mu.Lock()
-	defer fc.mu.Unlock()
-	assert.JSONEq(t, `{"a":1}`, string(fc.publishedData.([]byte)))
-}
-
-func TestNode_Receive_PublishError(t *testing.T) {
-	fc := &fakeClient{publishErr: assertErr{}}
-	ctx := runtimeWithBroker(&fakeBroker{client: fc})
-
-	n := &Node{Broker: "b1", Topic: "t"}
-	_, err := nodetest.Single(t, ctx, n, registry.Msg{"payload": "x"})
-	assert.Error(t, err)
-}
-
-func TestNode_Receive_WithoutAConnectionNothingIsSent(t *testing.T) {
-	fc := &fakeClient{}
-	ctx := runtimeWithBroker(&fakeBroker{client: fc, down: mqttbroker.ErrNotConnected})
-
-	msg, err := nodetest.Single(t, ctx, &Node{Broker: "b1", Topic: "t"}, registry.Msg{"payload": "x"})
-	assert.ErrorIs(t, err, mqttbroker.ErrNotConnected)
-	assert.Nil(t, msg)
-	assert.Nil(t, fc.publishedData)
-}
-
-type assertErr struct{}
-
-func (assertErr) Error() string { return "publish failed" }
-
-func TestNode_Receive_NoRuntime_Errors(t *testing.T) {
-	n := &Node{Broker: "b1", Topic: "t"}
-	_, err := nodetest.Single(t, context.Background(), n, registry.Msg{"payload": "x"})
-	assert.Error(t, err)
-}
-
-func TestNode_Receive_UnknownBroker_Errors(t *testing.T) {
-	ctx := runtimeWithBroker(nil)
-	n := &Node{Broker: "wrong-id", Topic: "t"}
-	_, err := nodetest.Single(t, ctx, n, registry.Msg{"payload": "x"})
-	assert.Error(t, err)
-}
-
-func TestNode_Receive_WaitsForItsTurn(t *testing.T) {
-	broker := &fakeBroker{client: &fakeClient{}, slots: make(chan struct{}, 1)}
-	n := &Node{Broker: "b1", Topic: "t", QoS: 2}
-	for range 2 {
-		require.NoError(t, n.Receive(runtimeWithBroker(broker), registry.Msg{"payload": "x"}, &nodetest.Recorder{}))
+func TestNode_Receive_Errors(t *testing.T) {
+	for name, c := range map[string]struct {
+		ctx context.Context
+		n   *Node
+	}{
+		"no topic":        {runtimeWithBroker(&fakeBroker{}), &Node{Broker: "b1"}},
+		"no runtime":      {context.Background(), &Node{Broker: "b1", Topic: "t"}},
+		"unknown broker":  {runtimeWithBroker(nil), &Node{Broker: "wrong-id", Topic: "t"}},
+		"not a broker":    {registry.WithRuntime(context.Background(), nodetest.Nodes(map[string]registry.Node{"b1": &Node{}})), &Node{Broker: "b1", Topic: "t"}},
+		"nothing is sent": {runtimeWithBroker(&fakeBroker{err: mqttbroker.ErrNotConnected}), &Node{Broker: "b1", Topic: "t"}},
+	} {
+		msg, err := nodetest.Single(t, c.ctx, c.n, registry.Msg{"payload": "x"})
+		assert.Error(t, err, name)
+		assert.Nil(t, msg, name)
 	}
-	assert.Empty(t, broker.slots, "given back")
-
-	broker.slots <- struct{}{}
-	ctx, cancel := context.WithCancel(runtimeWithBroker(broker))
-	time.AfterFunc(20*time.Millisecond, cancel)
-	assert.ErrorIs(t, n.Receive(ctx, registry.Msg{"payload": "x"}, &nodetest.Recorder{}), context.Canceled)
 }

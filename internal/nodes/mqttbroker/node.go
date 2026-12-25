@@ -1,5 +1,5 @@
 // Package mqttbroker provides the "mqtt-broker" config node - a single
-// shared paho.mqtt.golang connection, referenced by ID from mqtt in/mqtt
+// shared connection, referenced by ID from mqtt in/mqtt
 // out nodes rather than each opening its own connection (see
 // docs/NODE_PALETTE_PLAN.md, Phase 6's config-node concept).
 //
@@ -7,35 +7,31 @@
 // Start of any node, so that "mqtt in" and "mqtt out" find the client. It
 // keeps trying to connect in the background; a broker that is not there does
 // not fail the deploy. Nodes subscribe through the config node, which shares
-// the subscriptions among them (subscriptions.go).
+// the subscriptions among them (subscriptions.go). There is one link for
+// each version of MQTT (link3.go, link5.go).
 package mqttbroker
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
-	mqtt "github.com/eclipse/paho.mqtt.golang"
 )
 
-// Broker is implemented by mqtt-broker nodes (this package's Node),
-// exposing the shared client to mqtt in/mqtt out.
+// Broker is implemented by mqtt-broker nodes (this package's Node), for
+// "mqtt in" and "mqtt out".
 type Broker interface {
-	// Client returns the shared paho client, for publishing. Callers should
-	// not change its options and never subscribe on it.
-	Client() mqtt.Client
-	// Reserve waits until another message may be published with qos; call the
-	// returned function once the broker has confirmed it.
-	Reserve(ctx context.Context, qos byte) (release func(), err error)
-	// Ready waits for a connection, but not longer than an outage lasts
-	// maxOutage. Without one nothing may be published: the client library
-	// reports messages with QoS 0 as sent although they are lost, and sends
-	// the others later, after their sender was told that they failed.
-	Ready(ctx context.Context) error
+	// Publish sends a message and waits until the broker has confirmed it,
+	// or with QoS 0 until it is out. Without a connection it waits for one,
+	// but not longer than an outage lasts maxOutage. sent is called once the
+	// message is on its way: later ones will not overtake it.
+	Publish(ctx context.Context, p Publication, sent func()) error
 	// Subscribe delivers messages until the returned function is called,
 	// across reconnects.
 	Subscribe(sub Subscription) (cancel func())
@@ -45,74 +41,124 @@ type Broker interface {
 	Refused() error
 }
 
-// maxUnconfirmed is how many messages with QoS 2 are under way at a time.
-// Brokers limit them, Mosquitto to 20 unless configured otherwise, and stop
-// answering when there are more; the client library does not hold back.
-const maxUnconfirmed = 10
+const (
+	// maxUnconfirmed is how many messages with QoS 2 are under way at a
+	// time. Brokers limit them, Mosquitto to 20 unless configured otherwise,
+	// and stop answering when there are more; the library for MQTT 3.1.1 does
+	// not hold back.
+	maxUnconfirmed = 10
+	// maxOutage is how long Publish waits for a lost connection to come back,
+	// counted from the loss: later messages fail at once.
+	maxOutage = 10 * time.Second
+	// publishTimeout bounds how long the broker may take to confirm a message.
+	publishTimeout = 10 * time.Second
+	// farewell bounds the message that announces the end of the connection.
+	farewell = time.Second
+	// With a kept session the connection starts when no more subscribers came
+	// for quietTime, but after patience at the latest. The broker sends what
+	// it has kept at once, and every node should be there to get it.
+	quietTime = 500 * time.Millisecond
+	patience  = 5 * time.Second
 
-// maxOutage is how long Ready waits for a lost connection to come back,
-// counted from the loss: later messages fail at once.
-const maxOutage = 10 * time.Second
+	filtersKey = "mqtt filters"
+)
 
-// ErrNotConnected is returned by Ready.
+// ErrNotConnected is returned by Publish.
 var ErrNotConnected = errors.New("not connected to the broker")
 
-// Node holds an MQTT-broker node's configuration and shared client.
+// Node holds an MQTT-broker node's configuration and shared connection.
 type Node struct {
 	URL                string
+	Version            string // Version3 or Version5
 	ClientID           string
 	Username           string
 	Password           string
 	CleanSession       bool
+	SessionExpiry      uint32 // seconds, MQTT 5
 	KeepAliveSec       int
 	UseTLS             bool
 	InsecureSkipVerify bool
 	// TLS is the ID of a tls-config node, used with UseTLS. It decides about
 	// the check of the certificate instead of InsecureSkipVerify.
 	TLS string
-	rt  *registry.NodeRuntime
+	// Announcements are the messages about the connection itself.
+	Announcements map[string]Publication
+
+	rt *registry.NodeRuntime
+	// unnamed: the session should be kept, but there is no client ID for it.
+	unnamed bool
 	// unconfirmed has an entry for each message with QoS 2 under way.
 	unconfirmed chan struct{}
+	link        link
+	subs        subscriptions
+	closing     context.Context
+	close       context.CancelFunc
 
-	mu     sync.Mutex
-	client mqtt.Client
-	// down is since when there is no connection.
-	down time.Time
-	subs subscriptions
+	mu   sync.Mutex
+	down time.Time // since when there is no connection
 }
 
-// Ready implements Broker.
-func (n *Node) Ready(ctx context.Context) error {
+// Publish implements Broker.
+func (n *Node) Publish(ctx context.Context, p Publication, sent func()) error {
+	if err := n.ready(ctx); err != nil {
+		return err
+	}
+	release, err := n.reserve(ctx, p.QoS)
+	if err != nil {
+		return err
+	}
+	defer release()
+	ctx, cancel := context.WithTimeoutCause(ctx, publishTimeout, fmt.Errorf("timed out after %s", publishTimeout))
+	defer cancel()
+	t := n.link.publish(ctx, p)
+	if sent != nil {
+		sent()
+	}
+	select {
+	case <-t.Done():
+		if err := t.Error(); err != nil && ctx.Err() != nil {
+			return context.Cause(ctx)
+		} else {
+			return err
+		}
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	}
+}
+
+// ready waits for a connection. Without one nothing may be published: a
+// client library reports messages with QoS 0 as sent although they are lost,
+// and sends the others later, after their sender was told that they failed.
+func (n *Node) ready(ctx context.Context) error {
 	for {
-		n.mu.Lock()
-		client, down := n.client, n.down
-		n.mu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if n.closing != nil && n.closing.Err() != nil {
+			return ErrNotConnected
+		}
 		if err := n.Refused(); err != nil {
 			return err
 		}
-		if client != nil && client.IsConnectionOpen() {
+		if n.link != nil && n.link.isOpen() {
 			return nil
 		}
-		if client == nil || time.Since(down) > maxOutage {
+		n.mu.Lock()
+		down := n.down
+		n.mu.Unlock()
+		if n.link == nil || time.Since(down) > maxOutage {
 			return ErrNotConnected
 		}
 		select {
 		case <-time.After(20 * time.Millisecond):
 		case <-ctx.Done():
-			return ctx.Err()
 		}
 	}
 }
 
-func (n *Node) lost(mqtt.Client, error) {
-	n.mu.Lock()
-	n.down = time.Now()
-	n.mu.Unlock()
-	n.subs.lost()
-}
-
-// Reserve implements Broker.
-func (n *Node) Reserve(ctx context.Context, qos byte) (release func(), err error) {
+// reserve waits until another message may be published with qos; release is
+// for when the broker has confirmed it.
+func (n *Node) reserve(ctx context.Context, qos byte) (release func(), err error) {
 	if qos < 2 {
 		return func() {}, nil
 	}
@@ -124,48 +170,45 @@ func (n *Node) Reserve(ctx context.Context, qos byte) (release func(), err error
 	}
 }
 
-// Client implements Broker.
-func (n *Node) Client() mqtt.Client {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	return n.client
-}
-
 // Subscribe implements Broker.
 func (n *Node) Subscribe(sub Subscription) (cancel func()) { return n.subs.add(sub) }
 
 // Refused implements Broker.
 func (n *Node) Refused() error { return n.subs.refusal() }
 
-// newClient creates the client from the configuration; Open connects it.
-func (n *Node) newClient() {
-	n.unconfirmed = make(chan struct{}, maxUnconfirmed)
-	opts := mqtt.NewClientOptions()
-	opts.AddBroker(n.URL)
-	opts.SetClientID(n.ClientID)
-	if n.Username != "" {
-		opts.SetUsername(n.Username)
-		opts.SetPassword(n.Password)
+// up is called on every new connection.
+func (n *Node) up() {
+	if p := n.announcement(whenConnected); p != nil {
+		n.link.publish(n.closing, *p)
 	}
-	opts.SetCleanSession(n.CleanSession)
-	keepAlive := n.KeepAliveSec
-	if keepAlive <= 0 {
-		keepAlive = 60
-	}
-	opts.SetKeepAlive(time.Duration(keepAlive) * time.Second)
-	opts.SetAutoReconnect(true)
-	opts.SetConnectRetry(true)
-	opts.SetConnectRetryInterval(5 * time.Second)
-	opts.SetCustomOpenConnectionFn(n.open)
-	opts.SetAutoAckDisabled(true) // "mqtt in" acknowledges what its flow took
-	opts.SetDefaultPublishHandler(n.subs.dispatch)
-	opts.SetOnConnectHandler(n.subs.connected)
-	opts.SetConnectionLostHandler(n.lost)
-	opts.SetConnectionNotificationHandler(n.notify)
+	n.subs.connected(n.link)
+}
 
+// lost is called when the connection ends without disconnect.
+func (n *Node) lost() {
 	n.mu.Lock()
-	n.client, n.down = mqtt.NewClient(opts), time.Now()
+	n.down = time.Now()
 	n.mu.Unlock()
+	n.subs.lost()
+}
+
+// notConnected is called after an attempt to connect that failed.
+func (n *Node) notConnected(err error) {
+	if lasting(err) {
+		if n.subs.refuse(err) {
+			slog.Warn("mqtt-broker: cannot connect", "broker", n.address(), "err", err)
+		}
+		return
+	}
+	n.subs.absent()
+	slog.Debug("mqtt-broker: cannot connect", "broker", n.address(), "err", err)
+}
+
+func (n *Node) keepAlive() time.Duration {
+	if n.KeepAliveSec <= 0 {
+		return time.Minute
+	}
+	return time.Duration(n.KeepAliveSec) * time.Second
 }
 
 // Open implements registry.Opener: it starts to connect in the background.
@@ -174,19 +217,59 @@ func (n *Node) newClient() {
 // allows each client ID once.
 func (n *Node) Open(rt *registry.NodeRuntime) error {
 	n.rt = rt
-	n.Client().Connect()
+	if n.unnamed {
+		rt.Error(errors.New("mqtt-broker: the broker can only keep the session of a client with an ID of its own: enter a client ID"), nil)
+	}
+	if !n.subs.keep {
+		n.link.connect()
+		return nil
+	}
+	n.subs.lose = rt.Lost
+	store := rt.Context(registry.ContextScopeNode, "")
+	base.LoadState(store, filtersKey, &n.subs.former)
+	if store != nil {
+		n.subs.remember = func(filters []string) { base.KeepState(store, filtersKey, filters) }
+	}
+	go n.connectWhenQuiet()
 	return nil
 }
 
-// Close disconnects the shared client, waiting up to 250ms for in-flight
-// work to complete.
-func (n *Node) Close() error {
-	n.mu.Lock()
-	client := n.client
-	n.mu.Unlock()
-	if client != nil {
-		client.Disconnect(250)
+func (n *Node) connectWhenQuiet() {
+	deadline := time.After(patience)
+	ticker := time.NewTicker(quietTime / 10)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-n.closing.Done():
+			return
+		case <-deadline:
+			n.link.connect()
+			return
+		case <-ticker.C:
+			if last := n.subs.lastAdded(); !last.IsZero() && time.Since(last) > quietTime {
+				n.link.connect()
+				return
+			}
+		}
 	}
+}
+
+// Close ends the shared connection in an orderly way.
+func (n *Node) Close() error {
+	if n.link == nil {
+		return nil
+	}
+	n.subs.close()
+	if p := n.announcement(whenClosed); p != nil && n.link.isOpen() {
+		ctx, cancel := context.WithTimeout(context.Background(), farewell)
+		defer cancel()
+		select {
+		case <-n.link.publish(ctx, *p).Done():
+		case <-ctx.Done():
+		}
+	}
+	n.close()
+	n.link.disconnect()
 	return nil
 }
 
@@ -195,147 +278,29 @@ func (n *Node) Validate() error {
 	if n.URL == "" {
 		return fmt.Errorf("mqtt-broker: url is required")
 	}
+	if n.Version != "" && n.Version != Version3 && n.Version != Version5 {
+		return fmt.Errorf("mqtt-broker: unknown version %q of MQTT", n.Version)
+	}
+	for when, p := range n.Announcements {
+		if p.QoS > 2 {
+			return fmt.Errorf("mqtt-broker: qos must be 0, 1, or 2")
+		}
+		if strings.ContainsAny(p.Topic, "+#") {
+			return fmt.Errorf("mqtt-broker: the topic of the message %q must have no wildcards", when)
+		}
+	}
 	return nil
 }
 
-// SetConfig implements registry.Node: it decodes and validates the
-// configuration.
-func (n *Node) SetConfig(config map[string]any) error {
-	if v, ok := config["url"].(string); ok {
-		n.URL = v
-	}
-	if v, ok := config["clientId"].(string); ok {
-		n.ClientID = v
-	}
-	if v, ok := config["username"].(string); ok {
-		n.Username = v
-	}
-	if v, ok := config["password"].(string); ok {
-		n.Password = v
-	}
-	n.CleanSession = true
-	if v, ok := config["cleanSession"].(bool); ok {
-		n.CleanSession = v
-	}
-	if v, ok := config["keepAliveSec"].(float64); ok {
-		n.KeepAliveSec = int(v)
-	}
-	if v, ok := config["useTLS"].(bool); ok {
-		n.UseTLS = v
-	}
-	if v, ok := config["insecureSkipVerify"].(bool); ok {
-		n.InsecureSkipVerify = v
-	}
-	n.TLS, _ = config["tls"].(string)
-	if err := n.Validate(); err != nil {
-		return err
-	}
-	n.newClient()
-	return nil
-}
-
-func init() {
-	reg := registry.GetGlobalRegistry()
-	err := reg.RegisterFactory("mqtt-broker", func() registry.Node {
-		return &Node{ClientID: fmt.Sprintf("go-red-%d", time.Now().UnixNano())}
-	}, registry.NodeMetadata{
-		ID:          "mqtt-broker",
-		Type:        "mqtt-broker",
-		Name:        "MQTT Broker",
-		Description: "Connection to an MQTT broker, shared by MQTT nodes",
-		Category:    "config",
-		Inputs:      []registry.Port{},
-		Outputs:     []registry.Port{},
-		ConfigSchema: registry.Schema{
-			Properties: map[string]registry.Property{
-				"url": {
-					Type:        "string",
-					Default:     "",
-					Label:       "URL",
-					Placeholder: "tcp://broker.example:1883",
-					Group:       "Connection",
-					Order:       1,
-					Widget:      "text",
-				},
-				"clientId": {
-					Type:        "string",
-					Default:     "",
-					Label:       "Client ID",
-					Placeholder: "auto",
-					Group:       "Connection",
-					Order:       2,
-					Widget:      "text",
-				},
-				"keepAliveSec": {
-					Type:    "number",
-					Default: float64(60),
-					Min:     base.FloatPtr(1),
-					Label:   "Keep-alive",
-					Group:   "Connection",
-					Order:   3,
-					Widget:  "duration",
-					Unit:    "s",
-				},
-				"cleanSession": {
-					Type:    "boolean",
-					Default: true,
-					Label:   "Clean session",
-					Group:   "Connection",
-					Order:   4,
-					Widget:  "boolean",
-				},
-				"username": {
-					Type:    "string",
-					Default: "",
-					Label:   "Username",
-					Group:   "Security",
-					Order:   5,
-					Widget:  "text",
-				},
-				"password": {
-					Type:    "string",
-					Default: "",
-					Label:   "Password",
-					Group:   "Security",
-					Order:   6,
-					Widget:  "credential",
-				},
-				"useTLS": {
-					Type:    "boolean",
-					Default: false,
-					Label:   "Use TLS",
-					Group:   "Security",
-					Order:   7,
-					Widget:  "boolean",
-				},
-				"tls": {
-					Type:        "string",
-					Default:     "",
-					Label:       "TLS configuration",
-					Group:       "Security",
-					Order:       8,
-					Widget:      "nodeSelect",
-					NodeTypes:   []string{"tls-config"},
-					Description: "Own CA or a client certificate; decides on the check",
-					VisibleWhen: &registry.Condition{Property: "useTLS", Values: []string{"true"}},
-				},
-				"insecureSkipVerify": {
-					Type:        "boolean",
-					Default:     false,
-					Label:       "Accept any certificate (insecure)",
-					Group:       "Security",
-					Order:       9,
-					Widget:      "boolean",
-					VisibleWhen: &registry.Condition{Property: "useTLS", Values: []string{"true"}},
-				},
-			},
-			Required: []string{"url"},
-		},
-		Help: "**Connection to an MQTT broker**, shared by every `mqtt in` and `mqtt out` node that references it, also of several flows. It is opened at deploy and reconnects on its own.\n\n*Use TLS* encrypts the connection, whatever the URL begins with; the port must be the one for TLS, usually 8883. For a broker with a certificate of your own CA, or one that asks for a client certificate, choose a *TLS configuration*. Its files are read again for every connection.\n\nIf the certificates or the login do not fit, the nodes show it and the reason; the connection is tried again all the same. Accept any certificate only for tests. A client ID is made up when none is given; *Clean session* off lets the broker keep subscriptions and missed messages for it.\n\n" + base.NetworkHelp,
-		Icon: "server",
-		Tags: []string{"config", "mqtt", "broker"},
-	})
-	if err != nil {
-		panic(err)
+// prepare creates the connection from the configuration; Open starts it.
+func (n *Node) prepare() {
+	n.unconfirmed = make(chan struct{}, maxUnconfirmed)
+	n.closing, n.close = context.WithCancel(context.Background())
+	n.down = time.Now()
+	n.subs.keep = !n.CleanSession
+	if n.Version == Version5 {
+		n.link = newLink5(n)
+	} else {
+		n.link = newLink3(n)
 	}
 }

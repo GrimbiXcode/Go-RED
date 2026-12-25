@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -16,7 +15,6 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
 	mqtt "github.com/eclipse/paho.mqtt.golang"
-	"github.com/eclipse/paho.mqtt.golang/packets"
 	"github.com/gorilla/websocket"
 	"golang.org/x/net/proxy"
 )
@@ -59,22 +57,6 @@ func (n *Node) tlsConfig() (*tls.Config, error) {
 	return tlsconfig.Load(n.rt, n.TLS)
 }
 
-// notify is told by the client library how its attempts to connect go.
-func (n *Node) notify(_ mqtt.Client, event mqtt.ConnectionNotification) {
-	failed, ok := event.(mqtt.ConnectionNotificationFailed)
-	if !ok {
-		return
-	}
-	if lasting(failed.Reason) {
-		if n.subs.refuse(failed.Reason) {
-			slog.Warn("mqtt-broker: cannot connect", "broker", n.address(), "err", failed.Reason)
-		}
-	} else {
-		n.subs.absent()
-		slog.Debug("mqtt-broker: cannot connect", "broker", n.address(), "err", failed.Reason)
-	}
-}
-
 func (n *Node) address() string {
 	u, err := url.Parse(n.URL)
 	if err != nil {
@@ -86,9 +68,9 @@ func (n *Node) address() string {
 // lasting reports whether err will come again until somebody changes
 // something, unlike a broker that is not there at the moment.
 func lasting(err error) bool {
-	return tlsconfig.Failed(err) ||
-		errors.Is(err, hostguard.ErrTargetNotReleased) || errors.Is(err, hostguard.ErrFileNotReleased) ||
-		errors.Is(err, packets.ErrorRefusedBadUsernameOrPassword) || errors.Is(err, packets.ErrorRefusedNotAuthorised) || errors.Is(err, packets.ErrorRefusedIDRejected)
+	var refused *refused5
+	return tlsconfig.Failed(err) || errors.Is(err, hostguard.ErrTargetNotReleased) || errors.Is(err, hostguard.ErrFileNotReleased) ||
+		refused3(err) || errors.As(err, &refused) && refused.lasting()
 }
 
 // target is the host and port of a broker's address, "" for a socket file.

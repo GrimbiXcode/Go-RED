@@ -30,9 +30,7 @@ import (
 // A live MQTT roundtrip is not exercised here - it would need an actual
 // broker process, which this sandboxed test environment doesn't have (see
 // internal/nodes/mqttbroker/mqttin/mqttout's own unit tests, which instead
-// exercise the same logic against paho.mqtt.golang's mqtt.Client interface
-// via a hand-written fake, since it's a real Go interface, not a
-// broker-side integration). A TCP roundtrip (real sockets, no external
+// exercise the same logic against a small broker of their own). A TCP roundtrip (real sockets, no external
 // process needed) is used here as the second network-protocol milestone
 // alongside HTTP.
 

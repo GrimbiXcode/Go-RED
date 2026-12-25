@@ -7,20 +7,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"time"
+	"math"
 
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/mqttbroker"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
-	mqtt "github.com/eclipse/paho.mqtt.golang"
 )
-
-// publishTimeout bounds how long Receive waits for the broker to
-// acknowledge a publish (or, if not yet connected, to become connected -
-// see the mqttbroker package doc: the client is created eagerly in the
-// broker's own SetConfig, but the initial network handshake still happens
-// in the background). The per-message context can cut this short.
-const publishTimeout = 10 * time.Second
 
 // Node holds an MQTT-out node's configuration.
 type Node struct {
@@ -65,24 +57,12 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 		return fmt.Errorf("mqtt out: %w", err)
 	}
 
-	client := broker.Client()
-	if client == nil {
-		return fmt.Errorf("mqtt out: broker %q has no client yet", n.Broker)
-	}
-	if err := ctx.Err(); err != nil {
+	p := mqttbroker.Publication{Topic: topic, Payload: payload, QoS: n.QoS, Retain: n.Retain}
+	if p.Properties, err = properties(msg); err != nil {
 		return fmt.Errorf("mqtt out: %w", err)
 	}
-	if err := broker.Ready(ctx); err != nil {
-		return fmt.Errorf("mqtt out: %w", err)
-	}
-	release, err := broker.Reserve(ctx, n.QoS)
-	if err != nil {
-		return fmt.Errorf("mqtt out: %w", err)
-	}
-	defer release()
-	token := client.Publish(topic, n.QoS, n.Retain, payload)
-	registry.AllowNext(ctx) // the messages are on their way in order
-	if err := awaitToken(ctx, token, publishTimeout); err != nil {
+	// Once a message is on its way the next one can follow.
+	if err := broker.Publish(ctx, p, func() { registry.AllowNext(ctx) }); err != nil {
 		return fmt.Errorf("mqtt out: publish to %q: %w", topic, err)
 	}
 
@@ -90,21 +70,36 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 	return nil
 }
 
-// awaitToken waits for token to complete, giving up when ctx ends or
-// after timeout, whichever comes first (paho's own token.WaitTimeout
-// cannot be interrupted by a context). A token that completes with an
-// error returns that error.
-func awaitToken(ctx context.Context, token mqtt.Token, timeout time.Duration) error {
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	select {
-	case <-token.Done():
-		return token.Error()
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return fmt.Errorf("timed out after %s", timeout)
+// properties are those of MQTT 5 that msg has.
+func properties(msg registry.Msg) (*mqttbroker.Properties, error) {
+	p, found := &mqttbroker.Properties{}, false
+	for key, to := range map[string]*string{"contentType": &p.ContentType, "responseTopic": &p.ResponseTopic} {
+		if v, ok := msg[key].(string); ok && v != "" {
+			*to, found = v, true
+		}
 	}
+	if v, ok := msg["correlationData"]; ok && v != nil {
+		data, err := toPayloadBytes(v)
+		if err != nil {
+			return nil, fmt.Errorf("msg.correlationData: %w", err)
+		}
+		p.CorrelationData, found = data, true
+	}
+	if v, ok := msg["messageExpiryInterval"]; ok && v != nil {
+		seconds, ok := base.ToReading(v)
+		if !ok || seconds < 0 || seconds > math.MaxUint32 {
+			return nil, fmt.Errorf("msg.messageExpiryInterval must be a number of seconds")
+		}
+		expiry := uint32(seconds)
+		p.Expiry, found = &expiry, true
+	}
+	if v, ok := msg["userProperties"].(map[string]any); ok && len(v) > 0 {
+		p.User, found = mqttbroker.UserProperties(v), true
+	}
+	if !found {
+		return nil, nil
+	}
+	return p, nil
 }
 
 func toPayloadBytes(payload interface{}) ([]byte, error) {
@@ -207,7 +202,7 @@ func init() {
 			},
 			Required: []string{"broker"},
 		},
-		Help: "**Publishes `msg.payload`** to an MQTT topic on the selected broker. Leave the topic empty to use `msg.topic`. The message is passed on when it was sent; from QoS 1 that means when the broker has confirmed it.\n\nWithout a connection the node waits up to ten seconds for it and then reports an error: the message was not sent. To keep messages until the broker is back, put a `queue` node in front.\n\n*Retain* makes the broker keep the message for later subscribers.",
+		Help: "**Publishes `msg.payload`** to an MQTT topic on the selected broker. Leave the topic empty to use `msg.topic`. The message is passed on when it was sent; from QoS 1 that means when the broker has confirmed it.\n\nWithout a connection the node waits up to ten seconds for it and then reports an error: the message was not sent. To keep messages until the broker is back, put a `queue` node in front.\n\n*Retain* makes the broker keep the message for later subscribers.\n\nIf the broker node uses MQTT 5, these are sent along: `msg.responseTopic`, `msg.correlationData`, `msg.contentType`, `msg.messageExpiryInterval` (seconds, then the broker drops the message) and `msg.userProperties` (an object with texts).",
 		Icon: "radio",
 		Tags: []string{"network", "mqtt", "publish"},
 	})

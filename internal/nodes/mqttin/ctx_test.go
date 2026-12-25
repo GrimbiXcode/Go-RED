@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/mqttbroker"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
@@ -30,8 +31,8 @@ func TestNode_Start_CancelEndsTheSubscription(t *testing.T) {
 	}
 	assert.True(t, broker.ended)
 
-	late := ackMessage{fakeMessage{topic: "sensors/temp"}, make(chan struct{})}
+	late, end := message(mqttbroker.Publication{Topic: "sensors/temp"})
 	sub.Message(late)
-	<-late.acked // a shared connection must not carry it as open
+	assert.Equal(t, "back", soon(t, end))
 	assert.Zero(t, rec.Len(), "nothing should be sent after the context ended")
 }

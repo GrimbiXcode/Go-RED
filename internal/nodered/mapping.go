@@ -144,6 +144,9 @@ var unitMs = map[string]float64{
 
 var msUnit = map[string]float64{"second": 1000, "minute": 60000, "hour": 3600000, "day": 86400000}
 
+// mqttAnnouncements are the messages of a broker node about its connection.
+var mqttAnnouncements = []string{"birth", "close", "will"}
+
 // convertConfig maps a Node-RED node's properties to a Go-RED config. The
 // second result is false for node types Go-RED does not know; their raw
 // properties are kept so nothing is lost.
@@ -484,11 +487,22 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		c["topic"] = str(raw["topic"])
 		c["qos"] = num(raw["qos"])
 		c["datatype"] = firstNonEmpty(str(raw["datatype"]), "utf8")
+		if num(raw["inputs"]) > 0 {
+			w.add("mqtt in: subscribing by messages is not supported; enter the topic")
+		}
+		if boolean(raw["nl"]) {
+			w.add("mqtt in: not receiving one's own messages is not supported")
+		}
 	case "mqtt out":
 		c["broker"] = str(raw["broker"])
 		c["topic"] = str(raw["topic"])
 		c["qos"] = num(raw["qos"])
 		c["retain"] = boolean(raw["retain"])
+		for _, name := range []string{"respTopic", "contentType", "userProps", "correl", "expiry"} {
+			if str(raw[name]) != "" {
+				w.add("mqtt out: %s cannot be set in the node; set it in the message, for example msg.responseTopic", name)
+			}
+		}
 	case "mqtt-broker":
 		host := str(raw["broker"])
 		port := firstNonEmpty(str(raw["port"]), "1883")
@@ -503,6 +517,27 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		c["clientId"] = str(raw["clientid"])
 		c["keepAliveSec"] = firstPositive(num(raw["keepalive"]), 60)
 		c["cleanSession"] = str(raw["cleansession"]) != "false"
+		if c["protocolVersion"] = "3.1.1"; str(raw["protocolVersion"]) == "5" {
+			c["protocolVersion"] = "5"
+			c["sessionExpirySec"] = num(raw["sessionExpiry"])
+			if str(raw["userProps"]) != "" {
+				w.add("mqtt-broker: user properties of the connection are not supported")
+			}
+		}
+		for _, when := range mqttAnnouncements {
+			topic := str(raw[when+"Topic"])
+			if topic == "" {
+				continue
+			}
+			c[when+"Topic"], c[when+"Payload"] = topic, str(raw[when+"Payload"])
+			c[when+"Qos"], c[when+"Retain"] = num(raw[when+"Qos"]), boolean(raw[when+"Retain"])
+			if more, _ := raw[when+"Msg"].(map[string]any); len(more) > 0 && c["protocolVersion"] == "5" {
+				w.add("mqtt-broker: the properties of its own messages (birth, close, will) are not supported")
+			}
+		}
+		if raw["autoConnect"] == false {
+			w.add("mqtt-broker: it always connects by itself")
+		}
 		c["useTLS"] = boolean(raw["usetls"])
 		if boolean(raw["usetls"]) { // Node-RED keeps an unused one
 			c["tls"] = str(raw["tls"])
@@ -890,6 +925,20 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 			out["tls"] = str(c["tls"])
 		}
 		out["protocolVersion"] = "4"
+		if str(c["protocolVersion"]) == "5" {
+			out["protocolVersion"] = "5"
+			if out["sessionExpiry"] = c["sessionExpirySec"]; c["sessionExpirySec"] == nil {
+				out["sessionExpiry"] = 604800.0 // the default here; none there
+			}
+		}
+		for _, when := range mqttAnnouncements {
+			topic := str(c[when+"Topic"])
+			out[when+"Topic"] = topic
+			if topic != "" {
+				out[when+"Payload"], out[when+"Qos"] = str(c[when+"Payload"]), str(num(c[when+"Qos"]))
+				out[when+"Retain"] = strconv.FormatBool(c[when+"Retain"] != false)
+			}
+		}
 		if user := str(c["username"]); user != "" {
 			// Node-RED keeps the user name with the credentials; the
 			// password is never exported.
