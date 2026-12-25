@@ -23,7 +23,7 @@ flowchart LR
         WebUI["internal/webui<br/>embedded editor build"]
         Engine["internal/engine<br/>flows, dispatch, events"]
         Registry["internal/registry<br/>node types, schemas, NodeRuntime"]
-        Nodes["internal/nodes/*<br/>74 built-in nodes, shared base helpers"]
+        Nodes["internal/nodes/*<br/>77 built-in nodes, shared base helpers"]
         NodeRED["internal/nodered<br/>flows.json import/export"]
         State["internal/state<br/>flow files, backups, quarantine"]
     end
@@ -219,7 +219,8 @@ stateDiagram-v2
     draft --> [*]: DELETE
 ```
 
-Flows that were running are deployed again at startup (`LoadAllFlows`).
+Flows that were running, and those whose last deploy failed, are deployed
+again at startup (`LoadAllFlows`).
 
 ---
 

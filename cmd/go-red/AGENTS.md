@@ -43,6 +43,7 @@ Go 1.22 pattern routing on a plain `http.ServeMux`:
 
 ```
 GET    /api/health                public, no auth
+GET    /api/ready                 public; details only with a login (ops.go)
 GET    /api/version               public, no auth
 GET    /metrics                   Prometheus text format
 GET    /api/flows                 []dto.FlowSummary
@@ -116,7 +117,7 @@ the origin policy first, then the token check, then the mux. Inside the mux,
 - `authenticator.middleware`: lets everything pass while `guarded()` is false
   (open server); that can change once at run time, when the first user is
   created, so ask `guarded()`, never whether the authenticator is nil. Otherwise
-  `isProtectedPath` (`/api/*` except health and version, `/ws`, `/metrics`)
+  `isProtectedPath` (`/api/*` except health, ready and version, `/ws`, `/metrics`)
   requires the token, compared in constant time, else 401 with
   `WWW-Authenticate`. `tokenFromRequest` reads `Authorization: Bearer`; on
   `/ws` only it also accepts the `gored.token.<token>` subprotocol and the

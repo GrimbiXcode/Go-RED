@@ -190,7 +190,7 @@ func (a *authenticator) handleSetup(w http.ResponseWriter, r *http.Request) {
 // when the first user is created.
 func (a *authenticator) localOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if a.guarded() || r.URL.Path == "/api/health" || r.URL.Path == "/api/version" || isLocalRequest(r) {
+		if a.guarded() || r.URL.Path == "/api/health" || r.URL.Path == "/api/ready" || r.URL.Path == "/api/version" || isLocalRequest(r) {
 			next.ServeHTTP(w, r)
 			return
 		}

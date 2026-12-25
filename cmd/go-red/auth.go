@@ -70,11 +70,11 @@ func tokenFromRequest(r *http.Request) string {
 	return r.URL.Query().Get("access_token")
 }
 
-// isPublicPath lists the endpoints anyone may call: health and version
+// isPublicPath lists the endpoints anyone may call: health, ready and version
 // for probes, and the endpoints to log in or pair a device.
 func isPublicPath(p string) bool {
 	switch p {
-	case "/api/health", "/api/version", "/auth/login", "/auth/setup", "/auth/token", "/auth/revoke", "/auth/device", "/auth/device/token",
+	case "/api/health", "/api/ready", "/api/version", "/auth/login", "/auth/setup", "/auth/token", "/auth/revoke", "/auth/device", "/auth/device/token",
 		oidcLoginPath, oidcCallbackPath, oidcTokenPath:
 		return true
 	}
@@ -187,6 +187,20 @@ func (a *authenticator) identify(r *http.Request) (identity, bool) {
 		return identity{Username: d.Name, Device: d.ID, Permission: d.Permission}, true
 	}
 	return identity{}, false
+}
+
+// mayRead reports whether a request to a public path may also see what
+// belongs to the flows: with a login that can read them, or on a server
+// without protection.
+func (a *authenticator) mayRead(r *http.Request) bool {
+	if a == nil {
+		return true
+	}
+	if !a.guarded() {
+		return isLocalRequest(r)
+	}
+	id, ok := a.identify(r)
+	return ok && id.Permission.CanRead()
 }
 
 // readOnlyMethod reports whether a request with this method changes nothing.

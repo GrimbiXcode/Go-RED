@@ -5,6 +5,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -23,8 +24,9 @@ const (
 
 // Expiry is when the certificates of a running tls-config node end.
 type Expiry struct {
-	FlowID, NodeID string
-	// Kind is "certificate" or "ca".
+	FlowID, NodeID, Name string
+	// Kind is "certificate" or "ca", or "server" for the certificate of the
+	// editor's own port, which belongs to no node.
 	Kind string
 	Ends time.Time
 }
@@ -32,13 +34,42 @@ type Expiry struct {
 var (
 	watchedMu sync.Mutex
 	watched   = map[*Node][]Expiry{}
+	server    func() (time.Time, error)
 )
 
-// Expiries lists the certificates of all running tls-config nodes.
-func Expiries() []Expiry {
+// WatchServer adds the certificate of the server itself: ends says when the
+// one in use now ends.
+func WatchServer(ends func() (time.Time, error)) {
 	watchedMu.Lock()
 	defer watchedMu.Unlock()
+	server = ends
+}
+
+// Recheck reads the certificates of all running nodes again.
+func Recheck() {
+	watchedMu.Lock()
+	nodes := slices.Collect(maps.Keys(watched))
+	watchedMu.Unlock()
+	now := time.Now()
+	for _, n := range nodes {
+		n.check(n.rt, now)
+	}
+}
+
+// Expiries lists the certificates of all running tls-config nodes and of the
+// server.
+func Expiries() []Expiry {
+	watchedMu.Lock()
+	ends := server
+	watchedMu.Unlock()
 	var all []Expiry
+	if ends != nil {
+		if at, err := ends(); err == nil {
+			all = append(all, Expiry{Name: "Go-RED server", Kind: "server", Ends: at})
+		}
+	}
+	watchedMu.Lock()
+	defer watchedMu.Unlock()
 	for _, list := range watched {
 		all = append(all, list...)
 	}
@@ -51,7 +82,7 @@ func Expiries() []Expiry {
 // Open implements registry.Opener: from now on the node shows when its
 // certificates end.
 func (n *Node) Open(rt *registry.NodeRuntime) error {
-	n.stop = make(chan struct{})
+	n.stop, n.rt = make(chan struct{}), rt
 	n.check(rt, time.Now())
 	go func() {
 		ticker := time.NewTicker(expiryCheck)
@@ -92,7 +123,7 @@ func (n *Node) check(rt *registry.NodeRuntime, now time.Time) {
 	}
 	if rt != nil {
 		for i := range ends {
-			ends[i].FlowID, ends[i].NodeID = rt.FlowID, rt.NodeID
+			ends[i].FlowID, ends[i].NodeID, ends[i].Name = rt.FlowID, rt.NodeID, rt.NodeName
 		}
 	}
 	watchedMu.Lock()

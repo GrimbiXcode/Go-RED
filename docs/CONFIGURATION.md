@@ -235,5 +235,13 @@ the API of their own server, need the entries above.
 ## Other sites and probes
 
 Cross-site browser requests are refused unless their origin is allowed.
-`GET /api/health` and `GET /api/version` never need the token. The REST and
-WebSocket API is documented in [`PROTOCOL.md`](PROTOCOL.md).
+`GET /api/health`, `GET /api/ready` and `GET /api/version` never need the token.
+The REST and WebSocket API is documented in [`PROTOCOL.md`](PROTOCOL.md).
+
+| Probe | Answers 200 while | For |
+|---|---|---|
+| `/api/health` | the process runs | restarting it (liveness) |
+| `/api/ready` | every flow that should run does, and no `health` node reports a fault that counts | taking it out of service, telling somebody (readiness) |
+
+Do not restart on `/api/ready`: a meter that is switched off does not get
+better by it.

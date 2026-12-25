@@ -730,8 +730,10 @@ func (e *FlowEngine) DeleteFlow(flowID string) error {
 }
 
 // LoadAllFlows loads every persisted flow definition into the engine and
-// deploys those that were running when they were last saved. A flow that
-// fails to deploy is kept as a known flow with status FlowStatusError.
+// deploys those that were running when they were last saved, or should have
+// been: one whose deploy failed is tried again, since the reason may be gone.
+// A flow that fails to deploy is kept as a known flow with status
+// FlowStatusError.
 func (e *FlowEngine) LoadAllFlows() error {
 	if e.store == nil {
 		return errors.New("no flow store configured")
@@ -760,11 +762,11 @@ func (e *FlowEngine) LoadAllFlows() error {
 			slog.Warn("skipping persisted flow with invalid ID", "flow", flow.ID, "err", err)
 			continue
 		}
-		wasRunning := flow.Status == FlowStatusActive
+		shouldRun := flow.Status == FlowStatusActive || flow.Status == FlowStatusError
 		flow.Status = FlowStatusInactive
 		e.flows[flow.ID] = flow
 
-		if !wasRunning {
+		if !shouldRun {
 			continue
 		}
 		if err := e.deployLocked(flow); err != nil {
