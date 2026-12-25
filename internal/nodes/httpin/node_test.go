@@ -66,8 +66,8 @@ func TestNode_Start_EndToEnd(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 
 	// The POST blocks until this node's own handler completes the response
-	// (via handle.Write below), so it must run concurrently with the code
-	// that reads "done" and calls Write - not sequentially before it.
+	// (via handle.Put below), so it must run concurrently with the code
+	// that reads "done" and calls Put - not sequentially before it.
 	type postResult struct {
 		resp *http.Response
 		err  error
@@ -92,7 +92,7 @@ func TestNode_Start_EndToEnd(t *testing.T) {
 	assert.Equal(t, "world", params["name"])
 
 	handle := received[KeyResponseHandle].(*ResponseHandle)
-	handle.Write(http.StatusCreated, map[string]string{"X-Test": "yes"}, []byte("created"))
+	handle.Put(Reply{Status: http.StatusCreated, Header: http.Header{"X-Test": {"yes"}}, Body: []byte("created")})
 
 	select {
 	case result := <-resultCh:
@@ -100,7 +100,7 @@ func TestNode_Start_EndToEnd(t *testing.T) {
 		require.NoError(t, result.resp.Body.Close())
 		assert.Equal(t, http.StatusCreated, result.resp.StatusCode)
 	case <-time.After(2 * time.Second):
-		t.Fatal("POST never completed after handle.Write")
+		t.Fatal("POST never completed after handle.Put")
 	}
 }
 

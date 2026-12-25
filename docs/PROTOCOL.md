@@ -1037,8 +1037,44 @@ Every other refusal gives no reason away; the server's log has it.
 The flow gets `msg.auth = {method, subject, scopes, claims?}` when the profile
 asked who is calling, `msg.req.ip`, and with `upload` the files as
 `msg.req.files` (`{fieldname, originalname, mimetype, size, buffer}`).
+`msg.req.cookies` has the cookies by name.
 `Authorization`, `Proxy-Authorization` and the profile's key header are taken
 out of `msg.req.headers`.
+
+### Answers
+
+`http response` answers with what `send` says:
+
+| `send` | Answer |
+|---|---|
+| `payload` (default) | `msg.payload`: text as `text/plain`, a buffer as it is, everything else as JSON |
+| `file` | the file named by `file` (a typed value, `msg.filename` by default), with ranges and `If-Modified-Since` when the status is 200. With `folder`, the name is a path below it: `..`, hidden names and `\` are answered with 404, a path that ends with `/` is its `index.html` |
+| `stream` | the payload of each message that carries the request, in the order they arrive; objects as one line of JSON each. The last one has `msg.complete`, or is the last of `msg.parts.count` |
+| `events` | server-sent events. A message with a request connects its client, and is an event itself only with `sendFirst`; a later one with the same request goes to that client alone; one without a request goes to all clients. `msg.event` is the name, `msg.eventId` the ID |
+
+- A file that does not exist is answered with 404 and no error (`msg.statusCode`
+  is then 404 in the message that goes on); one that `flows.files` does not
+  release with 500 and an error.
+- The status is `statusCode`, else `msg.statusCode`, else 200; anything but 200 to
+  599 is an error. `headers` win over `msg.headers`, these over what the node sets
+  itself. A list is a header that comes several times. `Content-Length`,
+  `Connection`, `Transfer-Encoding` and the like are left out: the server sets them.
+- `protection` is `standard` (`X-Content-Type-Options: nosniff`), `data` (also
+  `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and a
+  `Content-Security-Policy` under which nothing runs), `page` (not in frames of
+  other sites, `Referrer-Policy: same-origin`) or `off`.
+- `cookies` is a list of `{name, value, days, scripts}`, `msg.cookies` maps names to
+  a value, `null` (delete) or `{value, maxAge, expires, path, domain, httpOnly,
+  secure, sameSite}` with `maxAge` in ms, as in Node-RED. Without other settings a
+  cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` if the request came over TLS.
+- `saveAs` offers the answer as a download with that name.
+- The response timeout of `http in` is for the beginning of the answer and for each
+  pause in a `stream`. A stream that is too late, or whose flow stops, is broken
+  off, so that the client does not take it for complete. Event streams have no
+  such limit; they carry a comment every 20 s, and the credentials of the client
+  are checked every minute and when they expire, as for WebSockets.
+- A client gets 30 s for every 64 KB. With `events`, one that is more than 1 MiB
+  behind is disconnected.
 
 ### WebSocket endpoints
 

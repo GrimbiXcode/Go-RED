@@ -96,7 +96,10 @@ var websocketProperties = []string{"output", "to", "subject"}
 // requestProperties are those of "http request" that only Go-RED has. They
 // stay in an export too; "authType" is then a value Node-RED does not know,
 // and it logs in nowhere.
-var requestProperties = []string{"login", "retries", "retryDelayMs", "retryAll", "paging", "pageNext", "pageParameter", "pageStart", "pageItems", "pageOutput", "maxPages"}
+var requestProperties = []string{"client", "login", "retries", "retryDelayMs", "retryAll", "paging", "pageNext", "pageParameter", "pageStart", "pageItems", "pageOutput", "maxPages"}
+
+// responseProperties are those of "http response" that only Go-RED has.
+var responseProperties = []string{"send", "file", "folder", "sendFirst", "saveAs", "protection", "cookies"}
 
 // bufferProperties are those of the buffer, which nodes of Node-RED do not
 // have (base.AddBuffer).
