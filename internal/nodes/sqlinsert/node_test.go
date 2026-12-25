@@ -273,17 +273,19 @@ func TestManyMessages(t *testing.T) {
 			assert.Equal(t, want, m["i"], "in the order they came")
 		}
 
+		stop()
+		require.NoError(t, n.Close())
+
 		// What waits when the flow stops is stored.
-		n.mu.Lock()
-		n.wait = time.Hour
-		n.mu.Unlock()
+		n = d.insert(map[string]any{"table": "gored_many", "batch": 10.0, "waitMs": 3600000.0})
+		stop = nodetest.Start(t, n, d.rt, rec)
 		require.NoError(t, n.Receive(c.context(d.ctx, 100), registry.Msg{"payload": map[string]any{"id": 100.0, "v": "x"}}, rec))
 		stop()
 		require.NoError(t, n.Close())
 		assert.Equal(t, 26, c.count())
 		assert.NoError(t, c.errs[100])
 		assert.Len(t, d.must("SELECT * FROM gored_many"), 25)
-		assert.ErrorIs(t, n.Receive(c.context(d.ctx, 101), registry.Msg{"payload": map[string]any{"id": 101.0, "v": "x"}}, rec), errStopped)
+		assert.ErrorContains(t, n.Receive(c.context(d.ctx, 101), registry.Msg{"payload": map[string]any{"id": 101.0, "v": "x"}}, rec), "the flow stopped")
 	})
 }
 
