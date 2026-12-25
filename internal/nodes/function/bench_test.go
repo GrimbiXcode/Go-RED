@@ -36,6 +36,7 @@ func BenchmarkReceive(b *testing.B) {
 		{"rows/replaced", "let s = 0; for (const r of msg.payload) s += r.value; msg.payload = s; return msg;", rows},
 		{"rows/changed", "for (const r of msg.payload) r.value *= 2; return msg;", rows},
 		{"bytes-1MB/untouched", "msg.topic = 'x'; return msg;", registry.Msg{"payload": make([]byte, 1<<20)}},
+		{"bytes-16/read", "msg.payload = msg.payload[3]; return msg;", registry.Msg{"payload": make([]byte, 16)}},
 	} {
 		b.Run(bc.name, func(b *testing.B) {
 			n := New()
