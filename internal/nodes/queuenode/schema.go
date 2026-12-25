@@ -36,23 +36,26 @@ func (n *Node) SetConfig(config map[string]any) error {
 	n.MaxBytes = int64(c.Int("maxMB", defaultMB)) << 20
 	n.MaxAge = time.Duration(c.Int64("maxAgeMs", 0)) * time.Millisecond
 	n.Full = c.String("full", FullReject)
+	if n.name = "queue"; c.Buffered() {
+		n.name, n.buffer, n.Confirm, n.Timeout = "buffer", true, ConfirmNext, 0
+	}
 	switch {
 	case n.Confirm != ConfirmNext && n.Confirm != ConfirmNodes:
-		return fmt.Errorf("queue: unknown value %q for confirm", n.Confirm)
+		return fmt.Errorf("%s: unknown value %q for confirm", n.name, n.Confirm)
 	case n.Confirm == ConfirmNodes && len(n.Nodes) == 0:
-		return fmt.Errorf("queue: choose the node that confirms the messages")
-	case n.Parallel < 1 || n.Parallel > maxParallel:
-		return fmt.Errorf("queue: between 1 and %d messages can be under way", maxParallel)
-	case n.Timeout < time.Second:
-		return fmt.Errorf("queue: the wait for a confirmation must be a second at least")
+		return fmt.Errorf("%s: choose the node that confirms the messages", n.name)
+	case n.Parallel < 1 || n.Parallel > maxParallel && !n.buffer:
+		return fmt.Errorf("%s: between 1 and %d messages can be under way", n.name, maxParallel)
+	case n.Timeout < time.Second && !n.buffer:
+		return fmt.Errorf("%s: the wait for a confirmation must be a second at least", n.name)
 	case n.Retry < 100*time.Millisecond:
-		return fmt.Errorf("queue: the pause before the next attempt must be 100 ms at least")
+		return fmt.Errorf("%s: the pause before the next attempt must be 100 ms at least", n.name)
 	case n.Attempts < 0, n.MaxAge < 0:
-		return fmt.Errorf("queue: limits cannot be negative")
+		return fmt.Errorf("%s: limits cannot be negative", n.name)
 	case n.MaxMessages < 1 || n.MaxBytes < 1:
-		return fmt.Errorf("queue: the limits for messages and size must be 1 at least")
+		return fmt.Errorf("%s: the limits for messages and size must be 1 at least", n.name)
 	case n.Full != FullReject && n.Full != FullOldest:
-		return fmt.Errorf("queue: unknown value %q for full", n.Full)
+		return fmt.Errorf("%s: unknown value %q for full", n.name, n.Full)
 	}
 	return nil
 }

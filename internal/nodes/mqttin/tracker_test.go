@@ -33,12 +33,12 @@ func (f *flow) start(t *testing.T, config map[string]any) (stop func()) {
 		GetNode: func(string) (registry.Node, bool) { return f.broker, true },
 		Lost:    func(n int) { f.lost += n },
 		Error:   func(err error, _ registry.Msg) { f.mu.Lock(); f.errs = append(f.errs, err); f.mu.Unlock() },
-		SendTracked: func(_ context.Context, _ int, msg registry.Msg, how registry.Handling, done func(error)) error {
-			assert.Equal(t, registry.Unhandled, how, "catch nodes hear of a failure")
+		SendTracked: func(_ context.Context, _ int, msg registry.Msg, tr registry.Tracking) error {
+			assert.Nil(t, tr.OnFailure, "catch nodes hear of a failure")
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			if f.refuse == nil {
-				f.msgs, f.ends = append(f.msgs, msg), append(f.ends, done)
+				f.msgs, f.ends = append(f.msgs, msg), append(f.ends, tr.Done)
 			}
 			return f.refuse
 		},

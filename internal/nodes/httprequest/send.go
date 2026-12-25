@@ -168,6 +168,17 @@ func (c *call) again(got *answer, err error) bool {
 	return harmless || unsent
 }
 
+// mayWorkLater reports whether an answer has to do with the state of the
+// server or with the login, not with the request: a buffer sends it again.
+func mayWorkLater(status int) bool {
+	switch status {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusProxyAuthRequired, http.StatusRequestTimeout,
+		http.StatusMisdirectedRequest, http.StatusLocked, http.StatusTooEarly, http.StatusTooManyRequests:
+		return true
+	}
+	return status >= 500
+}
+
 // pause is the wait before the next try: twice as long each time, and spread
 // so that many nodes do not all come back at once.
 func (n *Node) pause(try int) time.Duration {

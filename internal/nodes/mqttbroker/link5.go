@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/url"
@@ -16,6 +17,8 @@ import (
 	"github.com/eclipse/paho.golang/paho/session"
 	"github.com/eclipse/paho.golang/paho/session/state"
 	mqtt "github.com/eclipse/paho.mqtt.golang"
+
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
 const (
@@ -41,6 +44,8 @@ type link5 struct {
 
 	mu     sync.Mutex
 	client *paho.Client // nil while not connected
+	// largest is the size of a packet the broker takes; 0: any.
+	largest uint32
 }
 
 func newLink5(n *Node) *link5 {
@@ -159,7 +164,10 @@ func (l *link5) dial() (*paho.Client, error) {
 		return nil, err
 	}
 	l.mu.Lock()
-	l.pinger = pinger
+	l.pinger, l.largest = pinger, 0
+	if answer.Properties != nil && answer.Properties.MaximumPacketSize != nil {
+		l.largest = *answer.Properties.MaximumPacketSize
+	}
 	l.mu.Unlock()
 	return client, nil
 }
@@ -198,10 +206,14 @@ func (l *link5) publish(ctx context.Context, p Publication) token {
 		return failed(err)
 	}
 	defer func() { <-l.sending }()
+	packet := toPacket(p)
+	if err := l.fits(packet); err != nil {
+		return failed(err)
+	}
 	// The library either waits for the broker's answer or never tells it. So
 	// it does not wait, and the answer is taken from the session.
 	l.session.response = nil
-	if _, err := client.PublishWithOptions(ctx, toPacket(p), paho.PublishOptions{Method: paho.PublishMethod_AsyncSend}); err != nil && l.session.response == nil {
+	if _, err := client.PublishWithOptions(ctx, packet, paho.PublishOptions{Method: paho.PublishMethod_AsyncSend}); err != nil && l.session.response == nil {
 		return failed(err)
 	}
 	if p.QoS == 0 {
@@ -210,6 +222,25 @@ func (l *link5) publish(ctx context.Context, p Publication) token {
 	r, response := newResult(), l.session.response
 	go func() { r.finish(published(<-response)) }()
 	return r
+}
+
+// fits refuses a message that is too large for the broker, which would end the
+// connection.
+func (l *link5) fits(p *paho.Publish) error {
+	l.mu.Lock()
+	largest := l.largest
+	l.mu.Unlock()
+	if largest == 0 {
+		return nil
+	}
+	size, err := p.Packet().WriteTo(io.Discard)
+	if err != nil {
+		return registry.Permanent(err)
+	}
+	if size > int64(largest) {
+		return registry.Permanent(fmt.Errorf("the message is too large: %d bytes, the broker takes %d", size, largest))
+	}
+	return nil
 }
 
 // published is what an answer to a message with QoS 1 or 2 means.
@@ -225,7 +256,11 @@ func published(answer packets.ControlPacket) error {
 		return errors.New("the connection was lost before the broker confirmed it")
 	}
 	if code >= 0x80 {
-		return fmt.Errorf("the broker refused it: %s", reason)
+		err := fmt.Errorf("the broker refused it: %s", reason)
+		if code == packets.PubackTopicNameInvalid || code == packets.PubackPayloadFormatInvalid {
+			return registry.Permanent(err)
+		}
+		return err
 	}
 	return nil
 }

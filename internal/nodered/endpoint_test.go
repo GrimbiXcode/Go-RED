@@ -100,3 +100,25 @@ func TestDatatypesBothWays(t *testing.T) {
 	assert.Equal(t, "txt", result.Flows[0].Nodes["r"].Config["ret"])
 	assert.Equal(t, "utf8", result.Flows[0].Nodes["m"].Config["datatype"])
 }
+
+// The buffer of an output node survives a trip through a Node-RED export.
+func TestBuffersBothWays(t *testing.T) {
+	buffer := map[string]any{"buffer": true, "bufferAttempts": 5.0, "bufferMaxAgeMs": 1000.0, "bufferMessages": 10.0, "bufferMB": 2.0, "bufferFull": "oldest"}
+	nodes := map[string]*engine.Node{}
+	for id, typ := range map[string]string{"h": "http request", "m": "mqtt out"} {
+		config := map[string]any{"url": "http://x", "broker": "", "topic": "t", "qos": 1.0}
+		for name, value := range buffer {
+			config[name] = value
+		}
+		nodes[id] = &engine.Node{ID: id, Type: typ, Config: config}
+	}
+	data, err := json.Marshal(Export(&engine.Flow{ID: "t", Name: "T", Nodes: nodes}, nil, nil))
+	require.NoError(t, err)
+	result, err := Import(data)
+	require.NoError(t, err)
+	for id := range nodes {
+		for name, want := range buffer {
+			assert.Equal(t, want, result.Flows[0].Nodes[id].Config[name], id+" "+name)
+		}
+	}
+}

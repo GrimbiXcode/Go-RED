@@ -422,9 +422,9 @@ func errPlan(err error) (string, error) {
 // instance flow contexts a deployed definition uses, so a redeploy or a
 // delete can remove the contexts of what is gone. A definition that does
 // not plan falls back to its top-level nodes.
-func contextIDs(def *Flow, subflows map[string]*Subflow) (nodes, flows map[string]bool) {
+func (e *FlowEngine) contextIDs(def *Flow, subflows map[string]*Subflow) (nodes, flows map[string]bool) {
 	nodes, flows = map[string]bool{}, map[string]bool{}
-	g, err := plan(def, subflows)
+	g, err := e.plan(def, subflows)
 	if err != nil {
 		for id := range def.Nodes {
 			nodes[nodeContextID(def.ID, id)] = true

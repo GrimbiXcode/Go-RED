@@ -21,6 +21,8 @@ type broker5 struct {
 	url    string
 	code   byte // of CONNACK
 	refuse byte // of SUBACK and PUBACK, if set
+	// largest is the maximum packet size the broker tells, if set.
+	largest *uint32
 
 	mu    sync.Mutex
 	hello []*packets.Connect
@@ -59,7 +61,7 @@ func (b *broker5) serve(conn net.Conn) {
 		switch c := p.Content.(type) {
 		case *packets.Connect:
 			b.hello, b.conn = append(b.hello, c), conn
-			answer = &packets.Connack{ReasonCode: b.code, SessionPresent: !c.CleanStart, Properties: &packets.Properties{}}
+			answer = &packets.Connack{ReasonCode: b.code, SessionPresent: !c.CleanStart, Properties: &packets.Properties{MaximumPacketSize: b.largest}}
 		case *packets.Subscribe:
 			b.log = append(b.log, "+"+c.Subscriptions[0].Topic)
 			answer = &packets.Suback{PacketID: c.PacketID, Reasons: []byte{max(c.Subscriptions[0].QoS, b.refuse)}, Properties: &packets.Properties{}}
@@ -213,6 +215,31 @@ func TestLink5_Refusals(t *testing.T) {
 	n, _ = openWith(t, rt5(), config5(b.url, nil))
 	eventually(t, func() bool { b.mu.Lock(); defer b.mu.Unlock(); return len(b.hello) == 1 })
 	assert.NoError(t, n.Refused(), "that passes")
+}
+
+// What the broker will never take must not come again from a buffer.
+func TestLink5_TheMessagesFault(t *testing.T) {
+	publish := func(b *broker5, p Publication) error {
+		n, _ := openWith(t, rt5(), config5(b.url, nil))
+		return n.Publish(context.Background(), p, nil)
+	}
+	for code, permanent := range map[byte]bool{packets.PubackTopicNameInvalid: true, packets.PubackPayloadFormatInvalid: true,
+		packets.PubackNotAuthorized: false, packets.PubackQuotaExceeded: false} {
+		b := start5(t)
+		b.refuse = code
+		err := publish(b, Publication{Topic: "x", QoS: 1})
+		require.Error(t, err)
+		assert.Equal(t, permanent, registry.IsPermanent(err), "0x%02X", code)
+	}
+
+	b := start5(t)
+	b.largest = new(uint32)
+	*b.largest = 100
+	// Header 2, topic 2+1, packet ID 2, properties 1.
+	require.NoError(t, publish(b, Publication{Topic: "x", QoS: 1, Payload: make([]byte, 92)}))
+	err := publish(b, Publication{Topic: "x", QoS: 1, Payload: make([]byte, 93)})
+	assert.ErrorContains(t, err, "101 bytes, the broker takes 100")
+	assert.True(t, registry.IsPermanent(err))
 }
 
 func TestLink5_BrokerKnowsOnlyTheOldVersion(t *testing.T) {

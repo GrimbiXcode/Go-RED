@@ -616,7 +616,7 @@ func (fr *flowRuntime) prepareRestart(nodes map[string]bool) (*nodeSwap, error) 
 	if len(nodes) == 0 {
 		return nil, nil
 	}
-	g, err := plan(fr.def, fr.subflows)
+	g, err := fr.engine.plan(fr.def, fr.subflows)
 	if err != nil {
 		return nil, err
 	}

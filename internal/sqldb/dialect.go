@@ -14,6 +14,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	mssql "github.com/microsoft/go-mssqldb"
 	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
+
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
 // Dialect is a kind of database.
@@ -88,4 +91,44 @@ func Refused(err error) bool {
 	var ms mssql.Error
 	var lite *sqlite.Error
 	return errors.As(err, &pg) || errors.As(err, &my) || errors.As(err, &ms) || errors.As(err, &lite)
+}
+
+// Marked marks err as permanent (registry.Permanent) if the database refused
+// the values of a statement: a duplicate, a missing or an impossible value.
+// Everything else, such as a missing table, somebody can repair.
+func Marked(err error) error {
+	if ofValues(err) {
+		return registry.Permanent(err)
+	}
+	return err
+}
+
+func ofValues(err error) bool {
+	// SQLSTATE 22 is about values, 23 about constraints.
+	state := func(s string) bool { return strings.HasPrefix(s, "22") || strings.HasPrefix(s, "23") }
+	var pg *pgconn.PgError
+	var my *mysql.MySQLError
+	var ms mssql.Error
+	var lite *sqlite.Error
+	switch {
+	case errors.As(err, &pg):
+		return state(pg.Code)
+	case errors.As(err, &my):
+		switch my.Number {
+		case 1265, 1364, 1366, 3819, 4025: // truncated, no default, not of the type, CHECK (MySQL, MariaDB)
+			return true
+		}
+		return state(string(my.SQLState[:]))
+	case errors.As(err, &ms):
+		switch ms.Number {
+		case 220, 232, 241, 242, 245, 248, 295, 515, 547, 2601, 2627, 2628, 8114, 8115, 8152:
+			return true
+		}
+	case errors.As(err, &lite):
+		switch lite.Code() & 0xff {
+		case sqlite3.SQLITE_CONSTRAINT, sqlite3.SQLITE_MISMATCH, sqlite3.SQLITE_TOOBIG:
+			return true
+		}
+	}
+	return false
 }

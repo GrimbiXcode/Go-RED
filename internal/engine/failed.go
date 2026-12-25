@@ -163,7 +163,7 @@ func (fr *flowRuntime) keepFailed(inst *nodeInstance, msg registry.Msg, err erro
 	}
 	fr.engine.failed.add(failedOp{
 		flow:   fr.id,
-		record: &failedRecord{Node: inst.id, Type: inst.typ, Name: inst.name, Error: err.Error()},
+		record: &failedRecord{Node: inst.shown, Type: inst.typ, Name: inst.name, Error: err.Error()},
 		msg:    msg,
 	})
 }
@@ -621,7 +621,7 @@ func (e *FlowEngine) resend(flowID string, f *failedFlow, entry registry.QueueEn
 			s.add(failedOp{flow: flowID, record: &again, remove: entry.ID})
 		}
 	}
-	ok, full := fr.sched.pushWithin(delivery{target: target, msg: msg, receipt: &receipt{onFailure: registry.Kept, done: done}})
+	ok, full := fr.sched.pushWithin(delivery{target: target, msg: msg, receipt: &receipt{OnFailure: registry.Kept.Always(), Done: done}})
 	if ok {
 		return nil
 	}

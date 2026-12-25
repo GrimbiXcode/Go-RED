@@ -98,6 +98,10 @@ var websocketProperties = []string{"output", "to", "subject"}
 // and it logs in nowhere.
 var requestProperties = []string{"login", "retries", "retryDelayMs", "retryAll", "paging", "pageNext", "pageParameter", "pageStart", "pageItems", "pageOutput", "maxPages"}
 
+// bufferProperties are those of the buffer, which nodes of Node-RED do not
+// have (base.AddBuffer).
+var bufferProperties = []string{"buffer", "bufferParallel", "bufferAttempts", "bufferMaxAgeMs", "bufferMessages", "bufferMB", "bufferFull"}
+
 // IsExport reports whether data looks like a Node-RED export (a JSON array).
 func IsExport(data []byte) bool {
 	trimmed := strings.TrimSpace(string(data))

@@ -64,6 +64,9 @@ type flowRuntime struct {
 	flowContext registry.ContextStore
 	events      *registry.EventBus
 
+	// statuses holds a *sharedStatus for every node with a buffer.
+	statuses sync.Map
+
 	// lastMetrics is the last published counter snapshot; only the metrics
 	// loop touches it.
 	lastMetrics map[string]NodeMetrics
@@ -73,8 +76,11 @@ type flowRuntime struct {
 // its scope (the same at the root).
 type nodeInstance struct {
 	id, local, typ, name string
-	sc                   *scope
-	config               map[string]any // as deployed
+	// shown is the ID that events and counters carry: id, or for a buffer
+	// that of its node (buffer.go).
+	shown  string
+	sc     *scope
+	config map[string]any // as deployed
 
 	node  registry.Node
 	input registry.InputNode // nil for nodes without Receive
@@ -141,11 +147,13 @@ type delivery struct {
 
 // receipt is what the sender of a tracked message asked for, see
 // nodeInstance.sendTracked.
-type receipt struct {
-	// onFailure is what the sender does if the message fails.
-	onFailure registry.Handling
-	// done is told once what became of the message.
-	done func(error)
+type receipt registry.Tracking
+
+func (r *receipt) handling(err error) registry.Handling {
+	if err == nil || r.OnFailure == nil {
+		return registry.Unhandled
+	}
+	return r.OnFailure(err)
 }
 
 // errLost is what becomes of a message that no node handled.
@@ -153,7 +161,7 @@ var errLost = errors.New("the message was lost: the flow is full, or the node wa
 
 func (d delivery) lost() {
 	if d.receipt != nil {
-		d.receipt.done(errLost)
+		d.receipt.Done(errLost)
 	}
 }
 
@@ -164,6 +172,9 @@ type nodeSpec struct {
 	config               map[string]any
 	processing           Processing
 	sc                   *scope
+	// buffer is the configuration of the queue if this is the buffer of the
+	// node, see buffer.go.
+	buffer map[string]any
 }
 
 type wireSpec struct {
@@ -174,7 +185,7 @@ type wireSpec struct {
 // them. It starts nothing. On failure it closes what it created and returns
 // the failing node's ID with the error.
 func (e *FlowEngine) newFlowRuntime(def *Flow, subflows map[string]*Subflow) (*flowRuntime, string, error) {
-	g, err := plan(def, subflows)
+	g, err := e.plan(def, subflows)
 	if err != nil {
 		node, err := errPlan(err)
 		return nil, node, err
@@ -204,7 +215,7 @@ func (e *FlowEngine) newFlowRuntime(def *Flow, subflows map[string]*Subflow) (*f
 		if err != nil {
 			fr.cancel()
 			fr.closeNodes()
-			return nil, spec.id, err
+			return nil, ownerOf(spec.id), err
 		}
 		nodes[spec.id] = inst
 	}
@@ -220,11 +231,15 @@ func (fr *flowRuntime) nodes() map[string]*nodeInstance {
 
 // newInstance creates and configures the node of spec. It starts nothing.
 func (fr *flowRuntime) newInstance(def *Flow, spec *nodeSpec) (*nodeInstance, error) {
-	node, err := fr.engine.newNode(fr.id, spec)
+	create := fr.engine.newNode
+	if spec.buffer != nil {
+		create = func(_ string, spec *nodeSpec) (registry.Node, error) { return fr.engine.newBuffer(spec) }
+	}
+	node, err := create(fr.id, spec)
 	if err != nil {
 		return nil, err
 	}
-	inst := &nodeInstance{id: spec.id, local: spec.local, typ: spec.typ, name: spec.name, sc: spec.sc, config: spec.config, node: node, processing: spec.processing, fr: fr}
+	inst := &nodeInstance{id: spec.id, shown: ownerOf(spec.id), local: spec.local, typ: spec.typ, name: spec.name, sc: spec.sc, config: spec.config, node: node, processing: spec.processing, fr: fr}
 	inst.lane.inst = inst
 	inst.input, _ = node.(registry.InputNode)
 	inst.timeout = fr.engine.config.DefaultTimeout
@@ -245,6 +260,9 @@ func (fr *flowRuntime) wire(nodes map[string]*nodeInstance, specs []nodeSpec, wi
 		spec := &specs[i]
 		meta, _ := fr.engine.registry.GetMetadata(spec.typ)
 		portIDs[spec.id] = registry.OutputPortIDs(meta, spec.config)
+		if spec.buffer != nil {
+			portIDs[spec.id] = []string{bufferPort}
+		}
 		out[spec.id] = make([][]*nodeInstance, len(portIDs[spec.id]))
 	}
 	for _, w := range wires {
@@ -332,7 +350,7 @@ func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, builtin
 		Debug: func(out registry.DebugOutput) {
 			e.recordDebug(DebugEvent{
 				FlowID:   fr.id,
-				NodeID:   inst.id,
+				NodeID:   inst.shown,
 				NodeName: inst.name,
 				NodeType: inst.typ,
 				Level:    DebugLevel(out.Level),
@@ -340,6 +358,7 @@ func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, builtin
 				Payload:  out.Payload,
 			})
 		},
+		Status:  fr.statusOf(inst),
 		Points:  e.config.Points,
 		Notices: e.config.Notices,
 		Error: func(err error, msg registry.Msg) {
@@ -384,9 +403,9 @@ func (inst *nodeInstance) sendWait(ctx context.Context, port int, msg registry.M
 }
 
 // sendTracked is sendWait for a message its sender keeps until it is handled
-// (registry.NodeRuntime.SendTracked): done is told once, when every node it
+// (registry.NodeRuntime.SendTracked): t.Done is told once, when every node it
 // went to is through with it. A message that is not sent is not lost.
-func (inst *nodeInstance) sendTracked(ctx context.Context, port int, msg registry.Msg, onFailure registry.Handling, done func(error)) error {
+func (inst *nodeInstance) sendTracked(ctx context.Context, port int, msg registry.Msg, t registry.Tracking) error {
 	targets := inst.targets(port, msg)
 	if len(targets) == 0 {
 		return registry.ErrNotWired
@@ -394,28 +413,28 @@ func (inst *nodeInstance) sendTracked(ctx context.Context, port int, msg registr
 	if err := inst.fr.sched.reserve(ctx, inst.ctx); err != nil {
 		return err
 	}
-	inst.route(targets, msg, true, newReceipt(len(targets), onFailure, done))
+	inst.route(targets, msg, true, newReceipt(len(targets), t))
 	return nil
 }
 
 // forwardTracked is sendTracked without waiting, for a message from inside
 // the flow (registry.NodeRuntime.ForwardTracked).
-func (inst *nodeInstance) forwardTracked(port int, msg registry.Msg, onFailure registry.Handling, done func(error)) error {
+func (inst *nodeInstance) forwardTracked(port int, msg registry.Msg, t registry.Tracking) error {
 	targets := inst.targets(port, msg)
 	if len(targets) == 0 {
 		return registry.ErrNotWired
 	}
-	inst.route(targets, msg, false, newReceipt(len(targets), onFailure, done))
+	inst.route(targets, msg, false, newReceipt(len(targets), t))
 	return nil
 }
 
 // newReceipt returns the receipt for each of the given number of targets;
-// done is told once, when all are through.
-func newReceipt(targets int, onFailure registry.Handling, done func(error)) *receipt {
+// t.Done is told once, when all are through.
+func newReceipt(targets int, t registry.Tracking) *receipt {
 	if targets > 1 {
 		var mu sync.Mutex
-		left, first, all := targets, error(nil), done
-		done = func(err error) {
+		left, first, all := targets, error(nil), t.Done
+		t.Done = func(err error) {
 			mu.Lock()
 			if left--; first == nil {
 				first = err
@@ -427,7 +446,7 @@ func newReceipt(targets int, onFailure registry.Handling, done func(error)) *rec
 			}
 		}
 	}
-	return &receipt{onFailure, done}
+	return (*receipt)(&t)
 }
 
 // targets returns the instances wired to one of inst's output ports.
@@ -478,8 +497,8 @@ func newMsgID() string {
 // injection); routing across flows will extend the lookup here. A message
 // from outside is refused when the flow is full.
 func (fr *flowRuntime) deliver(nodeID string, msg registry.Msg, outside bool) bool {
-	target, ok := fr.nodes()[nodeID]
-	if !ok || target.input == nil || msg == nil {
+	target := fr.entry(nodeID)
+	if target == nil || target.input == nil || msg == nil {
 		return false
 	}
 	if _, ok := msg["_msgid"]; !ok {
@@ -545,7 +564,7 @@ func (fr *flowRuntime) showLoss(inst *nodeInstance, n uint64, reason string) {
 	}
 	fr.engine.recordDebug(DebugEvent{
 		FlowID:   fr.id,
-		NodeID:   inst.id,
+		NodeID:   inst.shown,
 		NodeName: inst.name,
 		NodeType: inst.typ,
 		Level:    DebugLevelError,
@@ -629,6 +648,10 @@ func (fr *flowRuntime) execute(d delivery, t *turn) (held bool) {
 	defer inst.leave()
 	if inst.ctx.Err() != nil {
 		fr.passOn(d)
+		return false
+	}
+	if d.receipt != nil && d.receipt.Void != nil && d.receipt.Void() {
+		d.receipt.Done(registry.ErrVoid)
 		return false
 	}
 	inst.messages.Add(1)
@@ -717,8 +740,8 @@ func (c *completion) finish(err error) {
 		defer c.fr.sched.endTurn(c.turn)
 		onFailure := registry.Unhandled
 		if c.receipt != nil {
-			onFailure = c.receipt.onFailure
-			defer c.receipt.done(err)
+			onFailure = c.receipt.handling(err)
+			defer c.receipt.Done(err)
 		}
 		if err != nil {
 			c.fr.fail(c.inst, c.msg, err, onFailure)
@@ -729,6 +752,7 @@ func (c *completion) finish(err error) {
 			NodeID:    c.inst.local,
 			NodeType:  c.inst.typ,
 			Msg:       c.msg,
+			Stored:    c.inst.isBuffer(),
 			Timestamp: time.Now().UTC(),
 		})
 	})
@@ -742,7 +766,7 @@ func (fr *flowRuntime) fail(inst *nodeInstance, msg registry.Msg, err error, han
 	slog.Warn("node execution failed", "flow", fr.id, "node", inst.id, "type", inst.typ, "err", err)
 	fr.engine.recordDebug(DebugEvent{
 		FlowID:   fr.id,
-		NodeID:   inst.id,
+		NodeID:   inst.shown,
 		NodeName: inst.name,
 		NodeType: inst.typ,
 		Level:    DebugLevelError,
@@ -852,10 +876,9 @@ func (fr *flowRuntime) onStatus(evt registry.NodeStatusEvent) {
 // metricsSnapshot reads the counters of every node that handled a message.
 func (fr *flowRuntime) metricsSnapshot() map[string]NodeMetrics {
 	out := make(map[string]NodeMetrics)
-	for id, inst := range fr.nodes() {
-		m := NodeMetrics{Messages: inst.messages.Load(), Errors: inst.errors.Load(), Dropped: inst.dropped.Load()}
-		if m != (NodeMetrics{}) {
-			out[id] = m
+	for _, inst := range fr.nodes() {
+		if m := out[inst.shown].plus(inst); m != (NodeMetrics{}) {
+			out[inst.shown] = m
 		}
 	}
 	return out

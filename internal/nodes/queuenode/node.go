@@ -46,11 +46,12 @@ const (
 	reasonAge      = "age"
 	reasonFull     = "full"
 	reasonDamaged  = "damaged"
+	reasonFault    = "message" // only of a buffer
 )
 
 var (
 	errTimeout  = errors.New("no confirmation in time")
-	errFull     = errors.New("queue: full, the message was not taken")
+	errFull     = errors.New("full, the message was not taken")
 	errNotReady = errors.New("queue: the node is not running")
 )
 
@@ -74,6 +75,13 @@ type Node struct {
 	MaxAge      time.Duration // 0: any
 	Full        string        // FullReject or FullOldest
 
+	// buffer says that this is the buffer of an output node (base.Buffer),
+	// which the engine puts in front of it. It waits for that node however long
+	// it takes, gives up what is the message's fault, and has no second output:
+	// what it gives up has failed.
+	buffer bool
+	name   string // for errors
+
 	rt      *registry.NodeRuntime
 	queue   registry.Queue
 	openErr error
@@ -93,6 +101,7 @@ type Node struct {
 	pauseUntil              time.Time
 	pause                   time.Duration // the current one, 0 after a success
 	lastErr                 error
+	round                   int // counts the failures of a buffer
 	ending                  bool
 	told                    registry.Status
 	toldAt                  time.Time
@@ -116,7 +125,7 @@ func (n *Node) Open(rt *registry.NodeRuntime) error {
 		n.entries, n.entryBytes, err = queue.Size()
 	}
 	if err != nil {
-		n.openErr = fmt.Errorf("queue: %w", err)
+		n.openErr = fmt.Errorf("%s: %w", n.name, err)
 		return n.openErr
 	}
 	n.queue = queue
@@ -182,29 +191,33 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 			done(err)
 		})
 	}
-	data, left, err := msgcodec.Encode(msg, keyToken)
+	skip := []string{keyToken}
+	if n.buffer {
+		skip = registry.TrackingKeys // whoever waits for the message is told that it is stored
+	}
+	data, left, err := msgcodec.Encode(msg, skip...)
 	if err != nil {
-		return fmt.Errorf("queue: %w", err)
+		return fmt.Errorf("%s: %w", n.name, err)
 	}
 	n.warnLeftOut(left)
 	size := int64(len(data))
 	if size > n.MaxBytes {
-		return fmt.Errorf("queue: the message is larger (%d bytes) than the queue may get", size)
+		return fmt.Errorf("%s: the message is larger (%d bytes) than the %[1]s may get", n.name, size)
 	}
 	if err := n.makeRoom(size); err != nil {
-		return err
+		return fmt.Errorf("%s: %w", n.name, err)
 	}
 	done := registry.Defer(ctx)
 	err = n.queue.Put(ctx, data, func(err error) {
 		n.arrived(size, err)
 		if err != nil {
-			err = fmt.Errorf("queue: the message could not be stored: %w", err)
+			err = fmt.Errorf("%s: the message could not be stored: %w", n.name, err)
 		}
 		done(err)
 	})
 	if err != nil {
 		n.arrived(size, err)
-		return fmt.Errorf("queue: %w", err)
+		return fmt.Errorf("%s: %w", n.name, err)
 	}
 	registry.AllowNext(ctx) // its place in the order is fixed
 	return nil
@@ -223,7 +236,7 @@ func (n *Node) makeRoom(size int64) error {
 		if oldest == nil {
 			return errFull // all of them are under way
 		}
-		n.giveUpLocked(oldest, reasonFull, errors.New("the queue was full"))
+		n.giveUpLocked(oldest, reasonFull, fmt.Errorf("the %s was full", n.name))
 	}
 	if len(n.givenUp) >= maxGivenUp { // the flow does not take them that fast
 		return errFull
@@ -263,7 +276,7 @@ func (n *Node) warnLeftOut(names []string) {
 		n.leftOut[name] = true
 		n.mu.Unlock()
 		if !known {
-			n.rt.Warn(fmt.Sprintf("queue: msg.%s cannot be stored and is left out", name))
+			n.rt.Warn(fmt.Sprintf("%s: msg.%s cannot be stored and is left out", n.name, name))
 		}
 	}
 }
@@ -354,7 +367,19 @@ func (n *Node) failed(id int64, attempt int, err error, counts bool) {
 		n.mu.Unlock()
 		return
 	}
-	n.lastErr = err
+	fault := n.buffer && registry.IsPermanent(err)
+	if fault { // the way is open, the next one can go
+		n.pauseUntil, n.pause, n.lastErr = time.Time{}, 0, nil
+		n.giveUpLocked(e, reasonFault, err)
+		n.mu.Unlock()
+		return
+	}
+	if counts || n.lastErr == nil {
+		n.lastErr = err
+	}
+	if n.buffer && counts {
+		n.round++
+	}
 	if now := time.Now(); now.After(n.pauseUntil) { // else it failed with another one
 		if counts || n.pause == 0 {
 			n.pause = max(min(2*n.pause, maxPause), n.Retry)
@@ -478,11 +503,13 @@ func (n *Node) sendGivenUp(ctx context.Context, out registry.Output) {
 		n.givenUp = n.givenUp[1:]
 		n.mu.Unlock()
 
-		if n.rt.Wired(1) {
-			msg, err := msgcodec.Decode(r.Data)
-			if err != nil {
-				msg = registry.Msg{"payload": r.Data}
+		if n.buffer {
+			// The node has reported those it failed on.
+			if r.reason != reasonAttempts && r.reason != reasonFault {
+				n.rt.Error(fmt.Errorf("the message was given up: %w", r.err), decode(r.Data))
 			}
+		} else if n.rt.Wired(1) {
+			msg := decode(r.Data)
 			msg[keyInfo] = map[string]any{"at": float64(r.At.UnixMilli()), "attempts": float64(r.Attempts), "reason": r.reason, "error": r.err.Error()}
 			if err := registry.SendWait(ctx, out, 1, msg); err != nil && ctx.Err() != nil {
 				return // the flow stops; the message is still on disk
@@ -492,6 +519,15 @@ func (n *Node) sendGivenUp(ctx context.Context, out registry.Output) {
 		}
 		n.queue.Remove(r.ID)
 	}
+}
+
+// decode reads a message; one that is damaged is its data.
+func decode(data []byte) registry.Msg {
+	msg, err := msgcodec.Decode(data)
+	if err != nil {
+		return registry.Msg{"payload": data}
+	}
+	return msg
 }
 
 // sendNext sends the oldest message if its time has come, and reports
@@ -523,30 +559,47 @@ func (n *Node) sendNext(ctx context.Context) bool {
 		return true
 	}
 	n.underWay[e.ID] = e
+	round := n.round
 	e.deadline = time.Time{} // while there is no room for it in the flow
 	n.mu.Unlock()
 
 	id, attempt := e.ID, e.Attempts
-	msg[keyToken] = n.rt.NodeID + "/" + strconv.FormatInt(id, 10) + "/" + strconv.Itoa(attempt)
-	msg[keyInfo] = map[string]any{"at": float64(e.At.UnixMilli()), "attempts": float64(attempt)}
-	onFailure := registry.Unhandled
-	if n.Confirm != ConfirmNodes && n.keeps(attempt) {
-		onFailure = registry.Kept
+	if !n.buffer {
+		msg[keyToken] = n.rt.NodeID + "/" + strconv.FormatInt(id, 10) + "/" + strconv.Itoa(attempt)
 	}
-	err = n.rt.SendTracked(ctx, 0, msg, onFailure, func(err error) {
+	// The time of a queue before the buffer says more.
+	if _, known := msg[keyInfo].(map[string]any); !known || !n.buffer {
+		msg[keyInfo] = map[string]any{"at": float64(e.At.UnixMilli()), "attempts": float64(attempt)}
+	}
+	onFailure := func(err error) registry.Handling {
+		if n.Confirm == ConfirmNodes || !n.keeps(attempt) || n.buffer && registry.IsPermanent(err) {
+			return registry.Unhandled
+		}
+		return registry.Kept
+	}
+	var void func() bool
+	if n.buffer {
+		// When one message has failed, those behind it must not overtake it.
+		void = func() bool {
+			n.mu.Lock()
+			defer n.mu.Unlock()
+			return n.round != round
+		}
+	}
+	err = n.rt.SendTracked(ctx, 0, msg, registry.Tracking{OnFailure: onFailure, Void: void, Done: func(err error) {
 		switch {
 		case err != nil:
-			n.failed(id, attempt, err, true)
+			n.failed(id, attempt, err, !errors.Is(err, registry.ErrVoid))
 		case n.Confirm != ConfirmNodes:
 			n.succeeded(id)
 		}
-	})
+	}})
 	if err != nil {
 		n.failed(id, attempt, err, false)
 		return false
 	}
 	n.mu.Lock()
-	if n.underWay[id] == e {
+	if n.underWay[id] == e && n.Timeout > 0 {
 		e.deadline = time.Now().Add(n.Timeout)
 	}
 	n.mu.Unlock()
@@ -568,6 +621,9 @@ func (n *Node) showStatus() {
 	s := registry.Status{Fill: "green", Shape: "dot", Text: "empty"}
 	if total > 0 {
 		s = registry.Status{Fill: "blue", Shape: "dot", Text: fmt.Sprintf("%d waiting", total)}
+	}
+	if n.buffer && err == nil && total <= n.Parallel {
+		s = registry.Status{} // nothing to say: the node's own status shows
 	}
 	if err != nil {
 		text := []rune(err.Error())

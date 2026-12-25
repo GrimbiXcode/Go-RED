@@ -123,6 +123,14 @@ delivery carries this callback through lanes, deploys and handovers. The
 wait): `internal/queue` keeps its messages in SQLite, with
 one writer that puts everything waiting into one transaction and one sync.
 
+**Buffers.** A node whose metadata has `Buffer` can get a hidden `queue` node in
+front (`internal/engine/buffer.go`), named `<node>#buffer`. The plan of a flow
+leads every wire of the node through it. To the outside the two are one node:
+events, counters and failed messages carry the node's ID, and the status is the
+buffer's while messages wait, else the node's. After a failure the buffer calls
+back what it has sent behind that message (`registry.Tracking.Void`), so nothing
+overtakes it.
+
 **Failed messages.** A flow with `config.keepFailed` stores what its nodes fail
 on (`internal/engine/failed.go`), in a queue of its own in the same file. The
 sender of a tracked message says with a `registry.Handling` whether it still

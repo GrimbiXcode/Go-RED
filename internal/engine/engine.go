@@ -376,7 +376,7 @@ func (e *FlowEngine) deployLocked(def *Flow) error {
 	// instances that means full IDs, and the flow context of instances
 	// that are gone. Stores that persist also drop what nodes removed
 	// while the server was down left behind.
-	nodes, flows := contextIDs(def, e.collectSubflowsLocked(def.Nodes))
+	nodes, flows := e.contextIDs(def, e.collectSubflowsLocked(def.Nodes))
 	e.cleanContexts(def.ID, nodes, flows)
 	// A fresh runtime starts without statuses from the previous one.
 	e.clearNodeStatus(def.ID)

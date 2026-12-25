@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/mqttbroker"
@@ -22,6 +23,8 @@ type Node struct {
 	Topic  string
 	QoS    byte
 	Retain bool
+	// buffered is set if there is a buffer in front (base.Buffer).
+	buffered bool
 }
 
 // Receive implements registry.InputNode: it publishes msg.payload
@@ -49,17 +52,24 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 		}
 	}
 	if topic == "" {
-		return fmt.Errorf("mqtt out: no topic configured and msg.topic is empty")
+		return registry.Permanent(fmt.Errorf("mqtt out: no topic configured and msg.topic is empty"))
+	}
+	if strings.ContainsAny(topic, "+#\x00") { // brokers end the connection for it
+		err := fmt.Errorf("mqtt out: nothing can be published to %q: a topic has no wildcards", topic)
+		if n.Topic == "" {
+			err = registry.Permanent(err)
+		}
+		return err
 	}
 
 	payload, err := toPayloadBytes(msg["payload"])
 	if err != nil {
-		return fmt.Errorf("mqtt out: %w", err)
+		return registry.Permanent(fmt.Errorf("mqtt out: %w", err))
 	}
 
-	p := mqttbroker.Publication{Topic: topic, Payload: payload, QoS: n.QoS, Retain: n.Retain}
+	p := mqttbroker.Publication{Topic: topic, Payload: payload, QoS: n.QoS, Retain: n.Retain, AtOnce: n.buffered}
 	if p.Properties, err = properties(msg); err != nil {
-		return fmt.Errorf("mqtt out: %w", err)
+		return registry.Permanent(fmt.Errorf("mqtt out: %w", err))
 	}
 	// Once a message is on its way the next one can follow.
 	if err := broker.Publish(ctx, p, func() { registry.AllowNext(ctx) }); err != nil {
@@ -129,6 +139,9 @@ func (n *Node) Validate() error {
 	if n.QoS > 2 {
 		return fmt.Errorf("mqtt out: qos must be 0, 1, or 2")
 	}
+	if n.buffered && n.QoS == 0 {
+		return fmt.Errorf("mqtt out: the buffer needs QoS 1 or 2, because with 0 the broker does not confirm messages")
+	}
 	return nil
 }
 
@@ -146,6 +159,7 @@ func (n *Node) SetConfig(config map[string]any) error {
 	if v, ok := config["retain"].(bool); ok {
 		n.Retain = v
 	}
+	n.buffered = base.Config(config).Buffered()
 	return n.Validate()
 }
 
@@ -165,7 +179,9 @@ func init() {
 		Outputs: []registry.Port{
 			{ID: "output", Name: "Output", Description: "Message after a successful publish", Required: true},
 		},
-		ConfigSchema: registry.Schema{
+		// Many are under way at a time: the connection keeps them in order.
+		Buffer: base.Buffer(func(base.Config) int { return 100 }),
+		ConfigSchema: base.AddBuffer(registry.Schema{
 			Properties: map[string]registry.Property{
 				"broker": {
 					Type:      "string",
@@ -201,8 +217,8 @@ func init() {
 				},
 			},
 			Required: []string{"broker"},
-		},
-		Help: "**Publishes `msg.payload`** to an MQTT topic on the selected broker. Leave the topic empty to use `msg.topic`. The message is passed on when it was sent; from QoS 1 that means when the broker has confirmed it.\n\nWithout a connection the node waits up to ten seconds for it and then reports an error: the message was not sent. To keep messages until the broker is back, put a `queue` node in front.\n\n*Retain* makes the broker keep the message for later subscribers.\n\nIf the broker node uses MQTT 5, these are sent along: `msg.responseTopic`, `msg.correlationData`, `msg.contentType`, `msg.messageExpiryInterval` (seconds, then the broker drops the message) and `msg.userProperties` (an object with texts).",
+		}, 5, false),
+		Help: "**Publishes `msg.payload`** to an MQTT topic on the selected broker. Leave the topic empty to use `msg.topic`. The message is passed on when it was sent; from QoS 1 that means when the broker has confirmed it.\n\nWithout a connection the node waits up to ten seconds for it and then reports an error: the message was not sent. To keep messages until the broker is back, turn the buffer on; it needs QoS 1 or 2. Some brokers end the connection when a message is too large. Only MQTT 5 tells the node that limit; with 3.1.1 set *Attempts*, or such a message stops those behind it.\n\n*Retain* makes the broker keep the message for later subscribers.\n\nIf the broker node uses MQTT 5, these are sent along: `msg.responseTopic`, `msg.correlationData`, `msg.contentType`, `msg.messageExpiryInterval` (seconds, then the broker drops the message) and `msg.userProperties` (an object with texts).\n\n" + base.BufferHelp,
 		Icon: "radio",
 		Tags: []string{"network", "mqtt", "publish"},
 	})

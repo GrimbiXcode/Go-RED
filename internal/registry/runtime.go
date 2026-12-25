@@ -88,9 +88,9 @@ type RuntimeOptions struct {
 	// nil means Send.
 	SendWait func(ctx context.Context, port int, msg Msg) error
 	// SendTracked and Wired: see the methods of NodeRuntime.
-	SendTracked func(ctx context.Context, port int, msg Msg, onFailure Handling, done func(error)) error
+	SendTracked func(ctx context.Context, port int, msg Msg, t Tracking) error
 	// ForwardTracked implements NodeRuntime.ForwardTracked.
-	ForwardTracked func(port int, msg Msg, onFailure Handling, done func(error)) error
+	ForwardTracked func(port int, msg Msg, t Tracking) error
 	Wired          func(port int) bool
 	// Lost counts messages from outside that the node had to discard.
 	Lost func(n int)
@@ -105,6 +105,8 @@ type RuntimeOptions struct {
 	GetNode func(nodeID string) (Node, bool)
 	// Debug writes a debug sidebar entry.
 	Debug func(DebugOutput)
+	// Status takes the node's status instead of Events; nil: Events.
+	Status func(Status)
 	// Points takes values for the dashboards.
 	Points PointSink
 	// Queue opens the node's queue on disk.
@@ -274,6 +276,10 @@ func (r *NodeRuntime) WritePoint(path string, value any) error {
 // Status sets the node's status indicator (node.status). Status nodes in the
 // flow receive it as well.
 func (r *NodeRuntime) Status(s Status) {
+	if r != nil && r.opts.Status != nil {
+		r.opts.Status(s)
+		return
+	}
 	if r == nil || r.opts.Events == nil {
 		return
 	}

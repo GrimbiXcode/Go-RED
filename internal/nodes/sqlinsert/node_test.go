@@ -320,7 +320,45 @@ func TestSetConfig(t *testing.T) {
 	for _, config := range []map[string]any{
 		{}, {"table": "t"}, {"database": "db"}, {"database": "db", "table": "a..b"}, {"database": "db", "table": "t", "batch": 0.0}, {"database": "db", "table": "t", "others": false},
 		{"database": "db", "table": "t", "columns": []any{item("", "payload", "")}}, {"database": "db", "table": "t", "columns": []any{item("a", "payload", ""), item("a", "payload", "")}},
+		{"database": "db", "table": "t", "columns": []any{item("a", "payload", "auto")}},
 	} {
 		assert.Error(t, (&Node{}).SetConfig(config), "%v", config)
 	}
+}
+
+func TestBuffer_GivesUpOnlyWhatTheDatabaseWillNeverTake(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, d *database) {
+		d.table("gored_marked", "id INT NOT NULL PRIMARY KEY, size INT NOT NULL, CHECK (size < 100)")
+		store := func(table string, payload any) error {
+			_, err := nodetest.Single(t, d.ctx, d.insert(map[string]any{"table": table}), registry.Msg{"payload": payload})
+			return err
+		}
+		require.NoError(t, store("gored_marked", map[string]any{"id": 1.0, "size": 1.0}))
+		for name, payload := range map[string]any{
+			"twice":     map[string]any{"id": 1.0, "size": 1.0},
+			"null":      map[string]any{"id": 2.0, "size": nil},
+			"left out":  map[string]any{"id": 2.0},
+			"check":     map[string]any{"id": 2.0, "size": 200.0},
+			"no values": map[string]any{},
+		} {
+			err := store("gored_marked", payload)
+			require.Error(t, err, name)
+			assert.True(t, registry.IsPermanent(err), "%s: %v", name, err)
+		}
+		if d.d != sqldb.SQLite { // which takes any type
+			err := store("gored_marked", map[string]any{"id": 2.0, "size": "many"})
+			assert.True(t, registry.IsPermanent(err), "type: %v", err)
+		}
+		for name, err := range map[string]error{
+			"no table":  store("gored_nowhere", map[string]any{"id": 1.0}),
+			"no column": store("gored_marked", map[string]any{"id": 3.0, "size": 1.0, "color": "red"}),
+		} {
+			require.Error(t, err, name)
+			assert.False(t, registry.IsPermanent(err), "%s can be repaired: %v", name, err)
+		}
+		_, err := d.query("INSERT INTO gored_marked (id, size) VALUES (:id, 1)", registry.Msg{"payload": map[string]any{"id": 1.0}})
+		assert.True(t, registry.IsPermanent(err), err)
+		_, err = d.query("SELECT * FROM gored_marked WHERE id = :id", registry.Msg{})
+		assert.True(t, registry.IsPermanent(err), "no value: %v", err)
+	})
 }

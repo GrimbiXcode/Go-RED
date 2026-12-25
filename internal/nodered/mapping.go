@@ -455,6 +455,7 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		// Node-RED flows from before authType had basic whenever a user
 		// was set.
 		copyProperties(requestProperties, raw, c)
+		copyProperties(bufferProperties, raw, c)
 		if boolean(raw["senderr"]) {
 			c["senderr"] = true
 		}
@@ -503,6 +504,7 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 				w.add("mqtt out: %s cannot be set in the node; set it in the message, for example msg.responseTopic", name)
 			}
 		}
+		copyProperties(bufferProperties, raw, c)
 	case "mqtt-broker":
 		host := str(raw["broker"])
 		port := firstNonEmpty(str(raw["port"]), "1883")
@@ -897,6 +899,7 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 			out["authType"] = ""
 		}
 		copyProperties(requestProperties, c, out)
+		copyProperties(bufferProperties, c, out)
 		out["senderr"] = boolean(c["senderr"])
 		if user := str(c["user"]); user != "" {
 			out["credentials"] = map[string]interface{}{"user": user}
@@ -913,6 +916,7 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		out["topic"] = str(c["topic"])
 		out["qos"] = str(num(c["qos"]))
 		out["retain"] = strconv.FormatBool(boolean(c["retain"]))
+		copyProperties(bufferProperties, c, out)
 	case "mqtt-broker":
 		host, port := splitHostPort(str(c["url"]))
 		out["broker"], out["port"] = host, port

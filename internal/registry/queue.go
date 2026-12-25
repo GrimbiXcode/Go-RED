@@ -70,33 +70,47 @@ func (r *NodeRuntime) OpenQueue() (Queue, error) {
 	return r.opts.Queue()
 }
 
+// ErrVoid is what Tracking.Done is told of a message that Tracking.Void
+// called back.
+var ErrVoid = errors.New("the message was called back")
+
+// Tracking is what the sender of a message wants to know of it, see
+// NodeRuntime.SendTracked. Its functions run on the goroutines of other nodes
+// and must not block.
+type Tracking struct {
+	// Done is called once, when every node wired to the port has completed the
+	// message: with nil, or with the first error, also if the message was lost
+	// on the way. What these nodes send on in turn is not part of it.
+	Done func(error)
+	// OnFailure says what the sender does if the message fails with that
+	// error, Kept if it sends it again for example; nil means nothing. It is
+	// called before Done.
+	OnFailure func(error) Handling
+	// Void, if set, is asked before a node gets the message. If it reports
+	// true the node does not get it any more.
+	Void func() bool
+}
+
 // SendTracked is SendWait for a message that the node keeps until it is
-// handled. If it returns nil, done is called once, when every node wired to
-// the port has completed the message: with nil, or with the first error,
-// also if the message was lost on the way. An error means that the message
-// was not sent; unlike with SendWait nothing is counted as lost.
-//
-// onFailure says what the sender does if the message fails, Kept if it sends
-// it again for example.
-//
-// done runs on the goroutine of the other node and must not block. What the
-// other nodes send on in turn is not part of it.
-func (r *NodeRuntime) SendTracked(ctx context.Context, port int, msg Msg, onFailure Handling, done func(error)) error {
+// handled. If it returns nil, t.Done is told once what became of the message.
+// An error means that the message was not sent; unlike with SendWait nothing
+// is counted as lost.
+func (r *NodeRuntime) SendTracked(ctx context.Context, port int, msg Msg, t Tracking) error {
 	if r == nil || r.opts.SendTracked == nil {
 		return ErrNotWired
 	}
-	return r.opts.SendTracked(ctx, port, msg, onFailure, done)
+	return r.opts.SendTracked(ctx, port, msg, t)
 }
 
 // ForwardTracked is SendTracked for a message that came through Receive. Like
 // Output.Send it never waits, so that it can be called from there; a message
-// for which the flow has no room at all is lost, and done is told so, maybe
+// for which the flow has no room at all is lost, and t.Done is told so, maybe
 // before ForwardTracked returns.
-func (r *NodeRuntime) ForwardTracked(port int, msg Msg, onFailure Handling, done func(error)) error {
+func (r *NodeRuntime) ForwardTracked(port int, msg Msg, t Tracking) error {
 	if r == nil || r.opts.ForwardTracked == nil {
 		return ErrNotWired
 	}
-	return r.opts.ForwardTracked(port, msg, onFailure, done)
+	return r.opts.ForwardTracked(port, msg, t)
 }
 
 // Wired reports whether a node is connected to an output port.

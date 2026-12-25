@@ -100,6 +100,9 @@ type Node struct {
 
 // Publish implements Broker.
 func (n *Node) Publish(ctx context.Context, p Publication, sent func()) error {
+	if p.AtOnce && n.link != nil && !n.link.isOpen() && n.Refused() == nil {
+		return ErrNotConnected
+	}
 	if err := n.ready(ctx); err != nil {
 		return err
 	}

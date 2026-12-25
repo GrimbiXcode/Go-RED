@@ -83,6 +83,9 @@ func init() {
   They have no `Receive`. They send with `registry.SendWait`, never from
   `Receive`; a callback that must not block uses `base.Inbox` (`mqttin`,
   `udpin`, `serialin`).
+- An output node with a buffer on disk (`mqttout`, `httprequest`, `sqlquery`, `sqlinsert`:
+  `base.Buffer`, `base.AddBuffer`) gets a message again until it returns no error. It returns
+  `registry.Permanent(err)` if the message itself is at fault, not its settings.
 - Implement `registry.Closeable` when you hold connections, timers or queued
   work (`delay`, `trigger`, `batch`, `join`, the config nodes). Work that
   outlives `Receive` must not use `Receive`'s context.

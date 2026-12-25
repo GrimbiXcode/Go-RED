@@ -11,6 +11,7 @@ import (
 
 	mssql "github.com/microsoft/go-mssqldb"
 
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
 )
 
@@ -20,6 +21,15 @@ const (
 	AsTime = "time" // milliseconds since 1970 or a text with a date and time
 	AsJSON = "json"
 )
+
+// CheckAs reports a kind of value that Argument does not know.
+func CheckAs(as string) error {
+	switch as {
+	case AsIs, AsTime, AsJSON:
+		return nil
+	}
+	return fmt.Errorf("unknown type %q", as)
+}
 
 // Argument turns a message value into a parameter.
 func (d Dialect) Argument(value any, as string) (any, error) {
@@ -118,7 +128,7 @@ func (d Dialect) Rows(rows *sql.Rows, most int) ([]any, error) {
 	}
 	for rows.Next() {
 		if most > 0 && len(out) == most {
-			return nil, fmt.Errorf("the result has more than %d rows", most)
+			return nil, registry.Permanent(fmt.Errorf("the result has more than %d rows", most))
 		}
 		if err := rows.Scan(targets...); err != nil {
 			return nil, err
