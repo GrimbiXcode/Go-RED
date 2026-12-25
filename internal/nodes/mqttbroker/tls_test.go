@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/eclipse/paho.mqtt.golang/packets"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -103,11 +102,11 @@ func TestNode_ForgetsARefusalWhenTheBrokerIsGone(t *testing.T) {
 	defer n.Close()
 	h.connected = true
 	defer n.Subscribe(Subscription{Filter: "a", Connected: func(c bool) { h.mu.Lock(); h.connected = c; h.mu.Unlock() }, Failed: func(err error) { h.mu.Lock(); h.failed = append(h.failed, err); h.mu.Unlock() }})()
-	n.notify(nil, mqtt.ConnectionNotificationFailed{Reason: packets.ErrorRefusedNotAuthorised})
+	n.notConnected(packets.ErrorRefusedNotAuthorised)
 	assert.Error(t, n.Refused())
-	n.notify(nil, mqtt.ConnectionNotificationFailed{Reason: &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}})
+	n.notConnected(&net.OpError{Op: "dial", Err: syscall.ECONNREFUSED})
 	assert.NoError(t, n.Refused())
-	n.notify(nil, mqtt.ConnectionNotificationFailed{Reason: packets.ErrorRefusedNotAuthorised})
+	n.notConnected(packets.ErrorRefusedNotAuthorised)
 	_, failed := h.state()
 	assert.Len(t, failed, 2, "told again")
 }

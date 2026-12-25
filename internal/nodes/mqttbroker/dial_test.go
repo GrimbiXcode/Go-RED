@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/eclipse/paho.mqtt.golang/packets"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
@@ -117,7 +116,7 @@ func openWith(t *testing.T, rt *registry.NodeRuntime, config map[string]any) (*N
 	t.Cleanup(func() { _ = n.Close() })
 	t.Cleanup(n.Subscribe(Subscription{
 		Filter:    "greeting",
-		Message:   func(m mqtt.Message) { h.mu.Lock(); h.got += string(m.Payload()); h.mu.Unlock() },
+		Message:   func(m *Message) { h.mu.Lock(); h.got += string(m.Payload); h.mu.Unlock(); m.Ack() },
 		Connected: func(c bool) { h.mu.Lock(); h.connected = c; h.mu.Unlock() },
 		Failed:    func(err error) { h.mu.Lock(); h.failed = append(h.failed, err); h.mu.Unlock() },
 	}))

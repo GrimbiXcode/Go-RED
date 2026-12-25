@@ -17,10 +17,10 @@ func TestReady_BridgesAShortOutageAndThenFailsAtOnce(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	assert.ErrorIs(t, n.Ready(ctx), context.DeadlineExceeded, "still hoping")
+	assert.ErrorIs(t, n.ready(ctx), context.DeadlineExceeded, "still hoping")
 
 	got := make(chan error, 1)
-	go func() { got <- n.Ready(context.Background()) }()
+	go func() { got <- n.ready(context.Background()) }()
 	serve(t, ln)
 	select {
 	case err := <-got:
@@ -34,13 +34,13 @@ func TestReady_BridgesAShortOutageAndThenFailsAtOnce(t *testing.T) {
 	n.down = time.Now().Add(-maxOutage - time.Second)
 	n.mu.Unlock()
 	start := time.Now()
-	assert.ErrorIs(t, n.Ready(context.Background()), ErrNotConnected)
+	assert.ErrorIs(t, n.ready(context.Background()), ErrNotConnected)
 	assert.Less(t, time.Since(start), time.Second)
 }
 
 func TestLost_CountsFromNow(t *testing.T) {
 	n := &Node{}
-	n.lost(nil, nil)
+	n.lost()
 	assert.WithinDuration(t, time.Now(), n.down, time.Second)
-	assert.ErrorIs(t, n.Ready(context.Background()), ErrNotConnected, "no client at all")
+	assert.ErrorIs(t, n.ready(context.Background()), ErrNotConnected, "no configuration at all")
 }

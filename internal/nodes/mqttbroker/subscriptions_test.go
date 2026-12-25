@@ -2,28 +2,26 @@ package mqttbroker
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
-	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-type token struct{ err error }
+type answered struct{ err error }
 
-func (t token) Wait() bool                     { return true }
-func (t token) WaitTimeout(time.Duration) bool { return true }
-func (t token) Error() error                   { return t.err }
-func (t token) Done() <-chan struct{}          { c := make(chan struct{}); close(c); return c }
+func (t answered) Error() error          { return t.err }
+func (t answered) Done() <-chan struct{} { c := make(chan struct{}); close(c); return c }
 
-// brokerClient is a client together with a broker that, as MQTT 3.1.1
+// brokerLink is a link together with a broker that, as MQTT 3.1.1
 // allows, sends a message once per matching subscription and retained ones
 // on every SUBSCRIBE.
-type brokerClient struct {
-	mqtt.Client
+type brokerLink struct {
+	link
 	subs     *subscriptions
 	mu       sync.Mutex
 	calls    []string
@@ -32,40 +30,44 @@ type brokerClient struct {
 	refuse   error
 }
 
-func (c *brokerClient) Subscribe(f string, qos byte, _ mqtt.MessageHandler) mqtt.Token {
+func (c *brokerLink) subscribe(f string, qos byte) token {
 	c.mu.Lock()
 	c.calls = append(c.calls, "+"+f)
 	c.filters[f] = qos
 	c.mu.Unlock()
 	for topic, payload := range c.retained {
 		if matches(f, topic) {
-			c.subs.dispatch(c, &message{topic: topic, payload: payload, retained: true})
+			c.subs.dispatch(arrival{Publication{Topic: topic, Payload: []byte(payload), Retain: true}, func() {}})
 		}
 	}
-	return token{c.refuse}
+	return answered{c.refuse}
 }
 
-func (c *brokerClient) Unsubscribe(filters ...string) mqtt.Token {
+func (c *brokerLink) unsubscribe(f string) token {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, f := range filters {
-		c.calls = append(c.calls, "-"+f)
-		delete(c.filters, f)
-	}
-	return token{}
+	c.calls = append(c.calls, "-"+f)
+	delete(c.filters, f)
+	return answered{}
 }
 
-func (c *brokerClient) publish(topic, payload string) *message {
-	msg := &message{topic: topic, payload: payload}
-	for f := range c.filters {
+// sent counts the acknowledgements of a message.
+type sent struct{ acks int }
+
+func (c *brokerLink) send(topic, payload string) *sent {
+	c.mu.Lock()
+	filters := maps.Clone(c.filters)
+	c.mu.Unlock()
+	msg := &sent{}
+	for f := range filters {
 		if matches(f, topic) {
-			c.subs.dispatch(c, msg)
+			c.subs.dispatch(arrival{Publication{Topic: topic, Payload: []byte(payload), QoS: 1}, func() { msg.acks++ }})
 		}
 	}
 	return msg
 }
 
-func (c *brokerClient) took() []string {
+func (c *brokerLink) took() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	calls := c.calls
@@ -74,22 +76,10 @@ func (c *brokerClient) took() []string {
 	return calls
 }
 
-type message struct {
-	mqtt.Message
-	topic, payload string
-	retained       bool
-	acks           int
-}
-
-func (m *message) Topic() string   { return m.topic }
-func (m *message) Payload() []byte { return []byte(m.payload) }
-func (m *message) Retained() bool  { return m.retained }
-func (m *message) Ack()            { m.acks++ }
-
 // reader is one "mqtt in".
 type reader struct {
 	got    []string
-	open   []mqtt.Message
+	open   []*Message
 	states []bool
 	failed chan error
 	cancel func()
@@ -99,16 +89,16 @@ func read(s *subscriptions, filter string, qos byte) *reader {
 	r := &reader{failed: make(chan error, 5)}
 	r.cancel = s.add(Subscription{
 		Filter: filter, QoS: qos,
-		Message:   func(m mqtt.Message) { r.got = append(r.got, string(m.Payload())); r.open = append(r.open, m) },
+		Message:   func(m *Message) { r.got = append(r.got, string(m.Payload)); r.open = append(r.open, m) },
 		Connected: func(c bool) { r.states = append(r.states, c) },
 		Failed:    func(err error) { r.failed <- err },
 	})
 	return r
 }
 
-func connect(retained map[string]string) (*subscriptions, *brokerClient) {
+func connect(retained map[string]string) (*subscriptions, *brokerLink) {
 	s := &subscriptions{}
-	return s, &brokerClient{subs: s, filters: map[string]byte{}, retained: retained}
+	return s, &brokerLink{subs: s, filters: map[string]byte{}, retained: retained}
 }
 
 func TestSubscriptions_NodesWithTheSameFilterAllGetTheMessage(t *testing.T) {
@@ -118,7 +108,7 @@ func TestSubscriptions_NodesWithTheSameFilterAllGetTheMessage(t *testing.T) {
 	b := read(s, "t", 1)
 	assert.Equal(t, byte(1), c.filters["t"], "the highest QoS")
 
-	msg := c.publish("t", "1")
+	msg := c.send("t", "1")
 	assert.Equal(t, []string{"1"}, a.got)
 	assert.Equal(t, []string{"1"}, b.got)
 	a.open[0].Ack()
@@ -131,7 +121,7 @@ func TestSubscriptions_NodesWithTheSameFilterAllGetTheMessage(t *testing.T) {
 	a.cancel()
 	a.cancel()
 	assert.Empty(t, c.took(), "the other still needs the subscription")
-	c.publish("t", "2")
+	c.send("t", "2")
 	assert.Equal(t, []string{"1"}, a.got)
 	assert.Equal(t, []string{"1", "2"}, b.got)
 	b.cancel()
@@ -144,14 +134,14 @@ func TestSubscriptions_OverlappingFiltersDeliverOnce(t *testing.T) {
 	narrow := read(s, "plant/a/temp", 1)
 	wide := read(s, "plant/#", 0)
 	assert.Equal(t, map[string]byte{"plant/#": 1}, c.filters)
-	c.publish("plant/a/temp", "1")
+	c.send("plant/a/temp", "1")
 	assert.Equal(t, []string{"1"}, narrow.got)
 	assert.Equal(t, []string{"1"}, wide.got)
 
 	c.took()
 	wide.cancel()
 	assert.Equal(t, []string{"+plant/a/temp", "-plant/#"}, c.took())
-	c.publish("plant/a/temp", "2")
+	c.send("plant/a/temp", "2")
 	assert.Equal(t, []string{"1", "2"}, narrow.got)
 }
 
@@ -210,9 +200,129 @@ func TestSubscriptions_TellsWhoeverWantedARefusedFilter(t *testing.T) {
 func TestSubscriptions_AcknowledgesWhatNobodyWants(t *testing.T) {
 	s, c := connect(nil)
 	s.connected(c)
-	msg := &message{topic: "late"}
-	s.dispatch(c, msg)
+	acks := 0
+	s.dispatch(arrival{Publication{Topic: "late", QoS: 1}, func() { acks++ }})
+	assert.Equal(t, 1, acks)
+}
+
+// A session the broker keeps loses nothing while a flow is deployed anew.
+func TestSubscriptions_KeptSessionBridgesADeploy(t *testing.T) {
+	s, c := connect(nil)
+	s.keep = true
+	s.connected(c)
+	old := read(s, "t", 1)
+	c.took()
+	first, second := c.send("t", "1"), c.send("t", "2")
+	old.open[0].Ack()
+	old.cancel()
+	assert.Empty(t, c.took(), "the broker goes on")
+	third := c.send("t", "3")
+	assert.True(t, old.open[1].Return())
+	assert.Equal(t, []int{1, 0, 0}, []int{first.acks, second.acks, third.acks})
+
+	other := read(s, "t/#", 1)
+	assert.Empty(t, other.got, "not what another one waits for")
+	next := read(s, "t", 1)
+	assert.Equal(t, []string{"2", "3"}, next.got, "in order")
+	c.send("t", "4")
+	assert.Equal(t, []string{"2", "3", "4"}, next.got)
+	for _, m := range next.open {
+		m.Ack()
+	}
+	assert.Equal(t, []int{1, 1, 1}, []int{first.acks, second.acks, third.acks})
+}
+
+// What an old node gives back late goes to the one that has taken over.
+func TestSubscriptions_LateReturnGoesToTheHeir(t *testing.T) {
+	s, c := connect(nil)
+	s.keep = true
+	s.connected(c)
+	old := read(s, "t", 1)
+	msg := c.send("t", "1")
+	old.cancel()
+	next := read(s, "t", 1)
+	assert.True(t, old.open[0].Return())
+	assert.Equal(t, []string{"1"}, next.got)
+	assert.Zero(t, msg.acks)
+	next.open[0].Ack()
 	assert.Equal(t, 1, msg.acks)
+}
+
+func TestSubscriptions_KeptSessionEndsWhatNobodyWants(t *testing.T) {
+	s, c := connect(nil)
+	s.keep = true
+	lost, known := 0, []string{}
+	s.lose = func(n int) { lost += n }
+	s.remember = func(f []string) { known = f }
+	s.former = []string{"before", "t"}
+	s.connected(c)
+	stays, goes := read(s, "t", 1), read(s, "gone", 1)
+	assert.Equal(t, []string{"before", "gone", "t"}, known)
+	goes.cancel()
+	msg := c.send("gone", "1")
+	// Kept by the broker for a node that does not exist any more.
+	stray := 0
+	s.dispatch(arrival{Publication{Topic: "before", QoS: 1}, func() { stray++ }})
+	c.took()
+
+	s.expire(time.Now())
+	assert.Empty(t, c.took(), "too early")
+	assert.Zero(t, msg.acks+stray+lost)
+	s.expire(time.Now().Add(graceTime))
+	assert.Equal(t, []string{"-before", "-gone"}, c.took())
+	assert.Equal(t, []string{"t"}, known)
+	assert.Equal(t, []int{1, 1, 2}, []int{msg.acks, stray, lost})
+	assert.Empty(t, stays.got)
+	s.close()
+}
+
+// Messages that come before their nodes, right after the connection.
+func TestSubscriptions_KeptSessionHoldsEarlyMessages(t *testing.T) {
+	s, c := connect(nil)
+	s.keep = true
+	s.connected(c)
+	acks := 0
+	early := func(topic, payload string, qos byte) {
+		s.dispatch(arrival{Publication{Topic: topic, Payload: []byte(payload), QoS: qos}, func() { acks++ }})
+	}
+	early("a/1", "1", 1)
+	early("b", "2", 1)
+	early("a/2", "3", 1)
+	r := read(s, "a/+", 1)
+	assert.Equal(t, []string{"1", "3"}, r.got)
+	assert.Zero(t, acks)
+
+	// Without a connection the broker sends them again; QoS 0 it does not.
+	early("b", "4", 0)
+	s.lost()
+	assert.Equal(t, []string{"4"}, read(s, "b", 1).got)
+	assert.True(t, r.open[0].Return(), "the broker has it")
+	assert.Zero(t, acks)
+}
+
+func TestSubscriptions_KeptSessionHoldsNotMoreThanItsShare(t *testing.T) {
+	s, c := connect(nil)
+	s.keep = true
+	lost := 0
+	s.lose = func(n int) { lost += n }
+	s.connected(c)
+	read(s, "t", 1).cancel()
+	for range maxHeld + 3 {
+		c.send("t", "x")
+		s.dispatch(arrival{Publication{Topic: "stray", QoS: 1}, func() {}})
+	}
+	assert.Equal(t, 6, lost)
+	assert.Len(t, read(s, "t", 1).got, maxHeld)
+	s.close()
+}
+
+func TestSubscriptions_ReturnWithoutAKeptSession(t *testing.T) {
+	s, c := connect(nil)
+	s.connected(c)
+	r := read(s, "t", 1)
+	msg := c.send("t", "1")
+	assert.False(t, r.open[0].Return(), "nobody has it")
+	assert.Equal(t, 1, msg.acks, "the connection does not carry it as open")
 }
 
 func TestCovers(t *testing.T) {
@@ -235,8 +345,8 @@ func TestCovers(t *testing.T) {
 func TestNode_ConnectsInOpen(t *testing.T) {
 	n := &Node{}
 	require.NoError(t, n.SetConfig(map[string]any{"url": "tcp://127.0.0.1:1"}))
-	assert.False(t, n.Client().IsConnected())
+	assert.False(t, n.link.(*link3).client.IsConnected())
 	require.NoError(t, n.Open(nil))
-	assert.True(t, n.Client().IsConnected(), "connecting counts, it goes on in the background")
+	assert.True(t, n.link.(*link3).client.IsConnected(), "connecting counts, it goes on in the background")
 	require.NoError(t, n.Close())
 }
