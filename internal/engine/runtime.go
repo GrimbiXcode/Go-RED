@@ -678,7 +678,11 @@ func (fr *flowRuntime) execute(d delivery, t *turn) (held bool) {
 	ctx, cancel := context.WithTimeout(fr.ctx, inst.timeout)
 	defer cancel()
 	ctx = registry.WithRuntime(ctx, inst.rt)
-	ctx = registry.WithExecution(ctx, registry.Execution{Defer: c.deferCompletion, AllowNext: allowNext})
+	ex := registry.Execution{Defer: c.deferCompletion, AllowNext: allowNext}
+	if d.receipt != nil {
+		ex.Entry = d.receipt.Entry
+	}
+	ctx = registry.WithExecution(ctx, ex)
 
 	err := inst.input.Receive(ctx, msg, inst.rt)
 	if err != nil || !c.deferred.Load() {

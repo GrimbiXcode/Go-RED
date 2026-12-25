@@ -10,7 +10,7 @@ way round. Everything a node needs from the engine reaches it through
 
 | File | Contents |
 |---|---|
-| `node.go` | `Msg`, `Node`, `NodeFactory`, `Output`, `InputNode`, `Starter`, `Opener`, `Closeable`, `EagerlyReadyNode`, `OutputPortIDs`, `CloneMsg`, `Defer`/`AllowNext`/`WithExecution`, `SendWait`, `ErrFlowFull` |
+| `node.go` | `Msg`, `Node`, `NodeFactory`, `Output`, `InputNode`, `Starter`, `Opener`, `Closeable`, `EagerlyReadyNode`, `OutputPortIDs`, `CloneMsg`, `Defer`/`AllowNext`/`EntryOf`/`WithExecution`, `SendWait`, `ErrFlowFull` |
 | `runtime.go` | `NodeRuntime`, `RuntimeOptions`, `Status`, `DebugOutput`, `WithRuntime`, `RuntimeFromContext` |
 | `registry.go` | `Port`, `Property`, `Schema`, `NodeMetadata`, `NodeType`, `NodeRegistry` |
 | `schema.go` | schema v2: `Widget*`/`Typed*` constants, `Option`, `TypedInputOptions`, `Condition`, `OutputsFrom`, `Schema.Check`, `NodeMetadata.Check`, `Schema.Validate` |
@@ -50,8 +50,8 @@ Semantics (the full guide is `docs/NODE_DEVELOPMENT.md`):
 - `CloneMsg` deep-copies maps, slices, `[]byte`, `[]string` and
   `map[string]string` and shares everything else (handles). The engine uses
   it on fan-out; nodes use it when one input produces several messages.
-- `WithExecution(ctx, Execution{Defer, AllowNext})` is the engine's side of
-  `Defer` and `AllowNext`; nodes never call it.
+- `WithExecution(ctx, Execution{Defer, AllowNext, Entry})` is the engine's side of
+  `Defer`, `AllowNext` and `EntryOf`; nodes never call it.
 
 ## NodeRuntime
 

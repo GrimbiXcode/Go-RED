@@ -93,6 +93,11 @@ Which interfaces a node implements follows from its ports, and
   `registry.Permanent(err)` when the message itself is at fault and trying again
   is no use. A mistake in the node's settings is not permanent. `mqttout` is the
   reference.
+- A message out of a buffer or a `queue` can come twice. `registry.EntryOf(ctx)`
+  gives a number and a time that are the same each time, for whatever lets the
+  other side recognise it; `influxwrite` makes the time of a point from them.
+- A node that stores many messages together uses `base.Batch`: `Add` in
+  `Receive`, `Run` in `Start`, `Close` in `Close`. `sqlinsert` is the reference.
 - The node hands the message over: do not read or change `msg` after
   sending it. When one input produces several messages, every one but the
   last must be its own copy (`registry.CloneMsg`); see `switchnode`, `split`.

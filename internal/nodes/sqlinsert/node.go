@@ -6,10 +6,8 @@ package sqlinsert
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
@@ -18,11 +16,6 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/sqldb"
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
 )
-
-// stopWait is how long a stopping flow waits for the last rows.
-const stopWait = 2 * time.Second
-
-var errStopped = errors.New("sql insert: the flow stopped before the rows were stored")
 
 type column struct {
 	name  string
@@ -34,7 +27,6 @@ type column struct {
 type pending struct {
 	msg  registry.Msg
 	rows []sqldb.Row
-	done func(error)
 }
 
 // Node holds the configuration and the messages that wait.
@@ -44,19 +36,9 @@ type Node struct {
 	columns  []column
 	named    map[string]bool // the names of columns
 	others   bool
-	batch    int
-	wait     time.Duration
 	timeout  time.Duration
-	buffered bool // there is a buffer in front (base.Buffer)
 	reporter base.Reporter
-
-	full chan struct{} // there are enough rows
-	mu   sync.Mutex
-	held []pending
-	rows int
-	// since is when the first of held came.
-	since  time.Time
-	closed bool
+	held     base.Batch[pending]
 }
 
 // SetConfig implements registry.Node.
@@ -64,15 +46,15 @@ func (n *Node) SetConfig(config map[string]any) error {
 	c := base.Config(config)
 	n.database, n.others = c.String("database", ""), c.Bool("others", true)
 	n.insert = sqldb.Insert{Table: strings.TrimSpace(c.String("table", "")), Conflict: c.String("conflict", sqldb.ConflictError), Keys: base.TrimmedList(c.StringSlice("keys"))}
-	n.buffered = c.Buffered()
-	n.batch, n.wait, n.timeout = c.Int("batch", 1), c.Duration("waitMs", time.Second), c.Duration("timeoutMs", 30*time.Second)
-	n.full, n.named, n.columns = make(chan struct{}, 1), map[string]bool{}, nil
+	n.held.Size, n.held.Wait, n.timeout = c.Int("batch", 1), c.Duration("waitMs", time.Second), c.Duration("timeoutMs", 30*time.Second)
+	n.held.Refused, n.held.Failed = sqldb.Refused, failed
+	n.named, n.columns = map[string]bool{}, nil
 	switch {
 	case n.database == "":
 		return fmt.Errorf("sql insert: a database is required")
 	case n.insert.Table == "" || strings.Contains("."+n.insert.Table+".", ".."):
 		return fmt.Errorf("sql insert: a table is required")
-	case n.batch < 1 || n.wait <= 0 || n.timeout <= 0:
+	case n.held.Size < 1 || n.held.Wait <= 0 || n.timeout <= 0:
 		return fmt.Errorf("sql insert: the number of rows and the times must be positive")
 	}
 	for _, item := range c.Slice("columns") {
@@ -96,6 +78,8 @@ func (n *Node) SetConfig(config map[string]any) error {
 	return nil
 }
 
+func failed(err error) error { return sqldb.Marked(fmt.Errorf("sql insert: %w", err)) }
+
 // ReceiveTimeout implements registry.TimeLimited.
 func (n *Node) ReceiveTimeout() time.Duration { return n.timeout + 5*time.Second }
 
@@ -109,14 +93,14 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 	if err != nil {
 		return registry.Permanent(fmt.Errorf("sql insert: %w", err))
 	}
-	if n.batch > 1 && len(rows) > 0 {
-		return n.hold(ctx, pending{msg: msg, rows: rows})
+	if n.held.Size > 1 && len(rows) > 0 {
+		return n.held.Add(ctx, pending{msg, rows}, len(rows))
 	}
 	if len(rows) > 0 {
 		err = n.store(ctx, db, rows)
 		n.report(rt, len(rows), err)
 		if err != nil {
-			return sqldb.Marked(fmt.Errorf("sql insert: %w", err))
+			return failed(err)
 		}
 	}
 	out.Send(0, msg)
@@ -207,49 +191,6 @@ func (n *Node) report(rt *registry.NodeRuntime, rows int, err error) {
 	n.reporter.Report(rt, fmt.Sprintf("%d rows stored", rows), err, sqlconnection.Short(err))
 }
 
-// hold keeps a message until enough rows have come or the time is up.
-func (n *Node) hold(ctx context.Context, p pending) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.closed {
-		return errStopped
-	}
-	p.done = registry.Defer(ctx)
-	if len(n.held) == 0 {
-		n.since = time.Now()
-	}
-	n.held = append(n.held, p)
-	n.rows += len(p.rows)
-	if n.rows >= n.batch || len(n.held) == 1 {
-		select {
-		case n.full <- struct{}{}:
-		default:
-		}
-	}
-	return nil
-}
-
-// take returns the messages to store now, or how long to wait for more.
-func (n *Node) take(all bool) ([]pending, time.Duration) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if len(n.held) == 0 {
-		return nil, time.Hour
-	}
-	if left := n.wait - time.Since(n.since); left > 0 && n.rows < n.batch && !all {
-		return nil, left
-	}
-	count, rows := 0, 0
-	for count < len(n.held) && (count == 0 || rows+len(n.held[count].rows) <= n.batch) {
-		rows += len(n.held[count].rows)
-		count++
-	}
-	batch := n.held[:count:count]
-	n.held = n.held[count:]
-	n.rows -= rows
-	return batch, 0
-}
-
 // Start implements registry.Starter: it stores the rows that wait.
 func (n *Node) Start(ctx context.Context, out registry.Output) error {
 	db, rt, err := sqlconnection.Find(ctx, n.database)
@@ -260,71 +201,27 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 		return fmt.Errorf("sql insert: %w", err)
 	}
 	sqlconnection.WarnTarget(ctx, db)
-	if n.batch == 1 {
+	if n.held.Size == 1 {
 		return nil
 	}
-	// What is there when the flow stops does not have to get lost.
-	late, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	defer cancel()
-	defer context.AfterFunc(ctx, func() { time.AfterFunc(stopWait, cancel) })()
-	timer := time.NewTimer(time.Hour)
-	defer timer.Stop()
-	for late.Err() == nil {
-		stopping := ctx.Err() != nil
-		batch, wait := n.take(stopping)
-		if len(batch) > 0 {
-			n.storeBatch(late, db, rt, batch, out)
-			continue
+	n.held.Store = func(ctx context.Context, batch []pending) error {
+		var rows []sqldb.Row
+		for _, p := range batch {
+			rows = append(rows, p.rows...)
 		}
-		if stopping {
-			break
+		err := n.store(ctx, db, rows)
+		if len(batch) == 1 || !sqldb.Refused(err) { // otherwise it is not the last word
+			n.report(rt, len(rows), err)
 		}
-		timer.Reset(wait)
-		select {
-		case <-ctx.Done():
-		case <-n.full:
-		case <-timer.C:
-		}
+		return err
 	}
+	n.held.Stored = func(p pending) { out.Send(0, p.msg) }
+	n.held.Run(ctx)
 	return nil
-}
-
-// storeBatch stores the rows of all messages. If the database refuses them,
-// every message is stored on its own, so that a bad one does not take the
-// others with it.
-func (n *Node) storeBatch(ctx context.Context, db sqldb.Database, rt *registry.NodeRuntime, batch []pending, out registry.Output) {
-	var rows []sqldb.Row
-	for _, p := range batch {
-		rows = append(rows, p.rows...)
-	}
-	err := n.store(ctx, db, rows)
-	apart := len(batch) > 1 && err != nil && sqldb.Refused(err)
-	if !apart {
-		n.report(rt, len(rows), err)
-	}
-	for _, p := range batch {
-		// With a buffer the messages behind one that comes again must wait.
-		if apart && (err == nil || !n.buffered || sqldb.Refused(err)) {
-			err = n.store(ctx, db, p.rows)
-			n.report(rt, len(p.rows), err)
-		}
-		if err != nil {
-			p.done(sqldb.Marked(fmt.Errorf("sql insert: %w", err)))
-			continue
-		}
-		out.Send(0, p.msg)
-		p.done(nil)
-	}
 }
 
 // Close implements registry.Closeable.
 func (n *Node) Close() error {
-	n.mu.Lock()
-	held := n.held
-	n.held, n.rows, n.closed = nil, 0, true
-	n.mu.Unlock()
-	for _, p := range held {
-		p.done(errStopped)
-	}
+	n.held.Close()
 	return nil
 }

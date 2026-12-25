@@ -89,6 +89,8 @@ type Tracking struct {
 	// Void, if set, is asked before a node gets the message. If it reports
 	// true the node does not get it any more.
 	Void func() bool
+	// Entry, if set, is what EntryOf tells the nodes wired to the port.
+	Entry *Entry
 }
 
 // SendTracked is SendWait for a message that the node keeps until it is
