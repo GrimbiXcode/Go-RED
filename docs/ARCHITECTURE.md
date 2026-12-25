@@ -23,7 +23,7 @@ flowchart LR
         WebUI["internal/webui<br/>embedded editor build"]
         Engine["internal/engine<br/>flows, dispatch, events"]
         Registry["internal/registry<br/>node types, schemas, NodeRuntime"]
-        Nodes["internal/nodes/*<br/>77 built-in nodes, shared base helpers"]
+        Nodes["internal/nodes/*<br/>78 built-in nodes, shared base helpers"]
         NodeRED["internal/nodered<br/>flows.json import/export"]
         State["internal/state<br/>flow files, backups, quarantine"]
     end
@@ -119,7 +119,8 @@ in the debug sidebar.
 keeps the message: the engine tells it once whether every node wired to the
 port completed it, failed, or never got it (flow stopped, node removed). A
 delivery carries this callback through lanes, deploys and handovers. The
-`queue` node builds on it: `internal/queue` keeps its messages in SQLite, with
+`queue` node builds on it (and `retry`, with `ForwardTracked`, which does not
+wait): `internal/queue` keeps its messages in SQLite, with
 one writer that puts everything waiting into one transaction and one sync.
 
 **Failed messages.** A flow with `config.keepFailed` stores what its nodes fail

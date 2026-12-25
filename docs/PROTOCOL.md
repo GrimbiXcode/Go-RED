@@ -849,7 +849,7 @@ the file and the secret for a Node-RED export.
 | node `x`, `y` (center) | `position` (top-left, `x - 70`, `y - 15`); the export adds the offset back |
 | `wires[i][j]` | a connection from output port `i` to the target's `input`; port `0` is `output`, a switch's and a function's ports are `"0"`, `"1"`, … |
 | `d: true` | `disabled: true` |
-| a node of a package whose type is also one of Go-RED's own (`counter`, `aggregate`, `alarm`, `queue`, `watchdog`, `health`) | becomes Go-RED's node; with a warning if it has none of its settings |
+| a node of a package whose type is also one of Go-RED's own (`counter`, `aggregate`, `alarm`, `queue`, `watchdog`, `health`, `retry`) | becomes Go-RED's node; with a warning if it has none of its settings |
 | config nodes (`mqtt-broker`, `tls-config`, `websocket-listener`, `websocket-client`, `http proxy`, anything without `wires`) | without `z` a [shared config node](#shared-config-nodes); with the `z` of a tab or subflow a node of that flow or subflow, copied into others that reference it (`broker`, `server`, `tls`, `proxy`). The export writes `z` accordingly, and leaves it out for one that several tabs have a copy of. `global-config` (global environment variables) is not imported. `listener`, `auth`, `roles`, `subjectParam` and `schema` of `http in` and `websocket-listener` and the nodes they name are kept in both directions, as are the login profile, repeating and paging of `http request`, which has no login in Node-RED if it used a profile, and `clientCerts` of `tcp in`. **Node-RED ignores them: an endpoint exported to Node-RED is open there, and a `tcp in` accepts clients without a certificate** |
 | `subflow` | a `Subflow` with a fresh id `sf-<uuid>` (`name`, `info` → description, `category`, `color`, `icon`, `env`, `outputLabels` → output labels); its nodes (`z` = the subflow id) become the subflow's nodes; `in[0].wires` become connections from `$in`, `out[k].wires` connections to `$out` port `k` (a wire from the subflow's own id is `$in` → `$out`). A second input and the status output are dropped with a warning |
 | `subflow:<id>` | an instance node of type `subflow:<new id>`; `env` → `config.env`; output ports `"0"`, `"1"`, … |
@@ -1304,8 +1304,9 @@ case it comes back.
   Messages that were lost (a full flow, waiting when it stopped) are not
   failures; they are only counted. What a node was working on when the flow
   stopped has failed, if the node gave up because of that.
-- What a `queue` node sends again is not stored, only what it gives up, if its
-  second output is not wired and a node failed on the last attempt.
+- What a `queue` or `retry` node sends again is not stored, only what it gives
+  up: by `queue` if its second output is not wired and a node failed on the
+  last attempt, by `retry` as its own failure.
 - Sent again, a message goes to the node that failed, whose current settings
   count. It is deleted when that node is through with it. If the node fails
   again, the message stays with the new error, and `resent` counts it.
@@ -1315,6 +1316,29 @@ case it comes back.
   and numbers JSON does not have are text (`"NaN"`, `"+Inf"`).
 - A flow keeps about 1000 messages and 32 MB; beyond that the oldest are
   deleted. A message over 8 MB is not kept. Both are logged.
+
+## Repeating: `retry`
+
+A `retry` node hands a message on and, if that fails, sends a copy of the
+original again. Every message is on its own: the others do not wait.
+
+| Property | Default | Meaning |
+|---|---|---|
+| `attempts` | 5 | in all, 1 to 100 |
+| `pauseMs`, `maxPauseMs` | 1000, 60000 | first pause; doubles after each failure up to the longest, 20 % more or less at random |
+| `confirm`, `nodes` | `next` | when an attempt has worked, as for `queue`; the message is found by `msg._retry` |
+| `timeoutMs` | 60000 | without a result until then the attempt has failed |
+
+`msg.retry` has `attempt` and `attempts`. After the last attempt the message
+goes to output `failed` with `msg.retry.error`; without a wire there the node
+itself fails, so that Catch nodes and the failed messages get it. Catch nodes
+are not told of the attempts before; they count as errors of their node, in the
+debug sidebar and in `/metrics`.
+
+The node completes a message when it got through or was given up. A `queue`
+before it waits for that, and with `processing` `ordered` the next message
+does, too. The messages are in memory, 10000 at most; those that wait when the
+flow stops fail. `msg.reset = true` forgets them.
 
 ## Modbus
 

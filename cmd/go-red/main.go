@@ -89,6 +89,7 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/queuenode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/rangenode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/rbe"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/retry"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/serialin"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/serialout"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/serialport"
