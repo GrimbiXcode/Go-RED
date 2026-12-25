@@ -849,7 +849,7 @@ the file and the secret for a Node-RED export.
 | node `x`, `y` (center) | `position` (top-left, `x - 70`, `y - 15`); the export adds the offset back |
 | `wires[i][j]` | a connection from output port `i` to the target's `input`; port `0` is `output`, a switch's and a function's ports are `"0"`, `"1"`, … |
 | `d: true` | `disabled: true` |
-| a node of a package whose type is also one of Go-RED's own (`counter`, `aggregate`, `alarm`, `queue`, `watchdog`, `health`, `retry`) | becomes Go-RED's node; with a warning if it has none of its settings |
+| a node of a package whose type is also one of Go-RED's own (`counter`, `aggregate`, `alarm`, `queue`, `watchdog`, `health`, `retry`, `validate`) | becomes Go-RED's node; with a warning if it has none of its settings |
 | config nodes (`mqtt-broker`, `tls-config`, `websocket-listener`, `websocket-client`, `http proxy`, anything without `wires`) | without `z` a [shared config node](#shared-config-nodes); with the `z` of a tab or subflow a node of that flow or subflow, copied into others that reference it (`broker`, `server`, `tls`, `proxy`). The export writes `z` accordingly, and leaves it out for one that several tabs have a copy of. `global-config` (global environment variables) is not imported. `listener`, `auth`, `roles`, `subjectParam` and `schema` of `http in` and `websocket-listener` and the nodes they name are kept in both directions, as are the login profile, repeating and paging of `http request`, which has no login in Node-RED if it used a profile, and `clientCerts` of `tcp in`. **Node-RED ignores them: an endpoint exported to Node-RED is open there, and a `tcp in` accepts clients without a certificate** |
 | `subflow` | a `Subflow` with a fresh id `sf-<uuid>` (`name`, `info` → description, `category`, `color`, `icon`, `env`, `outputLabels` → output labels); its nodes (`z` = the subflow id) become the subflow's nodes; `in[0].wires` become connections from `$in`, `out[k].wires` connections to `$out` port `k` (a wire from the subflow's own id is `$in` → `$out`). A second input and the status output are dropped with a warning |
 | `subflow:<id>` | an instance node of type `subflow:<new id>`; `env` → `config.env`; output ports `"0"`, `"1"`, … |
@@ -1432,6 +1432,23 @@ case it comes back.
   and numbers JSON does not have are text (`"NaN"`, `"+Inf"`).
 - A flow keeps about 1000 messages and 32 MB; beyond that the oldest are
   deleted. A message over 8 MB is not kept. Both are logged.
+
+## Checking messages: `validate`
+
+A `validate` node checks a value of every message (`property`, default
+`msg.payload`) against the JSON schema in `schema` (draft 2020-12 unless it has
+`$schema`; `$ref` only within itself; `format` is checked).
+
+- What fits leaves on `output` as it came. With `parseText` a text or buffer is
+  read as JSON first and replaced by its value.
+- Everything else, also a message without the property, leaves on `invalid` as it
+  came, with `msg.validation`: `error` (text) and `problems`, a list of up to ten
+  `{path, message}`. `path` is a JSON pointer, `/` for the whole value. Without a
+  wire there the node fails, so that Catch nodes and the failed messages get it.
+- Times count as RFC 3339 texts. Buffers, `NaN` and infinite numbers are no values
+  of JSON and never fit.
+
+`http in` checks bodies the same way and answers with the same `problems`.
 
 ## Repeating: `retry`
 
