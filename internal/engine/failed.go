@@ -101,6 +101,7 @@ type failedOp struct {
 	record *failedRecord
 	msg    registry.Msg // still to be encoded into record
 	remove int64
+	seq    int64 // the place in the order of failedStore.add
 }
 
 // failedStore is the engine's side of the failed messages.
@@ -109,6 +110,7 @@ type failedStore struct {
 	stop chan struct{} // closed when the flows have stopped
 
 	mu      sync.Mutex
+	seq     int64
 	pending []failedOp
 	waiting int // records in pending
 	missed  int // records there was no room for, since the last log line
@@ -118,8 +120,13 @@ type failedStore struct {
 // failedFlow is what is known of the messages of one flow.
 type failedFlow struct {
 	queue registry.Queue
+	// mu is held while messages are stored or deleted, so that none comes
+	// back that was deleted.
+	mu sync.Mutex
+	// clearedAt is the place in the order at which all were deleted.
+	clearedAt int64
 	// entries and bytes grow with every message and are only corrected when
-	// they reach the limit; the loop alone uses them.
+	// they reach the limit.
 	entries int
 	bytes   int64
 	// settled are the messages that got through since the last look at the
@@ -127,8 +134,18 @@ type failedFlow struct {
 	settled []int64
 	// underWay holds the messages that are being sent again, and those that
 	// got through until the disk knows. failedStore.mu guards it.
-	underWay map[int64]bool
+	underWay map[int64]resendState
 }
+
+type resendState int
+
+const (
+	resending resendState = iota
+	// resendDeleted: deleted meanwhile, so it does not matter how it ends.
+	resendDeleted
+	// resendFailed: it failed again and is being stored as a new entry.
+	resendFailed
+)
 
 func newFailedStore() *failedStore {
 	return &failedStore{wake: make(chan struct{}, 1), stop: make(chan struct{}), flows: map[string]*failedFlow{}}
@@ -162,6 +179,8 @@ func (s *failedStore) add(op failedOp) {
 		}
 		s.waiting++
 	}
+	s.seq++
+	op.seq = s.seq
 	s.pending = append(s.pending, op)
 	s.mu.Unlock()
 	s.poke()
@@ -231,11 +250,17 @@ func (e *FlowEngine) doFailed(op failedOp) {
 		}
 		return
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if op.record == nil {
 		if op.remove != 0 {
 			f.queue.Remove(op.remove)
 			f.settled = append(f.settled, op.remove)
 		}
+		return
+	}
+	if op.seq <= f.clearedAt || !e.failed.wanted(f, op.remove) {
+		e.failed.settle(f, op.remove)
 		return
 	}
 	stored := func(err error) {
@@ -353,6 +378,22 @@ func (s *failedStore) settle(f *failedFlow, ids ...int64) {
 	}
 }
 
+// wanted reports whether the message with the given ID, which failed again,
+// is still to be kept, and notes that it gets a new entry. 0 is a message that
+// failed for the first time.
+func (s *failedStore) wanted(f *failedFlow, id int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id == 0 {
+		return true
+	}
+	if f.underWay[id] == resendDeleted {
+		return false
+	}
+	f.underWay[id] = resendFailed
+	return true
+}
+
 // failedOf opens the failed messages of a flow.
 func (e *FlowEngine) failedOf(flowID string) (*failedFlow, error) {
 	if e.config.Queues == nil {
@@ -373,7 +414,7 @@ func (e *FlowEngine) failedOf(flowID string) (*failedFlow, error) {
 	if err != nil {
 		return nil, err
 	}
-	f = &failedFlow{queue: queue, underWay: map[int64]bool{}}
+	f = &failedFlow{queue: queue, underWay: map[int64]resendState{}}
 	if f.entries, f.bytes, err = queue.Size(); err != nil {
 		return nil, err
 	}
@@ -459,7 +500,7 @@ func (e *FlowEngine) readFailed(f *failedFlow, entry registry.QueueEntry) (Faile
 		return FailedMessage{}, r, err
 	}
 	e.failed.mu.Lock()
-	underWay := f.underWay[entry.ID]
+	_, underWay := f.underWay[entry.ID]
 	e.failed.mu.Unlock()
 	return FailedMessage{
 		ID: entry.ID, At: entry.At, Node: r.Node, Type: r.Type, Name: r.Name, Error: r.Error,
@@ -561,11 +602,11 @@ func (e *FlowEngine) resend(flowID string, f *failedFlow, entry registry.QueueEn
 	}
 	s := e.failed
 	s.mu.Lock()
-	if f.underWay[entry.ID] {
+	if _, ok := f.underWay[entry.ID]; ok {
 		s.mu.Unlock()
 		return ErrFailedUnderWay
 	}
-	f.underWay[entry.ID] = true
+	f.underWay[entry.ID] = resending
 	s.mu.Unlock()
 	done := func(err error) {
 		switch {
@@ -639,22 +680,48 @@ func (e *FlowEngine) ResendAllFailed(flowID string) (sent, left int, err error) 
 	return sent, left, nil
 }
 
-// DeleteFailed deletes a failed message.
+// DeleteFailed deletes a failed message. One that is being sent again does
+// not come back if it fails.
 func (e *FlowEngine) DeleteFailed(flowID string, id int64) error {
-	f, _, err := e.findFailed(flowID, id)
+	f, err := e.failedOf(flowID)
 	if err != nil {
 		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, _, err := e.findFailed(flowID, id); err != nil {
+		return err
+	}
+	s := e.failed
+	s.mu.Lock()
+	state, underWay := f.underWay[id]
+	if underWay && state != resendFailed {
+		f.underWay[id] = resendDeleted
+	}
+	s.mu.Unlock()
+	if underWay && state == resendFailed {
+		return ErrNoFailedMessage // it is another one now
 	}
 	f.queue.Remove(id)
 	return e.failedChanged(flowID, f)
 }
 
-// DeleteAllFailed deletes the failed messages of a flow.
+// DeleteAllFailed deletes the failed messages of a flow, also those that are
+// being sent again.
 func (e *FlowEngine) DeleteAllFailed(flowID string) error {
 	f, err := e.failedOf(flowID)
 	if err != nil {
 		return err
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s := e.failed
+	s.mu.Lock()
+	f.clearedAt = s.seq
+	for id := range f.underWay {
+		f.underWay[id] = resendDeleted
+	}
+	s.mu.Unlock()
 	cleared := make(chan error, 1)
 	if err := f.queue.Clear(context.Background(), func(err error) { cleared <- err }); err != nil {
 		return err

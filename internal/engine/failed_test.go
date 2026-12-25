@@ -279,6 +279,30 @@ func TestFailed_ResendAndDelete(t *testing.T) {
 	assert.ErrorIs(t, err, engine.ErrFlowNotFound)
 }
 
+// What is deleted while it is being sent again does not come back.
+func TestFailed_DeletedWhileUnderWay(t *testing.T) {
+	for name, remove := range map[string]func(p *plant, id int64) error{
+		"one": func(p *plant, id int64) error { return p.DeleteFailed("f", id) },
+		"all": func(p *plant, _ int64) error { return p.DeleteAllFailed("f") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPlant(t, engine.KeepFailedUnhandled, nil)
+			p.breaks("x")
+			p.inject("work", "old")
+			id := p.waitFor(1)[0].ID
+			p.breaks("hang")
+			require.NoError(t, p.ResendFailed("f", id))
+			require.NoError(t, remove(p, id))
+			assert.Empty(t, p.list())
+			require.NoError(t, p.Deploy(p.flow(engine.KeepFailedUnhandled))) // it fails now
+
+			p.breaks("x")
+			p.inject("work", "new") // stored after the result of the first one
+			assert.Contains(t, p.waitFor(1)[0].Preview, "new")
+		})
+	}
+}
+
 func TestFailed_Limits(t *testing.T) {
 	defer engine.SetFailedLimits(100, 10000)()
 	p := newPlant(t, engine.KeepFailedUnhandled, nil)
