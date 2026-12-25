@@ -11,6 +11,8 @@ import { NodeEditTray, type NodeScope } from './NodeEditTray';
 import { SharedNodeTray } from './SharedNodeTray';
 import { DebugPanel } from './DebugPanel';
 import { ContextPanel } from './ContextPanel';
+import { FailedPanel } from './FailedPanel';
+import { useRuntimeStore } from '../store/runtimeStore';
 import { PointsPanel } from './PointsPanel';
 import { ConfigNodesPanel } from './ConfigNodesPanel';
 import { SearchDialog } from './SearchDialog';
@@ -18,7 +20,7 @@ import { ChangesDialog } from './ChangesDialog';
 import { LibraryDialog } from './LibraryDialog';
 import { DevicesDialog } from './DevicesDialog';
 import { ProjectDialog } from './project/ProjectDialog';
-import { SidebarTabs, InfoTabIcon, DebugTabIcon, ContextTabIcon, ConfigTabIcon, PointsTabIcon } from './SidebarTabs';
+import { SidebarTabs, InfoTabIcon, DebugTabIcon, ContextTabIcon, ConfigTabIcon, FailedTabIcon, PointsTabIcon } from './SidebarTabs';
 import { StatusBar } from './StatusBar';
 import { ExportModal } from './ExportModal';
 import { ImportModal } from './ImportModal';
@@ -381,6 +383,7 @@ export function FlowEditor() {
     closeConfig();
   }, [configNodeId, removeNodes, closeConfig]);
 
+  const failedTotal = useRuntimeStore((state) => (flow ? state.failed[flow.id]?.total : undefined));
   const sidebarTabs = useMemo(
     () => [
       { id: 'info' as SidebarTab, label: t('sidebar.info'), icon: <InfoTabIcon />, content: <Sidebar /> },
@@ -388,8 +391,9 @@ export function FlowEditor() {
       { id: 'context' as SidebarTab, label: t('sidebar.context'), icon: <ContextTabIcon />, content: <ContextPanel /> },
       { id: 'config' as SidebarTab, label: t('sidebar.configNodes'), icon: <ConfigTabIcon />, content: <ConfigNodesPanel onOpen={openNode} /> },
       { id: 'points' as SidebarTab, label: t('sidebar.points'), icon: <PointsTabIcon />, content: <PointsPanel onOpen={openNode} /> },
+      { id: 'failed' as SidebarTab, label: t('failed.title'), icon: <FailedTabIcon />, content: <FailedPanel onOpen={openNode} />, badge: failedTotal },
     ],
-    [t, flow?.id, openNode]
+    [t, flow?.id, openNode, failedTotal]
   );
 
   if (flowsLoading && flows.length === 0) {

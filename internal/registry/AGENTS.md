@@ -14,7 +14,7 @@ way round. Everything a node needs from the engine reaches it through
 | `runtime.go` | `NodeRuntime`, `RuntimeOptions`, `Status`, `DebugOutput`, `WithRuntime`, `RuntimeFromContext` |
 | `registry.go` | `Port`, `Property`, `Schema`, `NodeMetadata`, `NodeType`, `NodeRegistry` |
 | `schema.go` | schema v2: `Widget*`/`Typed*` constants, `Option`, `TypedInputOptions`, `Condition`, `OutputsFrom`, `Schema.Check`, `NodeMetadata.Check`, `Schema.Validate` |
-| `eventbus.go` | `EventBus` (copy-on-write handler lists) with `NodeErrorEvent`, `NodeStatusEvent`, `NodeCompleteEvent` |
+| `eventbus.go` | `EventBus` (copy-on-write handler lists) with `NodeErrorEvent`, `NodeStatusEvent`, `NodeCompleteEvent`; `Handling`: what a handler of an error says becomes of the message |
 | `context_store.go` | `ContextStore`, `ContextScope`, `ContextStorage`, `MemoryStorage`, `MemoryContext` |
 | `ready.go` | `WithReady`, `SignalReady` for `EagerlyReadyNode` |
 

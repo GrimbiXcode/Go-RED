@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/url"
 	"os"
 	"strings"
@@ -399,7 +400,22 @@ func (q *Queue) Clear(ctx context.Context, cleared func(error)) error {
 
 // Next implements registry.Queue.
 func (q *Queue) Next(after int64, n int) ([]registry.QueueEntry, error) {
-	rows, err := q.store.db.Query("SELECT id, at, attempts, data FROM entries WHERE queue = ? AND id > ? ORDER BY id LIMIT ?", q.id, after, n)
+	return q.read("id > ? ORDER BY id", after, n)
+}
+
+// Last implements registry.Queue.
+func (q *Queue) Last(before int64, n int) ([]registry.QueueEntry, error) {
+	if before <= 0 {
+		before = math.MaxInt64
+	}
+	return q.read("id < ? ORDER BY id DESC", before, n)
+}
+
+// Sync implements registry.Queue.
+func (q *Queue) Sync() error { return q.store.sync() }
+
+func (q *Queue) read(where string, id int64, n int) ([]registry.QueueEntry, error) {
+	rows, err := q.store.db.Query("SELECT id, at, attempts, data FROM entries WHERE queue = ? AND "+where+" LIMIT ?", q.id, id, n)
 	if err != nil {
 		return nil, err
 	}

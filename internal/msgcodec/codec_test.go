@@ -1,4 +1,4 @@
-package queuenode
+package msgcodec
 
 import (
 	"math"
@@ -30,12 +30,12 @@ func TestCodec_KeepsWhatAMessageHolds(t *testing.T) {
 		"empty":    map[string]any{},
 		"none":     []string(nil),
 		"parts":    map[string]any{"id": "s", "index": 0.0},
-		keyToken:   "other/1/0",
+		"_queue":   "other/1/0",
 	}
-	data, left, err := encode(msg)
+	data, left, err := Encode(msg, "_queue")
 	require.NoError(t, err)
 	assert.Empty(t, left)
-	got, err := decode(data)
+	got, err := Decode(data)
 	require.NoError(t, err)
 	assert.Equal(t, registry.Msg{
 		"payload":  []byte{0, 1, 255},
@@ -59,17 +59,17 @@ func TestCodec_KeepsWhatAMessageHolds(t *testing.T) {
 func TestCodec_LeavesOutWhatCannotBeStored(t *testing.T) {
 	loop := map[string]any{}
 	loop["self"] = loop
-	data, left, err := encode(registry.Msg{"payload": 1.0, "conn": struct{ a int }{1}, "call": func() {}, "loop": loop, "list": []any{make(chan int)}})
+	data, left, err := Encode(registry.Msg{"payload": 1.0, "conn": struct{ a int }{1}, "call": func() {}, "loop": loop, "list": []any{make(chan int)}})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"call", "conn", "list", "loop"}, left)
-	got, err := decode(data)
+	got, err := Decode(data)
 	require.NoError(t, err)
 	assert.Equal(t, registry.Msg{"payload": 1.0}, got)
 }
 
 func TestCodec_DamagedData(t *testing.T) {
 	for _, data := range []string{"{", "[]", `{"a":{"$bytes":"%"}}`, `{"a":{"$time":1}}`, `{"a":[{"$int":"x"}]}`, `{"a":{"$object":1}}`} {
-		_, err := decode([]byte(data))
+		_, err := Decode([]byte(data))
 		assert.Error(t, err, data)
 	}
 }

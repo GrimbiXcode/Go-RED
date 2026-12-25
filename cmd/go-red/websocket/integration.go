@@ -69,6 +69,8 @@ func (h *WebSocketHandler) onEngineEvent(ev engine.Event) {
 			Nodes:     dto.MetricsToWire(ev.Nodes),
 			Timestamp: ev.Timestamp.UTC().Format("2006-01-02T15:04:05.000Z07:00"),
 		})
+	case engine.FailedEvent:
+		h.hub.BroadcastToFlow(ev.FlowID, MessageTypeFlowFailed, dto.FlowFailedEvent{FlowID: ev.FlowID, Total: ev.Total})
 	}
 }
 
@@ -257,6 +259,7 @@ func (h *WebSocketHandler) snapshot(flow *engine.Flow) dto.FlowSnapshot {
 		NodeStatus: dto.NodeStatusesToWire(h.flowEngine.GetNodeStatuses(flow.ID)),
 		Metrics:    dto.MetricsToWire(h.flowEngine.GetMetrics(flow.ID)),
 		Debug:      dto.DebugLogToWire(h.flowEngine.GetDebugLog(flow.ID)),
+		Failed:     h.flowEngine.CountFailed(flow.ID),
 	}
 }
 

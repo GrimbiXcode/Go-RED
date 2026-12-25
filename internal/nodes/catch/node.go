@@ -60,6 +60,7 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 			return
 		}
 
+		evt.Handle(registry.Caught)
 		payload := registry.CloneMsg(evt.Msg)
 		if payload == nil {
 			payload = registry.Msg{}

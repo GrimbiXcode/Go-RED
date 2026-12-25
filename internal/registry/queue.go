@@ -28,6 +28,12 @@ type Queue interface {
 	// Next returns up to n entries after the one with this ID, oldest first;
 	// 0 starts at the beginning.
 	Next(after int64, n int) ([]QueueEntry, error)
+	// Last returns up to n entries before the one with this ID, newest first;
+	// 0 starts at the end.
+	Last(before int64, n int) ([]QueueEntry, error)
+	// Sync waits until the disk has everything done so far, so that Next, Last
+	// and Size show it.
+	Sync() error
 	// Failed notes how often an entry was tried.
 	Failed(id int64, attempts int)
 	// Remove deletes an entry, a moment later: after a crash it can be there
@@ -70,13 +76,27 @@ func (r *NodeRuntime) OpenQueue() (Queue, error) {
 // also if the message was lost on the way. An error means that the message
 // was not sent; unlike with SendWait nothing is counted as lost.
 //
+// onFailure says what the sender does if the message fails, Kept if it sends
+// it again for example.
+//
 // done runs on the goroutine of the other node and must not block. What the
 // other nodes send on in turn is not part of it.
-func (r *NodeRuntime) SendTracked(ctx context.Context, port int, msg Msg, done func(error)) error {
+func (r *NodeRuntime) SendTracked(ctx context.Context, port int, msg Msg, onFailure Handling, done func(error)) error {
 	if r == nil || r.opts.SendTracked == nil {
 		return ErrNotWired
 	}
-	return r.opts.SendTracked(ctx, port, msg, done)
+	return r.opts.SendTracked(ctx, port, msg, onFailure, done)
+}
+
+// ForwardTracked is SendTracked for a message that came through Receive. Like
+// Output.Send it never waits, so that it can be called from there; a message
+// for which the flow has no room at all is lost, and done is told so, maybe
+// before ForwardTracked returns.
+func (r *NodeRuntime) ForwardTracked(port int, msg Msg, onFailure Handling, done func(error)) error {
+	if r == nil || r.opts.ForwardTracked == nil {
+		return ErrNotWired
+	}
+	return r.opts.ForwardTracked(port, msg, onFailure, done)
 }
 
 // Wired reports whether a node is connected to an output port.

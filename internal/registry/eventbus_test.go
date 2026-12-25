@@ -123,3 +123,15 @@ func TestNodeRuntime_UnsubscribeDropsItsHandlers(t *testing.T) {
 	assert.Equal(t, 1, theirs)
 	assert.False(t, bus.HasCompleteHandlers())
 }
+
+// The strongest answer counts, whoever gives it first.
+func TestEventBus_Handle(t *testing.T) {
+	var bus EventBus
+	assert.Equal(t, Unhandled, bus.PublishError(NodeErrorEvent{}))
+	bus.OnError(func(evt NodeErrorEvent) { evt.Handle(Kept) })
+	bus.OnError(func(evt NodeErrorEvent) { evt.Handle(Caught) })
+	bus.OnError(func(NodeErrorEvent) {})
+	assert.Equal(t, Kept, bus.PublishError(NodeErrorEvent{}))
+	assert.Equal(t, Unhandled, bus.PublishFailure(NodeErrorEvent{}), "a list of its own")
+	NodeErrorEvent{}.Handle(Kept) // an event nobody asks about
+}

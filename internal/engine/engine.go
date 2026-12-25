@@ -190,6 +190,9 @@ type FlowEngine struct {
 	// droppedMessages counts lost messages, see MessagesDropped.
 	droppedMessages atomic.Uint64
 
+	// failed keeps failed messages (failed.go).
+	failed *failedStore
+
 	// events fans runtime events out to subscribers (see events.go).
 	events *eventHub
 
@@ -225,6 +228,7 @@ func NewFlowEngine(config EngineConfig, nodeRegistry *registry.NodeRegistry) *Fl
 		ctx:        ctx,
 		cancel:     cancel,
 		events:     newEventHub(),
+		failed:     newFailedStore(),
 		debugLogs:  make(map[string][]DebugEvent),
 		nodeStatus: make(map[string]map[string]NodeStatus),
 	}
@@ -248,12 +252,13 @@ func (e *FlowEngine) SetFlowStore(store FlowStore) {
 // routing needs no engine-wide goroutines: every deployed flow runs its own
 // dispatcher.
 func (e *FlowEngine) Start() error {
-	e.wg.Add(2)
+	e.wg.Add(3)
 	go func() {
 		defer e.wg.Done()
 		e.events.dispatch(e.ctx)
 	}()
 	go e.metricsLoop()
+	go e.failedLoop()
 	slog.Info("flow engine started", "maxInflightPerFlow", e.config.MaxInflightPerFlow, "queue", e.config.MessageBufferSize)
 	return nil
 }
@@ -280,6 +285,7 @@ func (e *FlowEngine) Stop() error {
 		e.stopRuntimeLocked(shared)
 	}
 	e.mu.Unlock()
+	close(e.failed.stop)
 	e.wg.Wait()
 	e.closeContexts()
 
@@ -714,6 +720,7 @@ func (e *FlowEngine) DeleteFlow(flowID string) error {
 	}
 	e.deleteContexts(ContextScopeFlow, flowID)
 	e.cleanContexts(flowID, nil, nil)
+	e.forgetFailed(flowID)
 	delete(e.flows, flowID)
 	e.clearNodeStatus(flowID)
 	e.ClearDebugLog(flowID)

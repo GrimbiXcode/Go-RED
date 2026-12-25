@@ -113,17 +113,21 @@ func TestDeliverySettingsRoundTrip(t *testing.T) {
 	flow := engine.NewFlow("f", "F")
 	flow.Nodes["n"] = &engine.Node{ID: "n", Type: "debug", Processing: engine.ProcessingTopic}
 	flow.Config.Overflow = engine.OverflowDrop
+	flow.Config.KeepFailed = engine.KeepFailedAll
 	wire := ToWire(flow)
 	assert.Equal(t, "topic", wire.Nodes["n"].Processing)
 	assert.Equal(t, "drop", wire.Config.Overflow)
+	assert.Equal(t, "all", wire.Config.KeepFailed)
 
 	imported := engine.NewFlow("g", "G")
 	PopulateFromWire(imported, wire)
 	assert.Equal(t, engine.ProcessingTopic, imported.Nodes["n"].Processing)
 	assert.Equal(t, engine.OverflowDrop, imported.Config.Overflow)
+	assert.Equal(t, engine.KeepFailedAll, imported.Config.KeepFailed)
 
 	(&FlowUpdateRequest{Config: &FlowConfig{}}).ApplyTo(imported)
 	assert.Equal(t, engine.OverflowWait, imported.Config.Overflow)
+	assert.Equal(t, engine.KeepFailedOff, imported.Config.KeepFailed)
 }
 
 // An edit in the second of the deploy must not look deployed.

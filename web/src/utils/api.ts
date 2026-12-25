@@ -7,7 +7,10 @@ import type {
   NodeMetadata,
   DeployResponse,
 } from '../types/api';
-import type { AddTileRequest, ConfigNode, Dashboard, DashboardSummary, DeployAllResponse, DeployedFlow, Device, DeviceRequest, FlowMergeRequest, FlowMergeResult, LibraryEntry, LibraryItem, LinkTarget, MoveConfigNodeResponse, PointDefinition, PointState, PointUsage, ProjectBranchRequest, ProjectContent, ProjectMergeRequest, ProjectMergeResult, ProjectRemoteRequest, ProjectStatus, ProjectVersion, RestoreRequest, SaveVersionRequest, ScheduleResponse, SearchResponse, Subflow, SubflowMergeRequest, SubflowMergeResult } from '../types/generated';
+import type {
+  FailedMessage,
+  FailedMessages,
+  ResendResult, AddTileRequest, ConfigNode, Dashboard, DashboardSummary, DeployAllResponse, DeployedFlow, Device, DeviceRequest, FlowMergeRequest, FlowMergeResult, LibraryEntry, LibraryItem, LinkTarget, MoveConfigNodeResponse, PointDefinition, PointState, PointUsage, ProjectBranchRequest, ProjectContent, ProjectMergeRequest, ProjectMergeResult, ProjectRemoteRequest, ProjectStatus, ProjectVersion, RestoreRequest, SaveVersionRequest, ScheduleResponse, SearchResponse, Subflow, SubflowMergeRequest, SubflowMergeResult } from '../types/generated';
 
 import { authHeaders, authRequired } from '../lib/auth';
 import { OfflineError } from './errors';
@@ -237,6 +240,21 @@ export const fetchPointUsage = (): Promise<PointUsage[]> => apiRequest<PointUsag
 /** Puts a data point on a dashboard, once. */
 export const addTile = (dashboardId: string, tile: AddTileRequest): Promise<Dashboard> =>
   apiRequest<Dashboard, AddTileRequest>('POST', `/dashboards/${encodeURIComponent(dashboardId)}/tiles`, tile);
+
+const failedPath = (flowId: string, message?: string): string => `/flows/${encodeURIComponent(flowId)}/failed${message ? `/${encodeURIComponent(message)}` : ''}`;
+
+/** The failed messages a flow keeps, newest first, older than the one with the ID `before`. */
+export const fetchFailed = (flowId: string, before?: string): Promise<FailedMessages> =>
+  apiRequest<FailedMessages>('GET', failedPath(flowId) + (before ? `?before=${encodeURIComponent(before)}` : ''));
+
+/** A failed message with its content. */
+export const fetchFailedMessage = (flowId: string, id: string): Promise<FailedMessage> => apiRequest<FailedMessage>('GET', failedPath(flowId, id));
+
+/** Sends a failed message to its node again, or all of them. */
+export const resendFailed = (flowId: string, id?: string): Promise<ResendResult> => apiRequest<ResendResult>('POST', `${failedPath(flowId, id)}/resend`);
+
+/** Deletes a failed message, or all of them. */
+export const deleteFailed = (flowId: string, id?: string): Promise<void> => apiRequest<void>('DELETE', failedPath(flowId, id));
 
 /** Which saved versions: those behind one (`after`), of another branch (`head`), that changed a file. */
 export interface VersionFilter {

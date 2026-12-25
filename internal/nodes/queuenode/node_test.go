@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/GrimbiXcode/Go-RED/internal/msgcodec"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
@@ -65,6 +66,9 @@ func (s *store) Next(after int64, n int) (out []registry.QueueEntry, err error) 
 	}
 	return out, nil
 }
+
+func (s *store) Last(int64, int) ([]registry.QueueEntry, error) { return nil, nil }
+func (s *store) Sync() error                                    { return nil }
 
 func (s *store) Failed(id int64, attempts int) {
 	s.mu.Lock()
@@ -156,7 +160,7 @@ func run(t *testing.T, s *store, config map[string]any) *flow {
 			f.warned = append(f.warned, fmt.Sprint(d.Payload))
 			f.mu.Unlock()
 		},
-		SendTracked: func(ctx context.Context, port int, msg registry.Msg, done func(error)) error {
+		SendTracked: func(ctx context.Context, port int, msg registry.Msg, _ registry.Handling, done func(error)) error {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			if !f.wired[port] {
@@ -417,7 +421,7 @@ func TestNode_FullRefusesOrGivesUpTheOldest(t *testing.T) {
 func TestNode_GivesUpWhatIsTooOld(t *testing.T) {
 	s := newStore(t)
 	for i := range 200 {
-		data, _, _ := encode(registry.Msg{"payload": i})
+		data, _, _ := msgcodec.Encode(registry.Msg{"payload": i})
 		at := time.Now()
 		if i < 199 {
 			at = at.Add(-time.Hour)

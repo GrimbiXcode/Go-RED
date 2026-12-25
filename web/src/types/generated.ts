@@ -2,7 +2,7 @@
 // cmd/go-red/websocket. DO NOT EDIT — run `go generate ./internal/dto/...`
 // (or `make generate-types`) to regenerate after changing those packages.
 
-export type MessageType = 'flow:list' | 'flow:get' | 'flow:delete' | 'flow:status' | 'subflow:list' | 'subscribe' | 'unsubscribe' | 'flow:snapshot' | 'node:status' | 'debug:message' | 'flow:metrics' | 'message:send' | 'error' | 'info' | 'ping' | 'pong' | 'state:sync' | '*';
+export type MessageType = 'flow:list' | 'flow:get' | 'flow:delete' | 'flow:status' | 'subflow:list' | 'subscribe' | 'unsubscribe' | 'flow:snapshot' | 'flow:failed' | 'node:status' | 'debug:message' | 'flow:metrics' | 'message:send' | 'error' | 'info' | 'ping' | 'pong' | 'state:sync' | '*';
 
 export type FlowStatus = 'draft' | 'running' | 'error';
 
@@ -76,6 +76,7 @@ export interface FlowConfig {
   maxConcurrency: number;
   environment: Record<string, string>;
   overflow?: string;
+  keepFailed?: string;
 }
 
 export interface Flow {
@@ -708,12 +709,43 @@ export interface FlowMetricsEvent {
   timestamp: string;
 }
 
+export interface FlowFailedEvent {
+  flowId: string;
+  total: number;
+}
+
+export interface FailedMessage {
+  id: string;
+  at: string;
+  nodeId: string;
+  nodeType?: string;
+  nodeName?: string;
+  error: string;
+  topic?: string;
+  preview?: string;
+  resent?: number;
+  leftOut?: string[];
+  underWay?: boolean;
+  msg?: Record<string, any>;
+}
+
+export interface FailedMessages {
+  total: number;
+  messages: FailedMessage[];
+}
+
+export interface ResendResult {
+  sent: number;
+  left: number;
+}
+
 export interface FlowSnapshot {
   flowId: string;
   status: FlowStatus;
   nodeStatus: Record<string, NodeStatus>;
   metrics: Record<string, NodeMetrics>;
   debug: DebugMessage[];
+  failed: number;
 }
 
 export interface SubscribeRequest {

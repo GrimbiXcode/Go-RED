@@ -282,3 +282,19 @@ func TestFlowStoreMigration(t *testing.T) {
 		assert.NoError(t, err, "a well-formed object with a bad version stays in place")
 	})
 }
+
+// A file from before failed messages were kept loads and keeps none.
+func TestMigrate_Version8(t *testing.T) {
+	store, err := NewFlowStore(t.TempDir())
+	require.NoError(t, err)
+	writeRawFlowFile(t, store.dir.Base(), "old", `{"schemaVersion":8,"id":"old","name":"Old","config":{"overflow":"drop"}}`)
+	flow, err := store.LoadFlow("old")
+	require.NoError(t, err)
+	assert.Equal(t, engine.KeepFailedOff, flow.Config.KeepFailed)
+	assert.Equal(t, engine.OverflowDrop, flow.Config.Overflow)
+	flow.Config.KeepFailed = engine.KeepFailedAll
+	require.NoError(t, store.SaveFlow(flow))
+	flow, err = store.LoadFlow("old")
+	require.NoError(t, err)
+	assert.Equal(t, engine.KeepFailedAll, flow.Config.KeepFailed)
+}

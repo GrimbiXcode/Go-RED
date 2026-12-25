@@ -23,7 +23,7 @@ flowchart LR
         WebUI["internal/webui<br/>embedded editor build"]
         Engine["internal/engine<br/>flows, dispatch, events"]
         Registry["internal/registry<br/>node types, schemas, NodeRuntime"]
-        Nodes["internal/nodes/*<br/>77 built-in nodes, shared base helpers"]
+        Nodes["internal/nodes/*<br/>78 built-in nodes, shared base helpers"]
         NodeRED["internal/nodered<br/>flows.json import/export"]
         State["internal/state<br/>flow files, backups, quarantine"]
     end
@@ -119,8 +119,17 @@ in the debug sidebar.
 keeps the message: the engine tells it once whether every node wired to the
 port completed it, failed, or never got it (flow stopped, node removed). A
 delivery carries this callback through lanes, deploys and handovers. The
-`queue` node builds on it: `internal/queue` keeps its messages in SQLite, with
+`queue` node builds on it (and `retry`, with `ForwardTracked`, which does not
+wait): `internal/queue` keeps its messages in SQLite, with
 one writer that puts everything waiting into one transaction and one sync.
+
+**Failed messages.** A flow with `config.keepFailed` stores what its nodes fail
+on (`internal/engine/failed.go`), in a queue of its own in the same file. The
+sender of a tracked message says with a `registry.Handling` whether it still
+has the message; Catch nodes and nodes that watch failures say so with
+`NodeErrorEvent.Handle`. What nobody takes care of is noted and stored by a
+goroutine of the engine, so a failing node does not wait for the disk.
+Without the setting it costs nothing.
 
 **Endpoints.** `internal/nodes/httpserver` owns every port that flows listen
 on. `http in` and `websocket-listener` mount an endpoint with a listener and
@@ -335,7 +344,7 @@ the definition. Consequently:
   `flow:status`, `flow:list` and `flow:delete` go to every client after REST
   mutations and runtime changes; the client `subscribe`s to the open flow,
   receives a `flow:snapshot` (node status, counters, debug history) and from
-  then on `node:status`, `debug:message` and `flow:metrics` for that flow;
+  then on `node:status`, `debug:message`, `flow:metrics` and `flow:failed` for that flow;
   `message:send` is the inject action, `flow:get`/`state:sync` are read-only
   queries. Exactly one connection per browser tab (`lib/wsClient.ts`); after
   a reconnect the client subscribes again and the snapshot catches it up.

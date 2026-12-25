@@ -132,13 +132,13 @@ func (sc *scope) wantsErrors() bool {
 // publishError hands evt to the scope's Catch nodes. A subflow scope
 // without any passes it on to its parent scope as an error of the subflow
 // instance node, as Node-RED does.
-func (sc *scope) publishError(evt registry.NodeErrorEvent) {
+func (sc *scope) publishError(evt registry.NodeErrorEvent) registry.Handling {
 	for sc.parent != nil && !sc.events.HasErrorHandlers() {
 		evt.NodeID = sc.instance.local
 		evt.NodeType = sc.instance.typ
 		sc = sc.parent
 	}
-	sc.events.PublishError(evt)
+	return sc.events.PublishError(evt)
 }
 
 // layerEnv returns a lookup that answers from vars and falls through to

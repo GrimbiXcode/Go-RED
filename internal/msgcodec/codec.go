@@ -1,4 +1,7 @@
-package queuenode
+// Package msgcodec writes messages as JSON and reads them back as they were:
+// buffers, times and large integers stay what they are. Queues and the
+// failed messages of a flow are stored like this.
+package msgcodec
 
 import (
 	"encoding/base64"
@@ -6,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,12 +35,13 @@ const maxExact = 1 << 53
 // maxDepth stops a value that contains itself.
 const maxDepth = 200
 
-// encode returns msg as it is stored, and the properties that cannot be, such
-// as the connection an "http in" node leaves for "http response".
-func encode(msg registry.Msg) (data []byte, left []string, err error) {
+// Encode returns msg as it is stored, and the properties that cannot be, such
+// as the connection an "http in" node leaves for "http response". Those named
+// in skip are left out without a word.
+func Encode(msg registry.Msg, skip ...string) (data []byte, left []string, err error) {
 	out := make(map[string]any, len(msg))
 	for k, v := range msg {
-		if k == keyToken {
+		if slices.Contains(skip, k) {
 			continue
 		}
 		e, err := pack(v, 0)
@@ -51,7 +56,8 @@ func encode(msg registry.Msg) (data []byte, left []string, err error) {
 	return data, left, err
 }
 
-func decode(data []byte) (registry.Msg, error) {
+// Decode reads what Encode wrote.
+func Decode(data []byte) (registry.Msg, error) {
 	var raw map[string]any
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, err

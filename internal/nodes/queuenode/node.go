@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/msgcodec"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
@@ -127,6 +128,9 @@ func (n *Node) Open(rt *registry.NodeRuntime) error {
 		})
 		rt.OnFailure(func(evt registry.NodeErrorEvent) {
 			if id, attempt, ok := n.token(evt.Msg); ok {
+				if n.keeps(attempt) {
+					evt.Handle(registry.Kept)
+				}
 				n.failed(id, attempt, evt.Err, true)
 			}
 		})
@@ -178,7 +182,7 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 			done(err)
 		})
 	}
-	data, left, err := encode(msg)
+	data, left, err := msgcodec.Encode(msg, keyToken)
 	if err != nil {
 		return fmt.Errorf("queue: %w", err)
 	}
@@ -330,6 +334,12 @@ func (n *Node) succeeded(id int64) {
 	}
 }
 
+// keeps reports whether a message whose attempt fails is sent again or goes
+// to the second output, rather than being lost.
+func (n *Node) keeps(attempt int) bool {
+	return n.Attempts == 0 || attempt+1 < n.Attempts || n.rt.Wired(1)
+}
+
 // failed puts a message back that did not get through. counts is false when
 // it was not even sent.
 func (n *Node) failed(id int64, attempt int, err error, counts bool) {
@@ -469,7 +479,7 @@ func (n *Node) sendGivenUp(ctx context.Context, out registry.Output) {
 		n.mu.Unlock()
 
 		if n.rt.Wired(1) {
-			msg, err := decode(r.Data)
+			msg, err := msgcodec.Decode(r.Data)
 			if err != nil {
 				msg = registry.Msg{"payload": r.Data}
 			}
@@ -501,7 +511,7 @@ func (n *Node) sendNext(ctx context.Context) bool {
 		n.mu.Unlock()
 		return false
 	}
-	msg, err := decode(e.Data)
+	msg, err := msgcodec.Decode(e.Data)
 	if err != nil {
 		n.giveUpLocked(e, reasonDamaged, err)
 		n.mu.Unlock()
@@ -519,7 +529,11 @@ func (n *Node) sendNext(ctx context.Context) bool {
 	id, attempt := e.ID, e.Attempts
 	msg[keyToken] = n.rt.NodeID + "/" + strconv.FormatInt(id, 10) + "/" + strconv.Itoa(attempt)
 	msg[keyInfo] = map[string]any{"at": float64(e.At.UnixMilli()), "attempts": float64(attempt)}
-	err = n.rt.SendTracked(ctx, 0, msg, func(err error) {
+	onFailure := registry.Unhandled
+	if n.Confirm != ConfirmNodes && n.keeps(attempt) {
+		onFailure = registry.Kept
+	}
+	err = n.rt.SendTracked(ctx, 0, msg, onFailure, func(err error) {
 		switch {
 		case err != nil:
 			n.failed(id, attempt, err, true)

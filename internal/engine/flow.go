@@ -78,6 +78,17 @@ const (
 	OverflowDrop Overflow = "drop"
 )
 
+// KeepFailed says which failed messages a flow stores, see failed.go.
+type KeepFailed string
+
+const (
+	KeepFailedOff KeepFailed = ""
+	// KeepFailedUnhandled stores what no Catch node took.
+	KeepFailedUnhandled KeepFailed = "unhandled"
+	// KeepFailedAll stores what a Catch node took as well.
+	KeepFailedAll KeepFailed = "all"
+)
+
 // NodeConnection represents a connection between two nodes.
 type NodeConnection struct {
 	// ID is a unique identifier for this connection.
@@ -110,6 +121,10 @@ type FlowConfig struct {
 	// Overflow is what happens to messages from outside while the flow has
 	// more messages waiting than the server allows.
 	Overflow Overflow `json:"overflow,omitempty"`
+
+	// KeepFailed says which failed messages are stored, to look at them and
+	// to send them again.
+	KeepFailed KeepFailed `json:"keepFailed,omitempty"`
 }
 
 // Flow represents a complete flow definition.
@@ -268,6 +283,11 @@ func (f *Flow) Validate() error {
 
 	if f.Config.Overflow != OverflowWait && f.Config.Overflow != OverflowDrop {
 		return fmt.Errorf("unknown overflow setting %q", f.Config.Overflow)
+	}
+	switch f.Config.KeepFailed {
+	case KeepFailedOff, KeepFailedUnhandled, KeepFailedAll:
+	default:
+		return fmt.Errorf("unknown setting %q for failed messages", f.Config.KeepFailed)
 	}
 	if err := validateProcessing(f.Nodes); err != nil {
 		return err

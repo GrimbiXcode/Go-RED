@@ -263,6 +263,22 @@ function FlowDetails({ flow }: { flow: Flow }) {
           </Field>
         )}
 
+        {!isSubflow && (
+          <Field label={t('failed.setting')}>
+            <select
+              className="w-full px-2 py-1.5 text-sm border border-line rounded focus:outline-none focus:ring-2 focus:ring-accent"
+              value={flow.config?.keepFailed || ''}
+              onChange={(event) => updateFlowConfig({ keepFailed: event.target.value || undefined })}
+              aria-label={t('failed.setting')}
+            >
+              <option value="">{t('failed.keep.off')}</option>
+              <option value="unhandled">{t('failed.keep.unhandled')}</option>
+              <option value="all">{t('failed.keep.all')}</option>
+            </select>
+            <p className="mt-1 text-2xs text-faint">{t('failed.settingHint')}</p>
+          </Field>
+        )}
+
         <Field label={t('sidebar.id')}>
           <Value mono>{flow.id}</Value>
         </Field>

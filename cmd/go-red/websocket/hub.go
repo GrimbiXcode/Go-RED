@@ -38,6 +38,7 @@ const (
 	MessageTypeSubscribe    MessageType = "subscribe"     // dto.SubscribeRequest
 	MessageTypeUnsubscribe  MessageType = "unsubscribe"   // dto.SubscribeRequest
 	MessageTypeFlowSnapshot MessageType = "flow:snapshot" // dto.FlowSnapshot
+	MessageTypeFlowFailed   MessageType = "flow:failed"   // dto.FlowFailedEvent
 
 	// Runtime events (server -> subscribed clients).
 	MessageTypeNodeStatus   MessageType = "node:status"   // dto.NodeStatusEvent
@@ -69,6 +70,7 @@ var AllMessageTypes = []MessageType{
 	MessageTypeSubscribe,
 	MessageTypeUnsubscribe,
 	MessageTypeFlowSnapshot,
+	MessageTypeFlowFailed,
 	MessageTypeNodeStatus,
 	MessageTypeDebugMessage,
 	MessageTypeFlowMetrics,

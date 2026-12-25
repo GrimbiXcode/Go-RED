@@ -88,8 +88,10 @@ type RuntimeOptions struct {
 	// nil means Send.
 	SendWait func(ctx context.Context, port int, msg Msg) error
 	// SendTracked and Wired: see the methods of NodeRuntime.
-	SendTracked func(ctx context.Context, port int, msg Msg, done func(error)) error
-	Wired       func(port int) bool
+	SendTracked func(ctx context.Context, port int, msg Msg, onFailure Handling, done func(error)) error
+	// ForwardTracked implements NodeRuntime.ForwardTracked.
+	ForwardTracked func(port int, msg Msg, onFailure Handling, done func(error)) error
+	Wired          func(port int) bool
 	// Lost counts messages from outside that the node had to discard.
 	Lost func(n int)
 	// Deliver hands a message to another node's input (link nodes): a node

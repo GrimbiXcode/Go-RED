@@ -102,6 +102,7 @@ func ToWire(f *engine.Flow) Flow {
 			MaxConcurrency: f.Config.MaxConcurrency,
 			Environment:    f.Config.Environment,
 			Overflow:       string(f.Config.Overflow),
+			KeepFailed:     string(f.Config.KeepFailed),
 		},
 		CreatedAt:  formatOptionalTime(f.CreatedAt),
 		UpdatedAt:  formatOptionalTime(f.UpdatedAt),
@@ -178,6 +179,7 @@ func (req *FlowUpdateRequest) ApplyTo(f *engine.Flow) {
 	if req.Config != nil {
 		f.Config.MaxConcurrency = req.Config.MaxConcurrency
 		f.Config.Overflow = engine.Overflow(req.Config.Overflow)
+		f.Config.KeepFailed = engine.KeepFailed(req.Config.KeepFailed)
 		if f.Config.Environment == nil && len(req.Config.Environment) > 0 {
 			f.Config.Environment = make(map[string]string, len(req.Config.Environment))
 		}
@@ -208,6 +210,7 @@ func PopulateFromWire(f *engine.Flow, wire Flow) {
 
 	f.Config.MaxConcurrency = wire.Config.MaxConcurrency
 	f.Config.Overflow = engine.Overflow(wire.Config.Overflow)
+	f.Config.KeepFailed = engine.KeepFailed(wire.Config.KeepFailed)
 	if wire.Config.Environment != nil {
 		f.Config.Environment = wire.Config.Environment
 	}

@@ -59,6 +59,13 @@ type FlowMetricsEvent struct {
 	Timestamp string                 `json:"timestamp"`
 }
 
+// FlowFailedEvent is the payload of flow:failed: how many failed messages the
+// flow has now.
+type FlowFailedEvent struct {
+	FlowID string `json:"flowId"`
+	Total  int    `json:"total"`
+}
+
 // FlowSnapshot is the payload of flow:snapshot, sent right after a client
 // subscribes to a flow: everything it needs to catch up.
 type FlowSnapshot struct {
@@ -67,6 +74,8 @@ type FlowSnapshot struct {
 	NodeStatus map[string]NodeStatus  `json:"nodeStatus"`
 	Metrics    map[string]NodeMetrics `json:"metrics"`
 	Debug      []DebugMessage         `json:"debug"`
+	// Failed is how many failed messages the flow has.
+	Failed int `json:"failed"`
 }
 
 // SubscribeRequest is the payload of subscribe and unsubscribe.
