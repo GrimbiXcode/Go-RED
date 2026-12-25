@@ -17,6 +17,34 @@ type NodeErrorEvent struct {
 	Err       error
 	Msg       Msg
 	Timestamp time.Time
+
+	handling *Handling
+}
+
+// Handling says what becomes of a failed message. The engine stores a message
+// that nobody takes care of, if its flow says so (docs/PROTOCOL.md, "Failed
+// messages").
+type Handling int
+
+const (
+	// Unhandled messages are lost, apart from that.
+	Unhandled Handling = iota
+	// Caught means that a Catch node passed it on.
+	Caught
+	// Kept means that somebody has the message still, and sends it again or
+	// passes it on.
+	Kept
+	// Quiet is Kept, by somebody who reports the failure if it is final:
+	// Catch nodes are not told of this one.
+	Quiet
+)
+
+// Handle tells the engine that the handler takes care of the message. It must
+// be called before the handler returns.
+func (e NodeErrorEvent) Handle(h Handling) {
+	if e.handling != nil {
+		*e.handling = max(*e.handling, h)
+	}
 }
 
 // NodeStatusEvent is a node's status change (NodeRuntime.Status), published
@@ -134,8 +162,18 @@ func (b *EventBus) OnFailure(fn func(NodeErrorEvent)) Subscription {
 	return subscribe(b, &b.failures, fn)
 }
 
-// PublishFailure calls the OnFailure handlers.
-func (b *EventBus) PublishFailure(evt NodeErrorEvent) { publish(&b.failures, evt) }
+// PublishFailure calls the OnFailure handlers and returns what they said
+// with NodeErrorEvent.Handle.
+func (b *EventBus) PublishFailure(evt NodeErrorEvent) Handling {
+	return publishError(&b.failures, evt)
+}
+
+func publishError(list *atomic.Pointer[[]handler[NodeErrorEvent]], evt NodeErrorEvent) Handling {
+	handling := Unhandled
+	evt.handling = &handling
+	publish(list, evt)
+	return handling
+}
 
 // Unsubscribe removes the handlers with the given subscriptions (the
 // engine does this for a node a deploy of modified nodes replaced).
@@ -155,8 +193,9 @@ func (b *EventBus) Unsubscribe(subs ...Subscription) {
 	unsubscribe(&b.failures, drop)
 }
 
-// PublishError notifies all registered error handlers.
-func (b *EventBus) PublishError(evt NodeErrorEvent) { publish(&b.errors, evt) }
+// PublishError notifies all registered error handlers, and returns what they
+// said with NodeErrorEvent.Handle.
+func (b *EventBus) PublishError(evt NodeErrorEvent) Handling { return publishError(&b.errors, evt) }
 
 // PublishStatus notifies all registered status handlers.
 func (b *EventBus) PublishStatus(evt NodeStatusEvent) { publish(&b.statuses, evt) }

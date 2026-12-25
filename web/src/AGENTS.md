@@ -157,6 +157,11 @@ pushes, once more when the push is rejected. An operation that replaced the
 drafts reloads the flows and bumps `drafts`; `FlowEditor` then leaves a flow
 that is gone.
 
+### `failedStore.ts`
+
+`useFailedStore`: `list`, `read`, `resend` and `remove` of the open flow's
+failed messages. Keeps no copy; `runtimeStore.failed` has their number.
+
 ### `pointStore.ts`
 
 Reads and writes data points and tiles over REST. It keeps nothing: values
@@ -171,7 +176,7 @@ the event binding can raise one; `ToastHost` renders them.
 ### `bindServerEvents.ts`
 
 Subscribes `wsClient` to `flow:status`, `flow:list`, `subflow:list`, `flow:delete`,
-`flow:snapshot`, `node:status`, `debug:message`, `flow:metrics` and `error`,
+`flow:snapshot`, `node:status`, `debug:message`, `flow:metrics`, `flow:failed` and `error`,
 sends `subscribe`/`unsubscribe` as `selectedFlowId` changes, re-subscribes
 after a reconnect and calls `wsClient.connect()`. Returns a teardown
 function. A new server event is handled here and nowhere else.

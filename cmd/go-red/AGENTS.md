@@ -27,6 +27,7 @@ route, payload and WebSocket message) is in `docs/PROTOCOL.md`.
 | `dashboardedit.go` | create, publish, delete, export and import dashboards; `GET /api/point-usage`; points in flow exports |
 | `dashboards.go` | REST for data points and dashboards, `handleCommand` (operates a point), `handleLive` (`GET /api/dashboards/{id}/live`): one writer goroutine per socket that takes the newest values at most five times a second |
 | `ops.go` | `handleVersion` (`GET /api/version`), `handleMetrics` (`GET /metrics`, Prometheus text format written by hand) |
+| `failed.go` | failed messages of a flow: list, read, resend, delete (`/api/flows/{id}/failed…`) |
 | `websocket/hub.go` | `Hub`, `Client`, `WebSocketMessage`, the `MessageType` constants and `AllMessageTypes`, read/write pumps, per-client subscriptions |
 | `websocket/integration.go` | `WebSocketHandler`: forwards engine events to clients, answers client queries, `FlowChanged`/`FlowDeleted` |
 | `credentials_test.go` | secrets masked in responses, absent from exports and from every file, kept across a restart |
@@ -205,7 +206,7 @@ constant because `cmd/gentypes` enumerates it by reflection):
   `flow:snapshot` (`dto.FlowSnapshot`: status, node statuses, metrics, debug
   log), the catch-up source of truth because events can be dropped under load.
 - Runtime events to subscribers (`Hub.BroadcastToFlow`): `node:status`,
-  `debug:message`, `flow:metrics`, translated from `engine.Event` values in
+  `debug:message`, `flow:metrics`, `flow:failed`, translated from `engine.Event` values in
   `onEngineEvent`.
 - Events to every client (`Hub.Broadcast`): `flow:status` (also after every
   REST change), `flow:list` (after any change), `flow:delete`.

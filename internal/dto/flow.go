@@ -78,6 +78,9 @@ type FlowConfig struct {
 	// Overflow is what happens to messages from outside while too many wait
 	// in the flow: "" (their source waits) or "drop" (they are lost).
 	Overflow string `json:"overflow,omitempty"`
+	// KeepFailed says which failed messages are stored: "" (none),
+	// "unhandled" (those no Catch node took) or "all".
+	KeepFailed string `json:"keepFailed,omitempty"`
 }
 
 // Flow is the canonical wire representation of a flow, used by every

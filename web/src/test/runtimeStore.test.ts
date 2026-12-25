@@ -13,6 +13,7 @@ function snapshot(overrides: Partial<FlowSnapshot> = {}): FlowSnapshot {
     nodeStatus: { n1: { fill: 'green', shape: 'dot', text: 'listening' } },
     metrics: { n1: { messages: 3, errors: 1, dropped: 0 } },
     debug: [message('a'), message('b')],
+    failed: 2,
     ...overrides,
   };
 }

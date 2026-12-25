@@ -39,6 +39,9 @@ type flowRuntime struct {
 	// deploy of modified nodes publishes a new map.
 	nodeSet atomic.Pointer[map[string]*nodeInstance]
 
+	// keep is def.Config.KeepFailed, which only a new runtime changes.
+	keep KeepFailed
+
 	// sched queues the messages and runs the nodes (scheduler.go).
 	sched *scheduler
 
@@ -132,7 +135,16 @@ type delivery struct {
 	// does so when it takes the message, so that a deploy that replaces the
 	// node waits for it and the message keeps its place.
 	entered bool
-	// done, if set, is told once what became of the message.
+	// receipt is set if the sender wants to know what becomes of the message.
+	receipt *receipt
+}
+
+// receipt is what the sender of a tracked message asked for, see
+// nodeInstance.sendTracked.
+type receipt struct {
+	// onFailure is what the sender does if the message fails.
+	onFailure registry.Handling
+	// done is told once what became of the message.
 	done func(error)
 }
 
@@ -140,8 +152,8 @@ type delivery struct {
 var errLost = errors.New("the message was lost: the flow is full, or the node was stopped or removed")
 
 func (d delivery) lost() {
-	if d.done != nil {
-		d.done(errLost)
+	if d.receipt != nil {
+		d.receipt.done(errLost)
 	}
 }
 
@@ -172,6 +184,7 @@ func (e *FlowEngine) newFlowRuntime(def *Flow, subflows map[string]*Subflow) (*f
 		id:       def.ID,
 		def:      def,
 		subflows: subflows,
+		keep:     def.Config.KeepFailed,
 	}
 	fr.sched = newScheduler(e.config.MessageBufferSize, e.inflightLimit(def), def.Config.Overflow == OverflowDrop, e.config.DefaultTimeout, fr.execute)
 	fr.ctx, fr.cancel = context.WithCancel(e.ctx)
@@ -299,12 +312,13 @@ func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, builtin
 				return storage.Open(scope, "")
 			}
 		},
-		Env:         withBuiltins(builtins, sc.nodeEnv(inst.local)),
-		Events:      sc.events,
-		Send:        inst.send,
-		SendWait:    inst.sendWait,
-		SendTracked: inst.sendTracked,
-		Wired:       func(port int) bool { return len(inst.targets(port, registry.Msg{})) > 0 },
+		Env:            withBuiltins(builtins, sc.nodeEnv(inst.local)),
+		Events:         sc.events,
+		Send:           inst.send,
+		SendWait:       inst.sendWait,
+		SendTracked:    inst.sendTracked,
+		ForwardTracked: inst.forwardTracked,
+		Wired:          func(port int) bool { return len(inst.targets(port, registry.Msg{})) > 0 },
 		Queue: func() (registry.Queue, error) {
 			if e.config.Queues == nil {
 				return nil, registry.ErrNoQueues
@@ -329,10 +343,10 @@ func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, builtin
 		Points:  e.config.Points,
 		Notices: e.config.Notices,
 		Error: func(err error, msg registry.Msg) {
-			if msg != nil && sc.wantsErrors() {
+			if msg != nil && (fr.keep != KeepFailedOff || sc.wantsErrors()) {
 				msg = registry.CloneMsg(msg)
 			}
-			fr.fail(inst, msg, err)
+			fr.fail(inst, msg, err, registry.Unhandled)
 		},
 	})
 }
@@ -372,7 +386,7 @@ func (inst *nodeInstance) sendWait(ctx context.Context, port int, msg registry.M
 // sendTracked is sendWait for a message its sender keeps until it is handled
 // (registry.NodeRuntime.SendTracked): done is told once, when every node it
 // went to is through with it. A message that is not sent is not lost.
-func (inst *nodeInstance) sendTracked(ctx context.Context, port int, msg registry.Msg, done func(error)) error {
+func (inst *nodeInstance) sendTracked(ctx context.Context, port int, msg registry.Msg, onFailure registry.Handling, done func(error)) error {
 	targets := inst.targets(port, msg)
 	if len(targets) == 0 {
 		return registry.ErrNotWired
@@ -380,9 +394,27 @@ func (inst *nodeInstance) sendTracked(ctx context.Context, port int, msg registr
 	if err := inst.fr.sched.reserve(ctx, inst.ctx); err != nil {
 		return err
 	}
-	if len(targets) > 1 {
+	inst.route(targets, msg, true, newReceipt(len(targets), onFailure, done))
+	return nil
+}
+
+// forwardTracked is sendTracked without waiting, for a message from inside
+// the flow (registry.NodeRuntime.ForwardTracked).
+func (inst *nodeInstance) forwardTracked(port int, msg registry.Msg, onFailure registry.Handling, done func(error)) error {
+	targets := inst.targets(port, msg)
+	if len(targets) == 0 {
+		return registry.ErrNotWired
+	}
+	inst.route(targets, msg, false, newReceipt(len(targets), onFailure, done))
+	return nil
+}
+
+// newReceipt returns the receipt for each of the given number of targets;
+// done is told once, when all are through.
+func newReceipt(targets int, onFailure registry.Handling, done func(error)) *receipt {
+	if targets > 1 {
 		var mu sync.Mutex
-		left, first, all := len(targets), error(nil), done
+		left, first, all := targets, error(nil), done
 		done = func(err error) {
 			mu.Lock()
 			if left--; first == nil {
@@ -395,8 +427,7 @@ func (inst *nodeInstance) sendTracked(ctx context.Context, port int, msg registr
 			}
 		}
 	}
-	inst.route(targets, msg, true, done)
-	return nil
+	return &receipt{onFailure, done}
 }
 
 // targets returns the instances wired to one of inst's output ports.
@@ -409,8 +440,8 @@ func (inst *nodeInstance) targets(port int, msg registry.Msg) []*nodeInstance {
 }
 
 // route queues msg for every target. With reserved set the scheduler holds
-// room for the first one. done, if set, is told for each target.
-func (inst *nodeInstance) route(targets []*nodeInstance, msg registry.Msg, reserved bool, done func(error)) {
+// room for the first one. The receipt, if set, is for each target.
+func (inst *nodeInstance) route(targets []*nodeInstance, msg registry.Msg, reserved bool, r *receipt) {
 	if len(targets) == 0 {
 		return
 	}
@@ -418,7 +449,7 @@ func (inst *nodeInstance) route(targets []*nodeInstance, msg registry.Msg, reser
 		msg["_msgid"] = newMsgID()
 	}
 	enqueue := func(i int, m registry.Msg) {
-		inst.fr.enqueue(delivery{target: targets[i], msg: m, done: done}, reserved && i == 0)
+		inst.fr.enqueue(delivery{target: targets[i], msg: m, receipt: r}, reserved && i == 0)
 	}
 	if len(targets) == 1 {
 		enqueue(0, msg)
@@ -602,18 +633,19 @@ func (fr *flowRuntime) execute(d delivery, t *turn) (held bool) {
 	}
 	inst.messages.Add(1)
 
-	// Completion handlers (Catch, Complete) get the message as it arrived.
+	// Completion handlers (Catch, Complete) and the flow's failed messages get
+	// the message as it arrived.
 	// The node owns msg and may change or send it, so they get a copy, made
-	// only when someone listens.
+	// only when someone wants it.
 	var snapshot registry.Msg
-	if inst.sc.wantsErrors() || inst.sc.events.HasCompleteHandlers() {
+	if fr.keep != KeepFailedOff || inst.sc.wantsErrors() || inst.sc.events.HasCompleteHandlers() {
 		snapshot = registry.CloneMsg(msg)
 	}
 
 	// A strict order lasts until the message is complete; otherwise a node
 	// that waits for something may let the next message start.
 	strict := t != nil && inst.processing != ProcessingAuto
-	c := &completion{fr: fr, inst: inst, msg: snapshot, done: d.done}
+	c := &completion{fr: fr, inst: inst, msg: snapshot, receipt: d.receipt}
 	var allowNext func()
 	if strict {
 		c.turn = t
@@ -672,8 +704,7 @@ type completion struct {
 	turn     *turn // ends with the completion; nil if it does not wait for it
 	deferred atomic.Bool
 	once     sync.Once
-	// done is delivery.done.
-	done func(error)
+	receipt  *receipt
 }
 
 func (c *completion) deferCompletion() func(error) {
@@ -684,11 +715,13 @@ func (c *completion) deferCompletion() func(error) {
 func (c *completion) finish(err error) {
 	c.once.Do(func() {
 		defer c.fr.sched.endTurn(c.turn)
-		if c.done != nil {
-			defer c.done(err)
+		onFailure := registry.Unhandled
+		if c.receipt != nil {
+			onFailure = c.receipt.onFailure
+			defer c.receipt.done(err)
 		}
 		if err != nil {
-			c.fr.fail(c.inst, c.msg, err)
+			c.fr.fail(c.inst, c.msg, err, onFailure)
 			return
 		}
 		c.inst.sc.events.PublishComplete(registry.NodeCompleteEvent{
@@ -702,8 +735,9 @@ func (c *completion) finish(err error) {
 }
 
 // fail records a failed message: counter, log, debug entry, Catch nodes
-// (of the node's scope, or escalated, see scope.publishError).
-func (fr *flowRuntime) fail(inst *nodeInstance, msg registry.Msg, err error) {
+// (of the node's scope, or escalated, see scope.publishError), and the
+// flow's failed messages (failed.go). handling is what the sender does.
+func (fr *flowRuntime) fail(inst *nodeInstance, msg registry.Msg, err error, handling registry.Handling) {
 	inst.errors.Add(1)
 	slog.Warn("node execution failed", "flow", fr.id, "node", inst.id, "type", inst.typ, "err", err)
 	fr.engine.recordDebug(DebugEvent{
@@ -722,8 +756,11 @@ func (fr *flowRuntime) fail(inst *nodeInstance, msg registry.Msg, err error) {
 		Msg:       msg,
 		Timestamp: time.Now().UTC(),
 	}
-	inst.sc.events.PublishFailure(evt)
-	inst.sc.publishError(evt)
+	handling = max(handling, inst.sc.events.PublishFailure(evt))
+	if handling != registry.Quiet {
+		handling = max(handling, inst.sc.publishError(evt))
+	}
+	fr.keepFailed(inst, msg, err, handling)
 }
 
 // stop cancels the runtime, discards the messages that did not start yet,
@@ -761,7 +798,7 @@ func (fr *flowRuntime) discardQueuedFor(inst *nodeInstance, reason string) {
 	fr.lose(inst, len(gone))
 	fr.showLoss(inst, uint64(len(gone)), reason)
 	for _, l := range gone {
-		delivery{done: l.done}.lost()
+		delivery{receipt: l.receipt}.lost()
 	}
 }
 

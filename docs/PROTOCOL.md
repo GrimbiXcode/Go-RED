@@ -55,6 +55,11 @@ the server log).
 | `POST /api/flows/{id}/nodes/{node}/shared` | – | `MoveConfigNodeResponse {flow, shared}` | makes a config node of the flow a shared one, see [Shared config nodes](#shared-config-nodes); `422` for a node of another kind, `409` if a different shared node has its ID |
 | `DELETE /api/flows/{id}/nodes/{node}/shared` | – | `MoveConfigNodeResponse {flow, shared}` | gives a shared config node to this flow alone; `409` while anything else uses it |
 | `GET /api/flows/{id}/deployed` | – | `DeployedFlow` | the definition a running flow was deployed with, to compare it with the draft. Secrets are masked, so `changedSecrets` lists per node the secret properties that differ; `changedSubflows` are subflows edited since. `409` when the flow does not run |
+| `GET /api/flows/{id}/failed` | – | `FailedMessages {total, messages}` | the [failed messages](#failed-messages) the flow keeps, newest first, without their content. `?limit=` (50, at most 200) and `?before=<id>` page through them |
+| `GET /api/flows/{id}/failed/{message}` | – | `FailedMessage` | one of them with its content in `msg` |
+| `POST /api/flows/{id}/failed/{message}/resend` | – | `ResendResult {sent, left}`, `202` | hands it to its node again. `404` if the message or its node is gone, `409` if the flow does not run or the message is under way already, `503` if the flow is full |
+| `POST /api/flows/{id}/failed/resend` | – | `ResendResult {sent, left}`, `202` | all of them, oldest first; `left` were not sent because their node is gone or the flow is full. Rate limited |
+| `DELETE /api/flows/{id}/failed/{message}`, `DELETE /api/flows/{id}/failed` | – | `204` | deletes one, or all |
 | `GET /api/nodes/inject/schedule` | – | `ScheduleResponse` | the next five times an inject node fires. The query holds its schedule properties (`repeat`, `at`, `days`, `crontab`, `betweenEvery`, `betweenStart`, `betweenEnd`); times are RFC 3339 in the server's time zone. An invalid schedule answers `200` with `error` |
 | `GET /api/project` | – | `ProjectStatus` | branch, unsaved changes, branches, remote repository. See [Project](#project) |
 | `GET /api/project/versions?after=&head=&file=` | – | `ProjectVersion[]` | saved versions, newest first, 50 at a time; `after` is the hash to continue behind, `head` the version to start at (another branch), `file` (`flows/<id>.json`) leaves only those that changed it |
@@ -102,7 +107,10 @@ the server log).
 of the flow run at the same time; `0` (the default) means the server-wide
 `-max-inflight` value. `Flow.config.overflow` says what happens to messages
 from outside while `-max-messages` messages wait in the flow: absent, their
-source waits; `drop`, they are lost and counted. `Flow.order` (also on `FlowSummary`) is the tab position;
+source waits; `drop`, they are lost and counted. `Flow.config.keepFailed` says
+which [failed messages](#failed-messages) are stored: absent, none;
+`unhandled`, those no Catch node took; `all`. All three take effect with the
+next deploy. `Flow.order` (also on `FlowSummary`) is the tab position;
 `GET /api/flows` is sorted by it (then by `createdAt`), a new flow gets
 `max + 1`, and the editor writes new positions with `PUT {order}` when tabs
 are dragged. It is omitted while it is `0` (flows persisted before it
@@ -725,6 +733,7 @@ over the limit the answer is `429` with `Retry-After: 1`.
 | `gored_messages_dropped_total` | – | all lost messages since the server started, also those discarded when a flow stopped |
 | `gored_queue_messages`, `gored_queue_bytes` | `flow`, `node` | what waits on disk in a running `queue` node |
 | `gored_queue_oldest_timestamp_seconds` | `flow`, `node` | when the oldest of these messages came, in seconds since the epoch; absent for an empty queue |
+| `gored_failed_messages` | `flow` | failed messages that wait for somebody, for flows that keep them |
 | `gored_http_requests_refused_total` | `flow`, `node`, `type`, `reason` | requests refused before they reached a flow |
 | `gored_certificate_expiry_timestamp_seconds` | `flow`, `node`, `kind` (`certificate`, `ca`, `server`) | when the certificates of a running `tls-config` and of the editor's own HTTPS (`server`, without a flow) end, in seconds since the epoch; alert on `… - time() < 14 * 86400` |
 | `gored_ready` | – | what `/api/ready` answers, 1 or 0 |
@@ -792,7 +801,7 @@ context to the flow with most of the tab's nodes (from the installation's
 (also the nodes inside subflow instances) is listed as skipped.
 
 Flows are persisted one file per flow under `<dataDir>/flows/<id>.json`:
-the flow's JSON object plus a top-level `schemaVersion` (currently 8; files
+the flow's JSON object plus a top-level `schemaVersion` (currently 9; files
 without it count as version 1 and are migrated on load). Version 8 let
 `websocket out` choose who gets a message; the migration writes `to: "all"`,
 what such nodes did before. Version 6 moved
@@ -962,10 +971,11 @@ was away.
 
 | `type` | `data` | When |
 |---|---|---|
-| `flow:snapshot` | `FlowSnapshot {flowId, status, nodeStatus, metrics, debug}` | answer to `subscribe`: the latest `NodeStatus` per node, the counters per node and the debug history the server still has |
+| `flow:snapshot` | `FlowSnapshot {flowId, status, nodeStatus, metrics, debug, failed}` | answer to `subscribe`: the latest `NodeStatus` per node, the counters per node, the debug history the server still has and the number of failed messages |
 | `node:status` | `NodeStatusEvent {flowId, nodeId, status: NodeStatus}` | whenever a node reports its status (see below) |
 | `debug:message` | `DebugMessage {id, flowId, nodeId, nodeName?, nodeType?, level, topic?, payload, timestamp}` | every message a Debug node receives (`level: "debug"`) and every node execution error (`level: "error"`, `payload` is the error text). The server keeps the last 200 entries per flow and sends them in the snapshot; the browser keeps 500. |
 | `flow:metrics` | `FlowMetricsEvent {flowId, nodes: {nodeId: {messages, errors, dropped}}, timestamp}` | once per second while the flow runs, whenever a counter changed. Counters start at zero on every deploy. |
+| `flow:failed` | `FlowFailedEvent {flowId, total}` | when the [failed messages](#failed-messages) of the flow changed, twice a second at most; also when the number is the same as before |
 
 When `flow:status` says a flow is no longer `running`, the client drops the
 flow's node status and counters; the debug history stays until the user
@@ -1280,6 +1290,31 @@ as lost. `msg.reset = true` empties the queue.
 - A queue belongs to its flow and node ID. After a deploy without the node its
   messages stay for seven days. Undeploying a flow keeps them.
 - A damaged file is moved to `quarantine/`, and the queues start empty.
+
+## Failed messages
+
+With `Flow.config.keepFailed` the server stores the messages on which nodes of
+the flow fail, as they arrived there, in `<dataDir>/queues.db` (readable, not
+encrypted, like those of a `queue`). They stay until somebody sends them again
+or deletes them: also when the flow is changed, stopped or no longer keeps
+new ones. After the flow is deleted they are there for seven more days, in
+case it comes back.
+
+- A failure is an error a node returned or reported together with a message.
+  Messages that were lost (a full flow, waiting when it stopped) are not
+  failures; they are only counted. What a node was working on when the flow
+  stopped has failed, if the node gave up because of that.
+- What a `queue` node sends again is not stored, only what it gives up, if its
+  second output is not wired and a node failed on the last attempt.
+- Sent again, a message goes to the node that failed, whose current settings
+  count. It is deleted when that node is through with it. If the node fails
+  again, the message stays with the new error, and `resent` counts it.
+- `leftOut` names properties that cannot be stored, such as the open request
+  of `http in`. An answer to that request is not possible any more.
+- In `msg` of a single message buffers are `{type: "Buffer", length, base64}`,
+  and numbers JSON does not have are text (`"NaN"`, `"+Inf"`).
+- A flow keeps about 1000 messages and 32 MB; beyond that the oldest are
+  deleted. A message over 8 MB is not kept. Both are logged.
 
 ## Modbus
 

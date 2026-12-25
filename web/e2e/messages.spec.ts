@@ -45,6 +45,42 @@ test.describe('messages and custom tiles', () => {
     await expect(page.getByTestId('notice')).toHaveCount(0);
   });
 
+  test('a failed message is kept, shown and sent again', async ({ page, request }) => {
+    const nodes = (code: string) => ({
+      go: node('go', 'inject', { injectOnce: true, payload: { payload: 21 } }),
+      check: node('check', 'function', { code }),
+      tell: node('tell', 'notify', { title: 'Done', level: 'info', seconds: 0 }),
+    });
+    const connections = [wire('1', 'go', 'output', 'check'), wire('2', 'check', '0', 'tell')];
+    const deploy = async (code: string) => {
+      expect((await request.put(`/api/flows/${FLOW}`, { data: { nodes: nodes(code), connections } })).ok()).toBeTruthy();
+      expect((await request.post(`/api/flows/${FLOW}/deploy?mode=nodes`)).ok()).toBeTruthy();
+    };
+    expect((await request.put(`/api/flows/${FLOW}`, { data: { nodes: nodes('return msg;'), connections } })).ok()).toBeTruthy();
+    await page.goto(`/flow/${FLOW}`);
+    await page.getByTestId('sidebar-tab-failed').click();
+    await page.getByRole('button', { name: 'Keep them' }).click();
+    await expect(page.getByText('Takes effect when you deploy the flow.')).toBeVisible();
+    await expect.poll(async () => (await (await request.get(`/api/flows/${FLOW}`)).json()).config.keepFailed).toBe('unhandled');
+
+    await deploy("throw new Error('out of order');");
+    const row = page.getByTestId('failed-message');
+    await expect(row.getByTestId('failed-error')).toContainText('out of order');
+    await expect(page.getByTestId('sidebar-badge-failed')).toHaveText('1');
+    await row.getByRole('button', { name: 'Show the message' }).click();
+    await expect(row.getByTestId('failed-content')).toContainText('payload');
+    await row.getByRole('button', { name: 'Send again' }).click();
+    await expect(row).toContainText('sent again 1 time');
+
+    const fixed = nodes('return msg;');
+    fixed.go.config = { payload: { payload: 21 } };
+    expect((await request.put(`/api/flows/${FLOW}`, { data: { nodes: fixed, connections } })).ok()).toBeTruthy();
+    expect((await request.post(`/api/flows/${FLOW}/deploy`)).ok()).toBeTruthy();
+    await page.getByRole('button', { name: 'Send all again' }).click();
+    await expect(page.getByText('No failed messages')).toBeVisible();
+    await expect(page.getByTestId('sidebar-badge-failed')).toHaveCount(0);
+  });
+
   test('an alarm is acknowledged on one page and stays until it is over', async ({ page, context, request }) => {
     const nodes = {
       hot: node('hot', 'inject', { injectOnce: true, payload: { payload: 95 } }),

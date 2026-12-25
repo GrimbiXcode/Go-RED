@@ -26,7 +26,8 @@ internal/state/        data directory layout, flow store (schemaVersion, backups
 internal/points/       data points: named values flows write and dashboards show
 internal/timeline/     history of the data points and log of commands (SQLite)
 internal/adminauth/    permissions, users, sessions, paired devices
-internal/queue/        messages of queue nodes on disk (SQLite)
+internal/queue/        messages of queue nodes and failed messages on disk (SQLite)
+internal/msgcodec/     messages as JSON and back, with buffers, times and large integers
 internal/modbus/       Modbus client (TCP, RTU) and the types of values; modbustest/ = a device for tests
 internal/sqldb/        SQL of PostgreSQL, MySQL, SQL Server and SQLite: parameters, values, inserting rows
 internal/notices/      notices and questions of flows, shown by the dashboards (memory only)

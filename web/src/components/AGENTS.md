@@ -21,6 +21,7 @@ path. Components export only named symbols (no default exports).
 | `ConfigNodesPanel.tsx` | The Config nodes tab: every config node with its usage; opens it, searches its users, deletes unused ones of the open flow. Those of all flows come first; they are added, deployed and deleted here (`sharedStore`). |
 | `SharedNodeTray.tsx` | `NodeEditTray` for a config node of all flows (`editorStore.sharedConfigId`): stays open until it is saved, asks before it replaces somebody else's change. |
 | `PointsPanel.tsx` | The Data points tab: every data point with its value (read every 3 s while the tab is open) and the nodes and dashboards that use it; edits the settings in a tray, deletes after a question. |
+| `FailedPanel.tsx` | The Failed messages tab: what nodes of the open flow failed on and the server keeps (`failedStore`); shows the content, sends again, deletes. Read again on `flow:failed`; the tab shows the number (`runtimeStore.failed`). |
 | `EmptyStates.tsx` | `NoFlowsState` (create or import) and the empty-flow illustration. |
 | `ToastNotification.tsx` | `ToastHost` renders `notificationStore` toasts at the bottom center, with their links (`toast-link`) and actions (`toast-action`). |
 | `SignIn.tsx` | What pages mount for a missing login: `SetupDialog` while the server is locked without users (`GET /auth/setup`), else `TokenPrompt`. |

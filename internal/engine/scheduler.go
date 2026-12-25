@@ -72,10 +72,10 @@ type lane struct {
 }
 
 // letter is a waiting message and whom to tell what became of it (nil:
-// nobody), see nodeInstance.sendTracked.
+// nobody).
 type letter struct {
-	msg  registry.Msg
-	done func(error)
+	msg     registry.Msg
+	receipt *receipt
 }
 
 // turn is a message's right to be the only one of its lane.
@@ -193,7 +193,7 @@ func (s *scheduler) pushLocked(d delivery) {
 	s.queued++
 	d.target.queued++
 	if d.target.held {
-		d.target.backlog = append(d.target.backlog, letter{d.msg, d.done})
+		d.target.backlog = append(d.target.backlog, letter{d.msg, d.receipt})
 		return
 	}
 	l := d.target.laneFor(d.msg)
@@ -201,7 +201,7 @@ func (s *scheduler) pushLocked(d delivery) {
 		s.readyLocked(task{delivery: d})
 		return
 	}
-	l.queue.push(letter{d.msg, d.done})
+	l.queue.push(letter{d.msg, d.receipt})
 	if !l.busy {
 		l.busy = true
 		s.readyLocked(task{lane: l})
@@ -241,7 +241,7 @@ func (s *scheduler) work() {
 		d, current := t.delivery, (*turn)(nil)
 		if t.lane != nil {
 			next := t.lane.queue.pop()
-			d = delivery{target: t.lane.inst, msg: next.msg, done: next.done}
+			d = delivery{target: t.lane.inst, msg: next.msg, receipt: next.receipt}
 			current = &turn{lane: t.lane}
 		}
 		s.queued--
@@ -310,7 +310,7 @@ func (s *scheduler) stop() {
 	s.stopped = true
 	for s.ready.len() > 0 { // discard finds the rest in the lanes
 		if t := s.ready.pop(); t.lane == nil {
-			t.target.backlog = append(t.target.backlog, letter{t.msg, t.done})
+			t.target.backlog = append(t.target.backlog, letter{t.msg, t.receipt})
 		}
 	}
 	s.ready, s.waiting = fifo[task]{}, fifo[*waiter]{}
@@ -349,7 +349,7 @@ func (s *scheduler) drainLocked(inst *nodeInstance) []letter {
 		t := s.ready.pop()
 		switch {
 		case t.lane == nil && t.target == inst:
-			out = append(out, letter{t.msg, t.done})
+			out = append(out, letter{t.msg, t.receipt})
 		case t.lane != nil && t.lane.inst == inst:
 			t.lane.busy = false
 		default:
@@ -407,7 +407,7 @@ func (s *scheduler) release(inst *nodeInstance) {
 		return
 	}
 	for _, l := range backlog {
-		s.pushLocked(delivery{target: inst, msg: l.msg, done: l.done})
+		s.pushLocked(delivery{target: inst, msg: l.msg, receipt: l.receipt})
 	}
 }
 
@@ -424,10 +424,10 @@ func (s *scheduler) giveBack(d delivery) bool {
 		return false
 	}
 	if !inst.held {
-		s.pushLocked(delivery{target: inst, msg: d.msg, done: d.done})
+		s.pushLocked(delivery{target: inst, msg: d.msg, receipt: d.receipt})
 		return true
 	}
-	inst.backlog = append([]letter{{d.msg, d.done}}, inst.backlog...) // it was first
+	inst.backlog = append([]letter{{d.msg, d.receipt}}, inst.backlog...) // it was first
 	inst.queued++
 	s.queued++
 	return true

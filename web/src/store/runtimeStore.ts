@@ -11,6 +11,8 @@ interface RuntimeState {
   metrics: Record<string, Record<string, NodeMetrics>>;
   /** Debug sidebar entries per flow, oldest first. */
   debug: Record<string, DebugMessage[]>;
+  /** How many failed messages each flow keeps. A new object each time something about them changed. */
+  failed: Record<string, { total: number }>;
   /** Flows this client is subscribed to (runtime events arrive for these). */
   subscribed: Record<string, boolean>;
 
@@ -18,6 +20,7 @@ interface RuntimeState {
   applyNodeStatus: (flowId: string, nodeId: string, status: NodeStatus) => void;
   applyDebugMessage: (message: DebugMessage) => void;
   applyMetrics: (flowId: string, nodes: Record<string, NodeMetrics>) => void;
+  applyFailed: (flowId: string, total: number) => void;
   /** A flow that stopped (or failed to start) has no live node state. */
   applyFlowStatus: (flowId: string, status: FlowStatus) => void;
   clearDebug: (flowId: string) => void;
@@ -39,6 +42,7 @@ export const useRuntimeStore = create<RuntimeState>((set) => ({
   nodeStatus: {},
   metrics: {},
   debug: {},
+  failed: {},
   subscribed: {},
 
   applySnapshot: (snapshot) =>
@@ -46,6 +50,7 @@ export const useRuntimeStore = create<RuntimeState>((set) => ({
       nodeStatus: { ...state.nodeStatus, [snapshot.flowId]: snapshot.nodeStatus || {} },
       metrics: { ...state.metrics, [snapshot.flowId]: snapshot.metrics || {} },
       debug: { ...state.debug, [snapshot.flowId]: (snapshot.debug || []).slice(-DEBUG_LIMIT) },
+      failed: { ...state.failed, [snapshot.flowId]: { total: snapshot.failed || 0 } },
     })),
 
   applyNodeStatus: (flowId, nodeId, status) =>
@@ -67,6 +72,8 @@ export const useRuntimeStore = create<RuntimeState>((set) => ({
   applyMetrics: (flowId, nodes) =>
     set((state) => ({ metrics: { ...state.metrics, [flowId]: nodes || {} } })),
 
+  applyFailed: (flowId, total) => set((state) => ({ failed: { ...state.failed, [flowId]: { total } } })),
+
   applyFlowStatus: (flowId, status) =>
     set((state) => {
       if (status === 'running') return state;
@@ -83,6 +90,7 @@ export const useRuntimeStore = create<RuntimeState>((set) => ({
       nodeStatus: withoutKey(state.nodeStatus, flowId),
       metrics: withoutKey(state.metrics, flowId),
       debug: withoutKey(state.debug, flowId),
+      failed: withoutKey(state.failed, flowId),
       subscribed: withoutKey(state.subscribed, flowId),
     })),
 

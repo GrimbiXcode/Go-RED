@@ -55,7 +55,7 @@ laufenden Server geprüft.
 | F7 ✔ | **Sicher ab Werk** | Erledigt: ohne Zugangsschutz nur auf diesem Computer erreichbar; im Netz gesperrt, bis der erste Benutzer mit einem Code aus dem Log angelegt ist; HTTPS am Editor-Port mit eigenem oder selbst erzeugtem Zertifikat | Offen: weitere Benutzer im Editor verwalten, Zertifikate automatisch holen (ACME) | P0 | M |
 | F8 ✔ | **Globale Config-Nodes** | Erledigt: Ein Config-Node gehört wahlweise einem Flow oder allen. Gemeinsame bestehen einmal (eine Verbindung, ein Port), zeigen ihre Verwendung und starten bei einer Änderung nur die Nodes neu, die sie benutzen. Der Import aus Node-RED legt Config-Nodes ohne Tab gemeinsam an | Offen: eine gemeinsame WebSocket-Verbindung wartet, solange einer ihrer Flows voll ist; eine gemeinsame SQLite-Datenbank ist eine einzige Verbindung, auch für Transaktionen | P0 | L |
 | F9 ✔ | **Persistenter Kontext** | Benannte Speicher (`memory`, `localfilesystem`), Kontext überlebt Redeploy und Neustart | Später extern, siehe M15 | – | – |
-| F10 | **Wiederholung und Fehlerablage** | Fehler erreichen `catch`, werden aber nicht aufgehoben oder wiederholt | Fehlerablage (Dead Letter) mit Ansehen und erneut Senden, Wiederholung je Flow | P1 | M |
+| F10 ✔ | **Wiederholung und Fehlerablage** | Erledigt: Ein Flow hebt auf Wunsch fehlgeschlagene Nachrichten auf der Platte auf (alle oder die ohne `catch`); im Editor ansehen, erneut senden, löschen; Zahl in `/metrics`. Wiederholung mit `queue` (Z1), je Nachricht mit Z3 | Offen: Verschlüsselung, Aufbewahrungsfrist | P1 | M |
 | F11 | **Binärdaten als eigener Typ** | Je nach Node Base64-Text oder Go-String | `[]byte` durchgängig, in Debug und JSON eindeutig dargestellt. Voraussetzung für G1, G4 und G5 | P1 | M |
 | F12 ✔ | **Subflows, `link call`, Links über Flows** | Subflows mit Parametern, Gruppen, `link call`, Links zwischen Flows | – | – | – |
 | F13 ◐ | **Benutzer, Rollen, OIDC** | Benutzer mit Passwort; Rechte: alles, nur lesen, einzelne Dashboards ansehen oder bedienen; gekoppelte Geräte | OIDC (offener Pull Request #8) und darüber MFA; Rollen entwickeln und freigeben; Rechte je Flow-Gruppe | P1 | M |
@@ -298,7 +298,7 @@ schon genannt:
 |---|---|---|
 | **1 – Verlässlich** ✔ | F1, F3, F4, F6, F7 und das `join`-Zeitlimit sind erledigt | Hängender Code blockiert nichts dauerhaft; Lasttest ohne unbemerkten Verlust und in Reihenfolge; ohne Zugangsschutz ist der Server nur lokal erreichbar |
 | **2 – Absicherbar** ✔ | F8, H1–H3, H5, H6, H10 und D4 (TLS) sind erledigt | Die vier Endpunkte aus 3.2 laufen in einer Instanz; ein Flow kann die Mindestregel nicht umgehen |
-| **3 – Erste Industrieversion** | Erledigt: Z1, Z5, G1, D1, A1, A4, A7, B3, B4. Offen: F10, F11, F15, Reste von F2 und F5, Z2, Z3, Z7, G5, D2, D4 (Rest), H4, H7, A2, B1, dazu P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
+| **3 – Erste Industrieversion** | Erledigt: F10, Z1, Z5, G1, D1, A1, A4, A7, B3, B4. Offen: F11, F15, Reste von F2 und F5, Z2, Z3, Z7, G5, D2, D4 (Rest), H4, H7, A2, B1, dazu P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
 | **4 – Firmentauglich** | F13, F14, M1–M3, M10, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
 | **5 – Flotte** | M5–M7, M12, M13, übrige P2 | 50 Edge-Instanzen gestaffelt aktualisiert, eine absichtlich fehlerhafte Version rollt zurück |
 

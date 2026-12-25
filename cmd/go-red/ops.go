@@ -152,6 +152,12 @@ func (s *server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	failed := s.engine.FailedCounts()
+	header("gored_failed_messages", "Failed messages that wait for somebody, per flow that keeps them.", "gauge")
+	for _, id := range slices.Sorted(maps.Keys(failed)) {
+		fmt.Fprintf(&b, "gored_failed_messages{flow=%s} %d\n", quoteLabel(id), failed[id])
+	}
+
 	header("gored_http_requests_refused_total", "Requests refused before they reached a flow, per endpoint and reason.", "counter")
 	for _, r := range httpserver.RefusedRequests() {
 		fmt.Fprintf(&b, "gored_http_requests_refused_total{flow=%s,node=%s,type=%s,reason=%s} %d\n", quoteLabel(r.FlowID), quoteLabel(r.NodeID), quoteLabel(r.NodeType), quoteLabel(string(r.Reason)), r.Count)

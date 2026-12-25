@@ -596,6 +596,12 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	handle("GET /api/search", s.handleSearch)
 	handle("GET /api/config-nodes", s.handleGetConfigNodes)
 	handle("GET /api/flows/{id}/deployed", s.handleGetDeployed)
+	handle("GET /api/flows/{id}/failed", s.handleListFailed)
+	handle("DELETE /api/flows/{id}/failed", s.handleDeleteAllFailed)
+	handle("POST /api/flows/{id}/failed/resend", limiter.limit(s.handleResendAllFailed))
+	handle("GET /api/flows/{id}/failed/{message}", s.handleGetFailed)
+	handle("DELETE /api/flows/{id}/failed/{message}", s.handleDeleteFailed)
+	handle("POST /api/flows/{id}/failed/{message}/resend", s.handleResendFailed)
 	handle("GET /api/nodes/inject/schedule", s.handleInjectSchedule)
 	handle("GET /api/project", s.handleProjectStatus)
 	handle("POST /api/project/branches", s.handleCreateBranch)
@@ -807,19 +813,22 @@ func writeError(w http.ResponseWriter, status int, message string) {
 func statusForError(err error) int {
 	switch {
 	case errors.Is(err, engine.ErrFlowNotFound), errors.Is(err, engine.ErrSubflowNotFound),
-		errors.Is(err, engine.ErrNodeNotFound):
+		errors.Is(err, engine.ErrNodeNotFound), errors.Is(err, engine.ErrNoFailedMessage):
 		return http.StatusNotFound
 	case errors.Is(err, engine.ErrFlowExists), errors.Is(err, engine.ErrSubflowExists),
 		errors.Is(err, engine.ErrSubflowInUse):
 		return http.StatusConflict
 	case errors.Is(err, engine.ErrFlowNotDeployed), errors.Is(err, engine.ErrConflict),
-		errors.Is(err, engine.ErrNodeInUse), errors.Is(err, engine.ErrNodeExists):
+		errors.Is(err, engine.ErrNodeInUse), errors.Is(err, engine.ErrNodeExists),
+		errors.Is(err, engine.ErrFailedUnderWay):
 		return http.StatusConflict
 	case errors.Is(err, engine.ErrInvalidFlowID), errors.Is(err, engine.ErrUnknownContextStore):
 		return http.StatusBadRequest
 	case errors.Is(err, engine.ErrInvalidFlow), errors.Is(err, engine.ErrNodeInit),
 		errors.Is(err, engine.ErrInvalidSubflow):
 		return http.StatusUnprocessableEntity
+	case errors.Is(err, registry.ErrFlowFull), errors.Is(err, registry.ErrNoQueues):
+		return http.StatusServiceUnavailable
 	default:
 		return http.StatusInternalServerError
 	}

@@ -34,7 +34,9 @@ const schemaVersionKey = "schemaVersion"
 //	   the bump keeps older builds from dropping these settings
 //	8  websocket out chooses who gets a message; before, everybody did (see
 //	   migrateV7)
-var currentSchemaVersion = 8
+//	9  flows may set config.keepFailed; the step is empty, for the same reason
+//	   as 7
+var currentSchemaVersion = 9
 
 // migrations maps a schema version v to the function that upgrades a raw
 // flow object (the decoded JSON, mutated in place) from v to v+1. Loading a
@@ -49,6 +51,7 @@ var migrations = map[int]func(map[string]any) error{
 	5: migrateV5,
 	6: migrateV6,
 	7: migrateV7,
+	8: migrateV8,
 }
 
 // migrateV1 upgrades a version 1 flow to version 2. Version 1 files carry
@@ -126,6 +129,9 @@ func migrateV4(map[string]any) error { return nil }
 // migrateV6 upgrades a version 6 file to version 7: files without the new
 // settings are valid as they are and mean the defaults.
 func migrateV6(map[string]any) error { return nil }
+
+// migrateV8 upgrades a version 8 file to version 9, which only adds a setting.
+func migrateV8(map[string]any) error { return nil }
 
 // migrateV7 upgrades a version 7 flow or subflow to version 8. websocket out
 // used to send to every client and now answers the sender by default, so the

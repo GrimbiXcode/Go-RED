@@ -233,3 +233,20 @@ func BenchmarkPut(b *testing.B) {
 	}
 	wg.Wait()
 }
+
+func TestQueue_LastReadsBackwards(t *testing.T) {
+	q := queue(t, start(t, dir(t)), "f//failed")
+	for _, text := range []string{"1", "2", "3"} {
+		// Without waiting for each: Sync does.
+		require.NoError(t, q.Put(context.Background(), []byte(text), func(error) {}))
+	}
+	require.NoError(t, q.Sync())
+	newest, err := q.Last(0, 2)
+	require.NoError(t, err)
+	require.Len(t, newest, 2)
+	assert.Equal(t, []string{"3", "2"}, []string{string(newest[0].Data), string(newest[1].Data)})
+	older, err := q.Last(newest[1].ID, 2)
+	require.NoError(t, err)
+	require.Len(t, older, 1)
+	assert.Equal(t, "1", string(older[0].Data))
+}

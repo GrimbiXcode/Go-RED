@@ -75,6 +75,11 @@ export function bindServerEvents(): () => void {
         useRuntimeStore.getState().applyMetrics(data.flowId, data.nodes);
       }
     }),
+    wsClient.subscribe('flow:failed', (data) => {
+      if (data && typeof data.flowId === 'string' && typeof data.total === 'number') {
+        useRuntimeStore.getState().applyFailed(data.flowId, data.total);
+      }
+    }),
     wsClient.subscribe('error', (data) => {
       const message = (data && (data.message || data.error)) || 'Server error';
       // The running version of the flow does not have the node like this (engine.InjectMessage).
