@@ -49,6 +49,35 @@ test.describe('editor tools', () => {
     await expect(page.getByTestId('context-entry').filter({ hasText: 'toolsRaw' })).toContainText('02 ff 54 65 6d 70');
   });
 
+  test('a telegram becomes named values', async ({ page, request }) => {
+    const nodes = {
+      go: node('go', 'inject', 'Go', { injectOnce: true, payload: { payload: 1 } }),
+      frame: node('frame', 'function', 'Frame', { code: "msg.payload = Buffer.from('0200d781', 'hex'); return msg;" }, 300),
+      parse: node('parse', 'buffer parser', 'Parse', { fields: [{ type: 'fixed', value: '02' }, { name: 'temperature', type: 'int16' }] }, 500),
+      out: node('out', 'debug', 'Out', {}, 700),
+    };
+    const wire = (id: string, sourceNode: string, sourcePort: string, targetNode: string) => ({ id, sourceNode, sourcePort, targetNode, targetPort: 'input' });
+    const connections = [wire('1', 'go', 'output', 'frame'), wire('2', 'frame', '0', 'parse'), wire('3', 'parse', 'output', 'out')];
+    expect((await request.put('/api/flows/tools-a', { data: { nodes, connections } })).ok()).toBeTruthy();
+    await page.goto('/flow/tools-a');
+    await canvasNode(page, 'parse').dblclick();
+    const tray = page.getByTestId('node-config');
+    await tray.getByLabel('Factor').fill('0.1');
+    await tray.getByRole('button', { name: 'Add' }).click();
+    await tray.getByLabel('Name', { exact: true }).last().fill('alarm');
+    await tray.getByLabel('Type').last().selectOption('bits');
+    await tray.getByLabel('First bit (0 = lowest)').fill('7');
+    await tray.getByRole('button', { name: 'Done' }).click();
+    await expect(tray).toBeHidden();
+    await expect.poll(async () => (await (await request.get('/api/flows/tools-a')).json()).nodes.parse.config.fields.length).toBe(3);
+    expect((await request.post('/api/flows/tools-a/deploy')).ok()).toBeTruthy();
+    await page.getByTestId('sidebar-tab-debug').click();
+    const entry = page.getByTestId('debug-message').first();
+    await expect(entry).toContainText('21.5');
+    await expect(entry).toContainText('alarm');
+    await expect(entry).toContainText('true');
+  });
+
   test('search opens the other flow with the node in view', async ({ page }) => {
     await page.goto('/flow/tools-a');
     await expect(canvasNode(page, 'ta-fn')).toBeVisible();

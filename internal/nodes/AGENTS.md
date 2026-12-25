@@ -15,6 +15,7 @@ internal/nodes/
 ├── base/                 shared helpers: config.go, context.go, typed.go, values.go
 ├── mailutil/             server connection, login and OAuth of the e-mail nodes
 ├── httpserver/           ports, routes and access checks of HTTP endpoints
+├── framefields/          the table of fields of buffer parser and buffer builder
 ├── nodetest/             test helpers: Recorder, Run, Single, Ports, Start, Runtime
 └── <package>/            node.go, node_test.go, ctx_test.go for network/timing nodes
                           (httpin also has body.go, schema.go and response_handle.go)
@@ -28,7 +29,7 @@ Registered type, package and interfaces (`I` = `InputNode`, `S` = `Starter`,
 | `input` | `inject` (I S C), `certificate check` → `certcheck` (I S O) |
 | `output` | `debug` (I) |
 | `function` | `function` (I S C, goja), `change` (I), `range` → `rangenode` (I), `rbe` (I), `template` (I), `delay` (I S C), `trigger` (I C), `alarm` (I S O), `counter` (I O), `aggregate` (I S O C), `watchdog` (I S O), `health` (I S O C), `exec` → `execnode` (I S) |
-| `parser` | `json` → `jsonnode`, `yaml` → `yamlnode`, `csv` → `csvnode`, `xml` → `xmlnode`, `html` → `htmlnode` (all I) |
+| `parser` | `json` → `jsonnode`, `yaml` → `yamlnode`, `csv` → `csvnode`, `xml` → `xmlnode`, `html` → `htmlnode`, `buffer parser` → `bufferparser`, `buffer builder` → `bufferbuilder` (all I) |
 | `flow-control` | `junction` (I), `comment` (–), `catch` (S R), `status` (S R), `complete` (S R), `link in` → `linkin` (I, via Deliver), `link out` → `linkout` (I), `link call` → `linkcall` (I C), `switch` → `switchnode` (I), `split` (I), `join` (I S C), `sort` → `sortnode` (I), `batch` (I S C), `retry` (I S O) |
 | `storage` | `file` (I), `file in` → `filein` (I), `watch` (S), `sqlite` → `sqlitenode` (I), `sql query` → `sqlquery` (I S), `sql insert` → `sqlinsert` (I S C), `queue` → `queuenode` (I S O C) |
 | `network` | `http in` → `httpin` (S), `http response` → `httpresponse` (I), `http request` → `httprequest` (I), `mqtt in` → `mqttin` (S), `mqtt out` → `mqttout` (I), `websocket in` → `websocketin` (S), `websocket out` → `websocketout` (I), `tcp in` → `tcpin` (S), `tcp out` → `tcpout` (I), `tcp request` → `tcprequest` (I), `udp in` → `udpin` (S), `udp out` → `udpout` (I), `e-mail` → `emailout` (I), `e-mail in` → `emailin` (I S), `serial in` → `serialin` (S), `serial out` → `serialout` (I S), `serial request` → `serialrequest` (I S), `feedparse` (S) |

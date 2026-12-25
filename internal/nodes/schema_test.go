@@ -12,6 +12,8 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/alarm"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/ask"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/batch"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/bufferbuilder"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/bufferparser"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/catch"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/certcheck"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/change"
