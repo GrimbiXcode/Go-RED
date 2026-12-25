@@ -441,7 +441,7 @@ func convertNode(raw Raw, w *warnings) *engine.Node {
 
 // builtinNames are types of Go-RED's own whose names packages for Node-RED
 // use for something else.
-var builtinNames = map[string]bool{"aggregate": true, "alarm": true, "counter": true, "health": true, "queue": true, "retry": true, "watchdog": true}
+var builtinNames = map[string]bool{"aggregate": true, "alarm": true, "counter": true, "health": true, "queue": true, "retry": true, "validate": true, "watchdog": true}
 
 // foreign reports whether a node has settings but none that its type has
 // here.

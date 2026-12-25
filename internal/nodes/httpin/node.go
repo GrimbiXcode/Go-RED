@@ -18,8 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/santhosh-tekuri/jsonschema/v6"
-
+	"github.com/GrimbiXcode/Go-RED/internal/msgschema"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
@@ -43,7 +42,7 @@ type Node struct {
 	Upload bool
 	// SkipBodyParsing makes the body a buffer, as it came.
 	SkipBodyParsing bool
-	schema          *jsonschema.Schema // of the body, nil without one
+	schema          *msgschema.Schema // of the body, nil without one
 }
 
 // Start serves the endpoint until ctx is cancelled; every request still
@@ -196,7 +195,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.SkipBodyParsing = c.Bool("skipBodyParsing", false)
 	n.schema = nil
 	if text := strings.TrimSpace(c.String("schema", "")); text != "" {
-		schema, err := compileSchema(text)
+		schema, err := msgschema.Compile(text)
 		if err != nil {
 			return fmt.Errorf("http in: JSON schema: %w", err)
 		}

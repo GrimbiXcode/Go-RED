@@ -28,7 +28,7 @@ func (n *Node) payload(w http.ResponseWriter, r *httpserver.Request) (payload an
 			r.RefuseBody(http.StatusUnsupportedMediaType, "send application/json")
 			return nil, nil, false
 		}
-		problems, err := checkSchema(n.schema, body)
+		problems, err := n.schema.CheckJSON(body)
 		switch {
 		case err != nil:
 			r.RefuseBody(http.StatusBadRequest, "the body is not valid JSON")

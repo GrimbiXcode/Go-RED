@@ -112,6 +112,7 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/trigger"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/udpin"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/udpout"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/validate"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/watch"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/watchdog"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/websocketclient"
