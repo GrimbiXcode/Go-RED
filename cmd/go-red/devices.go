@@ -157,6 +157,8 @@ func (s *server) handleApproveDevice(w http.ResponseWriter, r *http.Request) {
 		writeDeviceError(w, err)
 		return
 	}
+	noteOf(r).about(d.ID, d.Name)
+	noteOf(r).detail("dashboards", permissionDetails(d.Permission))
 	by, _ := identityOf(r)
 	slog.Info("device paired", "device", d.ID, "name", d.Name, "permission", string(d.Permission), "by", by.Username)
 	writeJSON(w, http.StatusCreated, s.wireDevice(d))
@@ -172,6 +174,8 @@ func (s *server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		writeDeviceError(w, err)
 		return
 	}
+	noteOf(r).about(d.ID, d.Name)
+	noteOf(r).detail("dashboards", permissionDetails(d.Permission))
 	writeJSON(w, http.StatusOK, s.wireDevice(d))
 }
 

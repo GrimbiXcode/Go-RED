@@ -729,6 +729,8 @@ user without it reaches exactly
 - `GET /api/dashboards/{id}`, `/live`, `/history`, `/image` and `/commands` of these;
 - `POST /api/dashboards/{id}/commands` and `/answers` where operating is allowed.
 
+The [audit log](#audit-log) needs `*`, because it names people.
+
 Everything else is `403`, or `401` if the request has no login and the right
 comes from `default`. New endpoints are closed until they are added to
 `allowed` in `cmd/go-red/auth.go`; `access_test.go` calls every route.
@@ -765,6 +767,44 @@ SHA-256 hash of it; a damaged file is set aside as `.devices.json.damaged`
 and the devices have to be paired again. Commands carry the name of the
 device as user, which therefore must not be the name of a user in the config.
 Deleting a dashboard takes the rights for it from every device.
+
+### Audit log
+
+`<dataDir>/audit.db` (SQLite, mode 0600) keeps who did what. Entries are only
+added; nothing in Go-RED changes or deletes one before its time
+(`-audit-days`, default 365, `0` for good). Flows cannot reach the file.
+Whoever may write to the data directory can change it: send the entries
+elsewhere too (`-audit-log` writes them to the server's log) if it has to be
+proof against that.
+
+| Endpoint | Query | Response |
+|---|---|---|
+| `GET /api/audit` | `user`, `kind`, `target`, `result`, `from`, `to` (RFC 3339), `before` (an entry's `id`) | `AuditPage`: up to 100 entries, the newest first, `more`, and all names in the log |
+| `GET /api/audit/export` | the same, `format=csv` (default) or `jsonl` | every matching entry, the oldest first, with the ID of the instance. The export gets an entry itself |
+
+Both need the permission `*`. An `AuditEntry` has `time`, `user` (empty without a
+login by name), `via` (`login`, `device`, `token`, `anonymous`, `open` for a
+server without logins, `server`), `address`, `action`, `target` and its `name`
+at that time, `result` and `details`.
+
+- `action` is `<kind>.<verb>`. Kinds are `flow`, `subflow`, `message`
+  (sending one from the editor, failed messages), `point`, `dashboard`, `project`,
+  `library`, `context`, `access` (logins, users, devices), `server` and
+  `audit`. `auditActions` in `cmd/go-red/audit.go` lists what every route is.
+- `result` is `ok`, `failed` (with `details.status` and `details.error`) or
+  `denied` for a missing permission. Failed logins and refused requests get at
+  most 30 entries per address and minute. The name of a failed login is only
+  kept if that user exists.
+- A saved flow lists its nodes that were `added`, `removed` or `changed`, with the
+  names of the changed fields but not their values. The editor saves while one
+  works, so a sitting has many entries; its dialog shows them as one. A save
+  that changes nothing and one that lost to a newer revision get none.
+- Actions on several flows (import, merging, switching branches, `POST /flows`)
+  list the changed ones in `details.flows`.
+- Reading gets no entry, and neither do messages that flows send themselves.
+
+An entry is on disk before the request is over. If it cannot be written, the
+action still counts and the entry goes to the server's log.
 
 ### Rate limit
 

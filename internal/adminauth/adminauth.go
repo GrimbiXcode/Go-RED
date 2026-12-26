@@ -99,6 +99,12 @@ func (u *Users) Authenticate(username, password string) (User, bool) {
 	return user, true
 }
 
+// Has reports whether there is a user with this name.
+func (u *Users) Has(username string) bool {
+	_, ok := u.Lookup(username)
+	return ok
+}
+
 // Lookup returns a user by name.
 func (u *Users) Lookup(username string) (User, bool) {
 	user, ok := u.byName[username]

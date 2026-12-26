@@ -20,6 +20,7 @@ route, payload and WebSocket message) is in `docs/PROTOCOL.md`.
 | `listen.go` | `TLSConfig`, `listen` (both loopback addresses for `localhost`), `serverTLS` (files read again every minute, or `selfSigned`) |
 | `oidc.go` | sign-in through an OpenID Connect provider: `OIDCConfig` (rules for permissions), `/auth/oidc/login`, `callback` and `token`, sessions in memory that `lookup` has the provider confirm every 5 min |
 | `devices.go` | `GET /api/me`, `/api/devices`, pairing (`/auth/device…`), `permissionOf`, `sameLogin` (a live socket ends with its login) |
+| `audit.go` | `AuditConfig`, `auditActions` (what every writing route is called in the audit log; a test wants a line for each), `audited` (makes the entry), `noteOf(r)` (how a handler adds to it), `inject` (messages from the editor), `GET /api/audit` and `/export` |
 | `access_test.go` | calls every route (`buildRouter` returns them) as a dashboard user; a new route is closed unless `allowed` in `auth.go` opens it |
 | `pointhistory.go` | history of a point, for any point or only what a dashboard shows |
 | `project.go`, `projectgit.go`, `projectmerge.go`, `projectapply.go` | versions; branches, remote and error codes; merge, revert, pick, reset and what conflicts are about; writing a version into the drafts (all or nothing, secrets parked) |
@@ -65,6 +66,8 @@ POST   /api/subflows/{id}/merge   dto.SubflowMergeRequest → dto.SubflowMergeRe
 DELETE /api/subflows/{id}         409 while placed anywhere
 GET    /api/nodes                 []registry.NodeMetadata
 GET    /api/nodes/{type}
+GET    /api/audit                 dto.AuditPage; only with `*`      (audit.go)
+GET    /api/audit/export          CSV or JSON lines
 GET    /flows                     Node-RED admin API (adminapi.go): flows.json, v1/v2
 POST   /flows                     rate limited; replaces everything, deploys
 GET    /flow/{id}                 one flow; browser navigation → the editor

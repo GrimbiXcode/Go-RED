@@ -166,6 +166,7 @@ func (s *server) handleCreateBranch(w http.ResponseWriter, r *http.Request) {
 	if !s.decodeProject(w, r, &request) {
 		return
 	}
+	noteOf(r).about(request.Name, "")
 	s.projectMu.Lock()
 	defer s.projectMu.Unlock()
 	status, err := s.project.Status()
@@ -192,6 +193,7 @@ func (s *server) handleSwitchBranch(w http.ResponseWriter, r *http.Request) {
 	if !s.decodeProject(w, r, &request) {
 		return
 	}
+	noteOf(r).about(request.Name, "")
 	s.projectMu.Lock()
 	defer s.projectMu.Unlock()
 	if err := s.switchBranch(request.Name); err != nil {
@@ -266,6 +268,16 @@ func sameServer(a, b string) bool {
 	return errX == nil && errY == nil && x.Scheme == y.Scheme && strings.EqualFold(x.Host, y.Host)
 }
 
+// withoutLogin is an address without the user name and token it may have.
+func withoutLogin(address string) string {
+	u, err := url.Parse(address)
+	if err != nil {
+		return ""
+	}
+	u.User, u.RawQuery, u.Fragment = nil, "", ""
+	return u.String()
+}
+
 // handlePutRemote connects the project to a remote repository, if that
 // answers.
 func (s *server) handlePutRemote(w http.ResponseWriter, r *http.Request) {
@@ -289,6 +301,7 @@ func (s *server) handlePutRemote(w http.ResponseWriter, r *http.Request) {
 		if err := s.project.SetRemote(ctx, address, remoteAuth(username, token)); err != nil {
 			return err
 		}
+		noteOf(r).about(withoutLogin(address), "")
 		if err := s.setRemoteLogin(username, token); err != nil {
 			return err
 		}

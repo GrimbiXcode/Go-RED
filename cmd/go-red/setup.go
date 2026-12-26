@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
+	"github.com/GrimbiXcode/Go-RED/internal/audit"
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
 	"github.com/GrimbiXcode/Go-RED/internal/state"
 )
@@ -155,6 +156,7 @@ func (a *authenticator) handleSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.matches(body.Code) {
 		slog.Warn("wrong setup code", "client", clientKey(r))
+		a.loggedIn(r, "firstUser", "", audit.Failed, map[string]any{"error": "wrong setup code"})
 		writeError(w, http.StatusForbidden, "wrong setup code")
 		return
 	}
@@ -177,6 +179,7 @@ func (a *authenticator) handleSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	a.users.Store(users)
 	slog.Info("access set up, a login is needed from now on", "user", user.Username, "client", clientKey(r))
+	a.loggedIn(r, "firstUser", user.Username, audit.OK, nil)
 	if s.done != nil {
 		s.done()
 	}
@@ -241,7 +244,8 @@ func setAdmin(config Config, in io.Reader) error {
 	if err != nil {
 		return err
 	}
-	if _, err := state.OpenDataDir(config.DataDir); err != nil {
+	data, err := state.OpenDataDir(config.DataDir)
+	if err != nil {
 		return err
 	}
 	path := filepath.Join(config.DataDir, usersFile)
@@ -252,6 +256,14 @@ func setAdmin(config Config, in io.Reader) error {
 	users = slices.DeleteFunc(users, func(u adminauth.User) bool { return u.Username == user.Username })
 	if err := adminauth.SaveUsers(path, append(users, user)); err != nil {
 		return err
+	}
+	if log, err := audit.Open(data, audit.Options{Days: config.Audit.Days, Echo: config.Audit.Log}); err != nil {
+		slog.Warn("no entry in the audit log", "err", err)
+	} else {
+		log.Add(audit.Entry{Via: audit.ViaServer, Action: "access.setPassword", Target: user.Username, Result: audit.OK})
+		if err := log.Close(); err != nil {
+			slog.Warn("audit log", "err", err)
+		}
 	}
 	// Whoever knew the old password may still be logged in.
 	sessions, err := adminauth.OpenSessions(filepath.Join(config.DataDir, sessionsFile), 0)

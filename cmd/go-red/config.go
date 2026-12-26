@@ -92,6 +92,8 @@ type Config struct {
 	// HTTPNodes is what the server demands of the endpoints of flows.
 	HTTPNodes HTTPNodesConfig `yaml:"httpNodes"`
 
+	// Audit is the log of who did what.
+	Audit AuditConfig `yaml:"audit"`
 	// Instance says which server this is.
 	Instance InstanceConfig `yaml:"instance"`
 
@@ -305,6 +307,7 @@ func defaultConfig() Config {
 		BackupInterval: 10 * time.Minute,
 
 		ContextFlushInterval: 30 * time.Second,
+		Audit:                AuditConfig{Days: 365},
 	}
 }
 
@@ -335,7 +338,7 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	// keeps what file and environment said.
 	fs := flag.NewFlagSet("go-red", flag.ContinueOnError)
 	fs.SetOutput(flagOutput)
-	fs.String("config", file, "YAML config file (keys: port, host, noAuth, tls, dataDir, webDir, maxInflight, maxMessages, logLevel, authToken, allowedOrigins, rateLimit, backupKeep, backupInterval, credentialSecret, contextStorage, contextFlushInterval, adminAuth, extensions, flows, httpNodes, instance)")
+	fs.String("config", file, "YAML config file (keys: port, host, noAuth, tls, dataDir, webDir, maxInflight, maxMessages, logLevel, authToken, allowedOrigins, rateLimit, backupKeep, backupInterval, credentialSecret, contextStorage, contextFlushInterval, adminAuth, extensions, flows, httpNodes, audit, instance)")
 	fs.IntVar(&cfg.Port, "port", cfg.Port, "Port to listen on")
 	fs.StringVar(&cfg.Host, "host", cfg.Host, "Address to listen on, e.g. 0.0.0.0 or localhost (empty: all addresses if a login is needed, otherwise this computer only)")
 	fs.BoolVar(&cfg.NoAuth, "no-auth", cfg.NoAuth, "Let everybody who reaches the server do everything; only behind a proxy that asks for a login")
@@ -360,6 +363,8 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	listFlag(fs, &cfg.Flows.Network, "flow-network", "Comma-separated addresses flows may connect to, as address, range, name or *.name, each with an optional :port or :from-to, e.g. 10.20.0.0/16,broker.example.com:8883 (default: * for all but cloud metadata and this server)")
 	listFlag(fs, &cfg.Flows.DenyNetwork, "deny-network", "Comma-separated addresses flows may not connect to, written like -flow-network")
 	fs.StringVar(&cfg.Flows.Secrets, "flow-secrets", cfg.Flows.Secrets, "Directory with one file per secret, e.g. /run/secrets, that credential fields of nodes may name (default: none)")
+	fs.IntVar(&cfg.Audit.Days, "audit-days", cfg.Audit.Days, "Days to keep the log of who did what (0: for good)")
+	fs.BoolVar(&cfg.Audit.Log, "audit-log", cfg.Audit.Log, "Write who did what to the server's log too")
 	fs.StringVar(&cfg.Instance.Name, "instance-name", cfg.Instance.Name, "Name of this server in the editor, metrics and log, e.g. \"Press line 1\"")
 	fs.Func("instance-labels", "Comma-separated labels of this server for metrics and flows, e.g. plant=berlin,line=1", func(v string) (err error) {
 		cfg.Instance.Labels, err = parseLabels(v)
@@ -393,12 +398,13 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	return cfg, *showVersion, nil
 }
 
-// secretFiles are the files with secrets of the server and the one that says
-// which server this is; flows may
+// secretFiles are the files with secrets of the server and the ones that say
+// who did what and which server this is; flows may
 // neither read nor change them (hostguard.Protect).
 func (c Config) secretFiles() []string {
 	files := state.SecretFiles(c.DataDir)
-	files = append(files, filepath.Join(c.DataDir, "instance.json"))
+	log := filepath.Join(c.DataDir, "audit.db")
+	files = append(files, log, log+"-wal", log+"-shm", filepath.Join(c.DataDir, "instance.json"))
 	files = append(files, filepath.Join(c.DataDir, sessionsFile), filepath.Join(c.DataDir, devicesFile))
 	files = append(files, filepath.Join(c.DataDir, usersFile), filepath.Join(c.DataDir, selfSignedKeyFile))
 	if c.TLS.Key != "" {
@@ -512,6 +518,8 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 		{"GORED_TLS_KEY", setString(&cfg.TLS.Key)},
 		{"GORED_TLS_SELF_SIGNED", setBool(&cfg.TLS.SelfSigned)},
 		{"GORED_DATA_DIR", setString(&cfg.DataDir)},
+		{"GORED_AUDIT_DAYS", setInt(&cfg.Audit.Days)},
+		{"GORED_AUDIT_LOG", setBool(&cfg.Audit.Log)},
 		{"GORED_INSTANCE_NAME", setString(&cfg.Instance.Name)},
 		{"GORED_INSTANCE_LABELS", func(v string) (err error) { cfg.Instance.Labels, err = parseLabels(v); return err }},
 		{"GORED_WEB_DIR", setString(&cfg.WebUIDir)},
@@ -595,6 +603,9 @@ func (c Config) validate() error {
 	}
 	if c.NoAuth && (c.AuthToken != "" || c.AdminAuth != nil) {
 		return errors.New("noAuth contradicts authToken and adminAuth")
+	}
+	if c.Audit.Days < 0 {
+		return errors.New("audit: days must not be negative")
 	}
 	if err := instance.Check(c.Instance.Name, c.Instance.Labels); err != nil {
 		return err

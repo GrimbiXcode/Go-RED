@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
+	"github.com/GrimbiXcode/Go-RED/internal/audit"
 )
 
 // The login endpoints follow Node-RED's (docs/PROTOCOL.md, "Users"):
@@ -121,9 +122,11 @@ func (a *authenticator) handleToken(w http.ResponseWriter, r *http.Request) {
 	user, ok := a.users.Load().Authenticate(fields["username"], fields["password"])
 	if !ok {
 		slog.Warn("login failed", "user", sanitizeString(fields["username"]), "client", clientKey(r))
+		a.failedLogin(r, fields["username"])
 		writeError(w, http.StatusForbidden, "invalid user name or password")
 		return
 	}
+	a.loggedIn(r, "login", user.Username, audit.OK, nil)
 	a.startSession(w, user, user.Permission.Narrow(scope))
 }
 
@@ -160,6 +163,7 @@ func (a *authenticator) handleRevoke(w http.ResponseWriter, r *http.Request) {
 	if token == "" {
 		token = tokenFromRequest(r)
 	}
+	a.loggedOut(r, token)
 	err := a.devices.RevokeToken(token)
 	if errors.Is(err, adminauth.ErrNoDevice) {
 		err = nil

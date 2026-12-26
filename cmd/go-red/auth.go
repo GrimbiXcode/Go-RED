@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
+	"github.com/GrimbiXcode/Go-RED/internal/audit"
 )
 
 // The security baseline (docs/NEXT_LEVEL_PLAN.md, Phase 6):
@@ -138,6 +139,9 @@ type authenticator struct {
 	oidc      *oidcAuth
 	devices   *adminauth.Devices
 	anonymous adminauth.Permission
+	audit     *audit.Log // nil: no log
+	// refusals limits the entries about what was refused.
+	refusals *rateLimiter
 }
 
 // newAuthenticator returns nil when neither a token nor users are set and
@@ -146,13 +150,17 @@ func newAuthenticator(opts routerOptions) *authenticator {
 	if opts.AuthToken == "" && opts.Users == nil && opts.Setup == nil {
 		return nil
 	}
-	a := &authenticator{setup: opts.Setup, sessions: opts.Sessions, oidc: opts.OIDC, devices: opts.Devices, anonymous: opts.AnonymousPermission}
+	a := &authenticator{setup: opts.Setup, sessions: opts.Sessions, oidc: opts.OIDC, devices: opts.Devices, anonymous: opts.AnonymousPermission,
+		audit: opts.Audit, refusals: newRateLimiter(refusedPerMinute)}
 	a.users.Store(opts.Users)
 	if opts.AuthToken != "" {
 		a.static = []byte(opts.AuthToken)
 	}
 	if (opts.Users != nil || opts.Setup != nil) && a.sessions == nil {
 		a.sessions, _ = adminauth.OpenSessions("", 0)
+	}
+	if a.oidc != nil {
+		a.oidc.loggedIn = a.loggedIn
 	}
 	if a.devices == nil {
 		a.devices, _ = adminauth.OpenDevices("")
@@ -213,6 +221,9 @@ func readOnlyMethod(method string) bool {
 // decides otherwise.
 func allowed(p adminauth.Permission, r *http.Request) bool {
 	reading := readOnlyMethod(r.Method)
+	if r.URL.Path == "/api/audit" || r.URL.Path == "/api/audit/export" {
+		return reading && p.CanWrite() // names people
+	}
 	if p.CanWrite() || reading && p.CanRead() {
 		return true
 	}
@@ -267,6 +278,7 @@ func (a *authenticator) middleware(next http.Handler) http.Handler {
 				writeError(w, http.StatusUnauthorized, "authentication required")
 				return
 			}
+			a.refused(r, id)
 			writeError(w, http.StatusForbidden, "permission denied")
 			return
 		}

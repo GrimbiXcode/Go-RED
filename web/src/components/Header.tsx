@@ -37,6 +37,8 @@ export interface HeaderProps {
   onLibrary?: () => void;
   onVersions?: () => void;
   onDevices?: () => void;
+  /** Who did what; only for those who may edit. */
+  onAudit?: () => void;
   onShortcuts?: () => void;
   /** Compare the draft with what runs. */
   onShowChanges?: () => void;
@@ -112,13 +114,15 @@ export function Header({
   onLibrary,
   onVersions,
   onDevices,
+  onAudit,
   onShortcuts,
   onShowChanges,
 }: HeaderProps) {
   const { t, i18n } = useTranslation();
   const [menuOpen, setMenuOpen] = useState(false);
   const user = getUser();
-  const instance = useAccessStore((state) => state.access?.instance);
+  const access = useAccessStore((state) => state.access);
+  const instance = access?.instance;
   useEffect(() => {
     if (instance?.name) document.title = `${instance.name} – Go-RED`;
   }, [instance?.name]);
@@ -296,6 +300,7 @@ export function Header({
               <div className="my-1 border-t border-line" />
               {onSearch && <MenuItem onClick={runAndClose(onSearch)}>{t('header.search')}</MenuItem>}
               {onDevices && <MenuItem onClick={runAndClose(onDevices)}>{t('header.devices')}</MenuItem>}
+              {onAudit && access?.edit !== false && <MenuItem onClick={runAndClose(onAudit)}>{t('header.audit')}</MenuItem>}
               {onShortcuts && <MenuItem onClick={runAndClose(onShortcuts)}>{t('header.shortcuts')}</MenuItem>}
               <div className="my-1 border-t border-line" />
               <MenuSection label={t('language.label')} />

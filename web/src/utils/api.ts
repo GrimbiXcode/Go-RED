@@ -8,6 +8,7 @@ import type {
   DeployResponse,
 } from '../types/api';
 import type {
+  AuditPage,
   FailedMessage,
   FailedMessages,
   ResendResult, AddTileRequest, ConfigNode, Dashboard, DashboardSummary, DeployAllResponse, DeployedFlow, Device, DeviceRequest, FlowMergeRequest, FlowMergeResult, LibraryEntry, LibraryItem, LinkTarget, MoveConfigNodeResponse, PointDefinition, PointState, PointUsage, ProjectBranchRequest, ProjectContent, ProjectMergeRequest, ProjectMergeResult, ProjectRemoteRequest, ProjectStatus, ProjectVersion, RestoreRequest, SaveVersionRequest, ScheduleResponse, SearchResponse, Subflow, SubflowMergeRequest, SubflowMergeResult } from '../types/generated';
@@ -322,15 +323,45 @@ export const exportFlow = async (flowId: string, format: ExportFormat = 'go-red'
   }
 
   const dataStr = JSON.stringify(response, null, 2);
-  const dataBlob = new Blob([dataStr], { type: 'application/json' });
-  const url = URL.createObjectURL(dataBlob);
+  saveFile(new Blob([dataStr], { type: 'application/json' }), format === 'node-red' ? `flow-${flowId}.node-red.json` : `flow-${flowId}.json`);
+};
+
+function saveFile(data: Blob, name: string): void {
+  const url = URL.createObjectURL(data);
   const link = document.createElement('a');
   link.href = url;
-  link.download = format === 'node-red' ? `flow-${flowId}.node-red.json` : `flow-${flowId}.json`;
+  link.download = name;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+export interface AuditFilter {
+  user?: string;
+  kind?: string;
+  result?: string;
+  from?: string;
+  before?: number;
+}
+
+const auditQuery = (filter: AuditFilter & { format?: string }) =>
+  new URLSearchParams(Object.entries(filter).flatMap(([key, value]) => (value ? [[key, String(value)]] : []))).toString();
+
+/** Who did what, the newest entry first. */
+export const fetchAudit = (filter: AuditFilter): Promise<AuditPage> => apiRequest<AuditPage>('GET', `/audit?${auditQuery(filter)}`);
+
+/** Downloads every entry the filter matches as CSV. */
+export const exportAudit = async (filter: AuditFilter): Promise<void> => {
+  const response = await fetch(`${API_BASE_URL}/audit/export?${auditQuery({ ...filter, format: 'csv' })}`, { headers: authHeaders() }).catch(() => {
+    throw new OfflineError();
+  });
+  if (response.status === 401) authRequired();
+  if (!response.ok) throw new ApiError(response.statusText || `Request failed with status ${response.status}`, response.status);
+  const data = await response.blob().catch(() => {
+    throw new OfflineError(); // broken off: half a log must not look like a whole one
+  });
+  saveFile(data, `go-red-audit-${new Date().toISOString().slice(0, 10)}.csv`);
 };
 
 export interface ImportedFlow {

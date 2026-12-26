@@ -18,6 +18,7 @@ import { ConfigNodesPanel } from './ConfigNodesPanel';
 import { SearchDialog } from './SearchDialog';
 import { ChangesDialog } from './ChangesDialog';
 import { LibraryDialog } from './LibraryDialog';
+import { AuditDialog } from './AuditDialog';
 import { DevicesDialog } from './DevicesDialog';
 import { ProjectDialog } from './project/ProjectDialog';
 import { SidebarTabs, InfoTabIcon, DebugTabIcon, ContextTabIcon, ConfigTabIcon, FailedTabIcon, PointsTabIcon } from './SidebarTabs';
@@ -122,6 +123,7 @@ export function FlowEditor() {
   const showLibrary = useEditorStore((state) => state.showLibrary);
   const setShowLibrary = useEditorStore((state) => state.setShowLibrary);
   const [showDevices, setShowDevices] = useState(false);
+  const [showAudit, setShowAudit] = useState(false);
   const showVersions = useEditorStore((state) => state.showVersions);
   const setShowVersions = useEditorStore((state) => state.setShowVersions);
   const closeVersions = useCallback(() => setShowVersions(false), [setShowVersions]);
@@ -442,6 +444,7 @@ export function FlowEditor() {
         onLibrary={() => setShowLibrary(true)}
         onVersions={() => setShowVersions(true)}
         onDevices={() => setShowDevices(true)}
+        onAudit={() => setShowAudit(true)}
         onShortcuts={() => setShowShortcuts(true)}
         onShowChanges={() => setShowChanges(true)}
       />
@@ -536,6 +539,7 @@ export function FlowEditor() {
         />
       )}
 
+      {showAudit && <AuditDialog onClose={() => setShowAudit(false)} />}
       {showDevices && <DevicesDialog onClose={() => setShowDevices(false)} />}
       {showVersions && <ProjectDialog onClose={closeVersions} />}
 

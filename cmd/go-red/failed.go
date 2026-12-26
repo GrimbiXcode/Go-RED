@@ -79,6 +79,7 @@ func (s *server) handleResendFailed(w http.ResponseWriter, r *http.Request) {
 		writeEngineError(w, err)
 		return
 	}
+	noteOf(r).detail("message", id)
 	writeJSON(w, http.StatusAccepted, dto.ResendResult{Sent: 1})
 }
 
@@ -88,6 +89,7 @@ func (s *server) handleResendAllFailed(w http.ResponseWriter, r *http.Request) {
 		writeEngineError(w, err)
 		return
 	}
+	noteOf(r).detail("sent", sent)
 	writeJSON(w, http.StatusAccepted, dto.ResendResult{Sent: sent, Left: left})
 }
 

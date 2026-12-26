@@ -29,6 +29,8 @@ the file are an error.
 | `-import-context <dir>` | – | – | one-off: copy a Node-RED `localfilesystem` context directory (`<userDir>/context`) into a `localfilesystem` store (`-import-context-store`, default `default`) and exit; run it with the server stopped, after importing the flows. Flows are matched by their node IDs, using the installation's `flows.json` next to the directory (or `-import-context-flows`) |
 | `-set-admin <name>` | – | – | one-off: read a password from standard input, store it for this user, who may do everything, and exit. Creates the user if needed; also the way back in after a forgotten password. Restart the server afterwards |
 | `-hash-password` | – | – | one-off: read a password from standard input, print its bcrypt hash for `adminAuth` and exit |
+| `-audit-days` | `GORED_AUDIT_DAYS` | `365` | how long to keep the log of who did what; `0` for good (YAML: `audit: {days, log}`). See [Who did what](#who-did-what) |
+| `-audit-log` | `GORED_AUDIT_LOG` | off | write these entries to the server's log too |
 | `-instance-name`, `-instance-labels` | `GORED_INSTANCE_NAME`, `GORED_INSTANCE_LABELS` | – | which server this is, e.g. `Press line 1` and `plant=berlin,line=1` (YAML: `instance: {name, labels}`). See [Several servers](#several-servers) |
 | `-web-dir` | `GORED_WEB_DIR` | embedded | serve the editor from a directory (development) |
 | `-log-level` | `GORED_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
@@ -233,6 +235,16 @@ Labels have letters, digits and `_`, begin with a letter, and are not `id` or `n
 The ID is made at the first start and kept in `<dataDir>/instance.json`. A copy
 of the data directory has the same ID; delete that file in the copy if both are
 to run.
+
+## Who did what
+
+The main menu of the editor has *Audit log…* for users who may do everything: who
+changed, deployed, triggered or operated something, and who signed in. It exports
+to CSV. `PROTOCOL.md` (*Audit log*) says what an entry holds. Without logins there
+is no name, only the address; behind a proxy that is the address of the proxy.
+
+The log is about people, so tell them, and set `-audit-days` to what your rules
+allow. `audit.db` belongs into the backup of the data directory.
 
 ## Secrets from files
 

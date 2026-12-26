@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/GrimbiXcode/Go-RED/internal/audit"
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
 )
@@ -52,6 +53,7 @@ func (s *server) handleCreateSubflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.notify.SubflowsChanged()
+	noteOf(r).about(created.ID, created.Name)
 	writeJSON(w, http.StatusCreated, dto.SubflowToWire(created))
 }
 
@@ -69,7 +71,12 @@ func (s *server) handleUpdateSubflow(w http.ResponseWriter, r *http.Request) {
 		if request.Revision != "" && request.Revision != sf.Revision() {
 			return engine.ErrConflict
 		}
+		before := sf.Clone()
 		dto.ReplaceSubflow(sf, next)
+		note := noteOf(r)
+		note.about(sf.ID, sf.Name)
+		note.details = audit.SubflowChanges(before, sf)
+		note.nothing = note.details == nil
 		return nil
 	})
 	if err != nil {

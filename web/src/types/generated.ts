@@ -623,6 +623,25 @@ export interface PairingStart {
   interval: number;
 }
 
+export interface AuditEntry {
+  id: number;
+  time: string;
+  user?: string;
+  via: string;
+  address?: string;
+  action: string;
+  target?: string;
+  name?: string;
+  result: string;
+  details?: Record<string, any>;
+}
+
+export interface AuditPage {
+  entries: AuditEntry[];
+  more: boolean;
+  users: string[];
+}
+
 export interface PairingRequest {
   secret: string;
 }
