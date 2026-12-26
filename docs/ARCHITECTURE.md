@@ -23,7 +23,7 @@ flowchart LR
         WebUI["internal/webui<br/>embedded editor build"]
         Engine["internal/engine<br/>flows, dispatch, events"]
         Registry["internal/registry<br/>node types, schemas, NodeRuntime"]
-        Nodes["internal/nodes/*<br/>89 built-in nodes, shared base helpers"]
+        Nodes["internal/nodes/*<br/>92 built-in nodes, shared base helpers"]
         NodeRED["internal/nodered<br/>flows.json import/export"]
         State["internal/state<br/>flow files, backups, quarantine"]
     end
@@ -201,6 +201,11 @@ every deploy and undeploy, which nodes read without the engine lock (a
 deploy holding the lock waits for running nodes, so taking it there would
 deadlock). `link call` keeps its waiting calls in a process-wide table
 keyed by the event ID on the message, see `docs/PROTOCOL.md`.
+
+Links to other servers (`remote link in/out/call`, shared code in
+`internal/nodes/remotelink`) go through the `mqtt-broker` node instead of the engine. They receive
+with `mqttin.Source`, which is `mqtt in` without its settings, and send behind the buffer
+that output nodes have.
 
 ### Shared config nodes
 
