@@ -332,6 +332,15 @@ func (r *NodeRuntime) OnError(handler func(NodeErrorEvent)) {
 	r.track(r.opts.Events.OnError(handler))
 }
 
+// OnUncaught subscribes to the failed messages that no OnError handler took
+// care of, for the lifetime of the node.
+func (r *NodeRuntime) OnUncaught(handler func(NodeErrorEvent)) {
+	if r == nil || r.opts.Events == nil {
+		return
+	}
+	r.track(r.opts.Events.OnUncaught(handler))
+}
+
 // OnStatus subscribes to status changes of every node in the flow.
 func (r *NodeRuntime) OnStatus(handler func(NodeStatusEvent)) {
 	if r == nil || r.opts.Events == nil {
