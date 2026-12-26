@@ -250,3 +250,23 @@ func TestQueue_LastReadsBackwards(t *testing.T) {
 	require.Len(t, older, 1)
 	assert.Equal(t, "1", string(older[0].Data))
 }
+
+// A flow that stops cancels the context of the node that just got a message.
+func TestPut_TakesAMessageWhileItsFlowStops(t *testing.T) {
+	data, err := state.OpenDataDir(t.TempDir())
+	require.NoError(t, err)
+	s, err := Open(data)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	q, err := s.OpenQueue("f/q")
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for range 50 {
+		require.NoError(t, q.Put(ctx, []byte("x"), func(err error) { assert.NoError(t, err) }))
+	}
+	require.NoError(t, q.Sync())
+	entries, _, err := q.Size()
+	require.NoError(t, err)
+	assert.Equal(t, 50, entries)
+}
