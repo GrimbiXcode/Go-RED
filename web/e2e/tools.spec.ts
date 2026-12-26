@@ -163,6 +163,40 @@ test.describe('editor tools', () => {
     await expect(page.locator('.react-flow__node').filter({ hasText: 'Counter' })).toBeInViewport();
   });
 
+  test('a flow goes back to an earlier deploy, and what never ran is kept', async ({ page, request }) => {
+    const save = async (name: string) =>
+      expect((await request.put('/api/flows/tools-a', { data: { nodes: { 'ta-fn': node('ta-fn', 'function', name, { code: 'return msg;' }) } } })).ok()).toBeTruthy();
+    const names = async (path: string) => {
+      const body = await (await request.get(path)).json();
+      return (body.flow ?? body).nodes['ta-fn'].name;
+    };
+    for (const name of ['First', 'Second']) {
+      await save(name);
+      expect((await request.post('/api/flows/tools-a/deploy')).ok()).toBeTruthy();
+    }
+    await save('Never ran');
+
+    await page.goto('/flow/tools-a');
+    await page.getByTestId('deploy-options').click();
+    await page.getByRole('menuitem', { name: 'Earlier deploys' }).click();
+    const dialog = page.getByTestId('deploys-dialog');
+    await expect(dialog.getByTestId('deploy-entry')).toHaveCount(2);
+    await expect(dialog.getByTestId('deploy-entry').first()).toContainText('running');
+    await expect(dialog.getByText('First', { exact: false }).first()).toBeVisible();
+    await dialog.getByRole('button', { name: 'Go back to this state' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(canvasNode(page, 'ta-fn')).toContainText('First');
+    expect(await names('/api/flows/tools-a/deployed')).toBe('First');
+
+    await page.getByTestId('deploy-options').click();
+    await page.getByRole('menuitem', { name: 'Earlier deploys' }).click();
+    await dialog.getByTestId('deploy-entry').filter({ hasText: 'Changes that never ran' }).click();
+    await dialog.getByRole('button', { name: 'Use as draft' }).click();
+    await expect(canvasNode(page, 'ta-fn')).toContainText('Never ran');
+    expect(await names('/api/flows/tools-a')).toBe('Never ran');
+    expect(await names('/api/flows/tools-a/deployed')).toBe('First');
+  });
+
   test('a saved version brings a flow back', async ({ page, request }) => {
     page.on('dialog', (dialog) => void dialog.accept());
     await page.goto('/flow/tools-a');

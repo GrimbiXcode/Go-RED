@@ -25,6 +25,7 @@ import (
 //	history.db                           timeline.Store: history of the data points, command log
 //	queues.db                            queue.Store: the messages of queue nodes (0600)
 //	audit.db                             audit.Log: who did what (0600)
+//	deploys.db                           deploys.Store: what each deploy made run (0600)
 //	instance.json                        instance: the ID of this server
 //	dashboards/<id>.json                 dashboard.Store: the dashboards
 //	.sessions.json, .devices.json        adminauth: logins and paired devices, hashed tokens (0600)
@@ -85,6 +86,9 @@ func (d DataDir) Queues() string { return filepath.Join(d.base, "queues.db") }
 
 // Audit is the database with the log of who did what.
 func (d DataDir) Audit() string { return filepath.Join(d.base, "audit.db") }
+
+// Deploys is the database with what each deploy made run.
+func (d DataDir) Deploys() string { return filepath.Join(d.base, "deploys.db") }
 
 // Instance is the file with the ID of this server.
 func (d DataDir) Instance() string { return filepath.Join(d.base, "instance.json") }

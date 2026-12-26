@@ -293,7 +293,7 @@ func (s *server) carrySecrets(result *nodered.ImportResult) {
 // stops, the others run. deploymentType is Node-RED's: full restarts every
 // flow, flows only the changed ones, nodes only the changed nodes of them.
 // The first failure is returned; the other flows are still handled.
-func (s *server) adminDeploy(result *nodered.ImportResult, changed map[string]bool, deploymentType string) error {
+func (s *server) adminDeploy(result *nodered.ImportResult, changed map[string]bool, deploymentType string, by engine.DeployOption) error {
 	var first error
 	for _, flow := range result.Flows {
 		var err error
@@ -303,13 +303,13 @@ func (s *server) adminDeploy(result *nodered.ImportResult, changed map[string]bo
 				err = s.engine.Undeploy(flow.ID)
 			}
 		case deploymentType == "full":
-			err = s.engine.DeployFlowMode(flow.ID, engine.DeployFull)
+			err = s.engine.DeployFlowMode(flow.ID, engine.DeployFull, by)
 		case !changed[flow.ID] && s.engine.IsDeployed(flow.ID):
 			// unchanged and running: nothing to do
 		case deploymentType == "nodes":
-			err = s.engine.DeployFlowMode(flow.ID, engine.DeployNodes)
+			err = s.engine.DeployFlowMode(flow.ID, engine.DeployNodes, by)
 		default:
-			err = s.engine.DeployFlowMode(flow.ID, engine.DeployFull)
+			err = s.engine.DeployFlowMode(flow.ID, engine.DeployFull, by)
 		}
 		if err != nil && first == nil {
 			first = fmt.Errorf("flow %s: %w", flow.ID, err)
@@ -359,7 +359,7 @@ func (s *server) handleAdminPostFlows(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}
 	if deploymentType == "reload" {
-		for _, res := range s.engine.DeployFlows(false, engine.DeployFull) {
+		for _, res := range s.engine.DeployFlows(false, engine.DeployFull, deployedBy(r)) {
 			if res.Err != nil {
 				writeDeployError(w, fmt.Errorf("flow %s: %w", res.FlowID, res.Err))
 				return
@@ -443,8 +443,8 @@ func (s *server) handleAdminPostFlows(w http.ResponseWriter, r *http.Request) {
 	if deploymentType == "full" {
 		mode = engine.DeployFull
 	}
-	sharedErr := s.engine.DeployFlowMode(engine.SharedFlowID, mode)
-	if err := s.adminDeploy(result, changed, deploymentType); err != nil {
+	sharedErr := s.engine.DeployFlowMode(engine.SharedFlowID, mode, deployedBy(r))
+	if err := s.adminDeploy(result, changed, deploymentType, deployedBy(r)); err != nil {
 		writeDeployError(w, err)
 		return
 	}
@@ -600,7 +600,7 @@ func (s *server) handleAdminAddFlow(w http.ResponseWriter, r *http.Request) {
 		writeAdminEngineError(w, err)
 		return
 	}
-	if err := s.adminDeploy(result, changed, "full"); err != nil {
+	if err := s.adminDeploy(result, changed, "full", deployedBy(r)); err != nil {
 		writeDeployError(w, err)
 		return
 	}
@@ -627,7 +627,7 @@ func (s *server) handleAdminPutFlow(w http.ResponseWriter, r *http.Request) {
 		writeAdminEngineError(w, err)
 		return
 	}
-	if err := s.adminDeploy(result, changed, "full"); err != nil {
+	if err := s.adminDeploy(result, changed, "full", deployedBy(r)); err != nil {
 		writeDeployError(w, err)
 		return
 	}

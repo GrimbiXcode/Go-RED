@@ -17,6 +17,7 @@ only in `_test.go` files).
 | `failed.go` | failed messages of flows with `FlowConfig.KeepFailed`: `keepFailed` notes them, `failedLoop` stores them in `EngineConfig.Queues`; list, resend, delete, `FailedEvent` |
 | `buffer.go` | the buffer in front of an output node (`NodeMetadata.Buffer`): `plan` adds it as `<node>#buffer`, `entry` leads messages to it, `sharedStatus` and `statusOf` make both one node to the outside (`nodeInstance.shown`) |
 | `partial.go` | deploy of modified nodes: `changedNodes`, `nodeSwap` (prepare, retire, install), `DeployFlows` |
+| `deploylog.go` | `DeployLog` (what ran is kept there), `startLocked` (a restart runs it again), `RollBack`, `Dependencies` |
 | `shared.go` | config nodes shared by all flows (the flow `SharedFlowID`): their deploy together with their users, `getNode`/`lookups`, `ShareNode`/`UnshareNode`, `SharedUsedBy` |
 | `flow.go` | `Flow`, `Node`, `NodeConnection`, `FlowConfig`, `FlowStatus`, `NewFlow`, `AddNode`/`RemoveNode`/`AddConnection`/`RemoveConnection`, `Validate` (incl. groups), `Clone`, `Groups` |
 | `subflow.go` | `Subflow`, `Group`, `EnvVar`, `SubflowPort`, `SubflowTypePrefix`, `$in`/`$out` pseudo nodes, `SubflowID`, `NewSubflow`, `Validate`, `Clone`, `validateGroups` |

@@ -135,6 +135,8 @@ export interface FlowState {
   resolveConflict: (resolutions: Record<string, ProjectResolution>) => Promise<void>;
   /** Takes over what others changed in the open document, unless it is at `revision` already. */
   syncDocument: (revision?: string) => Promise<void>;
+  /** Goes back to what a deploy made run, with the dependencies in restore. */
+  rollback: (deploy: number, restore: string[]) => Promise<void>;
   /** Loads the open flow or subflow again after the server changed it (a restored version). */
   reloadDocument: () => Promise<void>;
   undeploy: () => Promise<void>;
@@ -725,6 +727,14 @@ export const useFlowStore = create<FlowState>((set, get) => {
           deployedVersion: state.editVersion,
         };
       });
+    },
+
+    rollback: async (deploy, restore) => {
+      const flowId = get().selectedFlowId;
+      if (!flowId || get().subflow) throw new Error('No flow selected');
+      await saveAll('Saving the flow failed');
+      await api.rollbackFlow(flowId, { deploy, restore, mode: get().deployMode });
+      if (get().flow?.id === flowId) await get().reloadDocument();
     },
 
     deployAll: async () => {

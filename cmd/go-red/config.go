@@ -399,12 +399,15 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 }
 
 // secretFiles are the files with secrets of the server and the ones that say
-// who did what and which server this is; flows may
+// who did what, what runs after a restart and which server this is; flows may
 // neither read nor change them (hostguard.Protect).
 func (c Config) secretFiles() []string {
 	files := state.SecretFiles(c.DataDir)
-	log := filepath.Join(c.DataDir, "audit.db")
-	files = append(files, log, log+"-wal", log+"-shm", filepath.Join(c.DataDir, "instance.json"))
+	for _, name := range []string{"audit.db", "deploys.db"} {
+		db := filepath.Join(c.DataDir, name)
+		files = append(files, db, db+"-wal", db+"-shm")
+	}
+	files = append(files, filepath.Join(c.DataDir, "instance.json"))
 	files = append(files, filepath.Join(c.DataDir, sessionsFile), filepath.Join(c.DataDir, devicesFile))
 	files = append(files, filepath.Join(c.DataDir, usersFile), filepath.Join(c.DataDir, selfSignedKeyFile))
 	if c.TLS.Key != "" {

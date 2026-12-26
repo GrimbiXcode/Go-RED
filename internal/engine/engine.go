@@ -165,6 +165,7 @@ type FlowEngine struct {
 	registry     *registry.NodeRegistry
 	store        FlowStore
 	subflowStore SubflowStore
+	deploys      DeployLog // nil: deployed states are not kept (deploylog.go)
 	config       EngineConfig
 
 	// contexts are the named context stores, defaultContext the one used
@@ -329,7 +330,7 @@ func (e *FlowEngine) Deploy(flow *Flow) error {
 		previous = e.secretsOf(old)
 	}
 	e.restoreSecrets(flow, previous)
-	if err := e.deployLocked(flow); err != nil {
+	if err := e.deployLocked(flow, causeOf(nil)); err != nil {
 		return err
 	}
 	e.flows[flow.ID] = flow
@@ -347,9 +348,9 @@ func (e *FlowEngine) DeployFlow(flowID string) error {
 		return fmt.Errorf("%w: %s", ErrFlowNotFound, flowID)
 	}
 	if flowID == SharedFlowID {
-		return e.deploySharedLocked(false)
+		return e.deploySharedLocked(false, causeOf(nil))
 	}
-	return e.deployLocked(def)
+	return e.deployLocked(def, causeOf(nil))
 }
 
 // deployLocked validates def, stops a running instance of it if there is
@@ -357,11 +358,11 @@ func (e *FlowEngine) DeployFlow(flowID string) error {
 // e.mu held. On failure def's status is set to FlowStatusError and the flow
 // is left undeployed; on success it is FlowStatusActive. Either way the new
 // status is persisted.
-func (e *FlowEngine) deployLocked(def *Flow) error {
+func (e *FlowEngine) deployLocked(def *Flow, cause deployCause) error {
 	if err := def.Validate(); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidFlow, err)
 	}
-	shared, err := e.prepareSharedLocked(e.sharedForLocked(def), false, def.ID)
+	shared, err := e.prepareSharedLocked(e.sharedForLocked(def), false, def.ID, cause)
 	if err != nil {
 		return err
 	}
@@ -371,18 +372,25 @@ func (e *FlowEngine) deployLocked(def *Flow) error {
 		e.stopRuntimeLocked(old)
 	}
 	shared.apply()
-	// Context lives on across a redeploy, except that of nodes that are
-	// gone, as Node-RED cleans it on every deploy: inside subflow
-	// instances that means full IDs, and the flow context of instances
-	// that are gone. Stores that persist also drop what nodes removed
-	// while the server was down left behind.
-	nodes, flows := e.contextIDs(def, e.collectSubflowsLocked(def.Nodes))
-	e.cleanContexts(def.ID, nodes, flows)
+	fr, err := e.launchLocked(def, def.Clone(), e.collectSubflowsLocked(def.Nodes))
+	if err != nil {
+		// The next start tries this draft again, not what ran before.
+		e.forgetRunningLocked(def.ID)
+		return err
+	}
+	at := time.Now().UTC()
+	e.recordLocked(fr, at, cause)
+	e.markDeployedLocked(def, fr, at)
+	return nil
+}
+
+// launchLocked starts a runtime for def from snapshot. On failure def has
+// FlowStatusError; on success the caller marks it as deployed.
+func (e *FlowEngine) launchLocked(def, snapshot *Flow, subflows map[string]*Subflow) (*flowRuntime, error) {
 	// A fresh runtime starts without statuses from the previous one.
 	e.clearNodeStatus(def.ID)
 
-	snapshot := def.Clone()
-	fr, failedNode, err := e.newFlowRuntime(snapshot, e.collectSubflowsLocked(snapshot.Nodes))
+	fr, failedNode, err := e.newFlowRuntime(snapshot, subflows)
 	if err != nil {
 		def.Status = FlowStatusError
 		e.persistLocked(def)
@@ -401,22 +409,22 @@ func (e *FlowEngine) deployLocked(def *Flow) error {
 			Payload:  deployErr.Error(),
 		})
 		slog.Warn("flow deploy failed", "flow", def.ID, "node", failedNode, "type", typ, "err", err)
-		return deployErr
+		return nil, deployErr
 	}
 
+	// Context lives on across a redeploy, except that of nodes that are
+	// gone, as Node-RED cleans it on every deploy: inside subflow
+	// instances that means full IDs, and the flow context of instances
+	// that are gone. Stores that persist also drop what nodes removed
+	// while the server was down left behind.
+	nodes, flows := e.contextIDs(snapshot, subflows)
+	e.cleanContexts(def.ID, nodes, flows)
 	fr.start()
 
 	e.active[def.ID] = fr
 	e.publishRoutesLocked()
-	def.Status = FlowStatusActive
-	def.DeployedAt = time.Now().UTC()
-	snapshot.Status = FlowStatusActive
-	snapshot.DeployedAt = def.DeployedAt
-	e.persistLocked(def)
-	e.publishFlowStatus(def, "")
-
 	slog.Info("flow deployed", "flow", def.ID, "nodes", len(fr.nodes()), "connections", len(snapshot.Connections))
-	return nil
+	return fr, nil
 }
 
 // stopGrace is how long a stopping flow waits for nodes that do not react to
@@ -724,6 +732,11 @@ func (e *FlowEngine) DeleteFlow(flowID string) error {
 	delete(e.flows, flowID)
 	e.clearNodeStatus(flowID)
 	e.ClearDebugLog(flowID)
+	if e.deploys != nil {
+		if err := e.deploys.Delete(flowID); err != nil {
+			slog.Error("the deployed states of a deleted flow are still there", "flow", flowID, "err", err)
+		}
+	}
 
 	if e.store != nil {
 		if err := e.store.DeleteFlow(flowID); err != nil && !errors.Is(err, ErrFlowNotFound) {
@@ -769,14 +782,19 @@ func (e *FlowEngine) LoadAllFlows() error {
 			slog.Warn("skipping persisted flow with invalid ID", "flow", flow.ID, "err", err)
 			continue
 		}
-		shouldRun := flow.Status == FlowStatusActive || flow.Status == FlowStatusError
+		failed := flow.Status == FlowStatusError
+		shouldRun := flow.Status == FlowStatusActive || failed
 		flow.Status = FlowStatusInactive
 		e.flows[flow.ID] = flow
 
 		if !shouldRun {
 			continue
 		}
-		if err := e.deployLocked(flow); err != nil {
+		start := e.startLocked
+		if failed {
+			start = func(def *Flow) error { return e.deployLocked(def, deployCause{kind: KindStart}) }
+		}
+		if err := start(flow); err != nil {
 			slog.Error("failed to deploy persisted flow", "flow", flow.ID, "err", err)
 			flow.Status = FlowStatusError
 			e.persistLocked(flow)

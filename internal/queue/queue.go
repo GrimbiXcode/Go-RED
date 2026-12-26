@@ -155,11 +155,17 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
-// submit hands o to the writer.
+// submit hands o to the writer. ctx only ends the wait for a place: what a
+// flow has in hand when it stops is still written.
 func (s *Store) submit(ctx context.Context, o op) error {
 	select {
 	case <-s.stop:
 		return ErrClosed
+	default:
+	}
+	select {
+	case s.ops <- o:
+		return nil
 	default:
 	}
 	select {

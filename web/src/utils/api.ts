@@ -8,10 +8,45 @@ import type {
   DeployResponse,
 } from '../types/api';
 import type {
+  AddTileRequest,
   AuditPage,
+  ConfigNode,
+  Dashboard,
+  DashboardSummary,
+  DeployAllResponse,
+  DeployedFlow,
+  Device,
+  DeviceRequest,
   FailedMessage,
   FailedMessages,
-  ResendResult, AddTileRequest, ConfigNode, Dashboard, DashboardSummary, DeployAllResponse, DeployedFlow, Device, DeviceRequest, FlowMergeRequest, FlowMergeResult, LibraryEntry, LibraryItem, LinkTarget, MoveConfigNodeResponse, PointDefinition, PointState, PointUsage, ProjectBranchRequest, ProjectContent, ProjectMergeRequest, ProjectMergeResult, ProjectRemoteRequest, ProjectStatus, ProjectVersion, RestoreRequest, SaveVersionRequest, ScheduleResponse, SearchResponse, Subflow, SubflowMergeRequest, SubflowMergeResult } from '../types/generated';
+  FlowDeploy,
+  FlowDeployState,
+  FlowMergeRequest,
+  FlowMergeResult,
+  LibraryEntry,
+  LibraryItem,
+  LinkTarget,
+  MoveConfigNodeResponse,
+  PointDefinition,
+  PointState,
+  PointUsage,
+  ProjectBranchRequest,
+  ProjectContent,
+  ProjectMergeRequest,
+  ProjectMergeResult,
+  ProjectRemoteRequest,
+  ProjectStatus,
+  ProjectVersion,
+  ResendResult,
+  RestoreRequest,
+  RollbackRequest,
+  SaveVersionRequest,
+  ScheduleResponse,
+  SearchResponse,
+  Subflow,
+  SubflowMergeRequest,
+  SubflowMergeResult,
+} from '../types/generated';
 
 import { authHeaders, authRequired } from '../lib/auth';
 import { OfflineError } from './errors';
@@ -207,6 +242,14 @@ export const moveConfigNode = (flowId: string, nodeId: string, toShared: boolean
 
 /** What a running flow was deployed with; ApiError 409 when it does not run. */
 export const fetchDeployed = (flowId: string): Promise<DeployedFlow> => apiRequest<DeployedFlow>('GET', `/flows/${flowId}/deployed`);
+
+/** What the deploys of a flow made run, newest first. */
+export const fetchDeploys = (flowId: string): Promise<FlowDeploy[]> => apiRequest<FlowDeploy[]>('GET', `/flows/${flowId}/deploys`);
+export const fetchDeployState = (flowId: string, deploy: number): Promise<FlowDeployState> => apiRequest<FlowDeployState>('GET', `/flows/${flowId}/deploys/${deploy}`);
+
+/** Makes a flow run again what a deploy made run; edits that never ran only become the draft. */
+export const rollbackFlow = (flowId: string, request: RollbackRequest): Promise<DeployResponse> =>
+  apiRequest<DeployResponse, RollbackRequest>('POST', `/flows/${flowId}/rollback`, request);
 
 export type LibraryKind = 'flows' | 'functions' | 'templates';
 

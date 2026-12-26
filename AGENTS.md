@@ -28,6 +28,7 @@ internal/points/       data points: named values flows write and dashboards show
 internal/timeline/     history of the data points and log of commands (SQLite)
 internal/adminauth/    permissions, users, sessions, paired devices
 internal/audit/        log of who did what (SQLite), what a save changed
+internal/deploys/      what each deploy made run (SQLite), for rollback and restart
 internal/instance/     ID, name and labels of this server
 internal/queue/        messages of queue nodes and failed messages on disk (SQLite)
 internal/msgcodec/     messages as JSON and back, with buffers, times and large integers

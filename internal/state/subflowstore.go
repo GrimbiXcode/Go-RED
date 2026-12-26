@@ -40,21 +40,24 @@ func NewSubflowStore(basePath string, opts Options) (*SubflowStore, error) {
 		wrap: func(version int, sf *engine.Subflow) any {
 			return subflowFile{SchemaVersion: version, Subflow: sf}
 		},
-		id: func(sf *engine.Subflow) string { return sf.ID },
-		fill: func(sf *engine.Subflow, id string) {
-			if sf.ID == "" {
-				sf.ID = id
-			}
-			if sf.Nodes == nil {
-				sf.Nodes = map[string]*engine.Node{}
-			}
-			if sf.Connections == nil {
-				sf.Connections = []engine.NodeConnection{}
-			}
-		},
+		id:   func(sf *engine.Subflow) string { return sf.ID },
+		fill: fillSubflow,
 		opts: normalizeOptions(opts),
 		now:  time.Now,
 	}}, nil
+}
+
+// fillSubflow sets a missing ID and nil collections after decoding.
+func fillSubflow(sf *engine.Subflow, id string) {
+	if sf.ID == "" {
+		sf.ID = id
+	}
+	if sf.Nodes == nil {
+		sf.Nodes = map[string]*engine.Node{}
+	}
+	if sf.Connections == nil {
+		sf.Connections = []engine.NodeConnection{}
+	}
 }
 
 // SaveSubflow writes the subflow atomically, backing up the version it

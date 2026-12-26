@@ -31,6 +31,8 @@ interface EditorState {
   searchQuery: string | null;
   /** The dialog that compares the draft with what runs. */
   showChanges: boolean;
+  /** The dialog with the earlier deploys of the open flow. */
+  showDeploys: boolean;
   /** The library of flow parts. */
   showLibrary: boolean;
   showVersions: boolean;
@@ -58,6 +60,7 @@ interface EditorState {
   openSearch: (query?: string) => void;
   closeSearch: () => void;
   setShowChanges: (show: boolean) => void;
+  setShowDeploys: (show: boolean) => void;
   setShowLibrary: (show: boolean) => void;
   setShowVersions: (show: boolean) => void;
   requestReveal: (request: RevealRequest) => void;
@@ -88,6 +91,7 @@ export const useEditorStore = create<EditorState>((set) => ({
   showShortcuts: false,
   searchQuery: null,
   showChanges: false,
+  showDeploys: false,
   showLibrary: false,
   showVersions: false,
   pendingReveal: null,
@@ -110,6 +114,7 @@ export const useEditorStore = create<EditorState>((set) => ({
   openSearch: (query = '') => set({ searchQuery: query }),
   closeSearch: () => set({ searchQuery: null }),
   setShowChanges: (show) => set({ showChanges: show }),
+  setShowDeploys: (show) => set({ showDeploys: show }),
   setShowLibrary: (show) => set({ showLibrary: show }),
   setShowVersions: (show) => set({ showVersions: show }),
   requestReveal: (request) => set({ pendingReveal: request }),

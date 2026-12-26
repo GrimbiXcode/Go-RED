@@ -206,6 +206,8 @@ func main() {
 	g.ensureStruct(reflect.TypeOf(dto.ConfigNode{}))
 	g.ensureStruct(reflect.TypeOf(dto.MoveConfigNodeResponse{}))
 	g.ensureStruct(reflect.TypeOf(dto.DeployedFlow{}))
+	g.ensureStruct(reflect.TypeOf(dto.FlowDeployState{}))
+	g.ensureStruct(reflect.TypeOf(dto.RollbackRequest{}))
 	g.ensureStruct(reflect.TypeOf(dto.ScheduleResponse{}))
 	g.ensureStruct(reflect.TypeOf(dto.LibraryEntry{}))
 	g.ensureStruct(reflect.TypeOf(dto.LibraryItem{}))

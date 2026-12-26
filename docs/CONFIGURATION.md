@@ -246,6 +246,14 @@ is no name, only the address; behind a proxy that is the address of the proxy.
 The log is about people, so tell them, and set `-audit-days` to what your rules
 allow. `audit.db` belongs into the backup of the data directory.
 
+## Earlier deploys
+
+The server keeps the last 50 deploys of every flow in `deploys.db` in the data
+directory, and *Earlier deploys…* in the Deploy menu goes back to one of them.
+After a restart it runs what was deployed last; earlier versions of Go-RED ran the
+draft, with edits nobody had deployed. Back up `deploys.db` together with
+`credentials.json`, which holds the secrets for it.
+
 ## Secrets from files
 
 Docker and Kubernetes hand secrets to a container as files. Both the server

@@ -60,6 +60,7 @@ path. Components export only named symbols (no default exports).
 | `Dialog.tsx` | Modal frame (title, body, footer) for the dialogs. Escape and a click outside close it unless `dirty`; `size="full"` uses the whole window; `SideTray` and `NodeEditTray` do the same with Escape (`hooks/useEscape.ts`). |
 | `SearchDialog.tsx` | Search over all flows (Ctrl+Shift+F); picking a hit goes through `editorStore.requestReveal`, which `FlowCanvas` serves once the flow is drawn. |
 | `ChangesDialog.tsx`, `FlowDiffView.tsx` | What a deploy would change (`lib/flowDiff` over `GET /api/flows/{id}/deployed`); a flow that does not run is compared with nothing. |
+| `DeploysDialog.tsx` | Earlier deploys of the open flow, compared with what runs, and going back to one (`flowStore.rollback`). |
 | `ConflictDialog.tsx` | What this tab and somebody else changed differently (`flowStore.conflict`), as `project/ConflictCard`s. No way around a decision. |
 | `FlowDiffCanvas.tsx`, `DiffChange.tsx` | Read-only drawing of two versions over each other (`buildDiffModel` over `lib/flowDiff`), with previous/next change; its property changes and those of `FlowDiffView` are `NodeChanges`. |
 | `LibraryDialog.tsx`, `TextLibrary.tsx` | Library of flow parts, and the load/save buttons for function code and templates in the tray (`libraryStore`). |
