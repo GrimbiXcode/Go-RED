@@ -74,3 +74,31 @@ func TestCommitDoesNotFollowLinksOut(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, entries)
 }
+
+func TestMatch(t *testing.T) {
+	repo := New(filepath.Join(t.TempDir(), "project"), "flows", "subflows")
+	a := func(text string) Snapshot { return Snapshot{"flows/a.json": []byte(text)} }
+	found, err := repo.Match([]Snapshot{a("1")})
+	require.NoError(t, err)
+	assert.Equal(t, []*Version{nil}, found, "no project yet")
+
+	save := func(message string, files Snapshot) Version {
+		t.Helper()
+		v, err := repo.Commit(Save{Files: files, Message: message, Author: "ada"})
+		require.NoError(t, err)
+		return v
+	}
+	first := save("first", a("1"))
+	save("only b", Snapshot{"flows/a.json": []byte("1"), "flows/b.json": []byte("1")})
+	save("second", a("2"))
+	again := save("again", a("1"))
+
+	found, err = repo.Match([]Snapshot{a("1"), a("2"), a("3"), {}, {"flows/a.json": []byte("1"), "flows/b.json": []byte("1")}})
+	require.NoError(t, err)
+	require.Len(t, found, 5)
+	assert.Equal(t, again.Hash, found[0].Hash, "the newest time it was saved, not %s", first.Hash)
+	assert.Equal(t, "second", found[1].Message)
+	assert.Nil(t, found[2])
+	assert.Nil(t, found[3], "nothing to look for")
+	assert.Equal(t, "only b", found[4].Message)
+}

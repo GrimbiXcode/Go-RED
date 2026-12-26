@@ -56,6 +56,9 @@ the server log).
 | `POST /api/flows/{id}/nodes/{node}/shared` | – | `MoveConfigNodeResponse {flow, shared}` | makes a config node of the flow a shared one, see [Shared config nodes](#shared-config-nodes); `422` for a node of another kind, `409` if a different shared node has its ID |
 | `DELETE /api/flows/{id}/nodes/{node}/shared` | – | `MoveConfigNodeResponse {flow, shared}` | gives a shared config node to this flow alone; `409` while anything else uses it |
 | `GET /api/flows/{id}/deployed` | – | `DeployedFlow` | the definition a running flow was deployed with, to compare it with the draft. Secrets are masked, so `changedSecrets` lists per node the secret properties that differ; `changedSubflows` are subflows edited since. `409` when the flow does not run |
+| `GET /api/flows/{id}/deploys` | – | `FlowDeploy[]` | what the deploys of the flow made run, newest first, see *Earlier deploys* |
+| `GET /api/flows/{id}/deploys/{deploy}` | – | `FlowDeployState {deploy, flow, dependencies}` | one of them, with secrets masked, and the subflows and shared config nodes that are different now; `404` when it is not kept (any more) |
+| `POST /api/flows/{id}/rollback` | `RollbackRequest {deploy, mode?, restore?}` | `DeployResponse` | makes the draft what it was then and deploys it; `422` when that cannot run, and then nothing has changed; rate limited |
 | `GET /api/flows/{id}/failed` | – | `FailedMessages {total, messages}` | the [failed messages](#failed-messages) the flow keeps, newest first, without their content. `?limit=` (50, at most 200) and `?before=<id>` page through them |
 | `GET /api/flows/{id}/failed/{message}` | – | `FailedMessage` | one of them with its content in `msg` |
 | `POST /api/flows/{id}/failed/{message}/resend` | – | `ResendResult {sent, left}`, `202` | hands it to its node again. `404` if the message or its node is gone, `409` if the flow does not run or the message is under way already, `503` if the flow is full |
@@ -1813,6 +1816,44 @@ same secret are not noticed, because secrets are masked: the later save wins.
 
 A client without unsaved edits loads a flow again when `flow:status` has
 another `revision` than it knows, a subflow when `subflow:list` has.
+
+### Earlier deploys
+
+Each deploy that makes something else run is kept in `<dataDir>/deploys.db`
+(SQLite, mode 0600): the flow, the subflows it places and the shared config
+nodes it uses, without the values of their secrets. There are 50 per flow; they
+go with the flow. Dashboards and data points are not part of it.
+
+`FlowDeploy` has `id`, `time`, `by` (who, if logins have names), `running` (at most
+one) and `version`: the newest saved version of the project (of the last 500) in
+which the flow and its subflows are the same. `kind` is one of
+
+- `deploy`;
+- `rollback`, with the `id` it went back to in `from` (it may be gone by now);
+- `start`: what ran when the server began to keep this;
+- `draft`: edits that never ran and that a rollback replaced.
+
+`POST …/rollback` replaces the draft and deploys it (`mode` as for a deploy). If
+the draft has edits that never ran, they are kept as a `draft` first. Going back to a
+`draft` only makes it the draft again and deploys nothing. If the deploy fails, the
+draft, the subflows, the shared nodes and what runs are as before.
+
+Subflows and shared config nodes may be used by other flows, so `dependencies`
+lists those that are different now, with the names of these flows in `usedBy`. One
+that is `missing` is always created again. The others stay as they are
+now, unless their `key` is in `restore`.
+
+Secrets come from now, not from then: a node keeps the password it has, because the
+old one may be long invalid. If the node or its password is gone, it gets the last
+one that ran. These are in the encrypted `credentials.json` for as long as a kept
+deploy needs them. A reference to a secret of the server is a setting like any other
+and comes from then.
+
+**After a restart** the server runs what was deployed last. Edits that were not
+deployed stay edits. The draft itself runs if nothing is kept (the first start with this
+version, or `deploys.db` was damaged and moved to `quarantine/`), if the last deploy
+failed, or if it has no edits: a flow file replaced by hand
+while the server was off runs.
 
 ## Links across flows
 

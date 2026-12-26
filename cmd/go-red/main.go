@@ -28,6 +28,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
 	"github.com/GrimbiXcode/Go-RED/internal/audit"
 	"github.com/GrimbiXcode/Go-RED/internal/dashboard"
+	"github.com/GrimbiXcode/Go-RED/internal/deploys"
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
 	"github.com/GrimbiXcode/Go-RED/internal/extension"
@@ -206,6 +207,13 @@ func main() {
 	slog.Info("context stores", "stores", flowEngine.ContextStoreNames(), "default", defaultContextStore)
 	flowEngine.SetFlowStore(flowStore)
 	flowEngine.SetSubflowStore(subflowStore)
+	deployStore, err := deploys.Open(data, deploys.Options{Credentials: flowStore.Credentials(), SecretFields: nodeRegistry.SecretFields, Learn: nodeRegistry.LearnSecrets})
+	if err != nil {
+		// Everything else works without it.
+		slog.Error("deployed states are not kept: there is no rollback, and flows start with their drafts", "err", err)
+	} else {
+		flowEngine.SetDeployLog(deployStore)
+	}
 
 	if err := flowEngine.Start(); err != nil {
 		slog.Error("failed to start flow engine", "err", err)
@@ -253,6 +261,7 @@ func main() {
 			History:             history,
 			Dashboards:          dashboards,
 			Audit:               auditLog,
+			Deploys:             deployStore,
 			AuthToken:           config.AuthToken,
 			AllowedOrigins:      config.AllowedOrigins,
 			RateLimitPerMinute:  config.RateLimit,
@@ -311,6 +320,11 @@ func main() {
 	if history != nil {
 		if err := history.Close(); err != nil {
 			slog.Warn("history", "err", err)
+		}
+	}
+	if deployStore != nil {
+		if err := deployStore.Close(); err != nil {
+			slog.Warn("deployed states", "err", err)
 		}
 	}
 	auditServer(auditLog, "stop", nil)
@@ -462,7 +476,8 @@ type server struct {
 	notices    *notices.Manager
 	history    *timeline.Store // nil: no history
 	dashboards *dashboard.Store
-	audit      *audit.Log // nil: no log
+	audit      *audit.Log     // nil: no log
+	deploys    *deploys.Store // nil: deployed states are not kept
 	// allowedOrigins is the origin policy, for the dashboard socket.
 	allowedOrigins []string
 }
@@ -478,6 +493,7 @@ type routerOptions struct {
 	History            *timeline.Store
 	Dashboards         *dashboard.Store
 	Audit              *audit.Log
+	Deploys            *deploys.Store
 	AuthToken          string
 	AllowedOrigins     []string
 	RateLimitPerMinute int
@@ -512,7 +528,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	if ws != nil {
 		notify = ws
 	}
-	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, credentials: opts.Credentials, points: opts.Points, notices: opts.Notices, history: opts.History, dashboards: opts.Dashboards, audit: opts.Audit, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
+	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, credentials: opts.Credentials, points: opts.Points, notices: opts.Notices, history: opts.History, dashboards: opts.Dashboards, audit: opts.Audit, deploys: opts.Deploys, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
 	limiter := newRateLimiter(opts.RateLimitPerMinute)
 	auth := newAuthenticator(opts)
 	logins := newRateLimiter(opts.RateLimitPerMinute)
@@ -555,6 +571,9 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	handle("GET /api/secrets", s.handleGetSecrets)
 	handle("GET /api/config-nodes", s.handleGetConfigNodes)
 	handle("GET /api/flows/{id}/deployed", s.handleGetDeployed)
+	handle("GET /api/flows/{id}/deploys", s.handleListDeploys)
+	handle("GET /api/flows/{id}/deploys/{deploy}", s.handleGetDeploy)
+	handle("POST /api/flows/{id}/rollback", limiter.limit(s.handleRollback))
 	handle("GET /api/flows/{id}/failed", s.handleListFailed)
 	handle("DELETE /api/flows/{id}/failed", s.handleDeleteAllFailed)
 	handle("POST /api/flows/{id}/failed/resend", limiter.limit(s.handleResendAllFailed))
@@ -953,7 +972,7 @@ func (s *server) handleDeployFlow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	noteOf(r).detail("mode", string(mode))
-	if err := s.engine.DeployFlowMode(flowID, mode); err != nil {
+	if err := s.engine.DeployFlowMode(flowID, mode, deployedBy(r)); err != nil {
 		writeEngineError(w, err)
 		return
 	}
@@ -971,11 +990,11 @@ func (s *server) handleDeployAll(w http.ResponseWriter, r *http.Request) {
 	var results []engine.DeployResult
 	switch request.Mode {
 	case "full":
-		results = s.engine.DeployFlows(false, engine.DeployFull)
+		results = s.engine.DeployFlows(false, engine.DeployFull, deployedBy(r))
 	case "flows":
-		results = s.engine.DeployFlows(true, engine.DeployFull)
+		results = s.engine.DeployFlows(true, engine.DeployFull, deployedBy(r))
 	case "nodes":
-		results = s.engine.DeployFlows(true, engine.DeployNodes)
+		results = s.engine.DeployFlows(true, engine.DeployNodes, deployedBy(r))
 	default:
 		writeError(w, http.StatusBadRequest, "mode must be full, flows or nodes")
 		return

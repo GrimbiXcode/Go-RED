@@ -7,7 +7,6 @@ import (
 	"maps"
 	"reflect"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -109,32 +108,7 @@ func (e *FlowEngine) sharedForLocked(def *Flow) *Flow {
 		return draft.Clone()
 	}
 	next := e.active[SharedFlowID].def.Clone()
-	refs := map[string]bool{}
-	fromNodes := func(nodes map[string]*Node) {
-		for _, n := range nodes {
-			collectStrings(n.Config, refs)
-		}
-	}
-	fromEnv := func(vars []EnvVar) {
-		for _, v := range vars {
-			collectStrings(v.Value, refs)
-		}
-	}
-	fromGroups := func(groups map[string]*Group) {
-		for _, g := range groups {
-			fromEnv(g.Env)
-		}
-	}
-	fromNodes(def.Nodes)
-	fromGroups(def.Groups)
-	for _, v := range def.Config.Environment {
-		refs[v] = true
-	}
-	for _, sf := range e.collectSubflowsLocked(def.Nodes) {
-		fromNodes(sf.Nodes)
-		fromGroups(sf.Groups)
-		fromEnv(sf.Env)
-	}
+	refs := stateRefs(def, slices.Collect(maps.Values(e.collectSubflowsLocked(def.Nodes))))
 	todo := slices.Collect(maps.Keys(refs))
 	done := map[string]bool{}
 	for len(todo) > 0 {
@@ -172,12 +146,13 @@ type sharedDeploy struct {
 	except   string
 	swap     *nodeSwap
 	users    []*nodeSwap
+	cause    deployCause
 }
 
 // prepareSharedLocked prepares running the shared nodes as in next; all
 // restarts the unchanged ones, too. The flow except is about to be deployed
 // itself. An error leaves everything as it is.
-func (e *FlowEngine) prepareSharedLocked(next *Flow, all bool, except string) (*sharedDeploy, error) {
+func (e *FlowEngine) prepareSharedLocked(next *Flow, all bool, except string, cause deployCause) (*sharedDeploy, error) {
 	fr := e.active[SharedFlowID]
 	g, err := plan(next, nil)
 	if err != nil {
@@ -201,9 +176,10 @@ func (e *FlowEngine) prepareSharedLocked(next *Flow, all bool, except string) (*
 		if draft := e.flows[SharedFlowID]; draft.UpdatedAt.After(draft.DeployedAt) {
 			e.sharedRunsLocked()
 		}
+		e.recordSharedLocked(cause)
 		return nil, nil
 	}
-	sd := &sharedDeploy{e: e, affected: affected, except: except}
+	sd := &sharedDeploy{e: e, affected: affected, except: except, cause: cause}
 	if sd.swap, err = fr.prepareSwap(next, g, changed); err != nil {
 		return nil, fmt.Errorf("shared config node: %w", err)
 	}
@@ -245,6 +221,7 @@ func (sd *sharedDeploy) apply() {
 	sd.swap.install()
 	eachSwap(sd.users, (*nodeSwap).install)
 	sd.e.sharedRunsLocked()
+	sd.e.recordSharedLocked(sd.cause)
 	sd.e.renewOutdatedLocked(sd.except)
 }
 
@@ -280,6 +257,15 @@ func eachSwap(swaps []*nodeSwap, do func(*nodeSwap)) {
 		}()
 	}
 	wg.Wait()
+}
+
+// recordSharedLocked keeps what the shared nodes run with. It comes after
+// sharedRunsLocked, so that the kept state is never older than the draft.
+func (e *FlowEngine) recordSharedLocked(cause deployCause) {
+	if cause.kind == "" {
+		return
+	}
+	e.recordLocked(e.active[SharedFlowID], time.Now().UTC(), cause)
 }
 
 // sharedRunsLocked marks the draft as deployed if it is what runs.
@@ -430,29 +416,10 @@ func sameNode(a, b *Node) bool {
 func (e *FlowEngine) SharedUsedBy(def *Flow, subflows []*Subflow) []*Node {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	refs := map[string]bool{}
-	for _, n := range def.Nodes {
-		collectStrings(n.Config, refs)
+	out := usedShared(def, subflows, e.flows[SharedFlowID].Nodes)
+	for _, n := range out {
+		e.stripNodes(map[string]*Node{n.ID: n})
 	}
-	for _, sf := range subflows {
-		for _, n := range sf.Nodes {
-			collectStrings(n.Config, refs)
-		}
-	}
-	shared := e.flows[SharedFlowID].Clone().Nodes
-	e.stripNodes(shared)
-	used := map[string]*Node{}
-	for grew := true; grew; {
-		grew = false
-		for id, n := range shared {
-			if refs[id] && used[id] == nil && def.Nodes[id] == nil {
-				used[id], grew = n, true
-				collectStrings(n.Config, refs)
-			}
-		}
-	}
-	out := slices.Collect(maps.Values(used))
-	slices.SortFunc(out, func(a, b *Node) int { return strings.Compare(a.ID, b.ID) })
 	return out
 }
 
@@ -486,12 +453,12 @@ func (e *FlowEngine) sharedUsesLocked(id string) []sharedUse {
 }
 
 // deploySharedLocked runs the shared nodes as they are in the draft.
-func (e *FlowEngine) deploySharedLocked(all bool) error {
+func (e *FlowEngine) deploySharedLocked(all bool, cause deployCause) error {
 	def := e.flows[SharedFlowID]
 	if err := e.checkShared(def); err != nil {
 		return err
 	}
-	sd, err := e.prepareSharedLocked(def.Clone(), all, "")
+	sd, err := e.prepareSharedLocked(def.Clone(), all, "", cause)
 	if err != nil {
 		return err
 	}
@@ -499,15 +466,23 @@ func (e *FlowEngine) deploySharedLocked(all bool) error {
 	return nil
 }
 
-// startSharedLocked runs the stored shared nodes when the server starts. One
+// startSharedLocked runs the stored shared nodes when the server starts, as
+// they ran before it stopped if their draft has edits since. One
 // that cannot be created must not keep the others, and so the flows, from
 // running: it is left out and reported.
 func (e *FlowEngine) startSharedLocked() {
 	next := e.flows[SharedFlowID].Clone()
+	if state := e.keptLocked(next); state != nil {
+		next = state.Flow
+	}
+	complete := true
 	for {
-		sd, err := e.prepareSharedLocked(next, false, "")
+		sd, err := e.prepareSharedLocked(next, false, "", deployCause{})
 		if err == nil {
 			sd.apply()
+			if complete { // otherwise the next start tries the others again
+				e.recordSharedLocked(deployCause{kind: KindStart})
+			}
 			return
 		}
 		var failed *initError
@@ -517,6 +492,7 @@ func (e *FlowEngine) startSharedLocked() {
 		}
 		n := next.Nodes[failed.node]
 		delete(next.Nodes, failed.node)
+		complete = false
 		slog.Error("a shared config node does not run", "node", n.ID, "type", n.Type, "err", failed.err)
 		e.recordDebug(DebugEvent{FlowID: SharedFlowID, NodeID: n.ID, NodeName: n.Name, NodeType: n.Type, Level: DebugLevelError, Payload: failed.Error()})
 	}

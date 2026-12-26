@@ -50,6 +50,7 @@ var auditActions = map[string]string{
 	"POST /api/flows/{id}/merge":                   notAudited, // saves nothing
 	"POST /api/flows/{id}/deploy":                  "flow.deploy",
 	"POST /api/flows/{id}/undeploy":                "flow.stop",
+	"POST /api/flows/{id}/rollback":                "flow.rollback",
 	"POST /api/deploy":                             "flow.deployAll",
 	"POST /api/flows/{id}/nodes/{node}/shared":     "flow.shareNode",
 	"DELETE /api/flows/{id}/nodes/{node}/shared":   "flow.unshareNode",
@@ -107,7 +108,7 @@ var auditActions = map[string]string{
 
 // severalFlows are the actions that can change more than one flow. Their
 // entries list the flows that are different afterwards.
-var severalFlows = []string{"flow.import", "flow.replaceAll", "project.switch", "project.createBranch", "project.merge", "project.restore"}
+var severalFlows = []string{"flow.import", "flow.replaceAll", "flow.rollback", "project.switch", "project.createBranch", "project.merge", "project.restore"}
 
 // auditNote is what a handler adds to the entry of its request.
 type auditNote struct {

@@ -273,3 +273,63 @@ func (r *Repo) Get(hash string) (Version, Snapshot, error) {
 	files, err := r.files(repo, c)
 	return toVersion(c), files, err
 }
+
+// maxMatched is how many versions Match looks at.
+const maxMatched = 500
+
+// Match returns for each set of files the version that saved them as they
+// are, or nil. If several versions in a row have them, it is the first of
+// those: the later ones changed something else.
+func (r *Repo) Match(sets []Snapshot) ([]*Version, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]*Version, len(sets))
+	repo, err := r.open()
+	if err != nil {
+		return nil, fmt.Errorf("open history: %w", err)
+	}
+	if repo == nil {
+		return out, nil
+	}
+	start, err := head(repo)
+	if err != nil || start == nil {
+		return out, err
+	}
+	hashes, open := make([]map[string]plumbing.Hash, len(sets)), map[int]bool{}
+	for i, files := range sets {
+		hashes[i] = map[string]plumbing.Hash{}
+		for path, data := range files {
+			hashes[i][path] = plumbing.ComputeHash(plumbing.BlobObject, data)
+		}
+		open[i] = len(files) > 0
+	}
+	seen := 0
+	err = ancestors(start, func(c *object.Commit) error {
+		files, err := entries(c)
+		if err != nil {
+			return err
+		}
+		searching := false
+		for i := range sets {
+			if !open[i] {
+				continue
+			}
+			same := true
+			for path, hash := range hashes[i] {
+				same = same && files[path].Hash == hash
+			}
+			if same {
+				v := toVersion(c)
+				out[i] = &v
+			} else if out[i] != nil {
+				open[i] = false
+			}
+			searching = searching || open[i]
+		}
+		if seen++; !searching || seen >= maxMatched {
+			return storer.ErrStop
+		}
+		return nil
+	})
+	return out, err
+}

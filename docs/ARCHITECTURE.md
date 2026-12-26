@@ -237,7 +237,10 @@ stateDiagram-v2
 ```
 
 Flows that were running, and those whose last deploy failed, are deployed
-again at startup (`LoadAllFlows`).
+again at startup (`LoadAllFlows`). A flow with edits that were never deployed
+runs as it did before: every deploy is kept (`engine.DeployLog`, implemented by
+`internal/deploys`), and `RollBack` goes back to any of them. `PROTOCOL.md`
+(*Earlier deploys*) says what is kept and what happens to secrets.
 
 ---
 

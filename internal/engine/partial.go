@@ -39,7 +39,7 @@ func ParseDeployMode(s string) (DeployMode, error) {
 // concurrency) and its groups must be the same, and neither version may
 // place subflow instances. Otherwise, and for a flow that is not running,
 // it is a full deploy.
-func (e *FlowEngine) DeployFlowMode(flowID string, mode DeployMode) error {
+func (e *FlowEngine) DeployFlowMode(flowID string, mode DeployMode, opts ...DeployOption) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -48,14 +48,18 @@ func (e *FlowEngine) DeployFlowMode(flowID string, mode DeployMode) error {
 		return fmt.Errorf("%w: %s", ErrFlowNotFound, flowID)
 	}
 	if flowID == SharedFlowID {
-		return e.deploySharedLocked(mode == DeployFull)
+		return e.deploySharedLocked(mode == DeployFull, causeOf(opts))
 	}
+	return e.deployModeLocked(def, mode, causeOf(opts))
+}
+
+func (e *FlowEngine) deployModeLocked(def *Flow, mode DeployMode, cause deployCause) error {
 	if mode == DeployNodes {
-		if fr, running := e.active[flowID]; running && e.canRedeployNodesLocked(fr, def) {
-			return e.redeployNodesLocked(fr, def)
+		if fr, running := e.active[def.ID]; running && e.canRedeployNodesLocked(fr, def) {
+			return e.redeployNodesLocked(fr, def, cause)
 		}
 	}
-	return e.deployLocked(def)
+	return e.deployLocked(def, cause)
 }
 
 // canRedeployNodesLocked reports whether def can replace what fr runs node
@@ -89,7 +93,7 @@ func sameGroups(a, b map[string]*Group) bool {
 // built from def. Must be called with e.mu held. If a new node cannot be
 // created, nothing changes: the flow keeps running as it was and the
 // error is returned.
-func (e *FlowEngine) redeployNodesLocked(fr *flowRuntime, def *Flow) error {
+func (e *FlowEngine) redeployNodesLocked(fr *flowRuntime, def *Flow, cause deployCause) error {
 	if err := def.Validate(); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidFlow, err)
 	}
@@ -99,7 +103,7 @@ func (e *FlowEngine) redeployNodesLocked(fr *flowRuntime, def *Flow) error {
 		node, err := errPlan(err)
 		return fmt.Errorf("%w %s: %v", ErrNodeInit, node, err)
 	}
-	shared, err := e.prepareSharedLocked(e.sharedForLocked(def), false, fr.id)
+	shared, err := e.prepareSharedLocked(e.sharedForLocked(def), false, fr.id, cause)
 	if err != nil {
 		return err
 	}
@@ -122,12 +126,9 @@ func (e *FlowEngine) redeployNodesLocked(fr *flowRuntime, def *Flow) error {
 		e.renewOutdatedLocked("")
 	}
 
-	def.Status = FlowStatusActive
-	def.DeployedAt = time.Now().UTC()
-	snapshot.Status = FlowStatusActive
-	snapshot.DeployedAt = def.DeployedAt
-	e.persistLocked(def)
-	e.publishFlowStatus(def, "")
+	at := time.Now().UTC()
+	e.recordLocked(fr, at, cause)
+	e.markDeployedLocked(def, fr, at)
 	return nil
 }
 
@@ -346,7 +347,7 @@ type DeployResult struct {
 // those with changes since their last deploy (and the failed ones). Each
 // flow deploys in mode; a failure does not stop the others. The shared config
 // nodes come first, if they changed.
-func (e *FlowEngine) DeployFlows(changedOnly bool, mode DeployMode) []DeployResult {
+func (e *FlowEngine) DeployFlows(changedOnly bool, mode DeployMode, opts ...DeployOption) []DeployResult {
 	var ids []string
 	for _, def := range e.GetAllFlows() {
 		switch {
@@ -367,7 +368,7 @@ func (e *FlowEngine) DeployFlows(changedOnly bool, mode DeployMode) []DeployResu
 	}
 	results := make([]DeployResult, 0, len(ids))
 	for _, id := range ids {
-		results = append(results, DeployResult{FlowID: id, Err: e.DeployFlowMode(id, mode)})
+		results = append(results, DeployResult{FlowID: id, Err: e.DeployFlowMode(id, mode, opts...)})
 	}
 	return results
 }

@@ -364,7 +364,7 @@ func (e *FlowEngine) GetDeployed(flowID string) (*DeployedFlow, error) {
 		}
 	}
 	for id, old := range fr.subflows {
-		if now, ok := e.subflows[id]; ok && !now.UpdatedAt.Equal(old.UpdatedAt) {
+		if now, ok := e.subflows[id]; ok && !sameContent(now, old) {
 			out.ChangedSubflows = append(out.ChangedSubflows, Container{Subflow: true, ID: id, Name: now.Name})
 		}
 	}

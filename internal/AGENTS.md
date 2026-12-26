@@ -21,6 +21,7 @@ internal/
 ├── registry/    the node API (Node, InputNode, Starter, Output), NodeMetadata/schema, NodeRuntime
 ├── instance/    ID, name and labels of this server, and the GR_* variables made of them
 ├── audit/       audit.db: who did what; what a save changed in a flow
+├── deploys/     deploys.db: what each deploy made run, without secrets; implements engine.DeployLog
 ├── state/       persistence: DataDir layout, FlowStore (flow files, backups, quarantine, migrations)
 ├── typedvalue/  Node-RED style typed inputs ({type, value} / {type, path}) and resolvers
 └── webui/       the built editor embedded with go:embed (Dist()); dist/ is written by npm run build
@@ -38,6 +39,7 @@ state        -> engine, registry (implements engine.FlowStore, registry.ContextS
 timeline     -> state
 instance     imports no other internal package (engine needs it; its ID comes from state)
 audit        -> engine, registry, state
+deploys      -> engine, state
 points       -> registry, state, timeline
 dashboard    -> points, state
 nodered      -> engine
@@ -49,7 +51,7 @@ nodes/<x>    -> registry, nodes/base, typedvalue, hostguard, and at most a sibli
                  serialin, serialout, serialrequest -> serialport; emailin, emailout -> mailutil;
                  point, command -> internal/points for the path check)
 extension    -> registry, hostguard
-cmd/go-red   -> engine, registry, hostguard, instance, audit, state, dto, points, dashboard, nodered, extension, webui, nodes/* (blank imports)
+cmd/go-red   -> engine, registry, hostguard, instance, audit, deploys, state, dto, points, dashboard, nodered, extension, webui, nodes/* (blank imports)
 cmd/gentypes -> dto, registry, cmd/go-red/websocket
 ```
 

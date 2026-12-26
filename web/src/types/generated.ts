@@ -211,6 +211,46 @@ export interface DeployedFlow {
   changedSubflows: NodeContainer[];
 }
 
+export interface ProjectVersion {
+  hash: string;
+  parent?: string;
+  merged?: string;
+  message: string;
+  author: string;
+  time: string;
+}
+
+export interface FlowDeploy {
+  id: number;
+  time: string;
+  by?: string;
+  kind: string;
+  from?: number;
+  running?: boolean;
+  version?: ProjectVersion;
+}
+
+export interface DeployDependency {
+  key: string;
+  kind: string;
+  id: string;
+  name: string;
+  missing?: boolean;
+  usedBy: string[];
+}
+
+export interface FlowDeployState {
+  deploy: FlowDeploy;
+  flow: Flow;
+  dependencies: DeployDependency[];
+}
+
+export interface RollbackRequest {
+  deploy: number;
+  mode?: string;
+  restore?: string[];
+}
+
 export interface ScheduleResponse {
   cron: string;
   next: string[];
@@ -227,15 +267,6 @@ export interface LibraryItem {
   nodes?: Node[];
   connections?: Connection[];
   text?: string;
-}
-
-export interface ProjectVersion {
-  hash: string;
-  parent?: string;
-  merged?: string;
-  message: string;
-  author: string;
-  time: string;
 }
 
 export interface CustomTile {
