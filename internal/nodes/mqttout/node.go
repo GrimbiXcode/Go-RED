@@ -36,13 +36,9 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 	if !ok {
 		return fmt.Errorf("mqtt out: no runtime available")
 	}
-	exec, ok := rt.GetNode(n.Broker)
-	if !ok {
-		return fmt.Errorf("mqtt out: broker config node %q not found", n.Broker)
-	}
-	broker, ok := exec.(mqttbroker.Broker)
-	if !ok {
-		return fmt.Errorf("mqtt out: node %q is not an mqtt-broker", n.Broker)
+	broker, err := mqttbroker.Find(rt, n.Broker)
+	if err != nil {
+		return fmt.Errorf("mqtt out: %w", err)
 	}
 
 	topic := n.Topic

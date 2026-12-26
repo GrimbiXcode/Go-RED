@@ -1613,12 +1613,12 @@ as lost. `msg.reset = true` empties the queue.
 
 ### Buffer of an output node
 
-`mqtt out`, `http request`, `sql query`, `sql insert`, `influxdb write` and `notify` (to a channel) can keep their messages
+`mqtt out`, `remote link out`, `http request`, `sql query`, `sql insert`, `influxdb write` and `notify` (to a channel) can keep their messages
 the same way, without a `queue` node, in the same file:
 
 | Property | Default | Meaning |
 |---|---|---|
-| `buffer` | `false` | store every message first, and delete it when the node has completed it. `mqtt out` needs QoS 1 or 2 for it |
+| `buffer` | `false` | store every message first, and delete it when the node has completed it. `mqtt out` and `remote link out` need QoS 1 or 2 for it |
 | `bufferParallel` | 1 | `http request` only: messages under way at a time (up to 100); only 1 keeps the order |
 | `bufferAttempts` | 0 | failures until a message is given up, 0: never |
 | `bufferMaxAgeMs` | 0 | age at which a message is given up, 0: never |
@@ -1911,6 +1911,48 @@ a later return is dropped. A dynamic `link call` takes `msg.target`, a
 `link in` ID or name, searched in its own scope first and then among the
 top-level `link in` nodes of every running flow; a name that matches
 several nodes is an error.
+
+## Links between servers
+
+`remote link in`, `remote link out` and `remote link call` are links over an
+MQTT broker (`broker`, a `mqtt-broker` node). A link has a name (`link`); the
+topics begin with `prefix` (default `gored/link`):
+
+| Topic | For |
+|---|---|
+| `<prefix>/to/<server>/<link>` | the server with this ID or name |
+| `<prefix>/all/<link>` | every other server; the sender itself ignores it |
+| `<prefix>/answer/<server ID>/<flow>/<node>` | the answers to a `remote link call` node |
+
+In a level `%`, `/`, `+` and `#` are written as `%25`, `%2F`, `%2B` and `%23`. To
+let a server only do its part, allow it to read `<prefix>/to/<its ID or name>/#`,
+`<prefix>/all/#` and `<prefix>/answer/<its ID>/#`, and to write what it sends. The
+sender in a message is what the sender says, not what the broker has checked.
+
+The payload is JSON:
+
+```json
+{"v": 1, "id": "<uuid>", "from": {"id": "<server ID>", "name": "Press line 1"},
+ "run": "<uuid of the process>", "at": 1767312000000,
+ "call": {"flow": "f1", "node": "n1", "timeoutMs": 30000},
+ "msg": {"payload": {"$bytes": "AP8="}, "topic": "x"}}
+```
+
+- `msg` has buffers, times and large integers as a `queue` stores them. `msg.req`,
+  `msg.res`, `msg.remote`, what a queue noted in `msg.queue`, and properties that begin
+  with `_` (except `_msgid`) are neither sent nor accepted.
+- `at` is when the message came to the sending node, or into its buffer. The receiver
+  gets `msg.remote = {id, name, link, at}`.
+- `id` is the same when a buffer sends a message again. A `remote link in` passes an ID on
+  once, as long as it runs and among the last 5000 messages.
+- `call` asks for an answer. The receiver keeps where it goes in `msg._remoteCall`; a
+  `remote link out` in mode `return` sends it with `answer`, the `id` of the call. The answer gets the
+  properties back that were not sent. A call older than `timeoutMs` (and a second) by the
+  clock of the receiver is an error there and does not run; with MQTT 5 it also expires at the
+  broker.
+- Something else on the topic is an error at the `remote link in` node and is acknowledged.
+
+`confirm`, `nodes` and `timeoutMs` of `remote link in` are those of `mqtt in`.
 
 ## Delivery guarantees
 

@@ -24,8 +24,8 @@ const (
 // are handled. One that failed is handled, too: the broker would send it
 // again and again. Only what a stop interrupts goes back to the broker.
 type tracker struct {
-	node *Node
-	rt   *registry.NodeRuntime
+	source *Source
+	rt     *registry.NodeRuntime
 
 	mu       sync.Mutex
 	last     int64
@@ -39,10 +39,10 @@ type tracked struct {
 	timer   *time.Timer
 }
 
-func newTracker(n *Node, rt *registry.NodeRuntime) *tracker {
+func newTracker(n *Source, rt *registry.NodeRuntime) *tracker {
 	// Not the numbers of the time before a deploy: a late confirmation must
 	// not find another message.
-	t := &tracker{node: n, rt: rt, last: time.Now().UnixNano(), open: map[int64]*tracked{}}
+	t := &tracker{source: n, rt: rt, last: time.Now().UnixNano(), open: map[int64]*tracked{}}
 	if n.Confirm == ConfirmNodes {
 		rt.OnComplete(func(evt registry.NodeCompleteEvent) {
 			if id, ok := t.token(evt.Msg); ok && slices.Contains(n.Nodes, evt.NodeID) {
@@ -75,11 +75,11 @@ func (t *tracker) send(ctx context.Context, inbox *base.Inbox, msg registry.Msg,
 	id := t.last
 	m := &tracked{receipt: r}
 	t.open[id] = m
-	if t.node.Confirm == ConfirmNodes {
+	if t.source.Confirm == ConfirmNodes {
 		msg[keyToken] = t.rt.NodeID + "/" + strconv.FormatInt(id, 36)
-		m.timer = time.AfterFunc(t.node.Timeout, func() {
+		m.timer = time.AfterFunc(t.source.Timeout, func() {
 			if t.interrupted(id) && !t.ending() {
-				t.rt.Error(fmt.Errorf("mqtt in: no chosen node has finished a message on %v within %s", msg["topic"], t.node.Timeout), nil)
+				t.rt.Error(fmt.Errorf("%s: no chosen node has finished a message on %v within %s", t.source.Name, msg["topic"], t.source.Timeout), nil)
 			}
 		})
 	}
@@ -87,7 +87,7 @@ func (t *tracker) send(ctx context.Context, inbox *base.Inbox, msg registry.Msg,
 	err := t.rt.SendTracked(ctx, 0, msg, registry.Tracking{Done: func(err error) {
 		if err != nil {
 			t.interrupted(id)
-		} else if t.node.Confirm == ConfirmNext {
+		} else if t.source.Confirm == ConfirmNext {
 			t.done(id, true)
 		}
 	}})
