@@ -62,11 +62,11 @@ test.describe('editor tools', () => {
     await page.goto('/flow/tools-a');
     await canvasNode(page, 'parse').dblclick();
     const tray = page.getByTestId('node-config');
-    await tray.getByLabel('Factor').fill('0.1');
+    await tray.getByRole('spinbutton', { name: 'Factor' }).fill('0.1');
     await tray.getByRole('button', { name: 'Add' }).click();
     await tray.getByLabel('Name', { exact: true }).last().fill('alarm');
-    await tray.getByLabel('Type').last().selectOption('bits');
-    await tray.getByLabel('First bit (0 = lowest)').fill('7');
+    await tray.getByRole('combobox', { name: 'Type' }).last().selectOption('bits');
+    await tray.getByRole('spinbutton', { name: 'First bit (0 = lowest)' }).fill('7');
     await tray.getByRole('button', { name: 'Done' }).click();
     await expect(tray).toBeHidden();
     await expect.poll(async () => (await (await request.get('/api/flows/tools-a')).json()).nodes.parse.config.fields.length).toBe(3);
@@ -278,5 +278,59 @@ test.describe('config nodes of all flows', () => {
     await expect(page.getByTestId('deploy-shared')).toBeHidden();
     const deployed = await (await request.get('/api/flows/_shared/deployed')).json();
     expect(deployed.flow.nodes['sa-tls'].name).toBe('Plant certs 2');
+  });
+});
+
+test.describe('parameters of the server', () => {
+  const clean = async (request: APIRequestContext) => {
+    await request.delete('/api/flows/par-a');
+    const { revision } = await (await request.get('/api/parameters')).json();
+    expect((await request.put('/api/parameters', { data: { revision, parameters: [] } })).ok()).toBeTruthy();
+  };
+  test.beforeEach(({ request }) => clean(request));
+  test.afterEach(({ request }) => clean(request));
+
+  test('a node takes a value from a parameter; a new value counts after a restart', async ({ page, request }) => {
+    const every = { repeat: 'interval', interval: 1, payload: { payload: 1 } };
+    const nodes = {
+      go: node('go', 'inject', 'Go', every),
+      word: node('word', 'template', 'Word', { template: 'first', field: 'payload' }, 300),
+      out: node('out', 'debug', 'Out', {}, 500),
+    };
+    const wire = (id: string, sourceNode: string, sourcePort: string, targetNode: string) => ({ id, sourceNode, sourcePort, targetNode, targetPort: 'input' });
+    await seed(request, 'par-a', 'Parameters A', []);
+    expect((await request.put('/api/flows/par-a', { data: { nodes, connections: [wire('1', 'go', 'output', 'word'), wire('2', 'word', 'output', 'out')] } })).ok()).toBeTruthy();
+    await page.goto('/flow/par-a');
+    await canvasNode(page, 'go').getByText('Go').dblclick();
+    const tray = page.getByTestId('node-config');
+    const interval = tray.getByTestId('field-interval');
+    await interval.hover();
+    await interval.getByRole('button', { name: /from a parameter/ }).click();
+    await interval.getByRole('combobox').fill('CYCLE');
+    await page.getByTestId('config-done').click();
+
+    const open = async () => {
+      await page.getByRole('button', { name: 'Main menu' }).click();
+      await page.getByRole('menuitem', { name: 'Parameters…' }).click();
+    };
+    const dialog = page.getByTestId('parameters-dialog');
+    await expect.poll(async () => (await (await request.get('/api/parameters')).json()).missing.length).toBe(1);
+    await open();
+    await expect(dialog.getByTestId('parameters-missing')).toContainText('Parameters A');
+    await dialog.getByRole('button', { name: 'Set CYCLE' }).click();
+    await dialog.getByLabel('Kind of CYCLE').selectOption('number');
+    await dialog.getByLabel('Value of CYCLE').last().fill('2');
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(dialog.getByTestId('parameter-row')).toContainText('Used in: Parameters A');
+    expect((await request.post('/api/flows/par-a/deploy')).ok()).toBeTruthy();
+
+    await dialog.getByLabel('Value of CYCLE').last().fill('1');
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(dialog.getByTestId('parameters-outdated')).toContainText('Parameters A');
+    await dialog.getByRole('button', { name: 'Restart them' }).click();
+    await expect(dialog.getByTestId('parameters-outdated')).toBeHidden();
+    const saved = await (await request.get('/api/flows/par-a')).json();
+    expect(saved.nodes.go.config.interval).toBe('${CYCLE}');
+    expect(saved.status).toBe('running');
   });
 });

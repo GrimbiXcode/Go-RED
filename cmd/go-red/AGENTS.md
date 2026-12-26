@@ -22,6 +22,7 @@ route, payload and WebSocket message) is in `docs/PROTOCOL.md`.
 | `devices.go` | `GET /api/me`, `/api/devices`, pairing (`/auth/device…`), `permissionOf`, `sameLogin` (a live socket ends with its login) |
 | `audit.go` | `AuditConfig`, `auditActions` (what every writing route is called in the audit log; a test wants a line for each), `audited` (makes the entry), `noteOf(r)` (how a handler adds to it), `inject` (messages from the editor), `GET /api/audit` and `/export` |
 | `deploys.go` | earlier deploys of a flow and the rollback; `versionsOf` finds the saved version that is the same |
+| `parameters.go` | the parameters of this server and restarting what runs with old ones; notes names in the audit log, never values |
 | `access_test.go` | calls every route (`buildRouter` returns them) as a dashboard user; a new route is closed unless `allowed` in `auth.go` opens it |
 | `pointhistory.go` | history of a point, for any point or only what a dashboard shows |
 | `project.go`, `projectgit.go`, `projectmerge.go`, `projectapply.go` | versions; branches, remote and error codes; merge, revert, pick, reset and what conflicts are about; writing a version into the drafts (all or nothing, secrets parked) |
@@ -61,6 +62,9 @@ POST   /api/flows/{id}/undeploy   → dto.DeployResponse
 GET    /api/flows/{id}/deploys    []dto.FlowDeploy             (deploys.go)
 GET    /api/flows/{id}/deploys/{deploy}  dto.FlowDeployState
 POST   /api/flows/{id}/rollback   rate limited; dto.RollbackRequest → dto.DeployResponse
+GET    /api/parameters            dto.ParametersResponse       (parameters.go)
+PUT    /api/parameters            dto.ParametersRequest → dto.ParametersResponse; 409, 422
+POST   /api/parameters/apply      rate limited; dto.DeployAllResponse
 GET    /api/flows/{id}/export     ?format=node-red for a Node-RED export
 GET    /api/subflows              []dto.Subflow                (subflows.go)
 POST   /api/subflows              dto.Subflow → 201 dto.Subflow

@@ -1,5 +1,5 @@
 import type { Schema } from '../types/generated';
-import { isVisible, optionsOf, resolveProperties, type ResolvedProperty } from './properties';
+import { dependsOnParameter, isVisible, optionsOf, parameterName, resolveProperties, takesParameter, type ResolvedProperty } from './properties';
 
 /** Field errors keyed by property; list items use "rules.0.value". */
 export type ValidationErrors = Record<string, string>;
@@ -27,6 +27,7 @@ export function isEmptyValue(value: unknown, widget?: string): boolean {
 
 function validateValue(prop: ResolvedProperty, value: unknown, t: Translate): string | undefined {
   const { schema, widget } = prop;
+  if (takesParameter(widget) && parameterName(value)) return undefined;
   switch (widget) {
     case 'number':
     case 'duration': {
@@ -82,7 +83,8 @@ export function validateConfig(schema: Schema | null | undefined, config: Record
     if (!isVisible(prop.schema, config, schema)) continue;
     const value = config[prop.key];
     const empty = isEmptyValue(value, prop.widget);
-    if (required.has(prop.key) && empty) {
+    // A parameter decides whether it is needed at all; the server knows.
+    if (required.has(prop.key) && empty && !dependsOnParameter(prop.schema, config, schema)) {
       errors[prop.key] = t('validation.required');
       continue;
     }

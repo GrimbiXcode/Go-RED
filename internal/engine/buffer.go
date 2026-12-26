@@ -63,13 +63,21 @@ func (e *FlowEngine) plan(def *Flow, subflows map[string]*Subflow) (planned, err
 
 // newBuffer creates the queue of a buffer. A server that blocks queue nodes
 // still has buffers: they are a property of another node.
-func (e *FlowEngine) newBuffer(spec *nodeSpec) (registry.Node, error) {
+func (e *FlowEngine) newBuffer(spec *nodeSpec, env envFunc) (registry.Node, error) {
 	t, ok := e.registry.Lookup(bufferType)
 	if !ok {
 		return nil, errors.New("this server has no buffers")
 	}
+	meta, err := e.registry.GetMetadata(spec.typ)
+	if err != nil {
+		return nil, err
+	}
+	config, err := meta.ResolveEnv(spec.config, env.resolve)
+	if err != nil {
+		return nil, err
+	}
 	node := t.Factory()
-	return node, node.SetConfig(spec.buffer)
+	return node, node.SetConfig(meta.Buffer(config))
 }
 
 // entry returns the instance that takes the messages for a node: its buffer if

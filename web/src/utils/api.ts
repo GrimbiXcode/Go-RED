@@ -14,6 +14,8 @@ import type {
   Dashboard,
   DashboardSummary,
   DeployAllResponse,
+  ParametersRequest,
+  ParametersResponse,
   DeployedFlow,
   Device,
   DeviceRequest,
@@ -239,6 +241,14 @@ export const fetchConfigNodes = (): Promise<ConfigNode[]> => apiRequest<ConfigNo
 /** Makes a config node of a flow belong to all flows, or a shared one to this flow; ApiError 409 when other flows use it. */
 export const moveConfigNode = (flowId: string, nodeId: string, toShared: boolean): Promise<MoveConfigNodeResponse> =>
   apiRequest<MoveConfigNodeResponse>(toShared ? 'POST' : 'DELETE', `/flows/${flowId}/nodes/${encodeURIComponent(nodeId)}/shared`);
+
+/** The parameters of this server, what uses them and what still runs with old values. Secrets are masked. */
+export const fetchParameters = (): Promise<ParametersResponse> => apiRequest<ParametersResponse>('GET', '/parameters');
+/** Replaces all of them; ApiError 409 when somebody else saved in between. */
+export const saveParameters = (request: ParametersRequest): Promise<ParametersResponse> =>
+  apiRequest<ParametersResponse, ParametersRequest>('PUT', '/parameters', request);
+/** Restarts the flows that run with old values, as they were deployed. */
+export const applyParameters = (): Promise<DeployAllResponse> => apiRequest<DeployAllResponse>('POST', '/parameters/apply');
 
 /** What a running flow was deployed with; ApiError 409 when it does not run. */
 export const fetchDeployed = (flowId: string): Promise<DeployedFlow> => apiRequest<DeployedFlow>('GET', `/flows/${flowId}/deployed`);

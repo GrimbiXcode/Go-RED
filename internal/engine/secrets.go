@@ -26,9 +26,9 @@ import (
 // GetAllSubflows mask, UpdateSubflow restores placeholders, CreateSubflow
 // drops them and SubflowsUsedBy (exports) strips secrets.
 //
-// A reference to a secret of the server, ${secret:name} (registry.SecretRef),
-// is none itself: it is shown, exported and kept in the flow, and becomes the
-// value when a node starts (withSecrets).
+// A reference to a secret of the server, ${secret:name}, or to a parameter,
+// ${NAME} (registry.IsReference), is none itself: it is shown, exported and kept
+// in the flow, and becomes the value when a node starts (nodeConfig).
 //
 // Persisting them encrypted is the flow store's job (internal/state).
 
@@ -83,8 +83,7 @@ func (e *FlowEngine) withSecrets(nodeType string, config map[string]any) (map[st
 // isHidden reports whether a value of a credential property is a secret,
 // not empty and not a reference to one.
 func isHidden(v any) bool {
-	_, ref := registry.SecretRef(v)
-	return isSet(v) && !ref
+	return isSet(v) && !registry.IsReference(v)
 }
 
 // isSet reports whether a secret value counts as present.
@@ -174,7 +173,7 @@ func (e *FlowEngine) stripSecrets(f *Flow) { e.stripNodes(f.Nodes) }
 func (e *FlowEngine) stripNodes(nodes map[string]*Node) {
 	for _, n := range nodes {
 		for _, field := range e.secretFields(n.Type) {
-			if _, ref := registry.SecretRef(n.Config[field]); !ref {
+			if !registry.IsReference(n.Config[field]) {
 				delete(n.Config, field)
 			}
 		}

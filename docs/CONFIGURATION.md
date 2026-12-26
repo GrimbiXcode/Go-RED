@@ -236,6 +236,25 @@ The ID is made at the first start and kept in `<dataDir>/instance.json`. A copy
 of the data directory has the same ID; delete that file in the copy if both are
 to run.
 
+**Parameters** are the values that differ from server to server: *Parameters…* in the main
+menu of the editor. Give the address of the machine a name there, say
+`PLC_HOST`, and choose that name in the node: hover over the field and click `${ }`. The
+flow then holds only `${PLC_HOST}` and can be copied, or shared through Git, as it is.
+In a field with a type in front of it, choose *env* there and enter `PLC_HOST`.
+
+- There are texts, numbers, yes/no and secrets. Secrets only go into password
+  fields; flows cannot read them. Whoever may edit flows can still use them,
+  for example send them to a server of their own.
+- The dialog lists names that flows use and that have no value here yet. That
+  is all there is to do on a new server.
+- A new value does not touch what runs. The dialog says which flows still run with
+  the old one, and restarts them as they were deployed.
+- A variable of a flow with the same name is the default; one of a group or subflow
+  comes first.
+
+They are kept in `parameters.json` in the data directory, secrets encrypted in
+`credentials.json`. Back up both.
+
 ## Who did what
 
 The main menu of the editor has *Audit log…* for users who may do everything: who

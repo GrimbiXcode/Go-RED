@@ -7,7 +7,7 @@ import type { AuditEntry } from '../types/generated';
 import { inputClass } from './config/types';
 import { Dialog } from './Dialog';
 
-const KINDS = ['flow', 'subflow', 'message', 'point', 'dashboard', 'project', 'library', 'context', 'access', 'server', 'audit'];
+const KINDS = ['flow', 'subflow', 'message', 'point', 'dashboard', 'project', 'library', 'parameter', 'context', 'access', 'server', 'audit'];
 const PERIODS = { day: 1, week: 7, month: 30 } as const;
 const RESULTS = ['ok', 'failed', 'denied'];
 

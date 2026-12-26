@@ -176,7 +176,7 @@ flowchart TB
 |---|---|---|---|---|---|
 | M1 ✔ | **Identität** | Erledigt: feste Instanz-ID, Name, Labels (`werk=a`, `linie=1`) in Editor, Metriken, Log, Audit-Export und als Umgebungsvariablen der Flows (`GR_LABEL_LINIE`) | P1 | S | – |
 | M2 ✔ | **Versionen, Diff und Rollback** | Versionen mit Kommentar, visueller Vergleich, Wiederherstellen einzelner Flows. Jeder Deploy wird je Flow festgehalten (die letzten 50, mit Person und Projektversion); „Frühere Deploys…“ zeigt, was läuft, und kehrt in einem Schritt zurück. Nach einem Neustart läuft der zuletzt deployte Stand | P1 | M | F14 |
-| M3 ◐ | **Umgebungen** | Vorhanden: Variablen je Flow, Gruppe und Subflow. Offen: Parametersatz je Instanz (Adressen, Grenzwerte, Secret-Verweise) statt Kopien des Flows | P1 | M | F5 |
+| M3 ✔ | **Umgebungen** | Parameter je Server („Parameter…“ im Hauptmenü): Text, Zahl, Ja/Nein, geheim. Ein Feld mit `${NAME}` bekommt den Wert beim Start des Nodes; der Flow bleibt auf jedem Server gleich. Fehlende Namen und Flows, die noch mit alten Werten laufen, werden angezeigt | P1 | M | F5 |
 | M4 ✔ | **Git-Abgleich** | Branches, Zusammenführen mit Konfliktlösung, Holen und Senden zu einem Git-Server | – | – | – |
 | M5 | **Edge-Agent und Hub** | Registrierung mit Einmalcode, Zustand, Fernzugriff auf Logs und Debug | P2 | XL | F13, F14, M1–M3 |
 | M6 | **Gestaffelter Rollout** | Gruppen, erst 1, dann 10 %, dann alle; Abbruch und Rollback bei Fehlern; Freigabe durch zweite Person | P2 | L | M5 |
@@ -299,7 +299,7 @@ schon genannt:
 | **1 – Verlässlich** ✔ | F1, F3, F4, F6, F7 und das `join`-Zeitlimit sind erledigt | Hängender Code blockiert nichts dauerhaft; Lasttest ohne unbemerkten Verlust und in Reihenfolge; ohne Zugangsschutz ist der Server nur lokal erreichbar |
 | **2 – Absicherbar** ✔ | F8, H1–H3, H5, H6, H10 und D4 (TLS) sind erledigt | Die vier Endpunkte aus 3.2 laufen in einer Instanz; ein Flow kann die Mindestregel nicht umgehen |
 | **3 – Erste Industrieversion** | Erledigt: F2, F5, F10, F11, F15, Z1, Z2, Z3, Z5, Z7, G1, G5, D1, A1, A2, A4, A7, B1, B3, B4, D2, D4, H4, H7, P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
-| **4 – Firmentauglich** | F13, F14 ✔, M1 ✔, M2 ✔, M3, M10 ✔, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
+| **4 – Firmentauglich** | F13, F14 ✔, M1 ✔, M2 ✔, M3 ✔, M10 ✔, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
 | **5 – Flotte** | M5–M7, M12, M13, übrige P2 | 50 Edge-Instanzen gestaffelt aktualisiert, eine absichtlich fehlerhafte Version rollt zurück |
 
 Begleitend ab Etappe 1, nach außen klein, für Kunden wichtig: SBOM je Release, signierte

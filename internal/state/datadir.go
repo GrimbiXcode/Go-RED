@@ -93,6 +93,10 @@ func (d DataDir) Deploys() string { return filepath.Join(d.base, "deploys.db") }
 // Instance is the file with the ID of this server.
 func (d DataDir) Instance() string { return filepath.Join(d.base, "instance.json") }
 
+// Parameters is the file with the parameters of this server, without the
+// secret values.
+func (d DataDir) Parameters() string { return filepath.Join(d.base, "parameters.json") }
+
 // QuarantineDatabase moves a damaged SQLite file and what belongs to it to
 // the quarantine and returns its new name.
 func (d DataDir) QuarantineDatabase(file string) (string, error) {

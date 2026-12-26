@@ -39,6 +39,7 @@ export interface HeaderProps {
   onDevices?: () => void;
   /** Who did what; only for those who may edit. */
   onAudit?: () => void;
+  onParameters?: () => void;
   onShortcuts?: () => void;
   /** Compare the draft with what runs. */
   onShowChanges?: () => void;
@@ -116,6 +117,7 @@ export function Header({
   onVersions,
   onDevices,
   onAudit,
+  onParameters,
   onShortcuts,
   onShowChanges,
   onShowDeploys,
@@ -307,6 +309,7 @@ export function Header({
               <div className="my-1 border-t border-line" />
               {onSearch && <MenuItem onClick={runAndClose(onSearch)}>{t('header.search')}</MenuItem>}
               {onDevices && <MenuItem onClick={runAndClose(onDevices)}>{t('header.devices')}</MenuItem>}
+              {onParameters && <MenuItem onClick={runAndClose(onParameters)}>{t('header.parameters')}</MenuItem>}
               {onAudit && access?.edit !== false && <MenuItem onClick={runAndClose(onAudit)}>{t('header.audit')}</MenuItem>}
               {onShortcuts && <MenuItem onClick={runAndClose(onShortcuts)}>{t('header.shortcuts')}</MenuItem>}
               <div className="my-1 border-t border-line" />

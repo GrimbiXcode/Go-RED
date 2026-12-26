@@ -48,6 +48,7 @@ writes through `WriteFileAtomic`. They do not grow `engine.FlowStore`:
 | `parked.go` | `Park`, `Parked`, `Unpark`: secrets of nodes that another version of the project does not have |
 | `credflowstore.go` | `CredentialFlowStore`, `NewCredentialFlowStore`, `CredentialSubflowStore` (secrets under `subflow:<id>`), `NewCredentialSubflowStore`, `SecretFields` |
 | `deploystate.go` | `EncodeDeploy`, `DecodeDeploy` (with migrations), `DeploySecrets`, `SecretNames`; their secrets are under `deployed:<flowID>` |
+| `parameters.go` | `ParameterStore`: `parameters.json` with a revision; secrets under `parameters:` in the credential store |
 | `flowstore.go` | `Options`, `DefaultOptions`, `FlowStore`, `NewFlowStore`, `NewFlowStoreWithOptions`, `SaveFlow`, `LoadFlow`, `LoadAllFlows`, `DeleteFlow`, `Backups`, `ErrCorruptFlowFile`, `ErrSchemaVersionTooNew` |
 | `subflowstore.go` | `SubflowStore`, `NewSubflowStore`, `SaveSubflow`, `LoadAllSubflows`, `DeleteSubflow` |
 | `migrate.go` | `schemaVersionKey`, `currentSchemaVersion`, `CurrentSchemaVersion`, `migrations`, `migrateV1`–`migrateV6`, `migrate`, `Migrate` |
@@ -64,6 +65,7 @@ writes through `WriteFileAtomic`. They do not grow `engine.FlowStore`:
 ├── points.json                             definitions of data points (internal/points)
 ├── audit.db                                who did what (internal/audit, 0600)
 ├── deploys.db                              what each deploy made run (internal/deploys, 0600)
+├── parameters.json                         parameters of this server, without secrets (0600)
 ├── instance.json                           ID of this server (instance.go)
 ├── dashboards/<id>.json                    dashboards (internal/dashboard)
 ├── backups/<flowID>.<UTC stamp>.json      earlier versions, rotated by SaveFlow

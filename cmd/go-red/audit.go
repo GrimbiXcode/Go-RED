@@ -58,6 +58,8 @@ var auditActions = map[string]string{
 	"POST /api/flows/{id}/failed/resend":           "message.resendAll",
 	"DELETE /api/flows/{id}/failed/{message}":      "message.delete",
 	"POST /api/flows/{id}/failed/{message}/resend": "message.resend",
+	"PUT /api/parameters":                          "parameter.change",
+	"POST /api/parameters/apply":                   "parameter.apply",
 	"POST /api/subflows":                           "subflow.create",
 	"PUT /api/subflows/{id}":                       "subflow.change",
 	"POST /api/subflows/{id}/merge":                notAudited, // saves nothing

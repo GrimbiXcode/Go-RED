@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/parameters"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
@@ -34,6 +35,9 @@ type flowRuntime struct {
 	// holding that lock reads it.
 	def      *Flow
 	subflows map[string]*Subflow
+	// params are the parameters of the server it was started with. The shared
+	// nodes start one by one; there nodeInstance.params counts.
+	params *parameters.Set
 
 	// nodeSet maps full IDs to instances; nodes read it without a lock, a
 	// deploy of modified nodes publishes a new map.
@@ -81,6 +85,8 @@ type nodeInstance struct {
 	shown  string
 	sc     *scope
 	config map[string]any // as deployed
+	// params are the parameters of the server it was created with.
+	params *parameters.Set
 
 	node  registry.Node
 	input registry.InputNode // nil for nodes without Receive
@@ -196,6 +202,7 @@ func (e *FlowEngine) newFlowRuntime(def *Flow, subflows map[string]*Subflow) (*f
 		id:       def.ID,
 		def:      def,
 		subflows: subflows,
+		params:   e.params,
 		keep:     def.Config.KeepFailed,
 	}
 	fr.sched = newScheduler(e.config.MessageBufferSize, e.inflightLimit(def), def.Config.Overflow == OverflowDrop, e.config.DefaultTimeout, fr.execute)
@@ -232,15 +239,23 @@ func (fr *flowRuntime) nodes() map[string]*nodeInstance {
 
 // newInstance creates and configures the node of spec. It starts nothing.
 func (fr *flowRuntime) newInstance(def *Flow, spec *nodeSpec) (*nodeInstance, error) {
-	create := fr.engine.newNode
-	if spec.buffer != nil {
-		create = func(_ string, spec *nodeSpec) (registry.Node, error) { return fr.engine.newBuffer(spec) }
+	params, env := fr.params, spec.sc.nodeEnv(spec.local)
+	if fr.id == SharedFlowID {
+		params = fr.engine.params
+		env = rootEnv(params, def.Config.Environment)
 	}
-	node, err := create(fr.id, spec)
+	env = withBuiltins(builtinEnv(def, spec.sc, spec), env)
+	var node registry.Node
+	var err error
+	if spec.buffer != nil {
+		node, err = fr.engine.newBuffer(spec, env)
+	} else {
+		node, err = fr.engine.newNode(fr.id, spec, env)
+	}
 	if err != nil {
 		return nil, err
 	}
-	inst := &nodeInstance{id: spec.id, shown: ownerOf(spec.id), local: spec.local, typ: spec.typ, name: spec.name, sc: spec.sc, config: spec.config, node: node, processing: spec.processing, fr: fr}
+	inst := &nodeInstance{id: spec.id, shown: ownerOf(spec.id), local: spec.local, typ: spec.typ, name: spec.name, sc: spec.sc, config: spec.config, params: params, node: node, processing: spec.processing, fr: fr}
 	inst.lane.inst = inst
 	inst.input, _ = node.(registry.InputNode)
 	inst.timeout = fr.engine.config.DefaultTimeout
@@ -248,7 +263,7 @@ func (fr *flowRuntime) newInstance(def *Flow, spec *nodeSpec) (*nodeInstance, er
 		inst.timeout = max(inst.timeout, n.ReceiveTimeout())
 	}
 	inst.ctx, inst.cancel = context.WithCancel(fr.ctx)
-	inst.rt = fr.engine.newNodeRuntime(fr, inst, builtinEnv(def, spec.sc, spec))
+	inst.rt = fr.engine.newNodeRuntime(fr, inst, env)
 	return inst, nil
 }
 
@@ -310,7 +325,7 @@ func portIndex(ids []string, port string) int {
 // context, Deliver within the scope, GetNode in the scope, then in the
 // enclosing ones (config nodes of the flow are usable inside a subflow) and
 // then among the shared nodes.
-func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, builtins map[string]string) *registry.NodeRuntime {
+func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, env envFunc) *registry.NodeRuntime {
 	sc := inst.sc
 	return registry.NewNodeRuntime(registry.RuntimeOptions{
 		FlowID:        fr.id,
@@ -331,7 +346,7 @@ func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, builtin
 				return storage.Open(scope, "")
 			}
 		},
-		Env:            withBuiltins(builtins, sc.nodeEnv(inst.local)),
+		Env:            env.public,
 		Events:         sc.events,
 		Send:           inst.send,
 		SendWait:       inst.sendWait,

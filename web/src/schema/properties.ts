@@ -153,9 +153,27 @@ export function withDefaults(schema: Schema | null | undefined, config: Record<s
   return next;
 }
 
+/** The name in ${NAME}, the whole value of a setting: a parameter of the server or another variable. */
+export function parameterName(value: unknown): string | undefined {
+  return typeof value === 'string' ? /^\$\{([A-Za-z_][A-Za-z0-9_]{0,127})\}$/.exec(value)?.[1] : undefined;
+}
+
+/** Whether a property is shown only because the value it depends on is a parameter. */
+export function dependsOnParameter(prop: Property, config: Record<string, unknown>, schema?: Schema | null): boolean {
+  const rule = prop.visibleWhen;
+  if (!rule) return false;
+  const other = schema?.properties?.[rule.property];
+  return parameterName(config[rule.property]) !== undefined || (other !== undefined && dependsOnParameter(other, config, schema));
+}
+
+/** Controls whose value can come from a parameter, instead of what is entered. */
+const PARAMETER_WIDGETS: Widget[] = ['text', 'textarea', 'number', 'boolean', 'select', 'credential', 'duration', 'time'];
+
+export const takesParameter = (widget: Widget): boolean => PARAMETER_WIDGETS.includes(widget);
+
 /**
  * A property is shown unless its visibleWhen rule points at a value the config does not have, or at a property that is
- * hidden itself.
+ * hidden itself. A property that takes its value from a parameter hides nothing: only the server knows it.
  */
 export function isVisible(prop: Property, config: Record<string, unknown>, schema?: Schema | null): boolean {
   const rule = prop.visibleWhen;
@@ -164,6 +182,7 @@ export function isVisible(prop: Property, config: Record<string, unknown>, schem
   if (other && !isVisible(other, config, schema)) return false;
   let actual = config[rule.property];
   if (actual === undefined) actual = other ? defaultOf(other) : undefined;
+  if (parameterName(actual)) return true;
   const text = actual === undefined || actual === null ? '' : String(actual);
   return rule.values.includes(text);
 }
