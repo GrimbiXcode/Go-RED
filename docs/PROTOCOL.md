@@ -385,7 +385,8 @@ for later:
 
 #### Notices and questions
 
-A `notify` node shows a text on dashboards and an `ask` node a question. Both
+A `notify` node shows a text on dashboards (or sends it to a
+[channel](#channels-and-escalation)) and an `ask` node a question. Both
 live in memory, end with the node that made them, and may be limited to one
 dashboard, one user, or both. A `Notice` has a `level` (`info`, `warning`,
 `alarm`), `text`, `title`, `at` and, if it ends by itself, `until`; warnings
@@ -434,6 +435,56 @@ Commands are `msg.acknowledge` = `true` and `msg.shelve` = seconds (at most
 `msg.user`, else `msg.auth.subject`, says who. A shelved alarm sends nothing
 and has no notice. The state is in the node's context under `alarms`, in the
 store named by `store`: it outlives a deploy, and a restart if that store does.
+
+#### Channels and escalation
+
+With `to` = `channel`, a `notify` node sends its text to the `notify-channel`
+node in `channel` instead of the dashboards; an empty text sends nothing.
+`level` = `msg` takes `msg.level`, else `msg.alarm.level` (`info` once the alarm
+is cleared, acknowledged or shelved). The message is done when the service has
+taken it.
+
+| `kind` | Body of the `POST` to `url` |
+|---|---|
+| `teams` | an Adaptive Card, for the webhook of a workflow |
+| `slack` | blocks, for an incoming webhook |
+| `webhook` | `{title, text, level, topic, time, onCall?, link?}` for each message; the only one with a `login` |
+
+- `url` is a secret and no error quotes it. Redirects are not followed.
+- Texts are sent as plain text: nothing in them is a link, a mention or a format.
+- Teams and Slack get one request a second at most. What waits is sent
+  together, up to 10 messages; if the service refuses the content, one by one.
+- No answer, 408, 429 (`Retry-After` up to 30 s) and 5xx are tried three times, so
+  a message can arrive twice. Then the message has failed, and for 30 s all
+  others of the channel do at once. 400, 413 and 422 are the message's fault, for the
+  buffer everything else is worth another attempt. A message sent more than a minute after it came says from when it is.
+
+An `escalate` node passes the message of a topic (at most 1000) to one output
+after the other, each `after` seconds after the beginning, until it ends. A
+step with `level` = `alarm` is left out for warnings. `repeat` (seconds) sends
+the last step again.
+
+| Message | Effect |
+|---|---|
+| `msg.alarm.event` `raised` | begins, or renews the message; begins anew when a warning becomes an alarm |
+| `lowered` | renews the message if the topic is open |
+| `cleared`, `acknowledged`, `shelved`; `msg.watchdog.missing` = `false` | ends the topic |
+| `msg.acknowledge` = `true`, `msg.reset` | ends the topic, without one all |
+| any other | as `raised`, with `msg.level` |
+
+`msg.escalation` has `event` (`step`, `repeat`, `ended`), `step`, `name`, `since`,
+`time`, `seconds` and for `ended` the `reason`. With `tellEnd` everybody who had
+a message gets the one that ended it. The state is in the node's context under
+`escalations`, in the store named by `store`.
+
+A step with `onCall`, the ID of an `on-call` node, adds `msg.onCall` (`name`,
+`email`, `phone`) and `msg.to` (the address). If nobody is on call, the next step
+is due at once; the last one is sent without a person. An `on-call` node has
+`people` and `mode`: `turns` (each a `turn` of a `day` or `week` from `start`,
+changing at `change`) or `plan` (rows `{person, days, from, to}`, the first that
+fits counts; `to` at or before `from` is on the next day). `exceptions` (`{person,
+from, to}`, days or times, a day as `to` is included) win, the last one first. All in
+the server's time zone.
 
 #### Meters and aggregates
 
@@ -849,7 +900,7 @@ the file and the secret for a Node-RED export.
 | node `x`, `y` (center) | `position` (top-left, `x - 70`, `y - 15`); the export adds the offset back |
 | `wires[i][j]` | a connection from output port `i` to the target's `input`; port `0` is `output`, a switch's and a function's ports are `"0"`, `"1"`, … |
 | `d: true` | `disabled: true` |
-| a node of a package whose type is also one of Go-RED's own (`counter`, `aggregate`, `alarm`, `queue`, `watchdog`, `health`, `retry`, `validate`) | becomes Go-RED's node; with a warning if it has none of its settings |
+| a node of a package whose type is also one of Go-RED's own (`counter`, `aggregate`, `alarm`, `escalate`, `queue`, `watchdog`, `health`, `retry`, `validate`) | becomes Go-RED's node; with a warning if it has none of its settings |
 | config nodes (`mqtt-broker`, `tls-config`, `websocket-listener`, `websocket-client`, `http proxy`, anything without `wires`) | without `z` a [shared config node](#shared-config-nodes); with the `z` of a tab or subflow a node of that flow or subflow, copied into others that reference it (`broker`, `server`, `tls`, `proxy`). The export writes `z` accordingly, and leaves it out for one that several tabs have a copy of. `global-config` (global environment variables) is not imported. `listener`, `auth`, `roles`, `subjectParam` and `schema` of `http in` and `websocket-listener` and the nodes they name are kept in both directions, as are the login profile, repeating and paging of `http request`, which has no login in Node-RED if it used a profile and no address if it used an `http-client`, what only Go-RED's `http response` can answer with, and `clientCerts` of `tcp in`. **Node-RED ignores them: an endpoint exported to Node-RED is open there, and a `tcp in` accepts clients without a certificate** |
 | `subflow` | a `Subflow` with a fresh id `sf-<uuid>` (`name`, `info` → description, `category`, `color`, `icon`, `env`, `outputLabels` → output labels); its nodes (`z` = the subflow id) become the subflow's nodes; `in[0].wires` become connections from `$in`, `out[k].wires` connections to `$out` port `k` (a wire from the subflow's own id is `$in` → `$out`). A second input and the status output are dropped with a warning |
 | `subflow:<id>` | an instance node of type `subflow:<new id>`; `env` → `config.env`; output ports `"0"`, `"1"`, … |
@@ -1421,7 +1472,7 @@ as lost. `msg.reset = true` empties the queue.
 
 ### Buffer of an output node
 
-`mqtt out`, `http request`, `sql query`, `sql insert` and `influxdb write` can keep their messages
+`mqtt out`, `http request`, `sql query`, `sql insert`, `influxdb write` and `notify` (to a channel) can keep their messages
 the same way, without a `queue` node, in the same file:
 
 | Property | Default | Meaning |

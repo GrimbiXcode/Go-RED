@@ -8,12 +8,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/escalate"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpauth"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpclientnode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpin"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httplistener"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httplogin"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httprequest"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/notify"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/oncall"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/websocketlistener"
 )
@@ -103,6 +106,29 @@ func TestClientsAndAnswersBothWays(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(data), `"https://erp/x"`)
 	assert.Contains(t, string(data), `"basic"`)
+}
+
+// The steps of an escalation name their schedule inside a list; it comes
+// along, as does the channel of a notify node.
+func TestEscalationBothWays(t *testing.T) {
+	steps := []any{map[string]any{"name": "Team"}, map[string]any{"name": "Duty", "after": 60.0, "onCall": "duty"}}
+	flow := &engine.Flow{ID: "t", Name: "T", Nodes: map[string]*engine.Node{
+		"e":    {ID: "e", Type: "escalate", Config: map[string]any{"steps": steps, "repeat": 60.0}},
+		"n":    {ID: "n", Type: "notify", Config: map[string]any{"to": "channel", "channel": "chat"}},
+		"duty": {ID: "duty", Type: "on-call", Config: map[string]any{"people": []any{map[string]any{"name": "ada"}}}},
+		"chat": {ID: "chat", Type: "notify-channel", Config: map[string]any{"kind": "slack"}},
+	}}
+	data, err := json.Marshal(Export(flow, nil, nil))
+	require.NoError(t, err)
+	result, err := Import(data)
+	require.NoError(t, err)
+	assert.Empty(t, result.Warnings)
+	got := result.Flows[0].Nodes
+	assert.Equal(t, steps, got["e"].Config["steps"])
+	assert.Equal(t, "chat", got["n"].Config["channel"])
+	require.Contains(t, got, "duty")
+	require.Contains(t, got, "chat")
+	assert.Equal(t, "slack", got["chat"].Config["kind"])
 }
 
 // What becomes of received bytes has the same names in Node-RED; its default
