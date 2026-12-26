@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -198,6 +199,42 @@ func TestReadingTheAuditLog(t *testing.T) {
 }
 
 func jsonNumber(n int64) string { data, _ := json.Marshal(n); return string(data) }
+
+func TestOnlyEditorsInject(t *testing.T) {
+	h, tokens, entries := auditedServer(t)
+	admin := bearer(tokens[adminauth.PermissionAll])
+	require.Equal(t, http.StatusCreated, serve(h, withBody(request("POST", "/api/flows", admin), `{"id":"f","name":"Energy"}`)).Code)
+	require.Equal(t, http.StatusOK, serve(h, withBody(request("PUT", "/api/flows/f", admin), `{"nodes":{"i":{"id":"i","type":"inject","name":"Start","position":{"x":1,"y":1},"config":{}}},"connections":[]}`)).Code)
+	require.Equal(t, http.StatusOK, serve(h, request("POST", "/api/flows/f/deploy", admin)).Code)
+	entries()
+	server := httptest.NewServer(h)
+	defer server.Close()
+
+	send := func(p adminauth.Permission) string {
+		conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/ws", http.Header{"Authorization": {"Bearer " + tokens[p]}})
+		require.NoError(t, err)
+		defer conn.Close()
+		require.NoError(t, conn.WriteJSON(map[string]any{"type": "message:send", "data": map[string]any{"flowId": "f", "nodeId": "i", "payload": map[string]any{}}}))
+		require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+		for {
+			var msg struct {
+				Type string
+				Data json.RawMessage
+			}
+			require.NoError(t, conn.ReadJSON(&msg))
+			if msg.Type == "error" || msg.Type == "message:send" {
+				return msg.Type + string(msg.Data)
+			}
+		}
+	}
+	assert.Contains(t, send(adminauth.PermissionAll), `"sent"`)
+	assert.Contains(t, send(adminauth.PermissionRead), "permission denied")
+	got := entries()
+	require.Len(t, got, 2)
+	assert.Equal(t, "message.inject", got[0].Action)
+	assert.Equal(t, map[string]any{"node": "i", "nodeName": "Start"}, got[0].Details)
+	assert.Equal(t, audit.Denied, got[1].Result)
+}
 
 func TestAuditSettings(t *testing.T) {
 	cfg, _, err := loadConfig(nil, envOf(map[string]string{"GORED_AUDIT_DAYS": "30"}))

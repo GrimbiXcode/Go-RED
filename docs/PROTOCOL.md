@@ -632,7 +632,7 @@ adminAuth:
       permissions: "*"       # everything
     - username: viewer
       password: "$2a$08$..."
-      permissions: read      # GET requests and the WebSocket only
+      permissions: read      # GET requests and watching over the WebSocket
     - username: family
       password: "$2a$08$..."
       permissions: [dashboard:home:operate, dashboard:garden]
@@ -1058,7 +1058,7 @@ message, never silently dropped.
 | `flow:get` | `{flowId}` | `flow:get` with a `Flow`, or `error` |
 | `state:sync` | – | `state:sync {flows: Flow[], subflows: Subflow[], nodeTypes: NodeMetadata[]}` |
 | `subflow:list` | – | `subflow:list {subflows: Subflow[]}` |
-| `message:send` | `{flowId, nodeId, payload}` | hands `payload` (a message object) to the input of the node of a running flow, like a wire would; an inject node answers by sending its message. Answers `message:send {status: "sent", flowId, nodeId}` or `error` |
+| `message:send` | `{flowId, nodeId, payload}` | hands `payload` (a message object) to the input of the node of a running flow, like a wire would; an inject node answers by sending its message. Needs the permission `*`, otherwise the answer is `error` with `permission denied`. Answers `message:send {status: "sent", flowId, nodeId}` or `error` |
 | `ping` | – | `pong {message: "pong"}` |
 
 The editor subscribes to the flow it has open, unsubscribes from the previous

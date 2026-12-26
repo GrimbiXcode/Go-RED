@@ -644,6 +644,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	handle("POST "+oidcTokenPath, auth.viaOIDC((*oidcAuth).handleToken))
 	if ws != nil {
 		ws.GetHub().StillAllowed = s.sameLogin
+		ws.Inject = s.inject
 		handle("GET /ws", ws.ServeWebSocket)
 	}
 	// Not the page of the editor: a client would take it for success.

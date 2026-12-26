@@ -25,6 +25,9 @@ type WebSocketHandler struct {
 	flowEngine   *engine.FlowEngine
 	nodeRegistry *registry.NodeRegistry
 	unsubscribe  func()
+	// Inject, if set, is asked to send a message that the client of this
+	// handshake wants to hand to a node, and may refuse.
+	Inject func(r *http.Request, flowID, nodeID string, send func() error) error
 }
 
 // NewWebSocketHandler creates a WebSocketHandler and starts forwarding the
@@ -278,7 +281,14 @@ func (h *WebSocketHandler) handleStateSync(client *Client) {
 }
 
 func (h *WebSocketHandler) handleMessageSend(client *Client, flowID, nodeID string, payload map[string]interface{}) {
-	if err := h.flowEngine.InjectMessage(flowID, nodeID, payload); err != nil {
+	send := func() error { return h.flowEngine.InjectMessage(flowID, nodeID, payload) }
+	var err error
+	if h.Inject != nil {
+		err = h.Inject(client.request, flowID, nodeID, send)
+	} else {
+		err = send()
+	}
+	if err != nil {
 		h.sendError(client, "failed to inject message", err, map[string]interface{}{"flowId": flowID, "nodeId": nodeID})
 		return
 	}

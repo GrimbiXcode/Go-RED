@@ -331,6 +331,31 @@ func changedFlows(before, after map[string]flowState) []changedFlow {
 	return out[:min(len(out), maxChangedFlows)]
 }
 
+// inject hands a message somebody sent from the editor to a node.
+func (s *server) inject(r *http.Request, flowID, nodeID string, send func() error) error {
+	e := who(r)
+	e.Action, e.Target, e.Result = "message.inject", flowID, audit.OK
+	e.Name, _ = s.engine.FlowName(flowID)
+	e.Details = map[string]any{"node": nodeID}
+	if flow, err := s.engine.GetFlow(flowID); err == nil && flow.Nodes[nodeID] != nil && flow.Nodes[nodeID].Name != "" {
+		e.Details["nodeName"] = flow.Nodes[nodeID].Name
+	}
+	var err error
+	if !permissionOf(r).CanWrite() {
+		e.Result, err = audit.Denied, errors.New("permission denied")
+		if !s.auth.refusals.allow(e.Address) {
+			return err
+		}
+	} else if err = send(); err != nil {
+		e.Result = audit.Failed
+		if statusForError(err) != http.StatusInternalServerError {
+			e.Details["error"] = err.Error()
+		}
+	}
+	s.audit.Add(e)
+	return err
+}
+
 // refused makes the entry of a request that the login does not allow.
 // Reading what one may not see gets none.
 func (a *authenticator) refused(r *http.Request, id identity) {
