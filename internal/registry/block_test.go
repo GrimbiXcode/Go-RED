@@ -23,4 +23,17 @@ func TestBlock(t *testing.T) {
 	assert.ErrorContains(t, err, "blocked")
 	assert.Error(t, r.Block("exce"), "a mistyped entry must not go unnoticed")
 	assert.Error(t, r.Block("udp*"))
+
+	// One configuration fits every build.
+	r.SetAbsent(map[string]AbsentType{"udp in": {Pack: "udp", Secrets: []string{"key"}}, "exec": {Pack: "x", Secrets: []string{"y"}}})
+	assert.NoError(t, r.Block("udp*", "udp in"))
+	assert.Equal(t, "udp", r.AbsentPack("udp in"))
+	assert.Empty(t, r.AbsentPack("exec"), "it is registered after all")
+	assert.Empty(t, r.AbsentPack("typo"))
+
+	assert.Equal(t, []string{"key"}, r.SecretFields("udp in"))
+	r.LearnSecrets("udp in", "token", "key")
+	r.LearnSecrets("exec", "command")
+	assert.Equal(t, []string{"key", "token"}, r.SecretFields("udp in"))
+	assert.Empty(t, r.SecretFields("exec"), "a registered type says itself what is secret")
 }

@@ -120,6 +120,17 @@ type NodeType struct {
 type NodeRegistry struct {
 	mu    sync.RWMutex
 	types map[string]*NodeType
+	// absent are the types this build leaves out.
+	absent map[string]AbsentType
+	// secrets are the secret properties of types that are not registered, as
+	// far as they are known (LearnSecrets).
+	secrets map[string][]string
+}
+
+// AbsentType is a node type that is not in this build.
+type AbsentType struct {
+	Pack    string   // the pack it belongs to (internal/packs)
+	Secrets []string // its secret properties
 }
 
 var globalRegistry *NodeRegistry
@@ -166,9 +177,56 @@ func (r *NodeRegistry) Lookup(nodeType string) (*NodeType, bool) {
 	return t, ok
 }
 
+// SetAbsent names the node types this build leaves out.
+func (r *NodeRegistry) SetAbsent(types map[string]AbsentType) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.absent = types
+}
+
+// AbsentPack returns the pack that would bring nodeType, or "" if the type is
+// registered or unknown.
+func (r *NodeRegistry) AbsentPack(nodeType string) string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if _, ok := r.types[nodeType]; ok {
+		return ""
+	}
+	return r.absent[nodeType].Pack
+}
+
+// LearnSecrets notes which properties of nodeType hold secrets. It counts for
+// as long as the type is not registered, such as one of an extension that did
+// not start: its nodes stay in their flows, and their secrets must be hidden
+// all the same.
+func (r *NodeRegistry) LearnSecrets(nodeType string, properties ...string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.secrets == nil {
+		r.secrets = map[string][]string{}
+	}
+	known := append(slices.Clone(r.secrets[nodeType]), properties...)
+	slices.Sort(known)
+	r.secrets[nodeType] = slices.Compact(known)
+}
+
+// SecretFields returns the secret config properties of a node type. For one
+// that is not registered they are those of SetAbsent and LearnSecrets.
+func (r *NodeRegistry) SecretFields(nodeType string) []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if t, ok := r.types[nodeType]; ok {
+		return t.Metadata.SecretFields()
+	}
+	fields := slices.Concat(r.absent[nodeType].Secrets, r.secrets[nodeType])
+	slices.Sort(fields)
+	return slices.Compact(fields)
+}
+
 // Block marks node types that must not run on this server. An entry is a
 // type, or the start of some followed by *. An entry that matches no type is
-// an error, so that a mistyped one does not go unnoticed.
+// an error, so that a mistyped one does not go unnoticed; one of a type that
+// this build leaves out is fine.
 func (r *NodeRegistry) Block(entries ...string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -183,6 +241,9 @@ func (r *NodeRegistry) Block(entries ...string) error {
 				r.types[name] = &blocked
 				found = true
 			}
+		}
+		for name := range r.absent {
+			found = found || name == entry || any && strings.HasPrefix(name, prefix)
 		}
 		if !found {
 			return errors.New("no node type is called " + strconv.Quote(entry))

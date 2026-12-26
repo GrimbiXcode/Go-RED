@@ -191,7 +191,9 @@ dropped) and merges them back on `LoadFlow`/`LoadAllFlows`. A loaded flow
 file that still holds secrets in the clear (written before this store
 existed) has them moved into the credential store and is rewritten without
 them through `saveFlow(flow, false)`, without a backup, so no schema
-migration is needed. `DeleteFlow` drops the flow's secrets too.
+migration is needed. `DeleteFlow` drops the flow's secrets too. A type that is
+not registered at the moment cannot name its secrets: `Learn`
+(`registry.LearnSecrets`) takes them from the credential store on loading.
 
 `ScrubSecrets` (`scrub.go`) does the same once for `backups/`,
 `quarantine/` and their `subflows/` parts, which the stores never load:

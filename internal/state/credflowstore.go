@@ -3,6 +3,8 @@ package state
 import (
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
@@ -27,6 +29,23 @@ type CredentialFlowStore struct {
 	flows   *FlowStore
 	creds   *CredentialStore
 	secrets SecretFields
+	// Learn is told, when flows are loaded, which properties of a node type
+	// are in the credential store (registry.NodeRegistry.LearnSecrets). A type
+	// that is not available at the moment cannot say so itself, and its
+	// secrets would be shown and written into the flow file.
+	Learn func(nodeType string, properties ...string)
+}
+
+// learnSecrets tells learn what stored says about the types of nodes.
+func learnSecrets(nodes map[string]*engine.Node, stored map[string]map[string]any, learn func(string, ...string)) {
+	if learn == nil {
+		return
+	}
+	for id, fields := range stored {
+		if n := nodes[id]; n != nil {
+			learn(n.Type, slices.Collect(maps.Keys(fields))...)
+		}
+	}
 }
 
 // NewCredentialFlowStore combines flows and creds; secrets says which
@@ -152,6 +171,7 @@ func (s *CredentialFlowStore) LoadAllFlows() ([]*engine.Flow, error) {
 // the store.
 func (s *CredentialFlowStore) adopt(flow *engine.Flow) *engine.Flow {
 	stored := s.creds.Flow(flow.ID)
+	learnSecrets(flow.Nodes, stored, s.Learn)
 	stripped, inFile := s.split(flow, stored)
 	if len(inFile) > 0 {
 		merged := mergeSecrets(stored, inFile)
@@ -193,6 +213,8 @@ type CredentialSubflowStore struct {
 	subflows *SubflowStore
 	creds    *CredentialStore
 	secrets  SecretFields
+	// Learn is as in CredentialFlowStore.
+	Learn func(nodeType string, properties ...string)
 }
 
 // NewCredentialSubflowStore combines subflows and creds; secrets says which
@@ -223,6 +245,7 @@ func (s *CredentialSubflowStore) LoadAllSubflows() ([]*engine.Subflow, error) {
 	for _, sf := range subflows {
 		key := subflowCredsKey(sf.ID)
 		stored := s.creds.Flow(key)
+		learnSecrets(sf.Nodes, stored, s.Learn)
 		stripped := sf.Clone()
 		if inFile := takeSecrets(stripped.Nodes, stored, s.secrets); len(inFile) > 0 {
 			merged := mergeSecrets(stored, inFile)

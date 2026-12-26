@@ -452,7 +452,9 @@ func openFlowStore(config Config, reg *registry.NodeRegistry) (*state.Credential
 	} else if n > 0 {
 		slog.Info("moved secrets from backups and quarantined files into the credential store", "files", n)
 	}
-	return state.NewCredentialFlowStore(flows, creds, reg.SecretFields), state.NewCredentialSubflowStore(subflows, creds, reg.SecretFields), nil
+	flowStore, subflowStore := state.NewCredentialFlowStore(flows, creds, reg.SecretFields), state.NewCredentialSubflowStore(subflows, creds, reg.SecretFields)
+	flowStore.Learn, subflowStore.Learn = reg.LearnSecrets, reg.LearnSecrets
+	return flowStore, subflowStore, nil
 }
 
 // setupLogging installs a leveled slog handler as the process-wide default.
