@@ -55,6 +55,7 @@ the server log).
 | `GET /api/config-nodes` | – | `ConfigNode[]` | the config nodes (category `config`) of every flow and subflow and the shared ones, with the IDs of the nodes that use them (`usedBy`); see [Shared config nodes](#shared-config-nodes) for `usedIn` and `changed`. `status` is what a running node shows, e.g. how long the certificates of a `tls-config` are valid; nodes in subflows have none |
 | `POST /api/flows/{id}/nodes/{node}/shared` | – | `MoveConfigNodeResponse {flow, shared}` | makes a config node of the flow a shared one, see [Shared config nodes](#shared-config-nodes); `422` for a node of another kind, `409` if a different shared node has its ID |
 | `DELETE /api/flows/{id}/nodes/{node}/shared` | – | `MoveConfigNodeResponse {flow, shared}` | gives a shared config node to this flow alone; `409` while anything else uses it |
+| `POST /api/flows/{id}/nodes/{node}/explore` | `ExploreRequest {kind, parent?, config?}` | `ExploreResult` | asks what a config node finds at the other side, see [Finding values](#finding-values); `422` for a node that cannot look or has wrong settings, `502` with the reason if the other side does not answer or is not trusted |
 | `GET /api/flows/{id}/deployed` | – | `DeployedFlow` | the definition a running flow was deployed with, to compare it with the draft. Secrets are masked, so `changedSecrets` lists per node the secret properties that differ; `changedSubflows` are subflows edited since. `409` when the flow does not run |
 | `GET /api/flows/{id}/deploys` | – | `FlowDeploy[]` | what the deploys of the flow made run, newest first, see *Earlier deploys* |
 | `GET /api/flows/{id}/deploys/{deploy}` | – | `FlowDeployState {deploy, flow, dependencies}` | one of them, with secrets masked, and the subflows and shared config nodes that are different now; `404` when it is not kept (any more) |
@@ -1455,6 +1456,29 @@ string → text), so older schemas keep working.
 | `nodeTypes`, `multiple` | `nodeSelect` offers nodes of these types from the same flow; with `multiple` the value is an array of IDs |
 | `crossFlow` | `nodeSelect` also offers the `link in` nodes of other flows (`GET /api/links`), stored as `flowId:nodeId` |
 | `visibleWhen` | `{property, values}`: shown only while the other property is shown and its value, as a string, is one of `values` |
+| `explore` | `{kind, via?, id?}`: the editor offers to fill the property in with what a config node finds, see *Finding values* |
+
+### Finding values
+
+Some config nodes can look at the other side while somebody edits, so that
+nobody has to copy names from a manual (`registry.Explorer`; at present
+`opcua-endpoint`). A property with `explore` gets a button for it. `via` is the
+property that names the config node, or missing if it is the node itself.
+
+`POST /api/flows/{id}/nodes/{node}/explore` asks it. `{id}` may also be the
+shared config nodes. `config` are the settings as the form has them, saved or
+not, with secrets as placeholders; without it the draft counts. Nothing is
+saved and no running flow is touched: the server makes the config node once
+more, only for these questions, and closes it a minute after the last one.
+There are up to 8 of them. A question takes 30 s at most.
+
+| `kind` | Answer |
+|---|---|
+| `items` | `items[] {id, name, kind, type?, writable?}` directly below `parent` (missing: the top); `more` if there are others that are left out. The property's `explore.kind` is the `kind` that fits it. A text gets the `id`, a `stringList` several, a `list` an entry for each with `name` and the ID in the property `explore.id` |
+| `peer` | who the other side is: `offers[]` (ways to connect, in words), `peer` and `own`, the certificates of both `{subject, issuer, notBefore, notAfter, sha256, sha1}`, `own` with `pem`. A `stringList` with `explore.kind` `peer` gets the `sha256` that somebody accepts |
+
+It needs the right to change flows, keeps to `flows.network`, and each new
+connection is in the audit log (`flow.explore`).
 
 ### Typed values
 

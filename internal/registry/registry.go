@@ -63,6 +63,8 @@ type Property struct {
 	VisibleWhen *Condition `json:"visibleWhen,omitempty"`
 	// Multiline makes a WidgetCredential field span several lines (a PEM key).
 	Multiline bool `json:"multiline,omitempty"`
+	// Explore offers a dialog with what the other side has.
+	Explore *ExploreHint `json:"explore,omitempty"`
 }
 
 // Schema defines the configuration schema for a node.

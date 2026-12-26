@@ -18,6 +18,7 @@ way round. Everything a node needs from the engine reaches it through
 | `eventbus.go` | `EventBus` (copy-on-write handler lists) with `NodeErrorEvent`, `NodeStatusEvent`, `NodeCompleteEvent`; `Handling`: what a handler of an error says becomes of the message |
 | `context_store.go` | `ContextStore`, `ContextScope`, `ContextStorage`, `MemoryStorage`, `MemoryContext` |
 | `ready.go` | `WithReady`, `SignalReady` for `EagerlyReadyNode` |
+| `explore.go` | `Explorer`: a config node that shows what the other side has; `ExploreHint` for the properties it fills in |
 
 ## The node API
 
@@ -131,7 +132,7 @@ DefaultName}`; `Schema{Properties map[string]Property, Required []string}`.
 `Property` has the value rules `Type`, `Default`, `Enum`, `Min`/`Max`,
 `Pattern` and the schema v2 editor hints (`Label`, `Placeholder`, `Group`,
 `Order`, `Widget`, `Language`, `Unit`, `Options`, `TypedInput`, `Items`,
-`NodeTypes`, `Multiple`, `VisibleWhen`). Field meanings: `docs/PROTOCOL.md`,
+`NodeTypes`, `Multiple`, `VisibleWhen`, `Explore`). Field meanings: `docs/PROTOCOL.md`,
 "Node schemas".
 
 - `Schema.Check()` / `NodeMetadata.Check()` reject unknown widgets,

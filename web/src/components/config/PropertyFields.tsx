@@ -5,6 +5,7 @@ import { groupProperties, isVisible, parameterName, resolveProperties, takesPara
 import { isEmptyValue } from '../../schema/validate';
 import { widgetRegistry } from './widgets';
 import { NO_PARAMETER, ParameterField } from './ParameterField';
+import { ExploreField } from './ExploreField';
 import type { WidgetContext } from './types';
 
 export type FieldErrors = Record<string, string>;
@@ -21,10 +22,12 @@ export interface PropertyFieldsProps {
   compact?: boolean;
 }
 
-function Field({ prop, id, value, onChange, error: problem, required, context, setInvalid, compact, fixed }: {
+function Field({ prop, id, value, config, onChange, error: problem, required, context, setInvalid, compact, fixed }: {
   prop: ResolvedProperty;
   id: string;
   value: unknown;
+  /** The whole form. */
+  config: Record<string, unknown>;
   onChange: (value: unknown) => void;
   error?: string;
   required: boolean;
@@ -117,6 +120,7 @@ function Field({ prop, id, value, onChange, error: problem, required, context, s
     <div className="group/field" data-testid={`field-${id}`} data-widget={prop.widget} onBlur={touch}>
       <div className="mb-1">{label}</div>
       <Widget id={id} property={prop.schema} value={value} onChange={change} setInvalid={setInvalid} error={error} required={required} context={context} />
+      {!compact && <ExploreField id={id} property={prop.schema} value={value} onChange={change} config={config} context={context} />}
       {help}
       {errorLine}
     </div>
@@ -147,6 +151,7 @@ export function PropertyFields({ schema, config, onChange, errors, prefix, conte
                 prop={prop}
                 id={id}
                 value={config[prop.key]}
+                config={config}
                 onChange={(value) => onChange(prop.key, value)}
                 error={errors?.[id]}
                 required={required.has(prop.key)}

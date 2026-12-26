@@ -96,6 +96,9 @@ path. Components export only named symbols (no default exports).
 - `ParameterField.tsx`: a value taken from a parameter, `${NAME}`. `Field` in
   `PropertyFields.tsx` shows it instead of the widget; which widgets offer it is
   `takesParameter` in `schema/properties.ts`.
+- `ExploreField.tsx`, `ExploreDialog.tsx`: the button *Find…* below a property with
+  `explore` and its dialogs: a tree of items to pick from, or the certificates of both
+  sides (`explore-<id>`, `explore-dialog`, `explore-item-<id>`, `explore-accept`).
 - `ListWidget.tsx`: arrays of sub-schemas (`list-<id>`, `list-add-<id>`,
   `list-item-<id>-<index>`). `TypedInputWidget.tsx`: Node-RED style
   `{ type, value }` input. `CodeEditor.tsx`: CodeMirror 6 with `javascript`,

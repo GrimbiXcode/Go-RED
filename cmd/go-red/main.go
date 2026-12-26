@@ -572,6 +572,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	handle("GET /api/flows/{id}/export", s.handleExportFlow)
 	handle("POST /api/flows/{id}/nodes/{node}/shared", s.handleShareNode)
 	handle("DELETE /api/flows/{id}/nodes/{node}/shared", s.handleUnshareNode)
+	handle("POST /api/flows/{id}/nodes/{node}/explore", s.handleExplore)
 	handle("GET /api/subflows", s.handleGetSubflows)
 	handle("POST /api/subflows", s.handleCreateSubflow)
 	handle("GET /api/subflows/{id}", s.handleGetSubflow)
@@ -823,6 +824,8 @@ func statusForError(err error) int {
 	case errors.Is(err, engine.ErrInvalidFlow), errors.Is(err, engine.ErrNodeInit),
 		errors.Is(err, engine.ErrInvalidSubflow):
 		return http.StatusUnprocessableEntity
+	case errors.Is(err, engine.ErrExplore):
+		return http.StatusBadGateway
 	case errors.Is(err, registry.ErrFlowFull), errors.Is(err, registry.ErrNoQueues):
 		return http.StatusServiceUnavailable
 	default:

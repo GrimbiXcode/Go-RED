@@ -249,6 +249,22 @@ missing property fails the build.
 
 ---
 
+### Letting people pick instead of type
+
+A config node that can ask the other side what it has implements
+`registry.Explorer`:
+
+```go
+Explore(ctx context.Context, query registry.ExploreQuery) (*registry.ExploreResult, error)
+```
+
+It answers `ExploreItems` with what is directly below `query.Parent` and, if
+certificates have to be accepted, `ExplorePeer` with those of both sides. Give the
+properties to fill in an `Explore: &registry.ExploreHint{Kind: "variable", Via:
+"endpoint"}`; the editor does the rest. The engine asks an instance of its own,
+made from the form as it is and opened with `Open`, never one that runs. The error
+text is shown to the person, so say what to do. `opcuaendpoint` is the example.
+
 ## Shared helpers: `internal/nodes/base`
 
 Do not copy config parsing and value conversion into a new node:

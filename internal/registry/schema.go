@@ -143,6 +143,11 @@ func (p Property) check(parent Schema) error {
 			return fmt.Errorf("invalid pattern: %w", err)
 		}
 	}
+	if p.Explore != nil {
+		if err := p.Explore.check(p, parent); err != nil {
+			return fmt.Errorf("explore: %w", err)
+		}
+	}
 	switch p.Widget {
 	case WidgetList:
 		if p.Items == nil {

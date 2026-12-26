@@ -205,6 +205,8 @@ func main() {
 	g.ensureStruct(reflect.TypeOf(dto.SearchResponse{}))
 	g.ensureStruct(reflect.TypeOf(dto.ConfigNode{}))
 	g.ensureStruct(reflect.TypeOf(dto.MoveConfigNodeResponse{}))
+	g.ensureStruct(reflect.TypeOf(dto.ExploreRequest{}))
+	g.ensureStruct(reflect.TypeOf(registry.ExploreResult{}))
 	g.ensureStruct(reflect.TypeOf(dto.DeployedFlow{}))
 	g.ensureStruct(reflect.TypeOf(dto.FlowDeployState{}))
 	g.ensureStruct(reflect.TypeOf(dto.ParametersResponse{}))
