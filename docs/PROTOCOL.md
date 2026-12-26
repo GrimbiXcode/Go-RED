@@ -1324,7 +1324,7 @@ makes of the bytes it receives:
 | `http in` | `skipBodyParsing` | `false` (default): as `auto` above; `true`: a buffer with the body as it came |
 | `websocket in` | – | text frame: text; binary frame: a buffer |
 | `tcp in`, `tcp request`, `udp in` | `datatype` | `buffer` (default), `utf8` |
-| `file in` | `format` | empty: a buffer; `utf8`; `lines` |
+| `file in` | `format` | empty: a buffer; `utf8`; `lines`: text; `stream`: buffers |
 | `exec` | – | output as `auto` |
 
 Nodes that send take a string or a buffer and send its bytes; `websocket out`

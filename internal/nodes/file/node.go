@@ -8,9 +8,11 @@
 // wants a message-driven filename must say so explicitly at deploy time,
 // the same opt-in Node-RED itself requires.
 //
-// The engine may call Receive concurrently for one node instance, so writes are
-// serialized with a mutex to avoid interleaving two messages' bytes in the
-// same file. Unlike Node-RED, which keeps a single fs.WriteStream open
+// Appending can rotate the file by its size or every day, see rotate.go.
+//
+// The engine may call Receive concurrently for one node instance, and several
+// nodes may write to one file, so writes are serialized with a lock per path to
+// avoid interleaving two messages' bytes. Unlike Node-RED, which keeps a single fs.WriteStream open
 // across messages for "append" mode with a static filename (an
 // optimization), this implementation reopens the file for every message;
 // simpler, and the actual bytes on disk end up identical.
@@ -23,7 +25,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
+	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
@@ -48,8 +50,12 @@ type Node struct {
 	// representation) or "base64" (payload must be a base64 string,
 	// decoded before writing - for binary content that arrived as text).
 	Encoding string
-
-	mu sync.Mutex
+	// RotateBytes starts a new file before one that is appended to becomes
+	// larger; 0 means no limit. RotateDaily does with the first message of a
+	// day (local time). Keep is how many old files stay.
+	RotateBytes int64
+	RotateDaily bool
+	Keep        int
 }
 
 // Receive resolves Filename, then appends to, overwrites, or deletes that
@@ -72,8 +78,9 @@ func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Out
 		return fmt.Errorf("file: %s: %w", filename, err)
 	}
 
-	n.mu.Lock()
-	defer n.mu.Unlock()
+	lock := lockOf(path)
+	lock.Lock()
+	defer lock.Unlock()
 
 	if n.Action == "delete" {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
@@ -106,6 +113,8 @@ func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Out
 	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
 	if n.Action == "overwrite" {
 		flags = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+	} else if err := n.rotate(filename, path, len(data), time.Now()); err != nil {
+		return fmt.Errorf("file: rotate %s: %w", filename, err)
 	}
 	f, err := os.OpenFile(path, flags, 0o644)
 	if err != nil {
@@ -185,6 +194,12 @@ func (n *Node) Validate() error {
 	default:
 		return fmt.Errorf("file: unsupported encoding %q", n.Encoding)
 	}
+	if n.RotateBytes < 0 {
+		return fmt.Errorf("file: the largest size must not be negative")
+	}
+	if (n.RotateBytes > 0 || n.RotateDaily) && (n.Keep < 1 || n.Keep > maxKeep) {
+		return fmt.Errorf("file: between 1 and %d old files can be kept", maxKeep)
+	}
 	return nil
 }
 
@@ -205,8 +220,14 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 	if e, ok := config["encoding"].(string); ok && e != "" {
 		n.Encoding = e
 	}
+	c := base.Config(config)
+	n.RotateBytes = int64(c.Float("rotateMB", 0) * 1e6)
+	n.RotateDaily = c.Bool("rotateDaily", false)
+	n.Keep = c.Int("keep", defaultKeep)
 	return n.Validate()
 }
+
+var appending = &registry.Condition{Property: "action", Values: []string{"append"}}
 
 func init() {
 	reg := registry.GetGlobalRegistry()
@@ -248,7 +269,7 @@ func init() {
 					Label:       "Append newline",
 					Order:       3,
 					Widget:      "boolean",
-					VisibleWhen: &registry.Condition{Property: "action", Values: []string{"append"}},
+					VisibleWhen: appending,
 				},
 				"createDir": {
 					Type:        "boolean",
@@ -267,10 +288,41 @@ func init() {
 					Options:     []registry.Option{{Value: "utf8", Label: "UTF-8 text"}, {Value: "base64", Label: "Base64"}},
 					VisibleWhen: &registry.Condition{Property: "action", Values: []string{"append", "overwrite"}},
 				},
+				"rotateMB": {
+					Type:        "number",
+					Default:     0.0,
+					Min:         base.FloatPtr(0),
+					Label:       "Largest size in MB",
+					Group:       "Rotation",
+					Order:       6,
+					Widget:      registry.WidgetNumber,
+					VisibleWhen: appending,
+					Description: "Then a new file begins. 0 means no limit",
+				},
+				"rotateDaily": {
+					Type:        "boolean",
+					Default:     false,
+					Label:       "A new file every day",
+					Group:       "Rotation",
+					Order:       7,
+					Widget:      registry.WidgetBoolean,
+					VisibleWhen: appending,
+				},
+				"keep": {
+					Type:        "number",
+					Default:     float64(defaultKeep),
+					Min:         base.FloatPtr(1),
+					Max:         base.FloatPtr(maxKeep),
+					Label:       "Old files to keep",
+					Group:       "Rotation",
+					Order:       8,
+					Widget:      registry.WidgetNumber,
+					VisibleWhen: appending,
+				},
 			},
 			Required: []string{"filename", "action"},
 		},
-		Help: "**Writes `msg.payload` to a file**, appending or overwriting, or deletes the file. The file name can come from the message.\n\n*Base64* decodes the payload, a Base64 string, before writing.\n\n" + base.FilesHelp,
+		Help: "**Writes `msg.payload` to a file**, appending or overwriting, or deletes the file. The file name can come from the message.\n\n*Base64* decodes the payload, a Base64 string, before writing.\n\n**Rotation** keeps a file that is appended to from growing for ever: before it exceeds the largest size, or with the first message of a day, `log.txt` becomes `log.txt.1`, the former `log.txt.1` becomes `log.txt.2`, and so on. The oldest is deleted once there are more than you keep. A message is never split. If only single files are released to flows, the numbered ones have to be, too.\n\n" + base.FilesHelp,
 		Icon: "save",
 		Tags: []string{"storage", "file", "write"},
 	})

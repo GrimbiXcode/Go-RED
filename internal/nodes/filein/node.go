@@ -9,44 +9,57 @@
 //     carrying msg.parts grouping metadata (see internal/nodes/split for
 //     the same convention). One input message becomes N output messages,
 //     each sent on port 0 in order, like Split.
+//   - "stream" (Node-RED's name): the same with pieces of ChunkSize bytes.
 //
-// Node-RED's "stream" format (chunked reads honoring the OS read
-// buffer's high-water mark, for very large files) is not implemented -
-// this reads the whole file into memory - see docs/NODE_PALETTE_PLAN.md
-// for the documented scope cut. Node-RED's optional per-run "send an
-// error-shaped message on read failure" (sendError) is also not
-// implemented: a read failure is reported as a Go error the same way
-// every other node in this codebase reports one.
+// The last two do not load the file: they read on when the flow has room for
+// the next message (pieces.go). The message that triggered it is handled when
+// the last piece was sent. Node-RED's optional per-run "send an error-shaped
+// message on read failure" (sendError) is not implemented: a read failure is
+// reported as a Go error the same way every other node in this codebase
+// reports one.
 package filein
 
 import (
 	"context"
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
-	"github.com/google/uuid"
+)
+
+// Format values that send several messages.
+const (
+	FormatLines  = "lines"
+	FormatStream = "stream"
+)
+
+const (
+	defaultChunk = 64 << 10
+	maxChunk     = 16 << 20
 )
 
 // Node holds a File-in node's configuration.
 type Node struct {
 	// Filename resolves to the path to read.
 	Filename typedvalue.Value
-	// Format is "" (raw bytes), "utf8" (string), or "lines" (one message
-	// per line, with msg.parts).
+	// Format is "" (raw bytes), "utf8" (string), FormatLines or
+	// FormatStream (one message per line or piece, with msg.parts).
 	Format string
-	// AllProps, in "lines" mode, clones the whole input message onto each
-	// line's message instead of only topic/filename.
+	// ChunkSize is the size of the pieces in bytes with FormatStream.
+	ChunkSize int
+	// AllProps, with several messages, clones the whole input message onto
+	// each instead of only topic/filename.
 	AllProps bool
+
+	jobs jobs
 }
 
 // Receive resolves Filename, reads it, and sends the file's content per
-// Format on port 0 - a single message, or (in "lines" mode) one message per
-// line.
+// Format on port 0 - a single message, or one message per line or piece, which
+// Start sends if it runs.
 func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Output) error {
 	valueResolver, _ := base.Resolvers(ctx, input)
 	raw, err := n.Filename.Resolve(valueResolver)
@@ -62,77 +75,45 @@ func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Out
 	if err != nil {
 		return fmt.Errorf("filein: read %s: %w", filename, err)
 	}
+	if n.Format == FormatLines || n.Format == FormatStream {
+		j := job{input: input, filename: filename, path: path}
+		if n.jobs.put(ctx, j) {
+			return nil
+		}
+		// Start does not run yet, or any more: nobody may wait here.
+		return n.sendPieces(ctx, j, func(msg registry.Msg) { out.Send(0, msg) })
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("filein: read %s: %w", filename, err)
 	}
 
-	switch n.Format {
-	case "lines":
-		n.sendLines(input, filename, data, out)
-	case "utf8":
-		input["filename"] = filename
+	input["filename"] = filename
+	input["payload"] = data
+	if n.Format == "utf8" {
 		input["payload"] = string(data)
-		out.Send(0, input)
-	default:
-		input["filename"] = filename
-		input["payload"] = data
-		out.Send(0, input)
 	}
+	out.Send(0, input)
 	return nil
-}
-
-// sendLines sends one message per line of data. With AllProps every line
-// carries a copy of input (the last line gets input itself).
-func (n *Node) sendLines(input registry.Msg, filename string, data []byte, out registry.Output) {
-	lines := strings.Split(string(data), "\n")
-	groupID := uuid.New().String()
-
-	for i, line := range lines {
-		var m registry.Msg
-		if n.AllProps {
-			if i == len(lines)-1 {
-				m = input
-			} else {
-				m = registry.CloneMsg(input)
-			}
-		} else {
-			m = registry.Msg{}
-			if topic, ok := input["topic"]; ok {
-				m["topic"] = topic
-			}
-		}
-		m["filename"] = filename
-		m["payload"] = line
-		m["parts"] = map[string]interface{}{
-			"id": groupID, "index": float64(i), "count": float64(len(lines)), "type": "string", "ch": "\n",
-		}
-		out.Send(0, m)
-	}
 }
 
 // Start implements registry.Starter: a fixed file name that flows may not
-// use shows on the node at once.
-func (n *Node) Start(ctx context.Context, _ registry.Output) error {
+// use shows on the node at once. Then it sends files in pieces.
+func (n *Node) Start(ctx context.Context, out registry.Output) error {
 	base.WarnFile(ctx, n.Filename)
+	n.work(ctx, out)
 	return nil
-}
-
-func toFilename(v interface{}) string {
-	switch s := v.(type) {
-	case string:
-		return s
-	case nil:
-		return ""
-	default:
-		return fmt.Sprint(s)
-	}
 }
 
 // Validate checks the configuration.
 func (n *Node) Validate() error {
 	switch n.Format {
-	case "", "utf8", "lines":
+	case "", "utf8", FormatLines:
+		return nil
+	case FormatStream:
+		if n.ChunkSize < 1 || n.ChunkSize > maxChunk {
+			return fmt.Errorf("filein: a piece must have between 1 and %d bytes", maxChunk)
+		}
 		return nil
 	default:
 		return fmt.Errorf("filein: unsupported format %q", n.Format)
@@ -148,6 +129,7 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 	if ap, ok := config["allProps"].(bool); ok {
 		n.AllProps = ap
 	}
+	n.ChunkSize = base.Config(config).Int("chunkSize", defaultChunk)
 	return n.Validate()
 }
 
@@ -159,13 +141,13 @@ func init() {
 		ID:          "file in",
 		Type:        "file in",
 		Name:        "File in",
-		Description: "Reads a file into msg.payload, as raw bytes, a UTF-8 string, or one message per line",
+		Description: "Reads a file into msg.payload, as raw bytes, a UTF-8 string, or one message per line or piece",
 		Category:    "storage",
 		Inputs: []registry.Port{
 			{ID: "input", Name: "Input", Description: "Message that triggers the read", Required: true},
 		},
 		Outputs: []registry.Port{
-			{ID: "output", Name: "Output", Description: "File content (single message, or one per line in lines mode)", Required: true},
+			{ID: "output", Name: "Output", Description: "File content (a single message, or one per line or piece)", Required: true},
 		},
 		ConfigSchema: registry.Schema{
 			Properties: map[string]registry.Property{
@@ -183,20 +165,30 @@ func init() {
 					Label:   "Output",
 					Order:   2,
 					Widget:  "select",
-					Options: []registry.Option{{Value: "", Label: "Buffer"}, {Value: "utf8", Label: "Text (UTF-8)"}, {Value: "lines", Label: "One message per line"}},
+					Options: []registry.Option{{Value: "", Label: "Buffer"}, {Value: "utf8", Label: "Text (UTF-8)"}, {Value: FormatLines, Label: "One message per line"}, {Value: FormatStream, Label: "One message per piece"}},
+				},
+				"chunkSize": {
+					Type:        "number",
+					Default:     float64(defaultChunk),
+					Min:         base.FloatPtr(1),
+					Max:         base.FloatPtr(maxChunk),
+					Label:       "Bytes per piece",
+					Order:       3,
+					Widget:      registry.WidgetNumber,
+					VisibleWhen: &registry.Condition{Property: "format", Values: []string{FormatStream}},
 				},
 				"allProps": {
 					Type:        "boolean",
 					Default:     false,
-					Label:       "Copy the whole message onto each line",
-					Order:       3,
+					Label:       "Copy the whole message onto each",
+					Order:       4,
 					Widget:      "boolean",
-					VisibleWhen: &registry.Condition{Property: "format", Values: []string{"lines"}},
+					VisibleWhen: &registry.Condition{Property: "format", Values: []string{FormatLines, FormatStream}},
 				},
 			},
 			Required: []string{"filename"},
 		},
-		Help: "**Reads a file** into `msg.payload`: as raw bytes, as text, or as one message per line.\n\n*One message per line* keeps `msg.topic` and the file name; the option adds the other properties too.\n\n" + base.FilesHelp,
+		Help: "**Reads a file** into `msg.payload`: as raw bytes, as text, or as one message per line or piece of a fixed size.\n\nThe last two suit large files: the node reads on only as fast as the flow handles the messages, and never has the whole file in memory. A `join` node puts them together again (`msg.parts`). What is appended while it reads does not count. Files that are asked for meanwhile come one after the other.\n\nSuch a message keeps `msg.topic` and the file name; the option adds the other properties too.\n\n" + base.FilesHelp,
 		Icon: "file-input",
 		Tags: []string{"storage", "file", "read"},
 	})
