@@ -33,8 +33,8 @@ route, payload and WebSocket message) is in `docs/PROTOCOL.md`.
 | `credentials_test.go` | secrets masked in responses, absent from exports and from every file, kept across a restart |
 | `main_test.go`, `config_test.go`, `security_test.go`, `ops_test.go`, `websocket/hub_test.go` | tests, see below |
 
-Node packages are registered by the blank imports in `main.go`; a new node
-type must be added to that list or it never reaches the registry. Hot-path
+Node packages are registered by `internal/packs`; `main.go` tells the registry
+which types this build lacks (`SetAbsent`). Hot-path
 rules (no per-message logging, no engine-wide locks) are in the root
 `AGENTS.md`.
 

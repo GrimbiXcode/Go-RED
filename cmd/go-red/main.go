@@ -36,98 +36,13 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
 	"github.com/GrimbiXcode/Go-RED/internal/notices"
+	"github.com/GrimbiXcode/Go-RED/internal/packs"
 	"github.com/GrimbiXcode/Go-RED/internal/points"
 	"github.com/GrimbiXcode/Go-RED/internal/queue"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/state"
 	"github.com/GrimbiXcode/Go-RED/internal/timeline"
 	"github.com/GrimbiXcode/Go-RED/internal/webui"
-
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/aggregate"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/alarm"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/ask"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/batch"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/bufferbuilder"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/bufferparser"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/catch"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/certcheck"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/change"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/command"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/comment"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/complete"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/counter"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/csvnode"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/debug"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/delay"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/emailin"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/emailout"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/escalate"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/execnode"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/feedparse"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/file"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/filein"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/function"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/htmlnode"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpauth"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpclientnode"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpin"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httplistener"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httplogin"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpproxy"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httprequest"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpresponse"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/influxconnection"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/influxquery"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/influxwrite"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/join"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/jsonnode"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/junction"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/linkcall"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/linkin"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/linkout"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/modbusdevice"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/modbusread"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/modbuswrite"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/mqttbroker"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/mqttin"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/mqttout"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/notify"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/notifychannel"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/oncall"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/point"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/queuenode"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/rangenode"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/rbe"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/retry"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/serialin"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/serialout"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/serialport"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/serialrequest"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/sortnode"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/split"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/sqlconnection"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/sqlinsert"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/sqlitedb"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/sqlitenode"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/sqlquery"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/status"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/switchnode"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/tcpin"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/tcpout"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/tcprequest"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/template"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/trigger"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/udpin"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/udpout"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/validate"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/watch"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/watchdog"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/websocketclient"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/websocketin"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/websocketlistener"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/websocketout"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/xmlnode"
-	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/yamlnode"
 )
 
 // version is set at build time via -ldflags "-X main.version=...".
@@ -143,7 +58,7 @@ func main() {
 		os.Exit(2)
 	}
 	if showVersion {
-		fmt.Println("go-red", version)
+		fmt.Printf("go-red %s (%s)\n", version, packs.Variant())
 		os.Exit(0)
 	}
 	setupLogging(config.LogLevel)
@@ -176,7 +91,7 @@ func main() {
 		}
 		os.Exit(0)
 	}
-	slog.Info("starting Go-RED", "version", version, "port", config.Port, "dataDir", config.DataDir, "webDir", config.WebUIDir,
+	slog.Info("starting Go-RED", "version", version, "variant", packs.Variant(), "port", config.Port, "dataDir", config.DataDir, "webDir", config.WebUIDir,
 		"auth", config.AuthToken != "", "users", config.AdminAuth != nil, "allowedOrigins", config.AllowedOrigins, "rateLimit", config.RateLimit)
 
 	// Before any flow runs.
@@ -194,6 +109,7 @@ func main() {
 	nodeRegistry := registry.GetGlobalRegistry()
 	// Before anything reads the flows: the types say which fields are secret.
 	extensions := startExtensions(config.Extensions, nodeRegistry)
+	nodeRegistry.SetAbsent(packs.Absent())
 	if err := nodeRegistry.Block(config.Flows.DenyNodes...); err != nil {
 		slog.Error("invalid flows.denyNodes setting", "err", err)
 		os.Exit(1)
@@ -452,7 +368,9 @@ func openFlowStore(config Config, reg *registry.NodeRegistry) (*state.Credential
 	} else if n > 0 {
 		slog.Info("moved secrets from backups and quarantined files into the credential store", "files", n)
 	}
-	return state.NewCredentialFlowStore(flows, creds, reg.SecretFields), state.NewCredentialSubflowStore(subflows, creds, reg.SecretFields), nil
+	flowStore, subflowStore := state.NewCredentialFlowStore(flows, creds, reg.SecretFields), state.NewCredentialSubflowStore(subflows, creds, reg.SecretFields)
+	flowStore.Learn, subflowStore.Learn = reg.LearnSecrets, reg.LearnSecrets
+	return flowStore, subflowStore, nil
 }
 
 // setupLogging installs a leveled slog handler as the process-wide default.

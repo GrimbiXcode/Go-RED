@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
+	"github.com/GrimbiXcode/Go-RED/internal/packs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -15,12 +16,14 @@ func TestVersionEndpoint(t *testing.T) {
 	_, h := newTestServer(t)
 	w := do(t, h, http.MethodGet, "/api/version", nil)
 	require.Equal(t, http.StatusOK, w.Code)
-	var body map[string]string
+	var body map[string]any
 	decodeBody(t, w, &body)
 	assert.Equal(t, version, body["version"])
 	assert.Equal(t, runtime.Version(), body["goVersion"])
 	assert.Equal(t, runtime.GOOS, body["os"])
 	assert.Equal(t, runtime.GOARCH, body["arch"])
+	assert.Equal(t, packs.Variant(), body["variant"])
+	assert.Len(t, body["packs"], len(packs.Included()))
 }
 
 func TestMetricsEndpoint(t *testing.T) {

@@ -60,7 +60,7 @@ laufenden Server geprüft.
 | F12 ✔ | **Subflows, `link call`, Links über Flows** | Subflows mit Parametern, Gruppen, `link call`, Links zwischen Flows | – | – | – |
 | F13 ◐ | **Benutzer, Rollen, OIDC** | Benutzer mit Passwort; Rechte: alles, nur lesen, einzelne Dashboards ansehen oder bedienen; gekoppelte Geräte | OIDC (offener Pull Request #8) und darüber MFA; Rollen entwickeln und freigeben; Rechte je Flow-Gruppe | P1 | M |
 | F14 | **Audit-Log** | Nur Befehle an Datenpunkte werden mit Person festgehalten | Wer hat wann was geändert, deployt, eingespeist; nur anfügbar, exportierbar | P1 | M |
-| F15 ◐ | **Pakete und Bauweise** | Eingebaute Nodes sind fest einkompiliert; Erweiterungen laufen als eigener Prozess (Prototyp, [`EXTENSIONS.md`](EXTENSIONS.md)) | Pakete über Build-Tags, zwei fertige Varianten (`core`, `industrial`); Erweiterungsprotokoll stabil machen, siehe [Abschnitt 9](#9-entscheidungen) | P1 | M |
+| F15 ✔ | **Pakete und Bauweise** | Zwei Varianten: `industrial` mit allen Nodes und `core` ohne SQL-Server, InfluxDB, Modbus und Seriell (`internal/packs`, Build-Tags); einzelne Pakete lassen sich beim Bauen dazunehmen. Fehlt ein Node im Build, läuft der Flow ohne ihn weiter. Version 1 des Erweiterungsprotokolls ist stabil ([`EXTENSIONS.md`](EXTENSIONS.md)) | Weitere Protokolle (OPC UA, S7) als eigene Pakete | P1 | M |
 
 ## 3. HTTP und Web-Endpunkte (H)
 
@@ -298,7 +298,7 @@ schon genannt:
 |---|---|---|
 | **1 – Verlässlich** ✔ | F1, F3, F4, F6, F7 und das `join`-Zeitlimit sind erledigt | Hängender Code blockiert nichts dauerhaft; Lasttest ohne unbemerkten Verlust und in Reihenfolge; ohne Zugangsschutz ist der Server nur lokal erreichbar |
 | **2 – Absicherbar** ✔ | F8, H1–H3, H5, H6, H10 und D4 (TLS) sind erledigt | Die vier Endpunkte aus 3.2 laufen in einer Instanz; ein Flow kann die Mindestregel nicht umgehen |
-| **3 – Erste Industrieversion** | Erledigt: F2, F5, F10, F11, Z1, Z2, Z3, Z5, Z7, G1, G5, D1, A1, A2, A4, A7, B1, B3, B4, D2, D4, H4, H7. Offen: F15, dazu P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
+| **3 – Erste Industrieversion** | Erledigt: F2, F5, F10, F11, F15, Z1, Z2, Z3, Z5, Z7, G1, G5, D1, A1, A2, A4, A7, B1, B3, B4, D2, D4, H4, H7. Offen: P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
 | **4 – Firmentauglich** | F13, F14, M1–M3, M10, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
 | **5 – Flotte** | M5–M7, M12, M13, übrige P2 | 50 Edge-Instanzen gestaffelt aktualisiert, eine absichtlich fehlerhafte Version rollt zurück |
 
@@ -393,14 +393,17 @@ Die FlowFuse-Berichte sind Herstellerangaben.
 - **Sichere Voreinstellungen dürfen bestehende Installationen brechen** (F7, H2), mit neuer
   Hauptversion, Migration und deutlicher Warnung vorab.
 
+**Entschieden am 2026-12-26**
+
+- **Pakete werden einkompiliert**, mit den Varianten `industrial` und `core`. Das bleibt bei
+  einer Datei und ist einfach zu prüfen. Drittanbieter nutzen das Erweiterungsprotokoll.
+  Gemessen: 47,9 MB mit allen Paketen, 43,7 MB ohne (Linux, amd64, mit Editor); fast der ganze
+  Unterschied sind die SQL-Treiber. Der Gewinn von `core` ist also weniger Fremdcode, nicht
+  die Größe.
+
 **Offen**
 
-1. **Pakete einkompilieren oder als Erweiterung ausliefern?** Der Prototyp für Erweiterungen
-   besteht. Empfehlung für die Pakete aus diesem Katalog: einkompilieren, mit zwei Varianten. Das bleibt bei einer Datei und ist einfach zu prüfen. Drittanbieter
-   nutzen das Erweiterungsprotokoll. Neun zentrale Bibliotheken ergaben in einem leeren Testprogramm 9,5 MB,
-   gegenüber 18,3 MB für Go-RED ohne eingebauten Editor; der echte Zuwachs dürfte höher liegen, weil dort nur
-   importiert und nichts benutzt wurde.
-2. **Zugang zu echten Geräten.** Modbus und OPC UA lassen sich simulieren. Für S7, EtherNet/IP
+1. **Zugang zu echten Geräten.** Modbus und OPC UA lassen sich simulieren. Für S7, EtherNet/IP
    und BACnet sollte ohne Test an echter Hardware nichts als stabil gelten.
 
 ## 10. Bewusst nicht im Katalog

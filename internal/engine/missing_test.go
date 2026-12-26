@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -59,4 +60,16 @@ func TestBlockedNodeTypeRunsAsPlaceholder(t *testing.T) {
 	require.NoError(t, e.InjectMessage("m", "x", registry.Msg{"payload": 1}))
 	require.NoError(t, e.Undeploy("m"))
 	assert.Zero(t, danger.receivedCount())
+}
+
+func TestNodeOfAPackThisBuildLacks(t *testing.T) {
+	reg := registry.NewNodeRegistry()
+	reg.SetAbsent(map[string]registry.AbsentType{"sql query": {Pack: "sql"}})
+	e := newTestEngine(reg)
+	defer e.Stop()
+	require.NoError(t, e.Deploy(newFlow("m", map[string]string{"x": "sql query"})))
+	require.Eventually(t, func() bool { return e.GetNodeStatuses("m")["x"].Text == "not in this build: sql query" }, 2*time.Second, time.Millisecond)
+	require.NoError(t, e.InjectMessage("m", "x", registry.Msg{"payload": 1}))
+	require.Eventually(t, func() bool { return len(e.GetDebugLog("m")) == 1 }, 2*time.Second, time.Millisecond)
+	assert.Contains(t, fmt.Sprint(e.GetDebugLog("m")[0].Payload), "(pack sql)")
 }

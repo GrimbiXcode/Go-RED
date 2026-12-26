@@ -256,3 +256,54 @@ func TestCredentialFlowStoreTakesOverTheTLSKey(t *testing.T) {
 	assert.NotContains(t, string(raw), "PRIVATE-KEY")
 	assert.Equal(t, "PRIVATE-KEY", s.creds.Flow("f1")["t"]["keyPem"])
 }
+
+// A type can be missing for a while: an extension that did not start, or a
+// build without its pack.
+func TestSecretsOfAMissingTypeStayHidden(t *testing.T) {
+	dir := t.TempDir()
+	open := func(reg *registry.NodeRegistry) (*CredentialFlowStore, *CredentialSubflowStore) {
+		creds, _ := openCreds(t, dir, "s")
+		flows, err := NewFlowStore(dir)
+		require.NoError(t, err)
+		subflows, err := NewSubflowStore(dir, Options{})
+		require.NoError(t, err)
+		f, sf := NewCredentialFlowStore(flows, creds, reg.SecretFields), NewCredentialSubflowStore(subflows, creds, reg.SecretFields)
+		f.Learn, sf.Learn = reg.LearnSecrets, reg.LearnSecrets
+		return f, sf
+	}
+	with := registry.NewNodeRegistry()
+	require.NoError(t, with.RegisterFactory("ext", func() registry.Node { return nil }, registry.NodeMetadata{Type: "ext",
+		ConfigSchema: registry.Schema{Properties: map[string]registry.Property{"key": {Type: "string", Widget: registry.WidgetCredential}}}}))
+	nodes := func() map[string]*engine.Node {
+		return map[string]*engine.Node{"n": {ID: "n", Type: "ext", Config: map[string]any{"key": "hunter2", "url": "u"}}}
+	}
+	flows, subflows := open(with)
+	flow := engine.NewFlow("f", "F")
+	flow.Nodes = nodes()
+	require.NoError(t, flows.SaveFlow(flow))
+	require.NoError(t, subflows.SaveSubflow(&engine.Subflow{ID: "s", Name: "S", Nodes: nodes()}))
+
+	without := registry.NewNodeRegistry()
+	flows, subflows = open(without)
+	loaded, err := flows.LoadAllFlows()
+	require.NoError(t, err)
+	loadedSubflows, err := subflows.LoadAllSubflows()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"key"}, without.SecretFields("ext"))
+	loaded[0].Name = "changed"
+	require.NoError(t, flows.SaveFlow(loaded[0]))
+	require.NoError(t, subflows.SaveSubflow(loadedSubflows[0]))
+	require.NoError(t, filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		assert.NotContains(t, string(data), "hunter2", path)
+		return err
+	}))
+
+	flows, _ = open(with)
+	again, err := flows.LoadFlow("f")
+	require.NoError(t, err)
+	assert.Equal(t, "hunter2", again.Nodes["n"].Config["key"], "it is there when the type is back")
+}

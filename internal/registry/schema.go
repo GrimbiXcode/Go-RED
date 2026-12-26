@@ -318,13 +318,3 @@ func (m NodeMetadata) SecretFields() []string {
 	sort.Strings(out)
 	return out
 }
-
-// SecretFields returns the secret config properties of a registered node
-// type (nil for an unknown type).
-func (r *NodeRegistry) SecretFields(nodeType string) []string {
-	meta, err := r.GetMetadata(nodeType)
-	if err != nil {
-		return nil
-	}
-	return meta.SecretFields()
-}

@@ -68,6 +68,11 @@ jobs:
       - name: go test (race detector)
         run: go test -race -count=1 ./...
 
+      - name: Variant without packs (build tag core)
+        run: |
+          go vet -tags core ./...
+          go test -tags core -count=1 ./cmd/... ./internal/packs ./internal/nodes ./internal/nodered
+
       - name: Benchmarks compile and run (one iteration)
         run: go test ./internal/engine -run '^$' -bench . -benchtime 1x
 

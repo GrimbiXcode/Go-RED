@@ -3,8 +3,8 @@
 An extension is a process that provides node types. Go-RED starts it, talks
 to it over standard input and output, and treats its nodes like built-in
 ones: palette, edit tray, deploy, Catch nodes, credentials. It can be
-written in any language. Status: prototype; the protocol is version 1 and
-may still change.
+written in any language. Protocol version 1 is stable (see
+[What stays](#what-stays)); the host for Node-RED contrib nodes is a prototype.
 
 `extensions/example/upper.js` is a complete extension in some 60 lines.
 
@@ -57,11 +57,15 @@ Extension to server:
 | `{type: "log", node, level, text}` | an entry in the debug sidebar (`debug`, `warn`, `error`) |
 | `{type: "closed", node}` | answer to `close` |
 
-Two kinds of values need a special form inside `msg`: binary data is
-`{"$buffer": "<base64>"}`, and something only the server can hold (the
-open request of an `http in` node) is `{"$ref": "<id>"}`. Send a `$ref`
-back unchanged and the server puts the original in its place; each node
-keeps the last 1024.
+Inside `msg`, some values need a special form or lose something:
+
+| Value | On the wire |
+|---|---|
+| binary data | `{"$buffer": "<base64>"}`, in both directions |
+| something only the server can hold (the open request of an `http in` node) | `{"$ref": "<id>"}`. Send it back unchanged and the server puts the original in its place; each node keeps the last 1024 |
+| time | a string such as `"2026-01-02T03:04:05Z"`; it comes back as a string |
+| integer beyond 2^53 | a plain number with all its digits; the server also reads it exactly. JavaScript rounds it |
+| `NaN`, infinity | `null` |
 
 A message occupies one of its flow's execution slots until `done`, and
 fails after the node timeout (30 seconds) without it.
@@ -69,6 +73,22 @@ fails after the node timeout (30 seconds) without it.
 When the process ends, messages in progress fail, its nodes show `extension
 stopped`, and it is started again after 1 second (doubling up to 30) with an
 `open` for every deployed node. What it kept in memory is gone.
+
+### What stays
+
+Version 1 keeps working: messages, fields and values described here keep
+their names and meaning. What may happen without a new version:
+
+- **New messages and new fields.** Ignore every `type` and every field you do
+  not know, as the server does.
+- **New fields and widgets in node types.** A type with a `widget` that the
+  server does not know is skipped, so use only those of the oldest server you
+  support.
+
+A change beyond that gets a new number. The server names the newest version
+it speaks in `init`; answer `hello` with the one you speak. An extension that
+answers 1 will still be started by servers that know more. Tests pin the
+format (`internal/extension`, `TestWireFormatOfVersion1`).
 
 ## Node-RED contrib nodes
 
