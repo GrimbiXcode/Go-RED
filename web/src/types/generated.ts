@@ -574,6 +574,12 @@ export interface DashboardRight {
   operate: boolean;
 }
 
+export interface Instance {
+  id: string;
+  name?: string;
+  labels?: Record<string, string>;
+}
+
 export interface Access {
   user?: string;
   device?: boolean;
@@ -581,6 +587,7 @@ export interface Access {
   editor: boolean;
   edit: boolean;
   dashboards: DashboardRight[];
+  instance?: Instance;
 }
 
 export interface SetupInfo {

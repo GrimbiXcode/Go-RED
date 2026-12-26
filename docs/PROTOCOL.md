@@ -145,7 +145,9 @@ snapshot of every subflow it uses; nodes inside an instance get the IDs
 `<instance>/<inner>` in debug messages, node statuses and metrics.
 
 Environment variables a node reads (`env` typed values, `env.get` in a
-Function node) are looked up in this order: the built-ins `NR_NODE_ID`,
+Function node) are looked up in this order: `GR_INSTANCE_ID`, `GR_INSTANCE_NAME` and
+`GR_LABEL_<LABEL>` of the server (`docs/CONFIGURATION.md`, *Several servers*); the
+built-ins `NR_NODE_ID`,
 `NR_NODE_NAME`, `NR_NODE_PATH`, `NR_GROUP_ID`, `NR_GROUP_NAME`,
 `NR_FLOW_ID`, `NR_FLOW_NAME`, `NR_SUBFLOW_ID`, `NR_SUBFLOW_NAME`,
 `NR_SUBFLOW_PATH`; the node's groups, innermost first; inside a subflow the
@@ -736,7 +738,8 @@ ID of a deleted one is open to the same users.
 
 `GET /api/me` (`Access`) says who the request comes from (`user`, `device`,
 `anonymous`), whether the editor is open (`editor`) and changes are allowed
-(`edit`), and lists the dashboards with `operate`. Pages use it to hide what
+(`edit`), and lists the dashboards with `operate`. Whoever may open the
+editor also gets `instance` (`id`, `name`, `labels`). Pages use it to hide what
 would be refused. The editor sends a user without `read` to the first own
 dashboard. A live socket checks its login every 10 s, the editor's WebSocket
 every 30 s, and closes when that ended or its rights changed.
@@ -776,6 +779,7 @@ over the limit the answer is `429` with `Retry-After: 1`.
 | Series | Labels | Meaning |
 |---|---|---|
 | `gored_build_info` | `version`, `go`, `variant` | always 1 |
+| `gored_instance_info` | `id`, `name`, and the labels of the instance | always 1; tells servers apart. To get a label onto another series: `gored_flows * on (instance) group_left (line) gored_instance_info` |
 | `gored_uptime_seconds` | – | seconds since start |
 | `gored_flows` | `status` (`running`, `draft`, `error`) | known flows by status |
 | `gored_node_messages_total` | `flow`, `node`, `type` | messages a node handled since its flow was deployed |

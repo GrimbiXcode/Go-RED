@@ -16,7 +16,7 @@ cmd/go-red/            server: main.go (wiring), config.go (flags/env/YAML),
 cmd/gentypes/          go generate: Go DTOs -> web/src/types/generated.ts
 internal/engine/       flows, per-flow dispatch, runtime events, benchmarks
 internal/registry/     node types, schema v2, NodeRuntime, context stores
-internal/nodes/*/      88 built-in nodes, one package each; base/ = shared helpers,
+internal/nodes/*/      89 built-in nodes, one package each; base/ = shared helpers,
                        httpserver/ = ports and access of HTTP endpoints
 internal/packs/        which nodes are in the build: everything, or with the build tag `core` without SQL, InfluxDB, Modbus, serial
 internal/extension/    node types from other processes (JSON lines over stdin/stdout)
@@ -27,6 +27,7 @@ internal/state/        data directory layout, flow store (schemaVersion, backups
 internal/points/       data points: named values flows write and dashboards show
 internal/timeline/     history of the data points and log of commands (SQLite)
 internal/adminauth/    permissions, users, sessions, paired devices
+internal/instance/     ID, name and labels of this server
 internal/queue/        messages of queue nodes and failed messages on disk (SQLite)
 internal/msgcodec/     messages as JSON and back, with buffers, times and large integers
 internal/msgschema/    checking messages and JSON bodies against a JSON schema

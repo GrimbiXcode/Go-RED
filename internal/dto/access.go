@@ -20,6 +20,8 @@ type Access struct {
 	Editor     bool             `json:"editor"`
 	Edit       bool             `json:"edit"`
 	Dashboards []DashboardRight `json:"dashboards"`
+	// Instance is only there for those who may open the editor.
+	Instance *Instance `json:"instance,omitempty"`
 }
 
 // SetupState says whether the server still lacks access protection.
@@ -90,4 +92,11 @@ type PairingRequest struct {
 // PairingResult answers it; Token is empty while the device waits.
 type PairingResult struct {
 	Token string `json:"token,omitempty"`
+}
+
+// Instance is which server this is.
+type Instance struct {
+	ID     string            `json:"id"`
+	Name   string            `json:"name,omitempty"`
+	Labels map[string]string `json:"labels,omitempty"`
 }

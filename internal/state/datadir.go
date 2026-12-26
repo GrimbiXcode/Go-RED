@@ -24,6 +24,7 @@ import (
 //	points.json                          points.Manager: definitions of the data points
 //	history.db                           timeline.Store: history of the data points, command log
 //	queues.db                            queue.Store: the messages of queue nodes (0600)
+//	instance.json                        instance: the ID of this server
 //	dashboards/<id>.json                 dashboard.Store: the dashboards
 //	.sessions.json, .devices.json        adminauth: logins and paired devices, hashed tokens (0600)
 //	credentials.json                     CredentialStore: encrypted secrets (0600)
@@ -80,6 +81,9 @@ func (d DataDir) History() string { return filepath.Join(d.base, "history.db") }
 
 // Queues is the database with the messages of queue nodes.
 func (d DataDir) Queues() string { return filepath.Join(d.base, "queues.db") }
+
+// Instance is the file with the ID of this server.
+func (d DataDir) Instance() string { return filepath.Join(d.base, "instance.json") }
 
 // QuarantineDatabase moves a damaged SQLite file and what belongs to it to
 // the quarantine and returns its new name.

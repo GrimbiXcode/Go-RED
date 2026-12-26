@@ -61,6 +61,7 @@ writes through `WriteFileAtomic`. They do not grow `engine.FlowStore`:
 ├── library/<kind>/<path>.json              library entries (flows, functions, templates)
 ├── project/                               Git repository with versions (internal/history)
 ├── points.json                             definitions of data points (internal/points)
+├── instance.json                           ID of this server (instance.go)
 ├── dashboards/<id>.json                    dashboards (internal/dashboard)
 ├── backups/<flowID>.<UTC stamp>.json      earlier versions, rotated by SaveFlow
 ├── backups/subflows/<id>.<UTC stamp>.json earlier subflow versions

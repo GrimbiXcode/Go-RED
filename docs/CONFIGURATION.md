@@ -29,6 +29,7 @@ the file are an error.
 | `-import-context <dir>` | – | – | one-off: copy a Node-RED `localfilesystem` context directory (`<userDir>/context`) into a `localfilesystem` store (`-import-context-store`, default `default`) and exit; run it with the server stopped, after importing the flows. Flows are matched by their node IDs, using the installation's `flows.json` next to the directory (or `-import-context-flows`) |
 | `-set-admin <name>` | – | – | one-off: read a password from standard input, store it for this user, who may do everything, and exit. Creates the user if needed; also the way back in after a forgotten password. Restart the server afterwards |
 | `-hash-password` | – | – | one-off: read a password from standard input, print its bcrypt hash for `adminAuth` and exit |
+| `-instance-name`, `-instance-labels` | `GORED_INSTANCE_NAME`, `GORED_INSTANCE_LABELS` | – | which server this is, e.g. `Press line 1` and `plant=berlin,line=1` (YAML: `instance: {name, labels}`). See [Several servers](#several-servers) |
 | `-web-dir` | `GORED_WEB_DIR` | embedded | serve the editor from a directory (development) |
 | `-log-level` | `GORED_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 
@@ -206,6 +207,32 @@ say what you have.
 A flow with nodes that the build lacks still runs: these nodes drop their
 messages and show *not in this build*. Their settings and passwords are kept
 for the other variant.
+
+## Several servers
+
+A name and labels tell servers apart:
+
+```yaml
+instance:
+  name: Press line 1
+  labels: { plant: berlin, line: "1" }
+```
+
+- The editor shows the name at the top and in the browser tab, and every line
+  of the server's log has it.
+- `/metrics` has `gored_instance_info` with the ID, the name and the labels.
+- Flows get them from the `instance` node, or as environment variables:
+  `GR_INSTANCE_ID`, `GR_INSTANCE_NAME`, and `GR_LABEL_LINE` for the label `line`. They
+  work where a field offers *env*, and as `env.get("GR_LABEL_LINE")` in a
+  Function node. So the same flow can run on every machine and use a topic of
+  its own. These names always mean the instance, whatever a flow or the computer
+  sets. Node-RED does not have them.
+
+Labels have letters, digits and `_`, begin with a letter, and are not `id` or `name`.
+
+The ID is made at the first start and kept in `<dataDir>/instance.json`. A copy
+of the data directory has the same ID; delete that file in the copy if both are
+to run.
 
 ## Secrets from files
 

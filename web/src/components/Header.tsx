@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronDown, Menu, Monitor, Moon, Redo2, Sun, Undo2 } from 'lucide-react';
 import { SUPPORTED_LANGUAGES, setLanguage, type Language } from '../i18n';
 import { THEME_PREFERENCES, useThemeStore, type ThemePreference } from '../lib/theme';
+import { useAccessStore } from '../lib/access';
 import { getUser, signOut } from '../lib/auth';
 import { WebSocketStatus } from './WebSocketStatus';
 import { DASHBOARD_URL } from '../lib/points';
@@ -117,6 +118,10 @@ export function Header({
   const { t, i18n } = useTranslation();
   const [menuOpen, setMenuOpen] = useState(false);
   const user = getUser();
+  const instance = useAccessStore((state) => state.access?.instance);
+  useEffect(() => {
+    if (instance?.name) document.title = `${instance.name} – Go-RED`;
+  }, [instance?.name]);
   const [deployMenuOpen, setDeployMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const deployRef = useRef<HTMLDivElement>(null);
@@ -178,6 +183,15 @@ export function Header({
             <span className="text-accent">Go</span>-RED
           </span>
         </div>
+        {instance?.name && (
+          <span
+            className="text-sm text-white/85 truncate max-w-[16rem]"
+            data-testid="instance-name"
+            title={[instance.name, ...Object.entries(instance.labels ?? {}).map(([key, value]) => `${key}: ${value}`)].join('\n')}
+          >
+            {instance.name}
+          </span>
+        )}
         <WebSocketStatus variant="dot" onlyProblems />
       </div>
 

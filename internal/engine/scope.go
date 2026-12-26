@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
+	"github.com/GrimbiXcode/Go-RED/internal/instance"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
@@ -232,9 +233,13 @@ func builtinEnv(def *Flow, sc *scope, spec *nodeSpec) map[string]string {
 	return vars
 }
 
-// withBuiltins puts the NR_* variables in front of env.
+// withBuiltins puts the NR_* variables, and those about this server
+// (instance.Identity.Env), in front of env.
 func withBuiltins(builtins map[string]string, env envFunc) envFunc {
 	return func(name string) (string, bool) {
+		if v, ok := instance.Current().Env(name); ok {
+			return v, true
+		}
 		if strings.HasPrefix(name, "NR_") {
 			if v, ok := builtins[name]; ok {
 				return v, true

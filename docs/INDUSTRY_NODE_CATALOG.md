@@ -174,7 +174,7 @@ flowchart TB
 
 | ID | Was | Inhalt | Prio | Größe | Braucht |
 |---|---|---|---|---|---|
-| M1 | **Identität** | feste Instanz-ID, Name, Labels (`werk=a`, `linie=1`) in Metriken, Logs und Ereignissen | P1 | S | – |
+| M1 ✔ | **Identität** | Erledigt: feste Instanz-ID, Name, Labels (`werk=a`, `linie=1`) in Editor, Metriken, Log und als Umgebungsvariablen der Flows (`GR_LABEL_LINIE`) | P1 | S | – |
 | M2 ◐ | **Versionen und Diff** | Vorhanden: Versionen mit Kommentar, visueller Vergleich, Wiederherstellen einzelner Flows. Offen: Stand je Deploy, laufende Version sichtbar, Rollback in einem Schritt | P1 | M | F14 |
 | M3 ◐ | **Umgebungen** | Vorhanden: Variablen je Flow, Gruppe und Subflow. Offen: Parametersatz je Instanz (Adressen, Grenzwerte, Secret-Verweise) statt Kopien des Flows | P1 | M | F5 |
 | M4 ✔ | **Git-Abgleich** | Branches, Zusammenführen mit Konfliktlösung, Holen und Senden zu einem Git-Server | – | – | – |
@@ -186,7 +186,7 @@ flowchart TB
 
 | ID | Node | Zweck | Prio | Größe | Braucht |
 |---|---|---|---|---|---|
-| M10 | `instance` | Eigene ID, Labels und Umgebung in die Nachricht schreiben | P1 | S | M1 |
+| M10 ✔ | `instance` | Schreibt eigene ID, Name, Labels und Rechnername in die Nachricht | P1 | S | M1 |
 | M11 | `remote link in` / `out` / `call` | Nachrichten zwischen Instanzen wie über einen Draht, mit Pufferung; Transport zuerst über den vorhandenen MQTT-Broker, später über den Hub | P1 | M | M1, Z1 |
 | M12 | `fleet status` | Löst aus, wenn eine Instanz offline geht, veraltet ist oder Fehler meldet | P2 | S | M5 |
 | M13 | `leader gate` | Lässt Nachrichten nur auf der aktiven Instanz durch, verhindert doppelte Stellbefehle | P2 | S | M7 |
@@ -299,7 +299,7 @@ schon genannt:
 | **1 – Verlässlich** ✔ | F1, F3, F4, F6, F7 und das `join`-Zeitlimit sind erledigt | Hängender Code blockiert nichts dauerhaft; Lasttest ohne unbemerkten Verlust und in Reihenfolge; ohne Zugangsschutz ist der Server nur lokal erreichbar |
 | **2 – Absicherbar** ✔ | F8, H1–H3, H5, H6, H10 und D4 (TLS) sind erledigt | Die vier Endpunkte aus 3.2 laufen in einer Instanz; ein Flow kann die Mindestregel nicht umgehen |
 | **3 – Erste Industrieversion** | Erledigt: F2, F5, F10, F11, F15, Z1, Z2, Z3, Z5, Z7, G1, G5, D1, A1, A2, A4, A7, B1, B3, B4, D2, D4, H4, H7, P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
-| **4 – Firmentauglich** | F13, F14, M1–M3, M10, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
+| **4 – Firmentauglich** | F13, F14, M1 ✔, M2, M3, M10 ✔, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
 | **5 – Flotte** | M5–M7, M12, M13, übrige P2 | 50 Edge-Instanzen gestaffelt aktualisiert, eine absichtlich fehlerhafte Version rollt zurück |
 
 Begleitend ab Etappe 1, nach außen klein, für Kunden wichtig: SBOM je Release, signierte

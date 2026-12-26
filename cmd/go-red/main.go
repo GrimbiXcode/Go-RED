@@ -32,6 +32,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/extension"
 	"github.com/GrimbiXcode/Go-RED/internal/history"
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
+	"github.com/GrimbiXcode/Go-RED/internal/instance"
 	"github.com/GrimbiXcode/Go-RED/internal/nodered"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
@@ -61,7 +62,7 @@ func main() {
 		fmt.Printf("go-red %s (%s)\n", version, packs.Variant())
 		os.Exit(0)
 	}
-	setupLogging(config.LogLevel)
+	setupLogging(config.LogLevel, config.Instance.Name)
 	if config.HashPassword {
 		hash, err := hashPasswordFromStdin(os.Stdin)
 		if err != nil {
@@ -149,6 +150,15 @@ func main() {
 		slog.Error("failed to open the data directory", "err", err)
 		os.Exit(1)
 	}
+
+	instanceID, err := state.InstanceID(data)
+	if err != nil {
+		slog.Error("this instance has no ID", "err", err)
+		os.Exit(1)
+	}
+	here := instance.Identity{ID: instanceID, Name: config.Instance.Name, Labels: config.Instance.Labels}
+	instance.Set(here)
+	slog.Info("instance", "id", here.ID, "name", here.Name, "labels", formatLabels(here.Labels))
 
 	noticeManager := notices.NewManager()
 	pointManager, err := points.Open(data)
@@ -375,8 +385,9 @@ func openFlowStore(config Config, reg *registry.NodeRegistry) (*state.Credential
 
 // setupLogging installs a leveled slog handler as the process-wide default.
 // The standard log package is routed through it too, so node packages that
-// still use log.Printf end up in the same stream.
-func setupLogging(level string) {
+// still use log.Printf end up in the same stream. Every line has the name of
+// the instance, if it has one.
+func setupLogging(level, instanceName string) {
 	var lvl slog.Level
 	switch strings.ToLower(level) {
 	case "debug":
@@ -388,7 +399,11 @@ func setupLogging(level string) {
 	default:
 		lvl = slog.LevelInfo
 	}
-	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl})))
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl}))
+	if instanceName != "" {
+		logger = logger.With("instance", instanceName)
+	}
+	slog.SetDefault(logger)
 }
 
 // Notifier is how the REST handlers tell connected WebSocket clients about

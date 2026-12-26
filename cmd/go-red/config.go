@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
 	"github.com/GrimbiXcode/Go-RED/internal/extension"
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
+	"github.com/GrimbiXcode/Go-RED/internal/instance"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/GrimbiXcode/Go-RED/internal/state"
 )
@@ -90,6 +92,9 @@ type Config struct {
 	// HTTPNodes is what the server demands of the endpoints of flows.
 	HTTPNodes HTTPNodesConfig `yaml:"httpNodes"`
 
+	// Instance says which server this is.
+	Instance InstanceConfig `yaml:"instance"`
+
 	// ImportContext, set only on the command line, makes the server copy a
 	// Node-RED context directory into a context store and exit
 	// (importNodeREDContext). ImportContextFlows is that installation's
@@ -106,6 +111,38 @@ type Config struct {
 	SetAdmin string `yaml:"-"`
 	// File is the config file the values came from, empty without one.
 	File string `yaml:"-"`
+}
+
+// InstanceConfig tells this server from others:
+//
+//	instance:
+//	  name: Press line 1
+//	  labels: {plant: berlin, line: "1"}
+type InstanceConfig struct {
+	Name   string            `yaml:"name"`
+	Labels map[string]string `yaml:"labels"`
+}
+
+// parseLabels reads plant=berlin,line=1.
+func parseLabels(s string) (map[string]string, error) {
+	labels := map[string]string{}
+	for _, item := range splitList(s) {
+		key, value, ok := strings.Cut(item, "=")
+		key = strings.TrimSpace(key)
+		if _, twice := labels[key]; !ok || twice {
+			return nil, fmt.Errorf("instance labels: %q must be key=value, each key once", item)
+		}
+		labels[key] = strings.TrimSpace(value)
+	}
+	return labels, nil
+}
+
+func formatLabels(labels map[string]string) string {
+	items := make([]string, 0, len(labels))
+	for _, key := range slices.Sorted(maps.Keys(labels)) {
+		items = append(items, key+"="+labels[key])
+	}
+	return strings.Join(items, ",")
 }
 
 // FlowsConfig is what flows may use of the computer the server runs on.
@@ -298,7 +335,7 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	// keeps what file and environment said.
 	fs := flag.NewFlagSet("go-red", flag.ContinueOnError)
 	fs.SetOutput(flagOutput)
-	fs.String("config", file, "YAML config file (keys: port, host, noAuth, tls, dataDir, webDir, maxInflight, maxMessages, logLevel, authToken, allowedOrigins, rateLimit, backupKeep, backupInterval, credentialSecret, contextStorage, contextFlushInterval, adminAuth, extensions, flows, httpNodes)")
+	fs.String("config", file, "YAML config file (keys: port, host, noAuth, tls, dataDir, webDir, maxInflight, maxMessages, logLevel, authToken, allowedOrigins, rateLimit, backupKeep, backupInterval, credentialSecret, contextStorage, contextFlushInterval, adminAuth, extensions, flows, httpNodes, instance)")
 	fs.IntVar(&cfg.Port, "port", cfg.Port, "Port to listen on")
 	fs.StringVar(&cfg.Host, "host", cfg.Host, "Address to listen on, e.g. 0.0.0.0 or localhost (empty: all addresses if a login is needed, otherwise this computer only)")
 	fs.BoolVar(&cfg.NoAuth, "no-auth", cfg.NoAuth, "Let everybody who reaches the server do everything; only behind a proxy that asks for a login")
@@ -323,6 +360,11 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	listFlag(fs, &cfg.Flows.Network, "flow-network", "Comma-separated addresses flows may connect to, as address, range, name or *.name, each with an optional :port or :from-to, e.g. 10.20.0.0/16,broker.example.com:8883 (default: * for all but cloud metadata and this server)")
 	listFlag(fs, &cfg.Flows.DenyNetwork, "deny-network", "Comma-separated addresses flows may not connect to, written like -flow-network")
 	fs.StringVar(&cfg.Flows.Secrets, "flow-secrets", cfg.Flows.Secrets, "Directory with one file per secret, e.g. /run/secrets, that credential fields of nodes may name (default: none)")
+	fs.StringVar(&cfg.Instance.Name, "instance-name", cfg.Instance.Name, "Name of this server in the editor, metrics and log, e.g. \"Press line 1\"")
+	fs.Func("instance-labels", "Comma-separated labels of this server for metrics and flows, e.g. plant=berlin,line=1", func(v string) (err error) {
+		cfg.Instance.Labels, err = parseLabels(v)
+		return err
+	})
 	secretFlag(fs, &cfg.CredentialSecret, "credential-secret", "Key that encrypts node credentials in credentials.json (prefer GORED_CREDENTIAL_SECRET or the config file; empty: a generated key kept in the data directory)")
 	contextStorage := fs.String("context-storage", formatContextStorage(cfg.ContextStorage), "Context stores as name=module pairs (memory, localfilesystem), e.g. default=memory,file=localfilesystem; default=<name> makes another store the default")
 	fs.DurationVar(&cfg.ContextFlushInterval, "context-flush-interval", cfg.ContextFlushInterval, "How often localfilesystem context stores write changes")
@@ -351,10 +393,12 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	return cfg, *showVersion, nil
 }
 
-// secretFiles are the files that hold secrets of the server; flows may
+// secretFiles are the files with secrets of the server and the one that says
+// which server this is; flows may
 // neither read nor change them (hostguard.Protect).
 func (c Config) secretFiles() []string {
 	files := state.SecretFiles(c.DataDir)
+	files = append(files, filepath.Join(c.DataDir, "instance.json"))
 	files = append(files, filepath.Join(c.DataDir, sessionsFile), filepath.Join(c.DataDir, devicesFile))
 	files = append(files, filepath.Join(c.DataDir, usersFile), filepath.Join(c.DataDir, selfSignedKeyFile))
 	if c.TLS.Key != "" {
@@ -468,6 +512,8 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 		{"GORED_TLS_KEY", setString(&cfg.TLS.Key)},
 		{"GORED_TLS_SELF_SIGNED", setBool(&cfg.TLS.SelfSigned)},
 		{"GORED_DATA_DIR", setString(&cfg.DataDir)},
+		{"GORED_INSTANCE_NAME", setString(&cfg.Instance.Name)},
+		{"GORED_INSTANCE_LABELS", func(v string) (err error) { cfg.Instance.Labels, err = parseLabels(v); return err }},
 		{"GORED_WEB_DIR", setString(&cfg.WebUIDir)},
 		{"GORED_MAX_INFLIGHT", setInt(&cfg.MaxInflight)},
 		{"GORED_MAX_MESSAGES", setInt(&cfg.MaxMessages)},
@@ -549,6 +595,9 @@ func (c Config) validate() error {
 	}
 	if c.NoAuth && (c.AuthToken != "" || c.AdminAuth != nil) {
 		return errors.New("noAuth contradicts authToken and adminAuth")
+	}
+	if err := instance.Check(c.Instance.Name, c.Instance.Labels); err != nil {
+		return err
 	}
 	if err := c.TLS.validate(); err != nil {
 		return err

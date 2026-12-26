@@ -236,6 +236,7 @@ func main() {
 	g.ensureStruct(reflect.TypeOf(dto.Device{}))
 	g.ensureStruct(reflect.TypeOf(dto.DeviceRequest{}))
 	g.ensureStruct(reflect.TypeOf(dto.PairingStart{}))
+	g.ensureStruct(reflect.TypeOf(dto.Instance{}))
 	g.ensureStruct(reflect.TypeOf(dto.PairingRequest{}))
 	g.ensureStruct(reflect.TypeOf(dto.PairingResult{}))
 	g.ensureStruct(reflect.TypeOf(dto.FlowMergeRequest{}))
