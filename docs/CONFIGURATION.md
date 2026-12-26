@@ -53,7 +53,7 @@ adminAuth:                 # like Node-RED's adminAuth (file only)
   users:
     - username: admin
       password: "$2a$10$..." # echo -n secret | go-red -hash-password
-      permissions: "*"       # or read, or a list such as [dashboard:home:operate]
+      permissions: "*"       # or read, develop, deploy, or a list such as [develop, "deploy:press", dashboard:home:operate]
   oidc:                      # sign-in through a provider (OpenID Connect), instead of or beside users
     issuer: https://id.example
     clientId: go-red
@@ -81,8 +81,28 @@ locked one. It may do everything, and from that moment a login is needed. If
 `host` is not set, the next start opens the server to the network. Without a
 browser: `echo 'a long password' | go-red -data-dir data -set-admin ada`.
 These users are in `<dataDir>/.users.json` (mode 0600, bcrypt hashes);
-`adminAuth` in the config file takes their place, and there are more rights
-to give.
+`adminAuth` in the config file takes their place.
+
+**More users** are added by an administrator in the main menu, *Users…*:
+
+- An **administrator** may do everything.
+- An **editor** sees all flows. Two rights are given apart: *edit* changes
+  drafts, *deploy* decides what runs. Give one person the first and another the
+  second, and nothing runs that only one has seen. The deploy
+  button refuses a draft that changed after it was shown.
+- **Dashboards only** opens no editor.
+
+Both rights can be limited to **areas**: names such as `press` or `office` that
+an administrator gives to flows in the same dialog. Flows without an area, and
+what all flows share (subflows, shared config nodes, dashboards, existing data points),
+need the right for all flows. The areas divide work; they are no wall between
+tenants, because all flows run in one server with what `flows` releases.
+
+Everybody changes their own password in the main menu. A changed right or
+password signs that user out everywhere. `PROTOCOL.md` (*Rights for flows*) has the
+whole table, and what to write in `permissions`.
+
+**Coming from an older version**: `*` and `read` mean what they did.
 
 The Docker image sets `GORED_HOST=0.0.0.0`, because nothing outside reaches
 `localhost` of a container. `docker logs <container>` shows the setup code; it

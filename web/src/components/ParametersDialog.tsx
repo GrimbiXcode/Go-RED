@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Plus, Trash2 } from 'lucide-react';
 import { ApiError, applyParameters, fetchParameters, saveParameters } from '../utils/api';
 import { errorMessage } from '../utils/errors';
-import { useAccessStore } from '../lib/access';
+import { isAdministrator, useAccessStore } from '../lib/access';
 import type { ConfigNodeUse, NodeContainer, Parameter, ParametersResponse, Property } from '../types/generated';
 import { notify } from '../store/notificationStore';
 import { SECRET_PLACEHOLDER, widgetRegistry } from './config/widgets';
@@ -33,7 +33,7 @@ type Problem = { field: 'name' | 'value'; text: string };
 /** The values of this server that flows refer to by name, and which of them run or miss what. */
 export function ParametersDialog({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
-  const mayEdit = useAccessStore((s) => s.access?.edit !== false);
+  const mayEdit = useAccessStore(isAdministrator);
   const [saved, setSaved] = useState<ParametersResponse | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [busy, setBusy] = useState(false);

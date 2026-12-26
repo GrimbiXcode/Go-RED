@@ -26,7 +26,7 @@ const operateHome = adminauth.Permission("dashboard:home:operate")
 
 // auditedServer is accessServer with a log. entries returns what was added
 // since the last call, the oldest first.
-func auditedServer(t *testing.T) (h http.Handler, tokens map[adminauth.Permission]string, entries func() []audit.Entry) {
+func auditedServer(t *testing.T, more ...adminauth.Permission) (h http.Handler, tokens map[adminauth.Permission]string, entries func() []audit.Entry) {
 	t.Helper()
 	data, err := state.OpenDataDir(t.TempDir())
 	require.NoError(t, err)
@@ -34,7 +34,7 @@ func auditedServer(t *testing.T) (h http.Handler, tokens map[adminauth.Permissio
 	require.NoError(t, err)
 	t.Cleanup(func() { log.Close() })
 
-	_, _, tokens, opts := accessServer(t, adminauth.PermissionAll, adminauth.PermissionRead, operateHome)
+	_, _, tokens, opts := accessServer(t, append(more, adminauth.PermissionAll, adminauth.PermissionRead, operateHome)...)
 	opts.Audit = log
 	e, _ := newTestServerWith(t, opts)
 	reg := registry.GetGlobalRegistry()

@@ -19,6 +19,8 @@ route, payload and WebSocket message) is in `docs/PROTOCOL.md`.
 | `setup.go` | `openLogins` (users, and where to listen without protection), `setup` (`/auth/setup`, the first user, `.users.json`), `localOnly` (no DNS rebinding, no proxy, while the server is open), `logExposure`, `setAdmin` (`-set-admin`) |
 | `listen.go` | `TLSConfig`, `listen` (both loopback addresses for `localhost`), `serverTLS` (files read again every minute, or `selfSigned`) |
 | `oidc.go` | sign-in through an OpenID Connect provider: `OIDCConfig` (rules for permissions), `/auth/oidc/login`, `callback` and `token`, sessions in memory that `lookup` has the provider confirm every 5 min |
+| `rights.go` | `rules`: what a login needs for every route that is not a GET (a test wants a line for each; without one it is for administrators), `mayDevelop`/`mayDeploy`/`mayPublish`, `deny`, `/api/areas`. Handlers check themselves what depends on the body or the state (deleting a running flow, rollback, restore) |
+| `users.go` | `/api/users`, `/api/me/password`: changes `.users.json` under `usersMu`, on disk first; users of the config file are only shown. Whoever changes a login calls `checkLogins` (ends its WebSocket) |
 | `devices.go` | `GET /api/me`, `/api/devices`, pairing (`/auth/device…`), `permissionOf`, `sameLogin` (a live socket ends with its login) |
 | `audit.go` | `AuditConfig`, `auditActions` (what every writing route is called in the audit log; a test wants a line for each), `audited` (makes the entry), `noteOf(r)` (how a handler adds to it), `inject` (messages from the editor), `GET /api/audit` and `/export` |
 | `deploys.go` | earlier deploys of a flow and the rollback; `versionsOf` finds the saved version that is the same |
@@ -75,6 +77,12 @@ POST   /api/subflows/{id}/merge   dto.SubflowMergeRequest → dto.SubflowMergeRe
 DELETE /api/subflows/{id}         409 while placed anywhere
 GET    /api/nodes                 []registry.NodeMetadata
 GET    /api/nodes/{type}
+GET    /api/users                 dto.Users; only with `*`          (users.go)
+POST   /api/users                 dto.UserRequest → 201 dto.User
+PUT    /api/users/{name}          DELETE too; 409, 422 with a code
+POST   /api/me/password           dto.PasswordRequest → 204; rate limited
+GET    /api/areas                 dto.Areas                         (rights.go)
+PUT    /api/areas/{id}            dto.AreaRequest → dto.Areas; only with `*`
 GET    /api/audit                 dto.AuditPage; only with `*`      (audit.go)
 GET    /api/audit/export          CSV or JSON lines
 GET    /flows                     Node-RED admin API (adminapi.go): flows.json, v1/v2

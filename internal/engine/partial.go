@@ -48,10 +48,14 @@ func (e *FlowEngine) DeployFlowMode(flowID string, mode DeployMode, opts ...Depl
 	if !ok {
 		return fmt.Errorf("%w: %s", ErrFlowNotFound, flowID)
 	}
-	if flowID == SharedFlowID {
-		return e.deploySharedLocked(mode == DeployFull, causeOf(opts))
+	cause := causeOf(opts)
+	if cause.revision != "" && cause.revision != def.Revision() {
+		return ErrConflict
 	}
-	return e.deployModeLocked(def, mode, causeOf(opts))
+	if flowID == SharedFlowID {
+		return e.deploySharedLocked(mode == DeployFull, cause)
+	}
+	return e.deployModeLocked(def, mode, cause)
 }
 
 func (e *FlowEngine) deployModeLocked(def *Flow, mode DeployMode, cause deployCause) error {
@@ -368,6 +372,9 @@ func (e *FlowEngine) DeployFlows(changedOnly bool, mode DeployMode, opts ...Depl
 	e.mu.RUnlock()
 	if shared {
 		ids = slices.Insert(ids, 0, SharedFlowID)
+	}
+	if only := causeOf(opts).only; only != nil {
+		ids = slices.DeleteFunc(ids, func(id string) bool { return !only(id) })
 	}
 	results := make([]DeployResult, 0, len(ids))
 	for _, id := range ids {

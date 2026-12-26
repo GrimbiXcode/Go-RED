@@ -67,6 +67,8 @@ path. Components export only named symbols (no default exports).
 | `LibraryDialog.tsx`, `TextLibrary.tsx` | Library of flow parts, and the load/save buttons for function code and templates in the tray (`libraryStore`). |
 | `AuditDialog.tsx` | Who did what: filters, export; `lib/audit.ts` puts the saves of one sitting into one row. |
 | `DevicesDialog.tsx` | Paired devices: approve one by its code, change name and rights, revoke. |
+| `UsersDialog.tsx`, `DashboardRights.tsx` | Users with their rights, and the areas of the flows (administrators); `lib/users.ts` has the texts. |
+| `PasswordDialog.tsx` | A new password of one's own. |
 | `project/ProjectDialog.tsx` | The project (`projectStore`), opened from the main menu or the status bar: `ProjectToolbar` on top, `VersionList` on the left, on the right the current state (save a version, of everything or of the checked entries) or what a version changed. Restores single flows, subflows and dashboards; that saves the current state as a version first and asks before it publishes a dashboard or drops nodes with secrets. |
 | `project/useProjectActions.ts` | The operations with their questions, toasts and errors. An operation that needs everything in a version, or stops running flows, asks once in `LeavePrompt`; a merge waits for `MergeView` through the store's `Decide` callback. |
 | `project/ProjectToolbar.tsx`, `BranchMenu.tsx`, `RemoteForm.tsx`, `BranchHere.tsx` | Branches (switch, create, merge, delete), the synchronize button, and the connection to the Git server. |

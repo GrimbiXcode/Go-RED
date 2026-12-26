@@ -5,6 +5,7 @@ import { useContextStore } from '../store/contextStore';
 import { useEditorStore } from '../store/editorStore';
 import { useFlowStore } from '../store/flowStore';
 import { notify } from '../store/notificationStore';
+import { mayDeploy, useAccessStore } from '../lib/access';
 import { errorMessage } from '../utils/errors';
 import type { ContextValue } from '../utils/api';
 import { HexDump, bytesOfHex } from './HexDump';
@@ -24,10 +25,11 @@ function Value({ value }: { value: ContextValue }) {
   return <div className="font-mono text-2xs text-fg break-all whitespace-pre-wrap">{value.msg}</div>;
 }
 
-function Section({ path, title }: { path: string; title: string }) {
+function Section({ path, title, flowId }: { path: string; title: string; flowId?: string }) {
   const { t } = useTranslation();
   const entry = useContextStore((state) => state.contexts[path]);
   const load = useContextStore((state) => state.load);
+  const allowed = useAccessStore((state) => mayDeploy(state, flowId));
   const removeKey = useContextStore((state) => state.removeKey);
 
   useEffect(() => {
@@ -71,14 +73,16 @@ function Section({ path, title }: { path: string; title: string }) {
                     </div>
                     <Value value={values[key]} />
                   </div>
-                  <button
-                    className="p-1 rounded text-faint opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-danger-text"
-                    onClick={() => void remove(store, key)}
-                    aria-label={t('contextPanel.delete', { key })}
-                    title={t('contextPanel.delete', { key })}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
+                  {allowed && (
+                    <button
+                      className="p-1 rounded text-faint opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-danger-text"
+                      onClick={() => void remove(store, key)}
+                      aria-label={t('contextPanel.delete', { key })}
+                      title={t('contextPanel.delete', { key })}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -100,11 +104,11 @@ export function ContextPanel() {
   return (
     <div data-testid="context-panel">
       {node ? (
-        <Section key={node.id} path={`/node/${encodeURIComponent(node.id)}`} title={t('contextPanel.node', { name: node.name || node.type })} />
+        <Section key={node.id} flowId={flow?.id} path={`/node/${encodeURIComponent(node.id)}`} title={t('contextPanel.node', { name: node.name || node.type })} />
       ) : (
         subflow && <div className="px-3 py-2 text-xs text-faint border-b border-line">{t('contextPanel.subflow')}</div>
       )}
-      {flow && !subflow && <Section key={flow.id} path={`/flow/${encodeURIComponent(flow.id)}`} title={t('contextPanel.flow', { name: flow.name })} />}
+      {flow && !subflow && <Section key={flow.id} flowId={flow.id} path={`/flow/${encodeURIComponent(flow.id)}`} title={t('contextPanel.flow', { name: flow.name })} />}
       <Section path="/global" title={t('contextPanel.global')} />
     </div>
   );

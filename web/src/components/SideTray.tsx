@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useEscape } from '../hooks/useEscape';
+import { useEditable } from '../store/flowStore';
 
 export interface SideTrayProps {
   title: string;
@@ -25,6 +26,7 @@ export interface SideTrayProps {
  */
 export function SideTray({ title, subtitle, swatch, testId, onClose, onDone, doneDisabled, dirty, footerStart, children }: SideTrayProps) {
   const { t } = useTranslation();
+  const readOnly = !useEditable();
   useEscape(() => {
     if (!dirty) onClose();
   });
@@ -49,7 +51,7 @@ export function SideTray({ title, subtitle, swatch, testId, onClose, onDone, don
         className="flex-1 overflow-y-auto p-3 space-y-3"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!doneDisabled) onDone();
+          if (!doneDisabled && !readOnly) onDone();
         }}
       >
         {children}
@@ -64,7 +66,7 @@ export function SideTray({ title, subtitle, swatch, testId, onClose, onDone, don
             type="button"
             className="px-3 py-1.5 text-xs font-medium bg-accent text-accent-fg rounded hover:bg-accent-strong disabled:opacity-40 disabled:cursor-not-allowed"
             onClick={onDone}
-            disabled={doneDisabled}
+            disabled={doneDisabled || readOnly}
             data-testid={`${testId}-done`}
           >
             {t('config.done')}

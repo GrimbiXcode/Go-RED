@@ -16,12 +16,75 @@ type Access struct {
 	Device bool   `json:"device,omitempty"`
 	// Anonymous says that the server knows logins but the request has none.
 	Anonymous bool `json:"anonymous,omitempty"`
-	// Editor allows opening the editor, Edit changing things.
-	Editor     bool             `json:"editor"`
-	Edit       bool             `json:"edit"`
-	Dashboards []DashboardRight `json:"dashboards"`
+	// Editor allows opening the editor, Edit everything.
+	Editor bool `json:"editor"`
+	Edit   bool `json:"edit"`
+	// Develop is the right to change drafts, Deploy the right to decide what
+	// runs. Both for all flows are needed for what acts at once, such as
+	// points and dashboards.
+	Develop FlowRight `json:"develop"`
+	Deploy  FlowRight `json:"deploy"`
+	// MinPassword is the least number of characters of a new password;
+	// missing if the user cannot change it here.
+	MinPassword int              `json:"minPassword,omitempty"`
+	Dashboards  []DashboardRight `json:"dashboards"`
 	// Instance is only there for those who may open the editor.
 	Instance *Instance `json:"instance,omitempty"`
+}
+
+// FlowRight is a right for all flows, or for those in some areas.
+type FlowRight struct {
+	All   bool     `json:"all"`
+	Areas []string `json:"areas,omitempty"`
+}
+
+// Rights are what a user may do. Developing and deploying include reading.
+type Rights struct {
+	Admin      bool             `json:"admin"`
+	Read       bool             `json:"read"`
+	Develop    FlowRight        `json:"develop"`
+	Deploy     FlowRight        `json:"deploy"`
+	Dashboards []DashboardRight `json:"dashboards"`
+}
+
+// User is somebody who can log in with a password.
+type User struct {
+	Username string `json:"username"`
+	Rights   Rights `json:"rights"`
+}
+
+// Users answers GET /api/users.
+type Users struct {
+	// Editable is false for the users of the configuration file.
+	Editable bool   `json:"editable"`
+	Users    []User `json:"users"`
+	// MinPassword is the least number of characters of a password.
+	MinPassword int `json:"minPassword"`
+}
+
+// UserRequest creates a user (POST /api/users) or changes the rights, the
+// password or both (PUT /api/users/{name}, without Username).
+type UserRequest struct {
+	Username string  `json:"username,omitempty"`
+	Password string  `json:"password,omitempty"`
+	Rights   *Rights `json:"rights,omitempty"`
+}
+
+// PasswordRequest is the body of POST /api/me/password.
+type PasswordRequest struct {
+	Current  string `json:"current"`
+	Password string `json:"password"`
+}
+
+// Areas says which area each flow is in (GET /api/areas); flows in none are
+// missing.
+type Areas struct {
+	Flows map[string]string `json:"flows"`
+}
+
+// AreaRequest is the body of PUT /api/areas/{id}; empty for none.
+type AreaRequest struct {
+	Area string `json:"area"`
 }
 
 // SetupState says whether the server still lacks access protection.

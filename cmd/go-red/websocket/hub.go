@@ -185,7 +185,7 @@ type Hub struct {
 	// means same-origin only (see sameOrigin); main sets it from the
 	// configured allowed origins.
 	CheckOrigin func(r *http.Request) bool
-	// StillAllowed is asked with every ping whether the login of a client
+	// StillAllowed is asked with every ping and by CheckLogins whether the login of a client
 	// still holds; false closes the connection. nil means always.
 	StillAllowed func(r *http.Request) bool
 	pingPeriod   time.Duration
@@ -269,6 +269,16 @@ func (h *Hub) removeClient(client *Client) {
 func (h *Hub) DisconnectAll() {
 	for _, client := range h.GetClients() {
 		h.removeClient(client)
+	}
+}
+
+// CheckLogins closes the connections whose login does not hold any more, not
+// only with their next ping.
+func (h *Hub) CheckLogins() {
+	for _, client := range h.GetClients() {
+		if h.StillAllowed != nil && !h.StillAllowed(client.request) {
+			h.removeClient(client)
+		}
 	}
 }
 

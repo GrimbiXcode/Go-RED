@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import type { Flow } from '../types/flow';
-import type { SaveState } from '../store/flowStore';
+import { useEditable, type SaveState } from '../store/flowStore';
 import { OpenServerHint } from './OpenServerHint';
 import { WebSocketStatus } from './WebSocketStatus';
 import { ProjectStatusButton } from './project/ProjectStatusButton';
@@ -17,6 +17,7 @@ export interface StatusBarProps {
  */
 export function StatusBar({ flow, saveState, saveError }: StatusBarProps) {
   const { t } = useTranslation();
+  const editable = useEditable();
   const nodeCount = flow ? Object.keys(flow.nodes || {}).length : 0;
   const connectionCount = flow ? (flow.connections || []).length : 0;
 
@@ -45,7 +46,12 @@ export function StatusBar({ flow, saveState, saveError }: StatusBarProps) {
         <WebSocketStatus variant="dot-light" />
         <ProjectStatusButton />
         <OpenServerHint />
-        {saveLabel && (
+        {flow && !editable && (
+          <span className="text-warn-text" title={t('access.readOnlyHint')} data-testid="read-only">
+            {t('access.readOnly')}
+          </span>
+        )}
+        {saveLabel && (editable || saveState === 'error') && (
           <span className={saveClass} data-testid="save-state" data-state={saveState}>
             {saveLabel}
           </span>

@@ -1,4 +1,4 @@
-import { fetchAccess } from '../lib/access';
+import { fetchAccess, limitedToAreas, loadAreas, useAccessStore } from '../lib/access';
 import { useAuthStore } from '../lib/auth';
 import { wsClient } from '../lib/wsClient';
 import { useFlowStore } from './flowStore';
@@ -38,6 +38,8 @@ export function bindServerEvents(): () => void {
     wsClient.subscribe('flow:list', (data) => {
       if (data && Array.isArray(data.flows)) {
         useFlowStore.getState().applyFlowList(data.flows);
+        // Somebody may have moved a flow into an area of this login or out of it.
+        if (limitedToAreas(useAccessStore.getState())) void loadAreas();
       }
     }),
     wsClient.subscribe('subflow:list', (data) => {
@@ -127,6 +129,7 @@ export function bindServerEvents(): () => void {
     if (state.connected && !wasConnected) {
       subscribeToShared();
       void useSharedStore.getState().load();
+      if (useAccessStore.getState().access) void loadAreas();
       // A save that failed while the server was away is made up for.
       const { saveState, flushSave, syncDocument } = useFlowStore.getState();
       if (saveState === 'error') void flushSave();

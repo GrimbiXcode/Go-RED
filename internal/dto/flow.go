@@ -125,6 +125,9 @@ type FlowCreateRequest struct {
 	ID          string `json:"id,omitempty"`
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
+	// Area puts the flow into an area. Whoever may only develop in some
+	// needs one of them; the first is taken without it.
+	Area string `json:"area,omitempty"`
 }
 
 // FlowUpdateRequest is the request body for PUT /api/flows/{id} and the

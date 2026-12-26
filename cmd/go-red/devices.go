@@ -47,7 +47,10 @@ func (s *server) sameLogin(r *http.Request) bool {
 func (s *server) handleMe(w http.ResponseWriter, r *http.Request) {
 	id, _ := identityOf(r)
 	may := permissionOf(r)
-	out := dto.Access{User: id.Username, Device: id.Device != "", Anonymous: id.Anonymous, Editor: may.CanRead(), Edit: may.CanWrite(), Dashboards: []dto.DashboardRight{}}
+	out := dto.Access{User: id.Username, Device: id.Device != "", Anonymous: id.Anonymous, Editor: may.CanRead(), Edit: may.CanWrite(), Develop: flowRightToWire(may.Develop()), Deploy: flowRightToWire(may.Deploy()), Dashboards: []dto.DashboardRight{}}
+	if id.Username != "" && id.Device == "" && s.auth.usersFile != "" && s.auth.users.Load() != nil && s.auth.users.Load().Has(id.Username) {
+		out.MinPassword = adminauth.MinPasswordLength
+	}
 	if here := instance.Current(); may.CanRead() && here.ID != "" {
 		out.Instance = &dto.Instance{ID: here.ID, Name: here.Name, Labels: here.Labels}
 	}
@@ -174,6 +177,7 @@ func (s *server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		writeDeviceError(w, err)
 		return
 	}
+	s.checkLogins()
 	noteOf(r).about(d.ID, d.Name)
 	noteOf(r).detail("dashboards", permissionDetails(d.Permission))
 	writeJSON(w, http.StatusOK, s.wireDevice(d))
@@ -187,6 +191,7 @@ func (s *server) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {
 		writeDeviceError(w, err)
 		return
 	}
+	s.checkLogins()
 	slog.Info("device revoked", "device", r.PathValue("id"))
 	w.WriteHeader(http.StatusNoContent)
 }

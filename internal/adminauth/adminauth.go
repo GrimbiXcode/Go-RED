@@ -4,7 +4,7 @@
 // middleware and the endpoints, lives in cmd/go-red.
 //
 // Permissions follow Node-RED's two coarse levels, "*" and "read", and add
-// rights for single dashboards (permission.go). Devices are paired with a
+// rights to develop, to deploy and for single dashboards (permission.go). Devices are paired with a
 // code instead of a password (devices.go).
 package adminauth
 
@@ -17,7 +17,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -105,8 +107,20 @@ func (u *Users) Has(username string) bool {
 	return ok
 }
 
+// List returns the users by name.
+func (u *Users) List() []User {
+	out := make([]User, 0, len(u.byName))
+	for _, name := range slices.Sorted(maps.Keys(u.byName)) {
+		out = append(out, u.byName[name])
+	}
+	return out
+}
+
 // Lookup returns a user by name.
 func (u *Users) Lookup(username string) (User, bool) {
+	if u == nil {
+		return User{}, false
+	}
 	user, ok := u.byName[username]
 	return user, ok
 }
@@ -232,12 +246,16 @@ func (s *Sessions) Revoke(token string) error {
 }
 
 // RevokeUser ends every session of a user.
-func (s *Sessions) RevokeUser(username string) error {
+func (s *Sessions) RevokeUser(username string) error { return s.RevokeUserExcept(username, "") }
+
+// RevokeUserExcept ends the sessions of a user, but not the one of a token.
+func (s *Sessions) RevokeUserExcept(username, token string) error {
+	keep := hashToken(token)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	before := len(s.byHash)
 	for h, sess := range s.byHash {
-		if sess.Username == username {
+		if sess.Username == username && h != keep {
 			delete(s.byHash, h)
 		}
 	}

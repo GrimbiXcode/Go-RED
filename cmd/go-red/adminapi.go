@@ -643,6 +643,9 @@ func (s *server) handleAdminDeleteFlow(w http.ResponseWriter, r *http.Request) {
 		writeAdminEngineError(w, err)
 		return
 	}
+	if err := s.areas.Set(id, ""); err != nil {
+		slog.Error("the area of a deleted flow is still there", "flow", id, "err", err)
+	}
 	s.notify.FlowDeleted(id)
 	w.WriteHeader(http.StatusNoContent)
 }

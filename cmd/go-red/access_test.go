@@ -72,6 +72,7 @@ func TestEveryRouteIsClosedToDashboardUsers(t *testing.T) {
 	// What is open, and to which permission.
 	open := map[string][]adminauth.Permission{
 		"GET /api/me":                        {view, operate},
+		"POST /api/me/password":              {view, operate},
 		"GET /api/dashboards":                {view, operate},
 		"GET /api/dashboards/{id}":           {view, operate},
 		"GET /api/dashboards/{id}/live":      {view, operate},

@@ -117,13 +117,13 @@ describe('Header', () => {
   const header = () => render(<Header hasFlow hasChanges={false} canDeploy={false} canUndeploy={false} onDeploy={() => undefined} onUndeploy={() => undefined} onAudit={() => undefined} {...({} as any)} />);
 
   it('offers the audit log to editors only', () => {
-    useAccessStore.setState({ access: { editor: true, edit: false, dashboards: [] } });
+    useAccessStore.setState({ access: { editor: true, edit: false, develop: { all: false }, deploy: { all: false }, dashboards: [] } });
     const { unmount } = header();
     fireEvent.click(screen.getByLabelText('Main menu'));
     expect(screen.queryByText('Audit log…')).toBeNull();
     unmount();
 
-    useAccessStore.setState({ access: { editor: true, edit: true, dashboards: [] } });
+    useAccessStore.setState({ access: { editor: true, edit: true, develop: { all: false }, deploy: { all: false }, dashboards: [] } });
     header();
     fireEvent.click(screen.getByLabelText('Main menu'));
     expect(screen.getByText('Audit log…')).toBeInTheDocument();

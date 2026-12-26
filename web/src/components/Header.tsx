@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronDown, Menu, Monitor, Moon, Redo2, Sun, Undo2 } from 'lucide-react';
 import { SUPPORTED_LANGUAGES, setLanguage, type Language } from '../i18n';
 import { THEME_PREFERENCES, useThemeStore, type ThemePreference } from '../lib/theme';
-import { useAccessStore } from '../lib/access';
+import { isAdministrator, mayDevelop, useAccessStore } from '../lib/access';
 import { getUser, signOut } from '../lib/auth';
 import { WebSocketStatus } from './WebSocketStatus';
 import { DASHBOARD_URL } from '../lib/points';
@@ -25,6 +25,8 @@ export interface HeaderProps {
   /** Restart only the modified nodes of a running flow instead of all of them. */
   deployMode?: 'full' | 'nodes';
   onDeployModeChange?: (mode: 'full' | 'nodes') => void;
+  /** The login may not decide what of the open flow runs. */
+  deployDenied?: boolean;
   onDeploy: () => void;
   onDeployAll?: () => void;
   onRestartAll?: () => void;
@@ -36,8 +38,10 @@ export interface HeaderProps {
   onSearch?: () => void;
   onLibrary?: () => void;
   onVersions?: () => void;
+  /** Devices, users and who did what are only for administrators. */
   onDevices?: () => void;
-  /** Who did what; only for those who may edit. */
+  onUsers?: () => void;
+  onPassword?: () => void;
   onAudit?: () => void;
   onParameters?: () => void;
   onShortcuts?: () => void;
@@ -104,6 +108,7 @@ export function Header({
   runningFlows = 0,
   deployMode = 'full',
   onDeployModeChange,
+  deployDenied = false,
   onDeploy,
   onDeployAll,
   onRestartAll,
@@ -116,6 +121,8 @@ export function Header({
   onLibrary,
   onVersions,
   onDevices,
+  onUsers,
+  onPassword,
   onAudit,
   onParameters,
   onShortcuts,
@@ -126,6 +133,8 @@ export function Header({
   const [menuOpen, setMenuOpen] = useState(false);
   const user = getUser();
   const access = useAccessStore((state) => state.access);
+  const administrator = useAccessStore(isAdministrator);
+  const mayImport = useAccessStore((state) => mayDevelop(state));
   const instance = access?.instance;
   useEffect(() => {
     if (instance?.name) document.title = `${instance.name} – Go-RED`;
@@ -174,11 +183,13 @@ export function Header({
       : t('header.nothingToDeploy')
     : !hasFlow
       ? t('header.noFlow')
-      : hasChanges
-        ? t('header.deployChanged')
-        : canDeploy
-          ? t('header.deploy')
-          : t('header.nothingToDeploy');
+      : deployDenied
+        ? t('access.noDeploy')
+        : hasChanges
+          ? t('header.deployChanged')
+          : canDeploy
+            ? t('header.deploy')
+            : t('header.nothingToDeploy');
   const canDeployAll = canDeploy || modifiedFlows > 0;
   const canOpenDeployMenu = canDeployAll || (hasFlow && !!onShowChanges) || runningFlows > 0 || !!onDeployModeChange;
 
@@ -217,7 +228,7 @@ export function Header({
           }`}
           onClick={onUndeploy}
           disabled={!canUndeploy}
-          title={canUndeploy ? t('header.stopFlow') : t('header.flowNotRunning')}
+          title={t(canUndeploy ? 'header.stopFlow' : deployDenied ? 'access.noDeploy' : 'header.flowNotRunning')}
         >
           {t('header.stop')}
         </button>
@@ -300,7 +311,7 @@ export function Header({
             <div role="menu" className="absolute right-0 mt-1 w-56 bg-panel text-fg rounded-md shadow-float border border-line py-1 z-40 animate-fade-in">
               <MenuItem onClick={runAndClose(() => window.open(DASHBOARD_URL, '_blank', 'noopener'))}>{t('header.dashboard')}</MenuItem>
               <div className="my-1 border-t border-line" />
-              <MenuItem onClick={runAndClose(onImport)}>{t('header.import')}</MenuItem>
+              {mayImport && <MenuItem onClick={runAndClose(onImport)}>{t('header.import')}</MenuItem>}
               <MenuItem onClick={runAndClose(onExport)} disabled={!hasFlow}>
                 {t('header.export')}
               </MenuItem>
@@ -308,9 +319,10 @@ export function Header({
               {onVersions && <MenuItem onClick={runAndClose(onVersions)}>{t('header.versions')}</MenuItem>}
               <div className="my-1 border-t border-line" />
               {onSearch && <MenuItem onClick={runAndClose(onSearch)}>{t('header.search')}</MenuItem>}
-              {onDevices && <MenuItem onClick={runAndClose(onDevices)}>{t('header.devices')}</MenuItem>}
+              {onUsers && administrator && <MenuItem onClick={runAndClose(onUsers)}>{t('header.users')}</MenuItem>}
+              {onDevices && administrator && <MenuItem onClick={runAndClose(onDevices)}>{t('header.devices')}</MenuItem>}
               {onParameters && <MenuItem onClick={runAndClose(onParameters)}>{t('header.parameters')}</MenuItem>}
-              {onAudit && access?.edit !== false && <MenuItem onClick={runAndClose(onAudit)}>{t('header.audit')}</MenuItem>}
+              {onAudit && administrator && <MenuItem onClick={runAndClose(onAudit)}>{t('header.audit')}</MenuItem>}
               {onShortcuts && <MenuItem onClick={runAndClose(onShortcuts)}>{t('header.shortcuts')}</MenuItem>}
               <div className="my-1 border-t border-line" />
               <MenuSection label={t('language.label')} />
@@ -331,6 +343,7 @@ export function Header({
                 <>
                   <div className="my-1 border-t border-line" />
                   <MenuSection label={t('auth.signedInAs', { user })} />
+                  {onPassword && !!access?.minPassword && <MenuItem onClick={runAndClose(onPassword)}>{t('header.password')}</MenuItem>}
                   <MenuItem onClick={runAndClose(() => void signOut())}>{t('auth.signOut')}</MenuItem>
                 </>
               )}

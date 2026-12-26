@@ -156,6 +156,16 @@ func (s *server) handleRollback(w http.ResponseWriter, r *http.Request) {
 		writeDeploysError(w, err)
 		return
 	}
+	// Going back to edits that never ran is an edit. What other flows use as
+	// well is not for somebody who may only deploy some.
+	may := s.mayDeploy
+	if entry.Kind == engine.KindDraft {
+		may = s.mayDevelop
+	}
+	if p := permissionOf(r); !may(p, flow.ID) || len(request.Restore) > 0 && !p.Deploy().All {
+		s.deny(w, r)
+		return
+	}
 	note := noteOf(r)
 	note.detail("to", dto.DeployToWire(entry).Time)
 	note.detail("kind", string(entry.Kind))

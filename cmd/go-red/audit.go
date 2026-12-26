@@ -101,6 +101,11 @@ var auditActions = map[string]string{
 	"POST /api/devices":                            "access.approveDevice",
 	"PUT /api/devices/{id}":                        "access.changeDevice",
 	"DELETE /api/devices/{id}":                     "access.revokeDevice",
+	"POST /api/users":                              "access.createUser",
+	"PUT /api/users/{name}":                        "access.changeUser",
+	"DELETE /api/users/{name}":                     "access.deleteUser",
+	"PUT /api/areas/{id}":                          "access.setArea",
+	"POST /api/me/password":                        "access.setPassword",
 	"POST /auth/device":                            notAudited, // shows a code; approving it counts
 	"POST /auth/device/token":                      notAudited,
 	"POST /auth/setup":                             notAudited, // auth.audit
@@ -119,6 +124,8 @@ type auditNote struct {
 	details      map[string]any
 	// nothing says that nothing changed, and there is nothing to log.
 	nothing bool
+	// denied says that the login does not allow it.
+	denied bool
 }
 
 type auditKey struct{}
@@ -225,6 +232,8 @@ func (s *server) audited(pattern string, h http.HandlerFunc) http.HandlerFunc {
 			return
 		case answer.status == http.StatusConflict && strings.HasSuffix(action, ".change"):
 			return // the editor merges and saves again
+		case note.denied && !s.auth.refusals.allow(clientKey(r)):
+			return
 		}
 		e := who(r)
 		e.Action, e.Target, e.Name, e.Result = action, note.target, note.name, audit.OK
@@ -237,6 +246,9 @@ func (s *server) audited(pattern string, h http.HandlerFunc) http.HandlerFunc {
 			e.Result, e.Details = audit.Failed, map[string]any{"status": answer.status}
 			if reason := answer.reason(); reason != "" {
 				e.Details["error"] = reason
+			}
+			if note.denied {
+				e.Result, e.Details = audit.Denied, nil
 			}
 		} else if before != nil {
 			if flows := changedFlows(before, s.flowStates()); len(flows) > 0 {
@@ -345,7 +357,7 @@ func (s *server) inject(r *http.Request, flowID, nodeID string, send func() erro
 		e.Details["nodeName"] = flow.Nodes[nodeID].Name
 	}
 	var err error
-	if !permissionOf(r).CanWrite() {
+	if !s.mayDeploy(permissionOf(r), flowID) {
 		e.Result, err = audit.Denied, errors.New("permission denied")
 		if !s.auth.refusals.allow(e.Address) {
 			return err

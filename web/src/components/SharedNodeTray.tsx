@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { mayDeploy, mayDevelop, useAccessStore } from '../lib/access';
 import { useTranslation } from 'react-i18next';
 import type { NodePatch } from '../lib/flowDocument';
 import { useFlowStore } from '../store/flowStore';
@@ -17,6 +18,7 @@ export interface SharedNodeTrayProps {
 export function SharedNodeTray({ nodeId, onClose }: SharedNodeTrayProps) {
   const { t } = useTranslation();
   const canMove = useFlowStore((state) => !!state.flow && !state.subflow);
+  const developer = useAccessStore((state) => mayDevelop(state));
   const [opened, setOpened] = useState(() => useSharedStore.getState().flow?.nodes[nodeId]);
   if (!opened) return null;
 
@@ -36,7 +38,7 @@ export function SharedNodeTray({ nodeId, onClose }: SharedNodeTrayProps) {
     }
     onClose();
     if (scope !== 'flow') {
-      notify('info', t('configNodes.saved'), undefined, sharedDeployLink());
+      notify('info', t('configNodes.saved'), undefined, ...(mayDeploy(useAccessStore.getState()) ? [sharedDeployLink()] : []));
       return;
     }
     try {
@@ -52,6 +54,7 @@ export function SharedNodeTray({ nodeId, onClose }: SharedNodeTrayProps) {
       node={opened}
       scope="shared"
       canMove={canMove}
+      readOnly={!developer}
       onClose={onClose}
       onSave={(patch, scope) => void save(patch, scope)}
       onDelete={() => void removeSharedNode(opened).then((removed) => removed && onClose())}

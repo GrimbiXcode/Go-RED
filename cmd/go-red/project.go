@@ -309,6 +309,11 @@ func (s *server) handleRestoreVersion(w http.ResponseWriter, r *http.Request) {
 	noteOf(r).about(request.ID, "")
 	noteOf(r).detail("kind", request.Kind)
 	noteOf(r).detail("version", request.Version)
+	p := permissionOf(r)
+	if request.Kind == "flow" && !s.mayDevelop(p, request.ID) || request.Kind == "subflow" && !p.Develop().All || request.Kind == "dashboard" && !mayPublish(p) {
+		s.deny(w, r)
+		return
+	}
 	_, files, err := s.project.Get(request.Version)
 	if err != nil {
 		writeProjectError(w, err)
