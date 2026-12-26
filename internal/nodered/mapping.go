@@ -284,9 +284,7 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		c["rateIntervalMs"] = firstPositive(num(raw["nbRateUnits"]), 1) * unit(str(raw["rateUnits"]), msUnit, 1000)
 		c["dropIntermediate"] = boolean(raw["drop"])
 	case "trigger":
-		c["firstPayload"] = triggerPayload(str(raw["op1type"]), str(raw["op1"]), w)
-		c["secondPayload"] = triggerPayload(str(raw["op2type"]), str(raw["op2"]), w)
-		c["delayMs"] = num(raw["duration"]) * unit(str(raw["units"]), unitMs, 1)
+		importTrigger(raw, c, w)
 	case "exec":
 		c["command"] = str(raw["command"])
 		c["args"] = toInterfaces(strings.Fields(str(raw["append"])))
@@ -308,19 +306,7 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		c["minin"], c["maxin"], c["minout"], c["maxout"] = num(raw["minin"]), num(raw["maxin"]), num(raw["minout"]), num(raw["maxout"])
 		c["round"] = boolean(raw["round"])
 	case "rbe":
-		mode := str(raw["func"])
-		switch mode {
-		case "rbe", "rbei":
-			c["mode"] = "rbe"
-		case "deadband", "deadbandEq":
-			c["mode"] = "deadband"
-		default:
-			w.add("rbe: mode %q is not supported; \"block unless value changes\" was used", mode)
-			c["mode"] = "rbe"
-		}
-		c["gap"] = num(strings.TrimSuffix(str(raw["gap"]), "%"))
-		c["property"] = ref("msg", firstNonEmpty(str(raw["property"]), "payload"))
-		c["separateTopics"] = str(raw["septopics"]) != "false"
+		importFilter(raw, c, w)
 	case "batch":
 		mode := str(raw["mode"])
 		if mode != "count" && mode != "interval" {
@@ -376,6 +362,9 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		} else {
 			c["scope"] = []interface{}{}
 		}
+		if typ == "catch" {
+			c["uncaught"] = isTrue(raw["uncaught"])
+		}
 	case "comment":
 		c["text"] = str(raw["info"])
 	case "sort":
@@ -407,6 +396,7 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		default:
 			c["action"] = "append"
 		}
+		copyProperties(rotationProperties, raw, c)
 		c["appendNewline"] = boolean(raw["appendNewline"])
 		c["createDir"] = boolean(raw["createDir"])
 		if str(raw["encoding"]) == "base64" {
@@ -416,12 +406,8 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		}
 	case "file in":
 		c["filename"] = typed(fileNameType(str(raw["filenameType"])), str(raw["filename"]))
-		format := str(raw["format"])
-		if format == "stream" {
-			w.add("file in: \"stream\" is not supported; the file is read as a whole")
-			format = ""
-		}
-		c["format"] = format
+		c["format"] = str(raw["format"])
+		copyProperties([]string{"chunkSize"}, raw, c)
 		c["allProps"] = boolean(raw["allProps"])
 	case "watch":
 		c["files"] = str(raw["files"])
@@ -549,25 +535,11 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 			c["tls"] = str(raw["tls"])
 		}
 	case "tcp in":
-		c["server"] = str(raw["server"]) != "client"
-		c["host"] = str(raw["host"])
-		c["port"] = num(raw["port"])
-		c["datatype"] = bufferType(str(raw["datatype"]))
-		c["splitLines"] = str(raw["newline"]) != ""
-		c["tls"] = str(raw["tls"])
-		c["clientCerts"] = firstNonEmpty(str(raw["clientCerts"]), "off")
+		importTCPIn(raw, c)
 	case "tcp out":
-		c["host"] = str(raw["host"])
-		c["port"] = num(raw["port"])
-		c["tls"] = str(raw["tls"])
+		importTCPOut(raw, c, w)
 	case "tcp request":
-		c["host"] = str(raw["server"])
-		c["port"] = num(raw["port"])
-		c["datatype"] = "buffer"
-		if tout := num(raw["tout"]); tout > 0 {
-			c["timeoutMs"] = tout
-		}
-		c["tls"] = str(raw["tls"])
+		importTCPRequest(raw, c, w)
 	case "udp in":
 		c["port"] = num(raw["port"])
 		c["datatype"] = bufferType(str(raw["datatype"]))
@@ -635,6 +607,9 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 	importCredentials(typ, raw, c, w)
 	return c, true
 }
+
+// rotationProperties are those of the file node that Node-RED does not have.
+var rotationProperties = []string{"rotateMB", "rotateDaily", "keep"}
 
 // copyProperties copies the named properties that are set.
 func copyProperties(names []string, from, to map[string]interface{}) {
@@ -753,10 +728,7 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		out["rateUnits"] = "second"
 		out["drop"] = boolean(c["dropIntermediate"])
 	case "trigger":
-		out["op1type"], out["op1"] = exportTriggerPayload(c["firstPayload"])
-		out["op2type"], out["op2"] = exportTriggerPayload(c["secondPayload"])
-		out["duration"] = str(num(c["delayMs"]))
-		out["units"] = "ms"
+		exportTrigger(c, out)
 	case "exec":
 		out["command"] = str(c["command"])
 		out["append"] = strings.Join(stringList(c["args"]), " ")
@@ -773,11 +745,7 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		out["minin"], out["maxin"], out["minout"], out["maxout"] = str(c["minin"]), str(c["maxin"]), str(c["minout"]), str(c["maxout"])
 		out["round"] = boolean(c["round"])
 	case "rbe":
-		out["func"] = firstNonEmpty(str(c["mode"]), "rbe")
-		out["gap"] = str(c["gap"])
-		_, path := refOf(c["property"])
-		out["property"] = path
-		out["septopics"] = boolean(c["separateTopics"])
+		exportFilter(c, out)
 	case "batch":
 		out["mode"] = str(c["mode"])
 		out["count"] = str(num(c["count"]))
@@ -807,21 +775,13 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		} else {
 			out["scope"] = toInterfaces(scope)
 		}
+		if typ == "catch" {
+			out["uncaught"] = boolean(c["uncaught"])
+		}
 	case "comment":
 		out["info"] = str(c["text"])
 	case "join":
-		if str(c["mode"]) == "reduce" {
-			out["mode"] = "reduce"
-			out["reduceExp"] = str(c["reduceExp"])
-			vt, v := typedOf(c["reduceInit"])
-			out["reduceInit"], out["reduceInitType"] = v, firstNonEmpty(vt, "num")
-			out["reduceRight"] = boolean(c["reduceRight"])
-			out["reduceFixup"] = str(c["reduceFixup"])
-		} else {
-			out["mode"] = "auto"
-		}
-		out["build"] = "object"
-		out["property"], out["propertyType"] = "payload", "msg"
+		exportJoin(c, out)
 	case "sort":
 		out["target"], out["targetType"] = "", "seq"
 		if pt, path := refOf(c["property"]); pt == "jsonata" {
@@ -859,6 +819,7 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		default:
 			out["overwriteFile"] = "false"
 		}
+		copyProperties(rotationProperties, c, out) // only Go-RED has it
 		out["appendNewline"] = boolean(c["appendNewline"])
 		out["createDir"] = boolean(c["createDir"])
 		out["encoding"] = firstNonEmpty(str(c["encoding"]), "none")
@@ -866,6 +827,7 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		vt, value := typedOf(c["filename"])
 		out["filename"], out["filenameType"] = value, vt
 		out["format"] = str(c["format"])
+		copyProperties([]string{"chunkSize"}, c, out)
 		out["allProps"] = boolean(c["allProps"])
 	case "watch":
 		out["files"] = str(c["files"])
@@ -957,35 +919,11 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 			out["credentials"] = map[string]interface{}{"user": user}
 		}
 	case "tcp in":
-		if c["server"] == false {
-			out["server"] = "client"
-		} else {
-			out["server"] = "server"
-		}
-		out["host"] = str(c["host"])
-		out["port"] = str(num(c["port"]))
-		out["datatype"] = str(c["datatype"])
-		if boolean(c["splitLines"]) {
-			out["newline"] = "\\n"
-		} else {
-			out["newline"] = ""
-		}
-		out["datamode"] = "stream"
-		out["tls"] = str(c["tls"])
-		if mode := str(c["clientCerts"]); mode != "" && mode != "off" {
-			out["clientCerts"] = mode // only Go-RED asks for them; kept for the way back
-		}
+		exportTCPIn(c, out)
 	case "tcp out":
-		out["host"] = str(c["host"])
-		out["port"] = str(num(c["port"]))
-		out["beserver"] = "client"
-		out["tls"] = str(c["tls"])
+		exportTCPOut(c, out)
 	case "tcp request":
-		out["server"] = str(c["host"])
-		out["port"] = str(num(c["port"]))
-		out["tout"] = str(num(c["timeoutMs"]))
-		out["out"] = "time"
-		out["tls"] = str(c["tls"])
+		exportTCPRequest(c, out)
 	case "udp in":
 		out["port"] = str(num(c["port"]))
 		out["datatype"] = str(c["datatype"])
@@ -1056,22 +994,6 @@ var switchOperators = map[string]bool{
 // importJoin maps the join node: automatic mode and reduce mode carry
 // over; manual mode (assemble by count, timeout or msg.complete) is not
 // supported and becomes automatic with a warning.
-func importJoin(raw Raw, c map[string]interface{}, w *warnings) {
-	switch mode := str(raw["mode"]); mode {
-	case "reduce":
-		c["mode"] = "reduce"
-		c["reduceExp"] = str(raw["reduceExp"])
-		c["reduceInit"] = typed(valueType(firstNonEmpty(str(raw["reduceInitType"]), "num"), w), str(raw["reduceInit"]))
-		c["reduceRight"] = boolean(raw["reduceRight"])
-		c["reduceFixup"] = str(raw["reduceFixup"])
-	case "", "auto":
-		c["mode"] = "auto"
-	default:
-		w.add("join: mode %q is not supported; automatic mode (reassembling split sequences) was used", mode)
-		c["mode"] = "auto"
-	}
-}
-
 // importInjectProps maps Node-RED's inject properties ({p, v, vt}; the
 // payload and topic entries keep their values in the legacy payload,
 // payloadType and topic fields) to the configured message (literal values)
@@ -1217,34 +1139,6 @@ func valueType(vt string, w *warnings) string {
 	default:
 		w.add("value type %q is not supported; the value is used as a string", vt)
 		return "str"
-	}
-}
-
-func triggerPayload(opType, op string, w *warnings) map[string]interface{} {
-	switch opType {
-	case "pay", "payl":
-		return map[string]interface{}{"type": "msg", "value": "payload"}
-	case "nul":
-		return map[string]interface{}{}
-	case "date":
-		w.add("trigger: a timestamp payload is not supported; a string was used")
-		return typed("str", op)
-	case "":
-		return typed("str", op)
-	default:
-		return typed(valueType(opType, w), op)
-	}
-}
-
-func exportTriggerPayload(v interface{}) (string, string) {
-	vt, value := typedOf(v)
-	switch {
-	case vt == "":
-		return "nul", ""
-	case vt == "msg" && value == "payload":
-		return "pay", ""
-	default:
-		return vt, value
 	}
 }
 
