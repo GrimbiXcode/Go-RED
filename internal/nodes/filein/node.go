@@ -77,7 +77,9 @@ func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Out
 	}
 	if n.Format == FormatLines || n.Format == FormatStream {
 		j := job{input: input, filename: filename, path: path}
-		if n.jobs.put(ctx, j) {
+		if taken, err := n.jobs.put(ctx, j); err != nil {
+			return fmt.Errorf("filein: read %s: %w", filename, err)
+		} else if taken {
 			return nil
 		}
 		// Start does not run yet, or any more: nobody may wait here.

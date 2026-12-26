@@ -183,3 +183,10 @@ func TestFileThatGetsShorter(t *testing.T) {
 	err := n.readPieces(context.Background(), job{path: path, input: registry.Msg{}}, func(registry.Msg) error { return os.Truncate(path, 3) })
 	assert.ErrorIs(t, err, ErrChanged)
 }
+
+func TestTooManyFilesWait(t *testing.T) {
+	n, _ := reading(t, map[string]any{"format": "lines"}, "a")
+	n.jobs.open()
+	n.jobs.waiting = make([]job, maxWaiting)
+	assert.ErrorIs(t, n.Receive(context.Background(), registry.Msg{}, nil), errTooMany)
+}

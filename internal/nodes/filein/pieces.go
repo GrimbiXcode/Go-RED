@@ -18,6 +18,12 @@ import (
 // ErrChanged is reported when a file got shorter while it was read.
 var ErrChanged = errors.New("the file changed while it was read")
 
+// maxWaiting is how many files may wait for their turn. Whoever asks for
+// more has a flow that will never catch up.
+const maxWaiting = 1000
+
+var errTooMany = fmt.Errorf("%d files wait to be read already", maxWaiting)
+
 // job is a file to send in several messages.
 type job struct {
 	input          registry.Msg
@@ -35,11 +41,14 @@ type jobs struct {
 }
 
 // put reports false if nobody works on the jobs.
-func (q *jobs) put(ctx context.Context, j job) bool {
+func (q *jobs) put(ctx context.Context, j job) (bool, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if !q.running {
-		return false
+		return false, nil
+	}
+	if len(q.waiting) >= maxWaiting {
+		return false, errTooMany
 	}
 	j.done = registry.Defer(ctx)
 	q.waiting = append(q.waiting, j)
@@ -47,7 +56,7 @@ func (q *jobs) put(ctx context.Context, j job) bool {
 	case q.wake <- struct{}{}:
 	default:
 	}
-	return true
+	return true, nil
 }
 
 func (q *jobs) take() (job, bool) {
