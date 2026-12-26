@@ -299,7 +299,7 @@ schon genannt:
 | **1 – Verlässlich** ✔ | F1, F3, F4, F6, F7 und das `join`-Zeitlimit sind erledigt | Hängender Code blockiert nichts dauerhaft; Lasttest ohne unbemerkten Verlust und in Reihenfolge; ohne Zugangsschutz ist der Server nur lokal erreichbar |
 | **2 – Absicherbar** ✔ | F8, H1–H3, H5, H6, H10 und D4 (TLS) sind erledigt | Die vier Endpunkte aus 3.2 laufen in einer Instanz; ein Flow kann die Mindestregel nicht umgehen |
 | **3 – Erste Industrieversion** | Erledigt: F2, F5, F10, F11, F15, Z1, Z2, Z3, Z5, Z7, G1, G5, D1, A1, A2, A4, A7, B1, B3, B4, D2, D4, H4, H7, P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
-| **4 – Firmentauglich** | F13, F14 ✔, M1 ✔, M2 ✔, M3, M10 ✔, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
+| **4 – Firmentauglich** | F13, F14 ✔, M1 ✔, M2 ✔, M3 ✔, M10 ✔, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
 | **5 – Flotte** | M5–M7, M12, M13, übrige P2 | 50 Edge-Instanzen gestaffelt aktualisiert, eine absichtlich fehlerhafte Version rollt zurück |
 
 Begleitend ab Etappe 1, nach außen klein, für Kunden wichtig: SBOM je Release, signierte
