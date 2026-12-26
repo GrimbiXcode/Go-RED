@@ -198,6 +198,51 @@ describe('NodeEditTray', () => {
     expect(onSave.mock.calls[0][0].config).toEqual({ interval: 5400 });
   });
 
+  it('takes values from parameters of the server', async () => {
+    vi.spyOn(api, 'fetchParameters').mockResolvedValue({
+      revision: 1,
+      parameters: [
+        { name: 'PORT', kind: 'number', value: 1502, description: 'The press' },
+        { name: 'PASS', kind: 'secret', value: '__PWRD__' },
+      ],
+      uses: [],
+      missing: [],
+      outdated: [],
+    });
+    vi.spyOn(api, 'fetchSecretNames').mockResolvedValue([]);
+    const properties = {
+      port: prop({ type: 'integer', default: 502, label: 'Port', order: 1, widget: 'number' }),
+      auth: prop({ default: 'none', label: 'Login', order: 2, widget: 'select', options: [{ value: 'none', label: 'None' }, { value: 'basic', label: 'Password' }] }),
+      user: prop({ label: 'User', order: 3, widget: 'text', visibleWhen: { property: 'auth', values: ['basic'] } }),
+      password: prop({ label: 'Password', order: 4, widget: 'credential' }),
+      outputs: prop({ type: 'integer', default: 1, label: 'Outputs', order: 5, widget: 'number' }),
+    };
+    useNodeTypesStore.setState({ nodeTypes: [{ ...functionType, configSchema: { properties, required: ['user'] }, outputsFrom: { property: 'outputs' } } as NodeMetadata] });
+    const { onSave } = renderTray({ ...flow.nodes.fn, config: { auth: '${AUTH}', outputs: 1 } });
+    const done = screen.getByTestId('config-done');
+    expect(await screen.findByText(/Not a parameter of this server/)).toBeInTheDocument();
+    // What depends on it is shown, but only the server knows whether it is needed.
+    expect(screen.getByTestId('field-user')).toBeInTheDocument();
+    expect(done).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Take Outputs from a parameter' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Take Port from a parameter' }));
+    const port = within(screen.getByTestId('field-port')).getByRole('combobox');
+    expect(done).toBeDisabled();
+    fireEvent.change(port, { target: { value: 'PASS' } });
+    expect(await screen.findByText('Secrets can only be used in password fields')).toBeInTheDocument();
+    fireEvent.change(port, { target: { value: 'PORT' } });
+    expect(await screen.findByText('On this server: 1502')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Take Password from a parameter' }));
+    fireEvent.change(within(screen.getByTestId('field-password')).getByRole('combobox'), { target: { value: 'PASS' } });
+    expect(await screen.findByText('A secret of this server')).toBeInTheDocument();
+    fireEvent.click(within(screen.getByTestId('field-auth')).getByRole('button', { name: 'Enter a value instead' }));
+    expect(screen.queryByTestId('field-user')).toBeNull();
+
+    fireEvent.click(done);
+    expect(onSave.mock.calls[0][0].config).toMatchObject({ port: '${PORT}', auth: 'none', password: '${PASS}', outputs: 1 });
+  });
+
   it('edits code in CodeMirror and keeps notes and enabled state', () => {
     const { onSave } = renderTray(flow.nodes.fn);
     const editor = screen.getByTestId('code-editor');

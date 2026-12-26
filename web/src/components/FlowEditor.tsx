@@ -20,6 +20,7 @@ import { ChangesDialog } from './ChangesDialog';
 import { DeploysDialog } from './DeploysDialog';
 import { LibraryDialog } from './LibraryDialog';
 import { AuditDialog } from './AuditDialog';
+import { ParametersDialog } from './ParametersDialog';
 import { DevicesDialog } from './DevicesDialog';
 import { ProjectDialog } from './project/ProjectDialog';
 import { SidebarTabs, InfoTabIcon, DebugTabIcon, ContextTabIcon, ConfigTabIcon, FailedTabIcon, PointsTabIcon } from './SidebarTabs';
@@ -127,6 +128,7 @@ export function FlowEditor() {
   const setShowLibrary = useEditorStore((state) => state.setShowLibrary);
   const [showDevices, setShowDevices] = useState(false);
   const [showAudit, setShowAudit] = useState(false);
+  const [showParameters, setShowParameters] = useState(false);
   const showVersions = useEditorStore((state) => state.showVersions);
   const setShowVersions = useEditorStore((state) => state.setShowVersions);
   const closeVersions = useCallback(() => setShowVersions(false), [setShowVersions]);
@@ -448,6 +450,7 @@ export function FlowEditor() {
         onVersions={() => setShowVersions(true)}
         onDevices={() => setShowDevices(true)}
         onAudit={() => setShowAudit(true)}
+        onParameters={() => setShowParameters(true)}
         onShortcuts={() => setShowShortcuts(true)}
         onShowChanges={() => setShowChanges(true)}
         onShowDeploys={() => setShowDeploys(true)}
@@ -545,6 +548,7 @@ export function FlowEditor() {
         />
       )}
 
+      {showParameters && <ParametersDialog onClose={() => setShowParameters(false)} />}
       {showAudit && <AuditDialog onClose={() => setShowAudit(false)} />}
       {showDevices && <DevicesDialog onClose={() => setShowDevices(false)} />}
       {showVersions && <ProjectDialog onClose={closeVersions} />}

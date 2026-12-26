@@ -61,6 +61,7 @@ path. Components export only named symbols (no default exports).
 | `SearchDialog.tsx` | Search over all flows (Ctrl+Shift+F); picking a hit goes through `editorStore.requestReveal`, which `FlowCanvas` serves once the flow is drawn. |
 | `ChangesDialog.tsx`, `FlowDiffView.tsx` | What a deploy would change (`lib/flowDiff` over `GET /api/flows/{id}/deployed`); a flow that does not run is compared with nothing. |
 | `DeploysDialog.tsx` | Earlier deploys of the open flow, compared with what runs, and going back to one (`flowStore.rollback`). |
+| `ParametersDialog.tsx` | Parameters of this server: edits all of them and saves at once, offers names flows miss, restarts flows with old values. |
 | `ConflictDialog.tsx` | What this tab and somebody else changed differently (`flowStore.conflict`), as `project/ConflictCard`s. No way around a decision. |
 | `FlowDiffCanvas.tsx`, `DiffChange.tsx` | Read-only drawing of two versions over each other (`buildDiffModel` over `lib/flowDiff`), with previous/next change; its property changes and those of `FlowDiffView` are `NodeChanges`. |
 | `LibraryDialog.tsx`, `TextLibrary.tsx` | Library of flow parts, and the load/save buttons for function code and templates in the tray (`libraryStore`). |
@@ -92,6 +93,9 @@ path. Components export only named symbols (no default exports).
   *stored* hint and the marker goes back unchanged until the user types.
 - `PropertyFields.tsx`: renders a schema's resolved, grouped, visible
   properties with their widgets and errors (`field-<id>`, `field-error`).
+- `ParameterField.tsx`: a value taken from a parameter, `${NAME}`. `Field` in
+  `PropertyFields.tsx` shows it instead of the widget; which widgets offer it is
+  `takesParameter` in `schema/properties.ts`.
 - `ListWidget.tsx`: arrays of sub-schemas (`list-<id>`, `list-add-<id>`,
   `list-item-<id>-<index>`). `TypedInputWidget.tsx`: Node-RED style
   `{ type, value }` input. `CodeEditor.tsx`: CodeMirror 6 with `javascript`,
