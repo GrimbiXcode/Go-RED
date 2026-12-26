@@ -299,6 +299,7 @@ type NodeStats struct {
 	Messages uint64
 	Errors   uint64
 	Dropped  uint64
+	Runtime  Runtimes
 }
 
 // QueuedMessages returns how many messages wait in every running flow.
@@ -337,7 +338,7 @@ func (e *FlowEngine) NodeStats() []NodeStats {
 			if buffer := nodes[id+bufferSuffix]; buffer != nil {
 				m = m.plus(buffer)
 			}
-			out = append(out, NodeStats{FlowID: fr.id, NodeID: id, NodeType: inst.typ, Messages: m.Messages, Errors: m.Errors, Dropped: m.Dropped})
+			out = append(out, NodeStats{FlowID: fr.id, NodeID: id, NodeType: inst.typ, Messages: m.Messages, Errors: m.Errors, Dropped: m.Dropped, Runtime: inst.runtime.read()})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {

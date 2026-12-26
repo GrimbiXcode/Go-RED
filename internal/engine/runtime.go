@@ -105,6 +105,7 @@ type nodeInstance struct {
 	retired bool
 	idle    chan struct{}
 
+	runtime  histogram
 	messages atomic.Uint64
 	errors   atomic.Uint64
 	dropped  atomic.Uint64
@@ -668,7 +669,7 @@ func (fr *flowRuntime) execute(d delivery, t *turn) (held bool) {
 	// A strict order lasts until the message is complete; otherwise a node
 	// that waits for something may let the next message start.
 	strict := t != nil && inst.processing != ProcessingAuto
-	c := &completion{fr: fr, inst: inst, msg: snapshot, receipt: d.receipt}
+	c := &completion{fr: fr, inst: inst, msg: snapshot, receipt: d.receipt, start: time.Now()}
 	var allowNext func()
 	if strict {
 		c.turn = t
@@ -732,6 +733,7 @@ type completion struct {
 	deferred atomic.Bool
 	once     sync.Once
 	receipt  *receipt
+	start    time.Time
 }
 
 func (c *completion) deferCompletion() func(error) {
@@ -741,6 +743,8 @@ func (c *completion) deferCompletion() func(error) {
 
 func (c *completion) finish(err error) {
 	c.once.Do(func() {
+		now := time.Now()
+		c.inst.runtime.add(now.Sub(c.start))
 		defer c.fr.sched.endTurn(c.turn)
 		onFailure := registry.Unhandled
 		if c.receipt != nil {
@@ -757,7 +761,7 @@ func (c *completion) finish(err error) {
 			NodeType:  c.inst.typ,
 			Msg:       c.msg,
 			Stored:    c.inst.isBuffer(),
-			Timestamp: time.Now().UTC(),
+			Timestamp: now.UTC(),
 		})
 	})
 }

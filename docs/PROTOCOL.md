@@ -780,6 +780,7 @@ over the limit the answer is `429` with `Retry-After: 1`.
 | `gored_node_messages_total` | `flow`, `node`, `type` | messages a node handled since its flow was deployed |
 | `gored_node_errors_total` | `flow`, `node`, `type` | failed executions of that node |
 | `gored_node_dropped_total` | `flow`, `node`, `type` | messages lost at that node: the flow was full, or it was replaced |
+| `gored_node_duration_seconds` | `flow`, `node`, `type`, `le` | histogram: how long a node took for a message, from getting it until it was done with it, waiting for an answer included; only nodes that had a message. 95 % were faster than `histogram_quantile(0.95, sum by (le, flow, node) (rate(gored_node_duration_seconds_bucket[5m])))` |
 | `gored_flow_queued_messages` | `flow` | messages waiting in a running flow |
 | `gored_messages_dropped_total` | – | all lost messages since the server started, also those discarded when a flow stopped |
 | `gored_queue_messages`, `gored_queue_bytes` | `flow`, `node` | what waits on disk in a running `queue` node or in the buffer of a node |
