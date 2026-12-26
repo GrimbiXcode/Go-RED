@@ -63,4 +63,17 @@ func TestNode_Receive_WithTLS(t *testing.T) {
 		assert.Zero(t, sent.Len(), id)
 	}
 	assert.Empty(t, got)
+
+	// A connection that stays open: a refusal is still found before the
+	// first message counts as sent.
+	open := func(id string) *Node { n := node(id); n.KeepOpen = true; return n }
+	n := open("own")
+	_, err = nodetest.Single(t, ctx, n, registry.Msg{"payload": "one, "})
+	require.NoError(t, err)
+	_, err = nodetest.Single(t, ctx, n, registry.Msg{"payload": "two"})
+	require.NoError(t, err)
+	require.NoError(t, n.Close())
+	assert.Equal(t, "one, two", <-got)
+	_, err = nodetest.Run(ctx, open("ca"), registry.Msg{"payload": "hello"})
+	assert.ErrorContains(t, err, "certificate")
 }

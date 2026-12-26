@@ -6,15 +6,18 @@ import (
 	"testing"
 
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/tcputil"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
+var untilClose = tcputil.Framing{Split: UntilClose}
+
 func TestNode_Validate(t *testing.T) {
 	assert.Error(t, (&Node{}).Validate())
-	assert.NoError(t, (&Node{Host: "localhost", Port: 1234}).Validate())
-	assert.Error(t, (&Node{Host: "localhost", Port: 1234, Datatype: "bogus"}).Validate())
+	assert.NoError(t, (&Node{Framing: untilClose, Host: "localhost", Port: 1234}).Validate())
+	assert.Error(t, (&Node{Framing: untilClose, Host: "localhost", Port: 1234, Datatype: "bogus"}).Validate())
 }
 
 func TestNode_SetConfig(t *testing.T) {
@@ -49,7 +52,7 @@ func echoOnceServer(t *testing.T) (host string, port int) {
 func TestNode_Receive_SendsAndReceivesReply(t *testing.T) {
 	host, port := echoOnceServer(t)
 
-	n := &Node{Host: host, Port: port, Datatype: "utf8", TimeoutMs: 2000}
+	n := &Node{Framing: untilClose, Host: host, Port: port, Datatype: "utf8", TimeoutMs: 2000}
 	out, err := nodetest.Single(t, nil, n, registry.Msg{"payload": "hello"})
 	require.NoError(t, err)
 	assert.Equal(t, "echo:hello", out["payload"])
@@ -58,7 +61,7 @@ func TestNode_Receive_SendsAndReceivesReply(t *testing.T) {
 func TestNode_Receive_BufferDatatype(t *testing.T) {
 	host, port := echoOnceServer(t)
 
-	n := &Node{Host: host, Port: port, TimeoutMs: 2000}
+	n := &Node{Framing: untilClose, Host: host, Port: port, TimeoutMs: 2000}
 	out, err := nodetest.Single(t, nil, n, registry.Msg{"payload": "hi"})
 	require.NoError(t, err)
 	payload, ok := out["payload"].([]byte)
@@ -72,7 +75,7 @@ func TestNode_Receive_ConnectionRefused_Errors(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	require.NoError(t, ln.Close())
 
-	n := &Node{Host: "127.0.0.1", Port: port}
+	n := &Node{Framing: untilClose, Host: "127.0.0.1", Port: port}
 	_, err = nodetest.Single(t, nil, n, registry.Msg{"payload": "x"})
 	assert.Error(t, err)
 }

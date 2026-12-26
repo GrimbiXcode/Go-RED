@@ -25,7 +25,7 @@ func TestNode_Receive_CancelledContext_ReturnsPromptly(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	n := &Node{Host: "127.0.0.1", Port: port}
+	n := &Node{Mode: ModeClient, Host: "127.0.0.1", Port: port}
 	start := time.Now()
 	_, err = nodetest.Single(t, ctx, n, registry.Msg{"payload": "hello"})
 	elapsed := time.Since(start)

@@ -863,8 +863,10 @@ context to the flow with most of the tab's nodes (from the installation's
 (also the nodes inside subflow instances) is listed as skipped.
 
 Flows are persisted one file per flow under `<dataDir>/flows/<id>.json`:
-the flow's JSON object plus a top-level `schemaVersion` (currently 9; files
-without it count as version 1 and are migrated on load). Version 8 let
+the flow's JSON object plus a top-level `schemaVersion` (currently 10; files
+without it count as version 1 and are migrated on load). Version 10 replaced
+`splitLines` of `tcp in` by `split`; the migration writes `split: "line"`
+where it was on. Version 8 let
 `websocket out` choose who gets a message; the migration writes `to: "all"`,
 what such nodes did before. Version 6 moved
 the inline private key of a `tls-config` with `certType: "pem"` from the
@@ -1064,7 +1066,7 @@ them through unchanged. A Status node in the same flow emits
 (`connecting`, then `connected <topic>`; red when the broker refuses the subscription or a
 connection will not come about, because of TLS, the login or `flows.network`), `http in` (`listening <METHOD>
 <path> on <addr>, <method of the profile>`; red when the endpoint is closed,
-taken or cannot listen), `websocket-listener` and `websocket in` (how many are connected), `tcp in` (`listening <addr>`, `listening (TLS) <addr>`),
+taken or cannot listen), `websocket-listener` and `websocket in` (how many are connected), `tcp in` (`listening <addr>`, `listening (TLS) <addr>`; as a client `connected to <addr>`, red when there is no connection), `trigger` (`waiting`, `repeating`),
 `tls-config` (until when its certificates are valid: yellow for the last 30 days, red
 once they have ended or cannot be read).
 
@@ -1225,6 +1227,45 @@ if their TLS settings are the same.
   certificate if it asked for one: with TLS 1.3 the refusal comes after the data.
 - `tcp request` fails if the connection breaks off without the end TLS
   prescribes, because a part of the reply may be missing.
+
+## TCP connections and telegrams
+
+TCP is a stream: it does not say where one message ends. `tcp in` (`split`)
+and `tcp request` (`until`) cut it:
+
+| Value | A message is |
+|---|---|
+| `none` (`tcp in`, default) | what arrives together |
+| `line` | a line; the break (`\n` or `\r\n`) is removed unless `keepDelimiter` |
+| `delimiter` | what comes before `delimiter`, in which `\n`, `\r`, `\t`, `\0`, `\\` and `\xNN` stand for one byte |
+| `length` | `length` bytes |
+| `whole` (`tcp in`), `close` (`tcp request`, default) | everything until the other side ends the connection |
+| `time` (`tcp request`) | what comes within `waitMs` after the first byte |
+
+A telegram has at most 10 MiB; a longer one is an error and ends the
+connection. At the end of a connection `tcp in` sends what came after the last
+line break or delimiter; fewer bytes than `length` are an error, and for
+`tcp request` so is every reply that is not complete.
+
+- Messages of `tcp in` have `msg._session` (`{type: "tcp", id}`) and `msg.ip`.
+  `tcp out` with `mode: "reply"` writes to that connection, from any flow the
+  message gets to; without `_session`, or once the connection is closed, it is
+  an error. `mode: "all"` writes to all connections of the `tcp in` nodes of
+  its flow, also those that they opened, and is no error if there is none.
+  `closeAfter` closes them afterwards.
+- A client that ends its side after the request keeps its connection for 10
+  seconds, counted anew with each reply, if the flow has a `tcp out` that
+  answers.
+- `tcp in` as a client connects again 5 seconds after its connection ended
+  or failed. The same error is reported once, not with every attempt.
+- `tcp out` to a host and `tcp request` open a connection for every message,
+  or with `keepOpen` one that the messages share, `tcp request` one after the
+  other. The next message opens it again if it is closed. After an error or a
+  timeout the connection is closed, so that a late reply is not taken for
+  that of the next request.
+- `msg.reset: true` at `tcp out` sends nothing and closes the connection.
+- That `tcp out` succeeded means that the system took the bytes, not that the
+  receiver handled them.
 
 ## Requests of flows
 

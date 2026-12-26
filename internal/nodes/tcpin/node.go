@@ -1,47 +1,48 @@
 // Package tcpin provides the "tcp in" node implementation - either listens
 // for TCP connections (Server mode) or connects out to a remote host
-// (client mode), sending one message per line or per raw read from every
-// connection. It is a source node (registry.Starter only) without an
-// input port.
+// (client mode, again and again if the connection ends), sending one message
+// per telegram from every connection. It is a source node (registry.Starter
+// only) without an input port.
 //
-// Node-RED's tcp in supports a configurable split character/count/time and
-// a shared-connection "server" concept keyed by host:port that a matching
-// tcp out can also send through. This implementation keeps each node
-// self-contained instead (no shared-connection registry): SplitLines picks
-// between newline-delimited (bufio.Scanner's default line splitting - "\n",
-// tolerant of a preceding "\r") and raw-chunk framing; a configurable
-// arbitrary delimiter/byte-count/time-based split is not implemented. See
-// docs/NODE_PALETTE_PLAN.md for this documented scope cut.
+// What a telegram is says Framing (internal/nodes/tcputil). Every message
+// has msg._session, by which a "tcp out" node answers on the same
+// connection; one of the same flow can also send to all of them.
 package tcpin
 
 import (
-	"bufio"
 	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"sync"
 	"time"
 
-	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/tcputil"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
-// handshakeTimeout is how long a client may take to agree on TLS.
-const handshakeTimeout = 10 * time.Second
+const (
+	// handshakeTimeout is how long a client may take to agree on TLS.
+	handshakeTimeout = 10 * time.Second
+	dialTimeout      = 10 * time.Second
+	// reconnectInterval is the pause in client mode before the next attempt.
+	reconnectInterval = 5 * time.Second
+)
 
 // Node holds a TCP-in node's configuration.
 type Node struct {
 	// Host is used only in client mode (Server == false).
-	Host       string
-	Port       int
-	Server     bool
-	SplitLines bool
+	Host   string
+	Port   int
+	Server bool
+	// Framing says where one message ends and the next begins.
+	Framing tcputil.Framing
 	// Datatype is "buffer" (default: msg.payload is []byte) or "utf8"
 	// (msg.payload is a string).
 	Datatype string
@@ -50,15 +51,20 @@ type Node struct {
 	TLS         string
 	ClientCerts string
 
+	pause    time.Duration // reconnectInterval, except in tests
+	rt       *registry.NodeRuntime
+	reporter base.Reporter
+
 	mu       sync.Mutex
 	listener net.Listener
 	conns    map[net.Conn]struct{}
 }
 
 // Start implements registry.Starter: it listens (Server mode) or connects
-// out (client mode) and sends one message per line/chunk received on every
+// out (client mode) and sends one message per telegram received on every
 // connection, until ctx is cancelled.
 func (n *Node) Start(ctx context.Context, out registry.Output) error {
+	n.rt, _ = registry.RuntimeFromContext(ctx)
 	n.mu.Lock()
 	n.conns = make(map[net.Conn]struct{})
 	n.mu.Unlock()
@@ -86,9 +92,7 @@ func (n *Node) runServer(ctx context.Context, out registry.Output) error {
 		kind = "listening (TLS) "
 	}
 
-	if rt, ok := registry.RuntimeFromContext(ctx); ok {
-		rt.Status(registry.Status{Fill: "green", Shape: "dot", Text: kind + ln.Addr().String()})
-	}
+	n.rt.Status(registry.Status{Fill: "green", Shape: "dot", Text: kind + ln.Addr().String()})
 
 	// Closing the listener (closeAll, below) makes Accept return, which
 	// ends this goroutine.
@@ -106,7 +110,7 @@ func (n *Node) runServer(ctx context.Context, out registry.Output) error {
 				go n.readSecure(ctx, tls.Server(conn, secure), conn, out)
 				continue
 			}
-			go func() { _ = n.readConn(ctx, conn, out) }()
+			go n.serve(ctx, conn, conn, out)
 		}
 	}()
 
@@ -120,8 +124,7 @@ func (n *Node) serverTLS(ctx context.Context) (*tls.Config, error) {
 	if n.TLS == "" {
 		return nil, nil
 	}
-	rt, _ := registry.RuntimeFromContext(ctx)
-	provider, err := tlsconfig.Find(rt, n.TLS)
+	provider, err := tlsconfig.Find(n.rt, n.TLS)
 	if err != nil {
 		return nil, err
 	}
@@ -139,8 +142,23 @@ func (n *Node) readSecure(ctx context.Context, conn *tls.Conn, raw net.Conn, out
 		n.dropConn(raw)
 		return
 	}
+	n.serve(ctx, conn, raw, out)
+}
+
+// serve reads from a client until it ends. raw is the tracked connection,
+// which conn may encrypt.
+func (n *Node) serve(ctx context.Context, conn, raw net.Conn, out registry.Output) {
 	defer n.dropConn(raw)
-	_ = n.readConn(ctx, conn, out)
+	err := n.readConn(ctx, conn, out)
+	if isFramingError(err) {
+		n.rt.Error(fmt.Errorf("tcp in: %s: %w", raw.RemoteAddr(), err), nil)
+	}
+}
+
+// isFramingError reports whether a telegram was lost, not just a connection.
+func isFramingError(err error) bool {
+	var incomplete tcputil.IncompleteError
+	return errors.Is(err, tcputil.ErrTooLong) || errors.As(err, &incomplete)
 }
 
 func (n *Node) dropConn(conn net.Conn) {
@@ -150,32 +168,50 @@ func (n *Node) dropConn(conn net.Conn) {
 	conn.Close()
 }
 
+// runClient stays connected until ctx ends.
 func (n *Node) runClient(ctx context.Context, out registry.Output) error {
-	rt, _ := registry.RuntimeFromContext(ctx)
-	conn, err := tlsconfig.Dial(ctx, rt, n.TLS, net.Dialer{}, base.Address(n.Host, n.Port))
-	if err != nil {
-		if rt, ok := base.Runtime(ctx); ok && errors.Is(err, hostguard.ErrTargetNotReleased) {
-			rt.Status(base.NotReleased)
+	if n.pause == 0 {
+		n.pause = reconnectInterval
+	}
+	defer n.closeAll()
+	stop := context.AfterFunc(ctx, n.closeAll)
+	defer stop()
+	for ctx.Err() == nil {
+		err := n.connect(ctx, out)
+		if ctx.Err() != nil {
+			break
 		}
-		return fmt.Errorf("tcp in: %w", err)
-	}
-	if !n.trackConn(conn) {
-		conn.Close()
-		return nil
-	}
-
-	done := make(chan error, 1)
-	go func() { done <- n.readConn(ctx, conn, out) }()
-
-	select {
-	case <-ctx.Done():
-		n.closeAll()
-	case err := <-done:
-		if tlsconfig.Failed(err) && ctx.Err() == nil {
-			return fmt.Errorf("tcp in: %w", err)
+		short := "not connected"
+		if tlsconfig.Failed(err) {
+			short = "TLS failed"
+		}
+		if err == nil { // the other side is done; that is no error
+			n.reporter.Report(n.rt, "", io.EOF, "disconnected")
+		} else if n.reporter.Report(n.rt, "", err, short) {
+			n.rt.Error(fmt.Errorf("tcp in: %w", err), nil)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(n.pause):
 		}
 	}
 	return nil
+}
+
+// connect reads from one connection until it ends.
+func (n *Node) connect(ctx context.Context, out registry.Output) error {
+	address := base.Address(n.Host, n.Port)
+	conn, err := tlsconfig.Dial(ctx, n.rt, n.TLS, net.Dialer{Timeout: dialTimeout}, address)
+	if err != nil {
+		return err
+	}
+	if !n.trackConn(conn) {
+		_ = conn.Close()
+		return nil
+	}
+	defer n.dropConn(conn)
+	n.reporter.Report(n.rt, "connected to "+address, nil, "")
+	return n.readConn(ctx, conn, out)
 }
 
 // trackConn records conn so closeAll can close it. It reports false once
@@ -204,41 +240,36 @@ func (n *Node) closeAll() {
 }
 
 // readConn sends what it reads. While the flow is full it does not read on,
-// which makes the peer wait (TCP flow control). It returns why it ended.
+// which makes the peer wait (TCP flow control). It returns why it ended, nil
+// if the peer ended the connection.
 func (n *Node) readConn(ctx context.Context, conn net.Conn, out registry.Output) error {
-	defer n.dropConn(conn)
+	flow := ""
+	if n.rt != nil {
+		flow = n.rt.FlowID
+	}
+	session := tcputil.Add(flow, conn)
+	defer session.Close()
 
 	remote := conn.RemoteAddr().String()
-	if n.SplitLines {
-		scanner := bufio.NewScanner(conn)
-		for scanner.Scan() {
-			if registry.SendWait(ctx, out, 0, n.buildMessage(scanner.Bytes(), remote)) != nil && ctx.Err() != nil {
+	reader := tcputil.NewReader(conn, n.Framing)
+	for {
+		data, err := reader.Next()
+		if err == nil || len(data) > 0 {
+			msg := registry.Msg{"payload": tcputil.Payload(data, n.Datatype), "ip": remote, "_session": session.Session()}
+			if registry.SendWait(ctx, out, 0, msg) != nil && ctx.Err() != nil {
 				return ctx.Err()
 			}
 		}
-		return scanner.Err()
-	}
-
-	buf := make([]byte, 4096)
-	for {
-		nRead, err := conn.Read(buf)
-		if nRead > 0 {
-			if registry.SendWait(ctx, out, 0, n.buildMessage(buf[:nRead], remote)) != nil && ctx.Err() != nil {
-				return ctx.Err()
+		if errors.Is(err, io.EOF) {
+			if n.Server {
+				session.Linger(ctx) // it may wait for an answer
 			}
+			return nil
 		}
 		if err != nil {
 			return err
 		}
 	}
-}
-
-func (n *Node) buildMessage(data []byte, remote string) registry.Msg {
-	var payload interface{} = append([]byte(nil), data...)
-	if n.Datatype == "utf8" {
-		payload = string(data)
-	}
-	return registry.Msg{"payload": payload, "ip": remote}
 }
 
 // Validate checks the configuration; SetConfig calls it.
@@ -248,6 +279,9 @@ func (n *Node) Validate() error {
 	}
 	if !n.Server && n.Host == "" {
 		return fmt.Errorf("tcp in: host is required in client mode")
+	}
+	if err := n.Framing.Validate(); err != nil {
+		return fmt.Errorf("tcp in: %w", err)
 	}
 	switch n.ClientCerts {
 	case httpserver.ClientCertsOff:
@@ -277,8 +311,8 @@ func (n *Node) SetConfig(config map[string]any) error {
 	if v, ok := config["server"].(bool); ok {
 		n.Server = v
 	}
-	if v, ok := config["splitLines"].(bool); ok {
-		n.SplitLines = v
+	if err := n.Framing.Configure(config, "split", tcputil.SplitNone); err != nil {
+		return fmt.Errorf("tcp in: %w", err)
 	}
 	n.Datatype = "buffer"
 	if v, ok := config["datatype"].(string); ok && v != "" {
@@ -292,69 +326,79 @@ func (n *Node) SetConfig(config map[string]any) error {
 	return n.Validate()
 }
 
+func schema() map[string]registry.Property {
+	return map[string]registry.Property{
+		"server": {
+			Type:    "boolean",
+			Default: true,
+			Label:   "Listen for connections",
+			Order:   1,
+			Widget:  "boolean",
+		},
+		"host": {
+			Type:        "string",
+			Default:     "",
+			Label:       "Connect to host",
+			Order:       2,
+			Widget:      "text",
+			VisibleWhen: &registry.Condition{Property: "server", Values: []string{"false"}},
+		},
+		"port": {
+			Type:   "number",
+			Min:    base.FloatPtr(1),
+			Max:    base.FloatPtr(65535),
+			Label:  "Port",
+			Order:  3,
+			Widget: "number",
+		},
+		"datatype": {
+			Type:    "string",
+			Default: "buffer",
+			Label:   "Data type",
+			Order:   4,
+			Widget:  "select",
+			Options: []registry.Option{{Value: "buffer", Label: "Buffer"}, {Value: "utf8", Label: "Text (UTF-8)"}},
+		},
+		"split": {
+			Type:    "string",
+			Default: tcputil.SplitNone,
+			Label:   "One message",
+			Order:   5,
+			Widget:  registry.WidgetSelect,
+			Options: []registry.Option{
+				{Value: tcputil.SplitNone, Label: "For what arrives together"}, {Value: tcputil.SplitLine, Label: "Per line"},
+				{Value: tcputil.SplitDelimiter, Label: "Up to a delimiter"}, {Value: tcputil.SplitLength, Label: "Per number of bytes"},
+				{Value: tcputil.SplitWhole, Label: "Per connection"},
+			},
+		},
+		"tls": tlsconfig.Property(9),
+		"clientCerts": {Type: "string", Default: "off", Label: "Client certificates", Order: 10, Widget: registry.WidgetSelect,
+			Options:     []registry.Option{{Value: "off", Label: "Not asked for"}, {Value: "optional", Label: "Checked if sent"}, {Value: "required", Label: "Required"}},
+			VisibleWhen: &registry.Condition{Property: "server", Values: []string{"true"}}, Description: "Checked with the CA of the TLS configuration"},
+	}
+}
+
 func init() {
+	properties := schema()
+	tcputil.AddProperties(properties, "split", 6)
 	reg := registry.GetGlobalRegistry()
 	err := reg.RegisterFactory("tcp in", func() registry.Node {
-		return &Node{Server: true, Datatype: "buffer"}
+		return &Node{Server: true, Datatype: "buffer", Framing: tcputil.Framing{Split: tcputil.SplitNone}}
 	}, registry.NodeMetadata{
 		ID:          "tcp in",
 		Type:        "tcp in",
 		Name:        "TCP in",
-		Description: "Listens for TCP connections (server mode) or connects out (client mode), emitting one message per line or raw read",
+		Description: "Listens for TCP connections (server mode) or connects out (client mode), one message per telegram",
 		Category:    "network",
 		Inputs:      []registry.Port{},
 		Outputs: []registry.Port{
-			{ID: "output", Name: "Output", Description: "One message per line/chunk received", Required: true},
+			{ID: "output", Name: "Output", Description: "One message per telegram received", Required: true},
 		},
 		ConfigSchema: registry.Schema{
-			Properties: map[string]registry.Property{
-				"server": {
-					Type:    "boolean",
-					Default: true,
-					Label:   "Listen for connections",
-					Order:   1,
-					Widget:  "boolean",
-				},
-				"host": {
-					Type:        "string",
-					Default:     "",
-					Label:       "Connect to host",
-					Order:       2,
-					Widget:      "text",
-					VisibleWhen: &registry.Condition{Property: "server", Values: []string{"false"}},
-				},
-				"port": {
-					Type:   "number",
-					Min:    base.FloatPtr(1),
-					Max:    base.FloatPtr(65535),
-					Label:  "Port",
-					Order:  3,
-					Widget: "number",
-				},
-				"datatype": {
-					Type:    "string",
-					Default: "buffer",
-					Label:   "Data type",
-					Order:   4,
-					Widget:  "select",
-					Options: []registry.Option{{Value: "buffer", Label: "Buffer"}, {Value: "utf8", Label: "Text (UTF-8)"}},
-				},
-				"splitLines": {
-					Type:        "boolean",
-					Default:     false,
-					Label:       "One message per line",
-					Order:       5,
-					Widget:      "boolean",
-					VisibleWhen: &registry.Condition{Property: "datatype", Values: []string{"utf8"}},
-				},
-				"tls": tlsconfig.Property(6),
-				"clientCerts": {Type: "string", Default: "off", Label: "Client certificates", Order: 7, Widget: registry.WidgetSelect,
-					Options:     []registry.Option{{Value: "off", Label: "Not asked for"}, {Value: "optional", Label: "Checked if sent"}, {Value: "required", Label: "Required"}},
-					VisibleWhen: &registry.Condition{Property: "server", Values: []string{"true"}}, Description: "Checked with the CA of the TLS configuration"},
-			},
-			Required: []string{"port"},
+			Properties: properties,
+			Required:   []string{"port"},
 		},
-		Help: "**Receives data over TCP**, either by listening on a port or by connecting to a host. Emits one message per line or per chunk received.\n\nWith a *TLS configuration* the connection is encrypted. A listening node needs a certificate in it; *Client certificates: required* lets only clients in that have one of its CA. Without that, everyone who reaches the port can send.\n\n" + base.NetworkHelp,
+		Help: "**Receives data over TCP**, either by listening on a port or by connecting to a host. When a connection to a host ends or fails, the node connects again every 5 seconds.\n\nTCP does not keep messages apart: two sent quickly can arrive together, and a long one in pieces. So choose under *One message* how the device ends its telegrams. `\\x03` as delimiter stands for the byte 3 (ETX). A telegram can have 10 MiB; a longer one ends the connection.\n\nTo **answer** on the same connection, let a `tcp out` node follow and choose *Reply* there; it finds the connection by `msg._session`.\n\nWith a *TLS configuration* the connection is encrypted. A listening node needs a certificate in it; *Client certificates: required* lets only clients in that have one of its CA. Without that, everyone who reaches the port can send.\n\n" + base.NetworkHelp,
 		Icon: "cable",
 		Tags: []string{"network", "tcp", "server"},
 	})

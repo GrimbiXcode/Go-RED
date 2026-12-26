@@ -13,8 +13,10 @@ import (
 
 func TestNode_Validate(t *testing.T) {
 	assert.Error(t, (&Node{}).Validate())
-	assert.Error(t, (&Node{Host: "localhost"}).Validate())
-	assert.NoError(t, (&Node{Host: "localhost", Port: 1234}).Validate())
+	assert.Error(t, (&Node{Mode: ModeClient, Host: "localhost"}).Validate())
+	assert.NoError(t, (&Node{Mode: ModeClient, Host: "localhost", Port: 1234}).Validate())
+	assert.NoError(t, (&Node{}).SetConfig(map[string]any{"mode": "reply"}))
+	assert.Error(t, (&Node{}).SetConfig(map[string]any{"mode": "x", "host": "localhost", "port": 1.0}))
 }
 
 func TestNode_SetConfig(t *testing.T) {
@@ -42,7 +44,7 @@ func TestNode_Receive_WritesPayload(t *testing.T) {
 		received <- buf[:n]
 	}()
 
-	n := &Node{Host: "127.0.0.1", Port: port}
+	n := &Node{Mode: ModeClient, Host: "127.0.0.1", Port: port}
 	out, err := nodetest.Single(t, nil, n, registry.Msg{"payload": "hello"})
 	require.NoError(t, err)
 	assert.Equal(t, "hello", out["payload"])
@@ -61,7 +63,7 @@ func TestNode_Receive_ConnectionRefused_Errors(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	require.NoError(t, ln.Close())
 
-	n := &Node{Host: "127.0.0.1", Port: port}
+	n := &Node{Mode: ModeClient, Host: "127.0.0.1", Port: port}
 	_, err = nodetest.Single(t, nil, n, registry.Msg{"payload": "x"})
 	assert.Error(t, err)
 }

@@ -105,7 +105,7 @@ func TestNode_ClientWithTLS(t *testing.T) {
 		"ca":  material(t, map[string]any{"ca": ca.PEM}),
 	})
 	config := func(id string) map[string]any {
-		return map[string]any{"server": false, "host": "127.0.0.1", "port": float64(ln.Addr().(*net.TCPAddr).Port), "datatype": "utf8", "splitLines": true, "tls": id}
+		return map[string]any{"server": false, "host": "127.0.0.1", "port": float64(ln.Addr().(*net.TCPAddr).Port), "datatype": "utf8", "split": "line", "tls": id}
 	}
 	received := make(chanOutput, 2)
 	start(t, rt, config("own"), received)
@@ -118,9 +118,10 @@ func TestNode_ClientWithTLS(t *testing.T) {
 		}
 	}
 
-	n := &Node{}
-	require.NoError(t, n.SetConfig(config("ca")))
-	assert.ErrorContains(t, n.Start(nodetest.Context(rt), received), "certificate", "the server's refusal is told")
+	errs := make(chan error, 1)
+	refused := registry.NewNodeRuntime(registry.RuntimeOptions{NodeID: "n", GetNode: rt.GetNode, Error: func(err error, _ registry.Msg) { errs <- err }})
+	start(t, refused, config("ca"), received)
+	assert.ErrorContains(t, next(t, errs), "certificate", "the server's refusal is told")
 }
 
 func TestNode_TLSConfiguration(t *testing.T) {

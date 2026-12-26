@@ -38,7 +38,7 @@ func TestNode_Receive_CancelDuringRead_ReturnsPromptly(t *testing.T) {
 	}()
 
 	addr := ln.Addr().(*net.TCPAddr)
-	n := &Node{Host: addr.IP.String(), Port: addr.Port, TimeoutMs: 5000}
+	n := &Node{Framing: untilClose, Host: addr.IP.String(), Port: addr.Port, TimeoutMs: 5000}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
