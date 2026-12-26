@@ -218,6 +218,61 @@ func TestAForgedReferenceFindsNothing(t *testing.T) {
 	assert.Equal(t, map[string]any{"payload": nil}, decode(map[string]any{"payload": map[string]any{refKey: "1"}}, &refs))
 }
 
+// TestWireFormatOfVersion1 pins what extensions out there rely on. A change
+// that breaks it needs a new protocol version.
+func TestWireFormatOfVersion1(t *testing.T) {
+	for want, f := range map[string]frame{
+		`{"type":"init","protocol":1}`: {Type: "init", Protocol: 1},
+		`{"type":"open","node":7,"nodeType":"upper","id":"n","flow":"f","name":"N","config":{"a":1}}`: {
+			Type: "open", Node: 7, NodeType: "upper", ID: "n", Flow: "f", Name: "N", Config: map[string]any{"a": 1}},
+		`{"type":"input","node":7,"seq":3,"msg":{"payload":"x"}}`: {Type: "input", Node: 7, Seq: 3, Msg: message{"payload": "x"}},
+		`{"type":"close","node":7}`:                               {Type: "close", Node: 7},
+	} {
+		got, err := json.Marshal(f)
+		require.NoError(t, err)
+		assert.JSONEq(t, want, string(got))
+	}
+	for line, want := range map[string]frame{
+		`{"type":"hello","protocol":1,"nodes":[{"type":"upper"}],"later":true}`: {
+			Type: "hello", Protocol: 1, Nodes: []registry.NodeMetadata{{Type: "upper"}}},
+		`{"type":"send","node":7,"port":1,"msg":{"payload":2}}`:            {Type: "send", Node: 7, Port: 1, Msg: message{"payload": 2.0}},
+		`{"type":"done","node":7,"seq":3,"error":"no"}`:                    {Type: "done", Node: 7, Seq: 3, Error: "no"},
+		`{"type":"error","node":7,"error":"no","msg":{}}`:                  {Type: "error", Node: 7, Error: "no", Msg: message{}},
+		`{"type":"status","node":7,"fill":"red","shape":"dot","text":"t"}`: {Type: "status", Node: 7, Fill: "red", Shape: "dot", Text: "t"},
+		`{"type":"log","node":7,"level":"warn","text":"t"}`:                {Type: "log", Node: 7, Level: "warn", Text: "t"},
+		`{"type":"closed","node":7}`:                                       {Type: "closed", Node: 7},
+	} {
+		var got frame
+		require.NoError(t, json.Unmarshal([]byte(line), &got))
+		assert.Equal(t, want, got, line)
+	}
+}
+
+func TestValuesOnTheWire(t *testing.T) {
+	var refs refTable
+	there := func(v any) string {
+		data, err := json.Marshal(encode(v, &refs))
+		require.NoError(t, err)
+		return string(data)
+	}
+	assert.JSONEq(t, `{"$buffer":"AP8="}`, there([]byte{0, 255}))
+	assert.JSONEq(t, `[{"b":{"$buffer":"AP8="}}]`, there([]map[string]any{{"b": []byte{0, 255}}}), "in lists of any type")
+	assert.JSONEq(t, `"2026-01-02T03:04:05Z"`, there(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)))
+	assert.JSONEq(t, `null`, there([]string(nil)))
+	assert.JSONEq(t, `{"a":["x"]}`, there(map[string][]string{"a": {"x"}}))
+
+	// Integers that float64 cannot hold survive the way there and back.
+	const big = int64(9007199254740993)
+	assert.Equal(t, "9007199254740993", there(big))
+	var m message
+	require.NoError(t, json.Unmarshal([]byte(`{"big":9007199254740993,"small":2,"list":[-9007199254740993,1.5]}`), &m))
+	assert.Equal(t, message{"big": big, "small": 2.0, "list": []any{-big, 1.5}}, m)
+
+	loop := map[string]any{}
+	loop["self"] = loop
+	assert.Contains(t, there(loop), refKey, "a value that contains itself ends")
+}
+
 // ---------------------------------------------------------------- Node.js
 
 func needNode(t testing.TB) string {

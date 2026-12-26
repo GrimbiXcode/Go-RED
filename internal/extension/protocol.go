@@ -10,10 +10,12 @@
 package extension
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"math"
 	"reflect"
+	"strings"
 	"sync"
 
 	"github.com/google/uuid"
@@ -21,8 +23,10 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
-// ProtocolVersion is what both sides announce; it changes when an existing
-// message changes its meaning.
+// ProtocolVersion is what both sides announce. Version 1 is stable: messages
+// and fields may be added, and each side ignores those it does not know, but
+// what is there keeps its name and meaning (docs/EXTENSIONS.md). Anything else
+// needs a new version, and the server goes on speaking 1.
 const ProtocolVersion = 1
 
 // frame is every message of the protocol, in both directions; Type says
@@ -46,16 +50,61 @@ type frame struct {
 	Config   map[string]any `json:"config,omitempty"`
 
 	// input, send, done, error
-	Seq   uint64         `json:"seq,omitempty"`
-	Port  int            `json:"port,omitempty"`
-	Msg   map[string]any `json:"msg,omitempty"`
-	Error string         `json:"error,omitempty"`
+	Seq   uint64  `json:"seq,omitempty"`
+	Port  int     `json:"port,omitempty"`
+	Msg   message `json:"msg,omitempty"`
+	Error string  `json:"error,omitempty"`
 
 	// status, log
 	Fill  string `json:"fill,omitempty"`
 	Shape string `json:"shape,omitempty"`
 	Text  string `json:"text,omitempty"`
 	Level string `json:"level,omitempty"`
+}
+
+// message is a msg on the wire. Integers beyond the precision of float64 are
+// read as int64, so that they come back as they were sent.
+type message map[string]any
+
+const maxExact = 1 << 53
+
+func (m *message) UnmarshalJSON(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var raw map[string]any
+	if err := decoder.Decode(&raw); err != nil {
+		return err
+	}
+	for k, v := range raw {
+		raw[k] = numbers(v)
+	}
+	*m = raw
+	return nil
+}
+
+func numbers(v any) any {
+	switch x := v.(type) {
+	case json.Number:
+		if !strings.ContainsAny(x.String(), ".eE") {
+			if i, err := x.Int64(); err == nil && (i > maxExact || i < -maxExact) {
+				return i
+			}
+		}
+		f, err := x.Float64()
+		if err != nil {
+			return x.String() // beyond float64
+		}
+		return f
+	case map[string]any:
+		for k, item := range x {
+			x[k] = numbers(item)
+		}
+	case []any:
+		for i, item := range x {
+			x[i] = numbers(item)
+		}
+	}
+	return v
 }
 
 // Wire forms of values JSON has no place for: {"$buffer": "<base64>"} is
@@ -102,8 +151,17 @@ func (t *refTable) get(id string) (any, bool) {
 	return v, ok
 }
 
+// maxDepth stops a value that contains itself; what is deeper is sent as a
+// reference.
+const maxDepth = 200
+
 // encode turns a message value into one encoding/json can write.
-func encode(v any, refs *refTable) any {
+func encode(v any, refs *refTable) any { return encodeAt(v, refs, 0) }
+
+func encodeAt(v any, refs *refTable, depth int) any {
+	if depth > maxDepth {
+		return map[string]any{refKey: refs.put(v)}
+	}
 	switch x := v.(type) {
 	case nil, string, bool, int, int64, json.Number:
 		return x
@@ -117,13 +175,33 @@ func encode(v any, refs *refTable) any {
 	case map[string]any:
 		out := make(map[string]any, len(x))
 		for k, item := range x {
-			out[k] = encode(item, refs)
+			out[k] = encodeAt(item, refs, depth+1)
 		}
 		return out
 	case []any:
 		out := make([]any, len(x))
 		for i, item := range x {
-			out[i] = encode(item, refs)
+			out[i] = encodeAt(item, refs, depth+1)
+		}
+		return out
+	}
+	switch r := reflect.ValueOf(v); r.Kind() {
+	case reflect.Slice, reflect.Array:
+		if _, own := v.(json.Marshaler); own || r.Kind() == reflect.Slice && r.IsNil() {
+			break
+		}
+		out := make([]any, r.Len())
+		for i := range out {
+			out[i] = encodeAt(r.Index(i).Interface(), refs, depth+1)
+		}
+		return out
+	case reflect.Map:
+		if _, own := v.(json.Marshaler); own || r.IsNil() || r.Type().Key().Kind() != reflect.String {
+			break
+		}
+		out := make(map[string]any, r.Len())
+		for _, k := range r.MapKeys() {
+			out[k.String()] = encodeAt(r.MapIndex(k).Interface(), refs, depth+1)
 		}
 		return out
 	}

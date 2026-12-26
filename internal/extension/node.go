@@ -130,7 +130,7 @@ func (n *instance) handle(f frame) {
 		if f.Msg == nil {
 			return nil
 		}
-		m, _ := decode(f.Msg, &n.refs).(map[string]any)
+		m, _ := decode(map[string]any(f.Msg), &n.refs).(map[string]any)
 		return m
 	}
 	switch f.Type {
