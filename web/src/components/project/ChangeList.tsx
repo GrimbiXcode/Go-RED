@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { dashboardTitle, itemFile, POINTS_FILE, type Comparison } from '../../lib/versionDiff';
@@ -26,7 +26,8 @@ export function ChangeList({ comparison, action, skipped, onSkip, focus }: Chang
   const [open, setOpen] = useState<string | null>(null);
   const [as, setAs] = useState<CompareAs>('list');
 
-  useEffect(() => {
+  // Before anyone can click: a later effect would close what they just opened.
+  useLayoutEffect(() => {
     const only = items.length === 1 ? items[0] : items.find((item) => itemFile(item.kind, item.id) === focus);
     setOpen(only ? itemFile(only.kind, only.id) : null);
   }, [items, focus]);
