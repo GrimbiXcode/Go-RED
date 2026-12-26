@@ -29,10 +29,23 @@ func TestNode_Receive_CancelledContext_Errors(t *testing.T) {
 	assert.True(t, errors.Is(err, context.Canceled), "error should wrap context.Canceled, got: %v", err)
 
 	n.mu.Lock()
-	assert.Empty(t, n.timers, "no second send should have been scheduled")
+	assert.Empty(t, n.waits, "no second send should have been scheduled")
 	n.mu.Unlock()
 
 	time.Sleep(30 * time.Millisecond)
 	assert.Equal(t, 0, rec.Len(), "nothing may be sent for a cancelled message")
 	require.NoError(t, n.Close())
+}
+
+// A repeated message that waits for room in the flow must not outlive the node.
+func TestNode_RepeatEndsWithTheNode(t *testing.T) {
+	n := configured(t, map[string]any{"mode": "repeat", "delayMs": 1.0})
+	out := nodetest.NewFullFlow()
+	require.NoError(t, n.Receive(context.Background(), map[string]any{"payload": 1.0}, out))
+	time.Sleep(20 * time.Millisecond) // the second one waits
+	require.NoError(t, n.Close())
+	time.Sleep(20 * time.Millisecond)
+	out.Open()
+	time.Sleep(20 * time.Millisecond)
+	assert.Equal(t, 1, out.Len())
 }
