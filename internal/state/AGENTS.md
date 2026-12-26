@@ -67,6 +67,7 @@ writes through `WriteFileAtomic`. They do not grow `engine.FlowStore`:
 ├── deploys.db                              what each deploy made run (internal/deploys, 0600)
 ├── parameters.json                         parameters of this server, without secrets (0600)
 ├── instance.json                           ID of this server (instance.go)
+├── certificate/                            certificate and key this server shows to machines (internal/appcert, key 0600)
 ├── dashboards/<id>.json                    dashboards (internal/dashboard)
 ├── backups/<flowID>.<UTC stamp>.json      earlier versions, rotated by SaveFlow
 ├── backups/subflows/<id>.<UTC stamp>.json earlier subflow versions

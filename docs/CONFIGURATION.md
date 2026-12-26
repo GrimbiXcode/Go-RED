@@ -195,14 +195,14 @@ the same configuration.
 | Variant | Download, image | Nodes |
 |---|---|---|
 | `industrial` | `go-red_…`, `ghcr.io/grimbixcode/go-red:latest` | all |
-| `core` | `go-red-core_…`, `ghcr.io/grimbixcode/go-red:core` | without SQL servers (SQLite stays), InfluxDB, Modbus and serial ports |
+| `core` | `go-red-core_…`, `ghcr.io/grimbixcode/go-red:core` | without SQL servers (SQLite stays), InfluxDB, Modbus, OPC UA and serial ports |
 
 `core` has less third-party code to keep track of and a shorter palette. It is
 only about a tenth smaller. If in doubt, take the full one.
 
 From source you choose the packs yourself: `make build TAGS=core`, or
 `make build TAGS=core,with_modbus` for `core` plus one pack (`with_influx`,
-`with_modbus`, `with_serial`, `with_sql`). The same goes for
+`with_modbus`, `with_opcua`, `with_serial`, `with_sql`). The same goes for
 `docker build --build-arg TAGS=core .`. `go-red -version` and `GET /api/version`
 say what you have.
 
@@ -234,7 +234,9 @@ Labels have letters, digits and `_`, begin with a letter, and are not `id` or `n
 
 The ID is made at the first start and kept in `<dataDir>/instance.json`. A copy
 of the data directory has the same ID; delete that file in the copy if both are
-to run.
+to run. The certificate the server shows to machines (OPC UA) belongs to the ID and is
+in `<dataDir>/certificate/`; a server with a new ID makes a new one, which the machines
+have to accept.
 
 **Parameters** are the values that differ from server to server: *Parameters…* in the main
 menu of the editor. Give the address of the machine a name there, say
@@ -332,6 +334,7 @@ on this computer. To close the network down to what a plant needs:
 flows:
   network:
     - 10.20.0.0/16:502          # Modbus in the machine network
+    - 10.20.0.0/16:4840         # OPC UA
     - broker.plant.example:8883
     - "*.example.com:443"
   denyNetwork:

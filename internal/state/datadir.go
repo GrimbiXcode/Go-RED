@@ -27,6 +27,7 @@ import (
 //	audit.db                             audit.Log: who did what (0600)
 //	deploys.db                           deploys.Store: what each deploy made run (0600)
 //	instance.json                        instance: the ID of this server
+//	certificate/                         appcert: the certificate this server shows to machines, and its key (0600)
 //	dashboards/<id>.json                 dashboard.Store: the dashboards
 //	.sessions.json, .devices.json        adminauth: logins and paired devices, hashed tokens (0600)
 //	credentials.json                     CredentialStore: encrypted secrets (0600)
@@ -92,6 +93,10 @@ func (d DataDir) Deploys() string { return filepath.Join(d.base, "deploys.db") }
 
 // Instance is the file with the ID of this server.
 func (d DataDir) Instance() string { return filepath.Join(d.base, "instance.json") }
+
+// Certificate is the directory with the certificate this server shows to
+// machines.
+func (d DataDir) Certificate() string { return filepath.Join(d.base, "certificate") }
 
 // Parameters is the file with the parameters of this server, without the
 // secret values.

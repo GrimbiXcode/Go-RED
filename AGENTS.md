@@ -37,6 +37,8 @@ internal/msgcodec/     messages as JSON and back, with buffers, times and large 
 internal/msgschema/    checking messages and JSON bodies against a JSON schema
 internal/frame/        named values from the bytes of a telegram and back, checksums; numbers of Modbus
 internal/modbus/       Modbus client (TCP, RTU) and the types of values; modbustest/ = a device for tests
+internal/opcua/        OPC UA client: connection, trust, values, browsing, methods, subscriptions; opcuatest/ = a server for tests
+internal/appcert/      certificate this server shows to machines (data directory)
 internal/sqldb/        SQL of PostgreSQL, MySQL, SQL Server and SQLite: parameters, values, inserting rows
 internal/influx/       InfluxDB 1, 2 and 3 over HTTP: lines to write, queries and their rows
 internal/notices/      notices and questions of flows, shown by the dashboards (memory only)

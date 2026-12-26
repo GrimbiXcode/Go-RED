@@ -176,3 +176,24 @@ func TestProxyChecksTheTarget(t *testing.T) {
 	assert.NoError(t, err, "a direct connection is checked when it is made")
 	assert.Nil(t, got)
 }
+
+func TestDialerChecksLikeDial(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer ln.Close()
+	address := net.JoinHostPort("localhost", strconv.Itoa(ln.Addr().(*net.TCPAddr).Port))
+
+	release(t, []string{"127.0.0.0/8"}, nil)
+	dialer, err := Dialer(address)
+	require.NoError(t, err)
+	conn, err := dialer.Dial("tcp4", address)
+	require.NoError(t, err)
+	_ = conn.Close()
+
+	// A later change of the rules counts for a dialer that exists.
+	release(t, []string{"10.0.0.0/8"}, nil)
+	_, err = dialer.Dial("tcp4", address)
+	assert.ErrorIs(t, err, ErrTargetNotReleased)
+	_, err = Dialer("127.0.0.1:4840")
+	assert.ErrorIs(t, err, ErrTargetNotReleased)
+}

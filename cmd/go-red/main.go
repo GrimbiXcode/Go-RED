@@ -26,6 +26,7 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/cmd/go-red/websocket"
 	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
+	"github.com/GrimbiXcode/Go-RED/internal/appcert"
 	"github.com/GrimbiXcode/Go-RED/internal/audit"
 	"github.com/GrimbiXcode/Go-RED/internal/dashboard"
 	"github.com/GrimbiXcode/Go-RED/internal/deploys"
@@ -160,6 +161,7 @@ func main() {
 	}
 	here := instance.Identity{ID: instanceID, Name: config.Instance.Name, Labels: config.Instance.Labels}
 	instance.Set(here)
+	appcert.Use(data.Certificate())
 	slog.Info("instance", "id", here.ID, "name", here.Name, "labels", formatLabels(here.Labels))
 	auditLog, err := audit.Open(data, audit.Options{Days: config.Audit.Days, Echo: config.Audit.Log})
 	if err != nil {
