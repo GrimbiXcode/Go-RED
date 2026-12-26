@@ -41,6 +41,19 @@ type Broker interface {
 	Refused() error
 }
 
+// Find returns the mqtt-broker node with this ID.
+func Find(rt *registry.NodeRuntime, id string) (Broker, error) {
+	node, ok := rt.GetNode(id)
+	if !ok {
+		return nil, fmt.Errorf("broker config node %q not found", id)
+	}
+	broker, ok := node.(Broker)
+	if !ok {
+		return nil, fmt.Errorf("node %q is not an mqtt-broker", id)
+	}
+	return broker, nil
+}
+
 const (
 	// maxUnconfirmed is how many messages with QoS 2 are under way at a
 	// time. Brokers limit them, Mosquitto to 20 unless configured otherwise,
