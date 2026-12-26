@@ -61,6 +61,7 @@ func failNode() registry.Node {
 
 // catcher records the errors of its scope.
 type catcher struct {
+	only   string // the node to take errors of, "" for all
 	mu     sync.Mutex
 	events []registry.NodeErrorEvent
 }
@@ -73,6 +74,10 @@ func (c *catcher) SetConfig(map[string]any) error { return nil }
 func (c *catcher) EagerlyReady() {}
 func (c *catcher) Start(ctx context.Context, out registry.Output) error {
 	out.(*registry.NodeRuntime).OnError(func(evt registry.NodeErrorEvent) {
+		if c.only != "" && c.only != evt.NodeID {
+			return
+		}
+		evt.Handle(registry.Caught)
 		c.mu.Lock()
 		c.events = append(c.events, evt)
 		c.mu.Unlock()
@@ -259,6 +264,28 @@ func TestSubflow_ErrorsStayInScopeOrEscalate(t *testing.T) {
 	assert.Equal(t, "x", innerCatch.got()[0].NodeID)
 	time.Sleep(20 * time.Millisecond)
 	assert.Len(t, rootCatch.got(), 1, "a caught error does not escalate")
+}
+
+func TestSubflow_ErrorNobodyInItTakesEscalates(t *testing.T) {
+	reg := registry.NewNodeRegistry()
+	rootCatch, innerCatch := &catcher{}, &catcher{only: "y"}
+	register(t, reg, "fail", sinkMeta, failNode)
+	register(t, reg, "root-catch", registry.NodeMetadata{}, func() registry.Node { return rootCatch })
+	register(t, reg, "inner-catch", registry.NodeMetadata{}, func() registry.Node { return innerCatch })
+	e := newTestEngine(reg)
+	defer e.Stop()
+	_, err := e.CreateSubflow(newTestSubflow("sf", 0, map[string]string{"x": "fail", "y": "fail", "c": "inner-catch"}))
+	require.NoError(t, err)
+	require.NoError(t, e.Deploy(newFlow("f", map[string]string{"i": "subflow:sf", "c": "root-catch"})))
+	fr := runtimeOf(e, "f")
+
+	require.True(t, fr.deliver("i/x", registry.Msg{}, false))
+	require.Eventually(t, func() bool { return len(rootCatch.got()) == 1 }, 10*time.Second, time.Millisecond)
+	assert.Equal(t, "i", rootCatch.got()[0].NodeID)
+	assert.Empty(t, innerCatch.got())
+	require.True(t, fr.deliver("i/y", registry.Msg{}, false))
+	require.Eventually(t, func() bool { return len(innerCatch.got()) == 1 }, 10*time.Second, time.Millisecond)
+	assert.Len(t, rootCatch.got(), 1)
 }
 
 func TestSubflow_DisabledInstanceAndMissingSubflow(t *testing.T) {

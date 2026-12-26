@@ -150,7 +150,7 @@ no-op.
 | `AttachPoint(path)`, `WritePoint(path, value)` | – | data points of the dashboards: attach in `Start` and detach on stop, so a dashboard can tell a stopped source; `WritePoint` refuses values that do not fit the point |
 | `ListenPoint(path, take)` | – | commands for a data point (dashboard controls): listen in `Start`, detach on stop; `take` must not block |
 | `Notify(notice)`, `WithdrawNotices(key)`, `Ask(question, done)` | – | notices and questions on the dashboards; `done` gets the answer, or nil when the time is up; a node takes its notices and questions back when it stops, nobody else does |
-| `OnError`, `OnStatus`, `OnComplete` | – | flow-wide events (catch, status, complete) |
+| `OnError`, `OnUncaught`, `OnStatus`, `OnComplete` | – | flow-wide events (catch, status, complete); `OnUncaught` gets the errors no `OnError` handler took |
 
 Resolve config nodes with `GetNode` lazily in `Receive` or `Start`, never in
 `SetConfig`: deploy configures nodes in no particular order.

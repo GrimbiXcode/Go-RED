@@ -22,6 +22,9 @@
 // a typed initial value), $I the message's index and $N the group size; an
 // optional fix-up expression then rewrites $A. The result is the payload
 // of the completing message.
+//
+// Manual mode (Node-RED's "custom") is in manual.go: messages that are no
+// sequence become one, by their number, msg.complete or the time limit.
 package join
 
 import (
@@ -55,6 +58,8 @@ type group struct {
 	deadline time.Time
 	waiting  *list.Element // in Node.waiting
 	expired  bool
+
+	*collection // manual mode
 }
 
 // indexes are those of the parts that came, in order.
@@ -64,6 +69,7 @@ func (g *group) indexes() []int { return slices.Sorted(maps.Keys(g.values)) }
 const (
 	ModeAuto   = "auto"
 	ModeReduce = "reduce"
+	ModeManual = "custom"
 )
 
 // OnTimeout values.
@@ -79,11 +85,13 @@ type Node struct {
 	ReduceInit  typedvalue.Value
 	ReduceRight bool
 	ReduceFixup typedvalue.Value // a jsonata value; empty Value means none
+	Manual      Manual
 	// TimeoutMs is how long after its first part a group must be complete;
 	// 0 means no limit.
 	TimeoutMs int64
 	// OnTimeout is what becomes of a group that is not: TimeoutError (the
-	// default) or TimeoutSend.
+	// default) or TimeoutSend. A group of manual mode without a number of
+	// messages is complete then and always sent.
 	OnTimeout string
 
 	mu      sync.Mutex
@@ -95,6 +103,9 @@ type Node struct {
 // Receive accumulates input into its msg.parts group and sends the combined
 // message on port 0 once the group is complete; otherwise it sends nothing.
 func (n *Node) Receive(ctx context.Context, input registry.Msg, out registry.Output) error {
+	if n.Mode == ModeManual {
+		return n.collect(ctx, input, out)
+	}
 	info, ok := input["parts"].(map[string]interface{})
 	if !ok {
 		return fmt.Errorf("join: message has no \"parts\" metadata (msg.parts) - not part of a Split sequence")
@@ -203,6 +214,11 @@ func (n *Node) limit(g *group) {
 // forget removes g. Callers hold n.mu.
 func (n *Node) forget(g *group) {
 	delete(n.groups, g.id)
+	n.unlimit(g)
+}
+
+// unlimit ends the time limit of g. Callers hold n.mu.
+func (n *Node) unlimit(g *group) {
 	if g.waiting != nil {
 		n.waiting.Remove(g.waiting)
 		g.waiting = nil
@@ -249,6 +265,9 @@ func (n *Node) nextExpired() (*group, time.Time) {
 		if g.expired {
 			continue
 		}
+		if g.collection != nil {
+			return g, time.Time{} // the next message starts anew
+		}
 		seen := &group{id: g.id, count: g.count, expired: true, values: make(map[int]interface{}, len(g.values))}
 		for i := range g.values {
 			seen.values[i] = nil
@@ -263,6 +282,10 @@ func (n *Node) nextExpired() (*group, time.Time) {
 // giveUp reports an incomplete group or sends what there is of it.
 func (n *Node) giveUp(ctx context.Context, g *group, out registry.Output) {
 	rt, _ := base.Runtime(ctx)
+	if g.collection != nil {
+		n.giveUpManual(ctx, rt, g, out)
+		return
+	}
 	received := len(g.values)
 	if n.OnTimeout != TimeoutSend {
 		of := ""
@@ -283,9 +306,13 @@ func (n *Node) giveUp(ctx context.Context, g *group, out registry.Output) {
 		rt.Error(err, g.last)
 		return
 	}
-	msg["incomplete"] = map[string]interface{}{"received": float64(received), "count": float64(g.count)}
+	msg["incomplete"] = incomplete(received, g.count)
 	// An error means that the flow stops or has counted the loss.
 	_ = registry.SendWait(ctx, out, 0, msg)
+}
+
+func incomplete(received, count int) map[string]any {
+	return map[string]any{"received": float64(received), "count": float64(count)}
 }
 
 // assemble turns the last message of a group (owned by the node) into the
@@ -408,6 +435,9 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.TimeoutMs = int64(c.Float("timeoutMs", 0))
 	n.OnTimeout = c.String("onTimeout", TimeoutError)
 	n.wake = make(chan struct{}, 1)
+	if err := n.Manual.configure(config); err != nil && n.Mode == ModeManual {
+		return err
+	}
 	return n.Validate()
 }
 
@@ -426,6 +456,8 @@ func (n *Node) Validate() error {
 	switch n.Mode {
 	case ModeAuto, "":
 		return nil
+	case ModeManual:
+		return n.Manual.validate()
 	case ModeReduce:
 	default:
 		return fmt.Errorf("join: unknown mode %q", n.Mode)
@@ -450,7 +482,14 @@ func (n *Node) Validate() error {
 	return nil
 }
 
-var reduceOnly = &registry.Condition{Property: "mode", Values: []string{ModeReduce}}
+var (
+	reduceOnly = &registry.Condition{Property: "mode", Values: []string{ModeReduce}}
+	manualOnly = &registry.Condition{Property: "mode", Values: []string{ModeManual}}
+)
+
+func builds(values ...string) *registry.Condition {
+	return &registry.Condition{Property: "build", Values: values}
+}
 
 func init() {
 	reg := registry.GetGlobalRegistry()
@@ -460,7 +499,7 @@ func init() {
 		ID:          "join",
 		Type:        "join",
 		Name:        "Join",
-		Description: "Joins the messages of a Split node again",
+		Description: "Makes one message of several: the parts of a Split node, or any messages",
 		Category:    "flow-control",
 		Inputs: []registry.Port{
 			{ID: "input", Name: "Input", Description: "One message per part", Required: true},
@@ -473,8 +512,8 @@ func init() {
 				"mode": {
 					Type:    "string",
 					Default: ModeAuto,
-					Enum:    []string{ModeAuto, ModeReduce},
-					Options: []registry.Option{{Value: ModeAuto, Label: "Automatic"}, {Value: ModeReduce, Label: "Reduce sequence"}},
+					Enum:    []string{ModeAuto, ModeManual, ModeReduce},
+					Options: []registry.Option{{Value: ModeAuto, Label: "Automatic"}, {Value: ModeManual, Label: "Manual"}, {Value: ModeReduce, Label: "Reduce sequence"}},
 					Label:   "Mode",
 					Order:   1,
 					Widget:  registry.WidgetSelect,
@@ -517,28 +556,114 @@ func init() {
 					VisibleWhen: reduceOnly,
 					Description: "$A result, $N count",
 				},
+				"build": {
+					Type:    "string",
+					Default: BuildArray,
+					Enum:    []string{BuildArray, BuildObject, BuildMerged, BuildString, BuildBuffer},
+					Options: []registry.Option{
+						{Value: BuildArray, Label: "An array"}, {Value: BuildObject, Label: "An object with a key for each"},
+						{Value: BuildMerged, Label: "One object of several"}, {Value: BuildString, Label: "A text"}, {Value: BuildBuffer, Label: "A buffer"},
+					},
+					Label:       "Make",
+					Order:       6,
+					Widget:      registry.WidgetSelect,
+					VisibleWhen: manualOnly,
+				},
+				"whole": {
+					Type:        "boolean",
+					Default:     false,
+					Label:       "Of the whole messages",
+					Order:       7,
+					Widget:      registry.WidgetBoolean,
+					VisibleWhen: builds(BuildArray, BuildObject, BuildMerged),
+				},
+				"property": {
+					Type:        "object",
+					Default:     map[string]any{"type": "msg", "path": "payload"},
+					Label:       "Of",
+					Order:       8,
+					Widget:      registry.WidgetTypedInput,
+					TypedInput:  &registry.TypedInputOptions{Types: []string{registry.TypedMsg}, Default: "msg"},
+					VisibleWhen: manualOnly,
+					Description: "The result goes to the same place",
+				},
+				"key": {
+					Type:        "object",
+					Default:     map[string]any{"type": "msg", "path": "topic"},
+					Label:       "Key",
+					Order:       9,
+					Widget:      registry.WidgetTypedInput,
+					TypedInput:  &registry.TypedInputOptions{Types: []string{registry.TypedMsg}, Default: "msg"},
+					VisibleWhen: builds(BuildObject),
+				},
+				"separator": {
+					Type:        "string",
+					Default:     "",
+					Label:       "Separator",
+					Order:       10,
+					Widget:      registry.WidgetText,
+					VisibleWhen: builds(BuildString, BuildBuffer),
+					Description: `\n, \r, \t and \x03 stand for one character`,
+				},
+				"count": {
+					Type:        "number",
+					Default:     0.0,
+					Min:         base.FloatPtr(0),
+					Label:       "Number of messages",
+					Order:       11,
+					Widget:      registry.WidgetNumber,
+					VisibleWhen: manualOnly,
+					Description: "0: until msg.complete or the time limit",
+				},
+				"accumulate": {
+					Type:        "boolean",
+					Default:     false,
+					Label:       "Then send it again with every message",
+					Order:       12,
+					Widget:      registry.WidgetBoolean,
+					VisibleWhen: manualOnly,
+				},
+				"groupBy": {
+					Type:        "object",
+					Default:     map[string]any{},
+					Label:       "Keep apart by",
+					Order:       13,
+					Widget:      registry.WidgetTypedInput,
+					TypedInput:  &registry.TypedInputOptions{Types: []string{registry.TypedNothing, registry.TypedMsg}},
+					VisibleWhen: manualOnly,
+					Description: "One result for each value of it, e.g. each machine",
+				},
+				"useParts": {
+					Type:        "boolean",
+					Default:     false,
+					Label:       "Use msg.parts",
+					Order:       14,
+					Widget:      registry.WidgetBoolean,
+					VisibleWhen: manualOnly,
+					Description: "For the group and, if it is 0, the number",
+				},
 				"timeoutMs": {
 					Type:        "number",
 					Default:     0.0,
 					Min:         base.FloatPtr(0),
 					Label:       "Time limit",
-					Order:       6,
+					Order:       16,
 					Widget:      registry.WidgetDuration,
 					Unit:        "ms",
-					Description: "From the first part to the last. 0 means no limit",
+					Description: "From the first message to the last. 0 means no limit",
 				},
 				"onTimeout": {
 					Type:    "string",
 					Default: TimeoutError,
 					Enum:    []string{TimeoutError, TimeoutSend},
 					Options: []registry.Option{{Value: TimeoutError, Label: "Report an error"}, {Value: TimeoutSend, Label: "Send what there is"}},
-					Label:   "If parts are missing then",
-					Order:   7,
+					Label:   "If messages are missing then",
+					Order:   17,
 					Widget:  registry.WidgetSelect,
 				},
 			},
 		},
-		Help: "**Joins a sequence of messages** produced by a `split` node back into one message, using the `msg.parts` information the split node adds. The result goes where the parts were (`msg.parts.property`, `msg.payload` by default). *Reduce sequence* folds the messages with a JSONata expression instead, e.g. `$A + payload` from 0 sums them and the fix-up `$A / $N` turns the sum into the average.\n\nIn the expressions `$A` is the value so far, `$I` the index and `$N` the number of messages.\n\n**Time limit**: if a part gets lost, its sequence never completes and stays in memory. With a limit it ends that long after its first part: as an error, which a `catch` node receives with the last message, or by sending what there is. Such a message has `msg.incomplete` with the numbers `received` and `count`, and an array closes the gaps. Parts that come even later are errors.",
+		Help: "**Joins a sequence of messages** produced by a `split` node back into one message, using the `msg.parts` information the split node adds. The result goes where the parts were (`msg.parts.property`, `msg.payload` by default). *Reduce sequence* folds the messages with a JSONata expression instead, e.g. `$A + payload` from 0 sums them and the fix-up `$A / $N` turns the sum into the average.\n\nIn the expressions `$A` is the value so far, `$I` the index and `$N` the number of messages.\n\n**Manual** makes one message of any messages: an array, an object with a key for each (`msg.topic` by default), one object with the properties of all, a text or a buffer. It is sent when the number of messages is reached, when one with `msg.complete` comes, or when the time limit is over. For objects the number of different keys counts, so three sensors that report at different speeds give one message with all three; *Then send it again with every message* keeps it up to date from then on. *Keep apart by* collects separately, e.g. for every `msg.machine`. The message has the other properties of all, the latest ones win. `msg.reset` drops what was collected.\n\n**Time limit**: if a part gets lost, its sequence never completes and stays in memory. With a limit it ends that long after its first part: as an error, which a `catch` node receives with the last message, or by sending what there is. Such a message has `msg.incomplete` with the numbers `received` and `count`, and an array closes the gaps. Parts that come even later are errors, but in manual mode start a new message. Without a number of messages the limit is not an error: it is how long the node collects.",
 		Icon: "merge",
 		Tags: []string{"flow-control", "join", "sequence"},
 	})

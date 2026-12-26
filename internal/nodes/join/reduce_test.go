@@ -66,7 +66,7 @@ func TestReduceValidation(t *testing.T) {
 		"bad syntax":    {"mode": "reduce", "reduceExp": "$A +"},
 		"bad fixup":     {"mode": "reduce", "reduceExp": "$A", "reduceFixup": "("},
 		"bad init":      {"mode": "reduce", "reduceExp": "$A", "reduceInit": map[string]interface{}{"type": "num", "value": "x"}},
-		"unknown mode":  {"mode": "custom"},
+		"unknown mode":  {"mode": "other"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.Error(t, (&Node{}).SetConfig(cfg))

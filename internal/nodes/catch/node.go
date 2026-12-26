@@ -18,11 +18,14 @@ import (
 // catches every node in the flow.
 type Node struct {
 	Scope []string
+	// Uncaught leaves out the errors that another Catch node takes.
+	Uncaught bool
 }
 
 // SetConfig implements registry.Node.
 func (n *Node) SetConfig(config map[string]interface{}) error {
 	n.Scope = base.Config(config).StringSlice("scope")
+	n.Uncaught = base.Config(config).Bool("uncaught", false)
 	return nil
 }
 
@@ -55,7 +58,11 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 		return nil
 	}
 
-	rt.OnError(func(evt registry.NodeErrorEvent) {
+	subscribe := rt.OnError
+	if n.Uncaught {
+		subscribe = rt.OnUncaught
+	}
+	subscribe(func(evt registry.NodeErrorEvent) {
 		if evt.NodeID == rt.NodeID || !n.inScope(evt.NodeID) {
 			return
 		}
@@ -104,9 +111,17 @@ func init() {
 					Widget:   "nodeSelect",
 					Multiple: true,
 				},
+				"uncaught": {
+					Type:        "boolean",
+					Default:     false,
+					Label:       "Only errors no other catch node takes",
+					Order:       2,
+					Widget:      registry.WidgetBoolean,
+					Description: "For one place that gets everything left over",
+				},
 			},
 		},
-		Help: "**Catches errors** thrown by other nodes of this flow and emits a message with `msg.error`. Leave the scope empty to catch errors from every node.",
+		Help: "**Catches errors** thrown by other nodes of this flow and emits a message with `msg.error`. Leave the scope empty to catch errors from every node.\n\n*Only errors no other catch node takes* makes it the place for everything left over: an error that another `catch` node of the same flow or subflow passed on does not come here. An error that no `catch` node of a subflow takes goes to the flow the subflow is used in, as an error of the subflow node.",
 		Icon: "life-buoy",
 		Tags: []string{"flow-control", "catch", "error"},
 	})

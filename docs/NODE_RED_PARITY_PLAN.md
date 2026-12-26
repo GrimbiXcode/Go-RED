@@ -419,10 +419,10 @@ Abweichungen von Node-RED und vom Plan:
   (`$now`, `$toMillis`, `$fromMillis`). Ausdrücke mit `$moment` scheitern mit „not a function“.
 - **Regex in Go-Syntax (RE2)** für `re` und Switch `regex`: keine Lookarounds und
   Rückverweise. In JSONata-Ausdrücken gelten JavaScript-Regexe.
-- **Join** kennt weiter nur den automatischen Modus und Reduce (beide mit Zeitlimit, das es
-  in Node-RED dort nicht gibt und das der Export weglässt); der manuelle Modus (nach
-  Anzahl, Zeit, `msg.complete`) wird mit Warnung zum automatischen. **Sort** sortiert nur
-  Sequenzen, kein Array innerhalb einer Nachricht.
+- **Join** hat ein Zeitlimit auch im automatischen Modus und bei Reduce, das es in Node-RED
+  dort nicht gibt und das der Export weglässt. Der manuelle Modus kam mit den Erweiterungen
+  aus Abschnitt 6 des Industriekatalogs. **Sort** sortiert nur Sequenzen, kein
+  Array innerhalb einer Nachricht.
 - **Change** behält `from` als Text oder Regex (wie `fromt` `str`/`re`); andere `fromt`-Typen
   (`msg`, `num`, …) und typisiertes `to` beim Ersetzen fehlen noch.
 - Die Editor-Felder prüfen JSONata nicht beim Tippen; ein Syntaxfehler fällt beim Deploy auf.

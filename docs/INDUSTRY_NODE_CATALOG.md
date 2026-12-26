@@ -222,7 +222,7 @@ Funktion an echten Geräten.
 | G2 | **OPC UA** | `opcua-endpoint` (Config), `read`, `write`, `subscribe`, `browse`, `method` | [gopcua/opcua](https://github.com/gopcua/opcua), MIT | P1 | L | Zertifikatsverwaltung und Adressraum-Auswahl im Editor sind der Hauptaufwand; API noch v0. Server-Rolle erst P3 |
 | G3 | **Siemens S7** | `s7-plc` (Config), `read`, `write` | [robinson/gos7](https://github.com/robinson/gos7), BSD | P1 | M | keine Versionsstände; S7-1200/1500 brauchen laut Recherche PUT/GET-Freigabe und nicht optimierte Bausteine. Diese Schwächung der Steuerung offen dokumentieren und OPC UA empfehlen |
 | G4 ✔ | **Seriell** | `serial in`, `serial out`, `serial request` mit gemeinsamem Port | [go.bug.st/serial](https://pkg.go.dev/go.bug.st/serial), BSD | – | – | vorhanden; Basis für Modbus RTU, Waagen, Scanner |
-| G5 ✔ | **Bytes** | `buffer parser`, `buffer builder` | eigene Umsetzung in `internal/frame`, auch für Modbus | P1 | S | Erledigt: ganze Zahlen bis 64 Bit, Gleitkomma, Bitfelder, BCD, Text, feste Bytes, Längenfelder, Bytefolge, Faktor, Prüfsummen, wiederholte Datensätze. Offen: Telegramme in einem Datenstrom trennen, Import aus `node-red-contrib-buffer-parser` |
+| G5 ✔ | **Bytes** | `buffer parser`, `buffer builder` | eigene Umsetzung in `internal/frame`, auch für Modbus | P1 | S | Erledigt: ganze Zahlen bis 64 Bit, Gleitkomma, Bitfelder, BCD, Text, feste Bytes, Längenfelder, Bytefolge, Faktor, Prüfsummen, wiederholte Datensätze. Offen: Import aus `node-red-contrib-buffer-parser` |
 | G6 | **EtherNet/IP** | `read`, `write` | [danomagnum/gologix](https://github.com/danomagnum/gologix), MIT | P2 | M | ControlLogix, CompactLogix, Micro820; noch Beta |
 | G7 | **BACnet/IP** | `read`, `write`, `subscribe`, `discover` | [otfabric/go-bacnet](https://github.com/otfabric/go-bacnet), MIT | P2 | M | sehr jung; vorher an echtem Gerät erproben |
 | G8 | **KNX** | `in`, `out` | Bibliothek noch zu prüfen | P2 | M | nach Downloads auf Höhe von Modbus, vermutlich auch private Nutzung |
@@ -283,12 +283,12 @@ schon genannt:
 
 | Node | Ergänzung | Prio |
 |---|---|---|
-| `join` ◐ | Vorhanden: Zeitlimit für unvollständige Sequenzen (ab Werk aus; meldet einen Fehler oder sendet, was da ist), Falten mit JSONata. Offen: manueller Modus (nach Anzahl oder `msg.complete`) | P1 |
-| `tcp in` / `out` / `request` | TLS ✔ (H10); offen: freies Trennzeichen oder feste Länge, Antwort auf derselben Verbindung | P1 |
-| `file` / `file in` | Dateirotation; große Dateien stückweise lesen | P1 |
-| `trigger` | Zurücksetzen, Verlängern, getrennt je Topic | P1 |
-| `rbe` | Prozentuale Schwelle, `narrowband` | P1 |
-| `catch` | Nur unbehandelte Fehler | P1 |
+| `join` ✔ | Zeitlimit für unvollständige Sequenzen (ab Werk aus; meldet einen Fehler oder sendet, was da ist), Falten mit JSONata, manueller Modus: Array, Objekt, Text oder Buffer nach Anzahl, `msg.complete` oder Zeit, auch getrennt je Maschine und fortlaufend | P1 |
+| `tcp in` / `out` / `request` ✔ | TLS (H10); Telegramme nach Zeile, Trennzeichen, Länge oder Verbindungsende; Antwort auf derselben Verbindung oder an alle; Verbindung offen halten; `tcp in` verbindet sich neu. Offen: Längenfeld im Telegramm | P1 |
+| `file` / `file in` ✔ | Rotation nach Größe und täglich; Zeilen oder Stücke großer Dateien so schnell, wie der Flow sie annimmt. Offen: alte Dateien packen | P1 |
+| `trigger` ✔ | Zurücksetzen, Verlängern, Wiederholen, getrennt je Topic. Offen: Verzögerung aus der Nachricht, zweiter Ausgang | P1 |
+| `rbe` ✔ | Prozentuale Schwelle, `narrowband`, Vergleich mit dem letzten Wert, Zurücksetzen | P1 |
+| `catch` ✔ | Nur unbehandelte Fehler | P1 |
 | `batch` | Überlappende Fenster | P2 |
 | `watch` | Neue Unterordner automatisch mitnehmen | P2 |
 
@@ -298,7 +298,7 @@ schon genannt:
 |---|---|---|
 | **1 – Verlässlich** ✔ | F1, F3, F4, F6, F7 und das `join`-Zeitlimit sind erledigt | Hängender Code blockiert nichts dauerhaft; Lasttest ohne unbemerkten Verlust und in Reihenfolge; ohne Zugangsschutz ist der Server nur lokal erreichbar |
 | **2 – Absicherbar** ✔ | F8, H1–H3, H5, H6, H10 und D4 (TLS) sind erledigt | Die vier Endpunkte aus 3.2 laufen in einer Instanz; ein Flow kann die Mindestregel nicht umgehen |
-| **3 – Erste Industrieversion** | Erledigt: F2, F5, F10, F11, F15, Z1, Z2, Z3, Z5, Z7, G1, G5, D1, A1, A2, A4, A7, B1, B3, B4, D2, D4, H4, H7. Offen: P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
+| **3 – Erste Industrieversion** | Erledigt: F2, F5, F10, F11, F15, Z1, Z2, Z3, Z5, Z7, G1, G5, D1, A1, A2, A4, A7, B1, B3, B4, D2, D4, H4, H7, P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
 | **4 – Firmentauglich** | F13, F14, M1–M3, M10, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
 | **5 – Flotte** | M5–M7, M12, M13, übrige P2 | 50 Edge-Instanzen gestaffelt aktualisiert, eine absichtlich fehlerhafte Version rollt zurück |
 

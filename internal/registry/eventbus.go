@@ -88,6 +88,7 @@ type EventBus struct {
 	mu       sync.Mutex // serializes subscriptions
 	nextID   uint64
 	errors   atomic.Pointer[[]handler[NodeErrorEvent]]
+	uncaught atomic.Pointer[[]handler[NodeErrorEvent]]
 	statuses atomic.Pointer[[]handler[NodeStatusEvent]]
 	complete atomic.Pointer[[]handler[NodeCompleteEvent]]
 	failures atomic.Pointer[[]handler[NodeErrorEvent]]
@@ -152,6 +153,12 @@ func (b *EventBus) OnError(fn func(NodeErrorEvent)) Subscription {
 	return subscribe(b, &b.errors, fn)
 }
 
+// OnUncaught registers a handler invoked for the published NodeErrorEvents
+// that no OnError handler took care of (NodeErrorEvent.Handle).
+func (b *EventBus) OnUncaught(fn func(NodeErrorEvent)) Subscription {
+	return subscribe(b, &b.uncaught, fn)
+}
+
 // OnStatus registers a handler invoked for every published NodeStatusEvent.
 func (b *EventBus) OnStatus(fn func(NodeStatusEvent)) Subscription {
 	return subscribe(b, &b.statuses, fn)
@@ -195,14 +202,21 @@ func (b *EventBus) Unsubscribe(subs ...Subscription) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	unsubscribe(&b.errors, drop)
+	unsubscribe(&b.uncaught, drop)
 	unsubscribe(&b.statuses, drop)
 	unsubscribe(&b.complete, drop)
 	unsubscribe(&b.failures, drop)
 }
 
-// PublishError notifies all registered error handlers, and returns what they
-// said with NodeErrorEvent.Handle.
-func (b *EventBus) PublishError(evt NodeErrorEvent) Handling { return publishError(&b.errors, evt) }
+// PublishError notifies all registered error handlers, then those for uncaught
+// errors if nobody took care of this one, and returns what they said with
+// NodeErrorEvent.Handle.
+func (b *EventBus) PublishError(evt NodeErrorEvent) Handling {
+	if handling := publishError(&b.errors, evt); handling != Unhandled {
+		return handling
+	}
+	return publishError(&b.uncaught, evt)
+}
 
 // PublishStatus notifies all registered status handlers.
 func (b *EventBus) PublishStatus(evt NodeStatusEvent) { publish(&b.statuses, evt) }
@@ -212,7 +226,9 @@ func (b *EventBus) PublishComplete(evt NodeCompleteEvent) { publish(&b.complete,
 
 // HasErrorHandlers reports whether anyone listens for errors (the engine
 // copies a message for Catch nodes only then).
-func (b *EventBus) HasErrorHandlers() bool { return hasHandlers(&b.errors) }
+func (b *EventBus) HasErrorHandlers() bool {
+	return hasHandlers(&b.errors) || hasHandlers(&b.uncaught)
+}
 
 // HasCompleteHandlers reports whether anyone listens for completions.
 func (b *EventBus) HasCompleteHandlers() bool { return hasHandlers(&b.complete) }

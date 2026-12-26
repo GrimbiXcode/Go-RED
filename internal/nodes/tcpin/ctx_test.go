@@ -3,7 +3,6 @@ package tcpin
 import (
 	"bytes"
 	"context"
-	"errors"
 	"net"
 	"os"
 	"strconv"
@@ -11,14 +10,15 @@ import (
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/tcputil"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // In client mode the outgoing dial is bound to the flow context: with a
-// context that is already cancelled, Start must return promptly with an
-// error wrapping context.Canceled instead of connecting.
+// context that is already cancelled, Start must return promptly instead of
+// connecting.
 func TestNode_Start_ClientMode_CancelledContext_ReturnsPromptly(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -28,7 +28,7 @@ func TestNode_Start_ClientMode_CancelledContext_ReturnsPromptly(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	n := &Node{Host: "127.0.0.1", Port: port, Server: false, Datatype: "utf8"}
+	n := &Node{Host: "127.0.0.1", Port: port, Server: false, Datatype: "utf8", Framing: raw}
 	done := make(chan error, 1)
 	go func() {
 		done <- n.Start(ctx, failOutput{t})
@@ -36,8 +36,7 @@ func TestNode_Start_ClientMode_CancelledContext_ReturnsPromptly(t *testing.T) {
 
 	select {
 	case err := <-done:
-		require.Error(t, err)
-		assert.True(t, errors.Is(err, context.Canceled), "error should wrap context.Canceled, got: %v", err)
+		require.NoError(t, err)
 	case <-time.After(time.Second):
 		t.Fatal("Start did not return within 1s for an already-cancelled context")
 	}
@@ -57,7 +56,7 @@ func (f failOutput) Send(int, registry.Msg) { f.t.Error("nothing should be sent"
 // While the flow is full the node stops reading; cancelling frees it.
 func TestNode_FullFlowStopsReading(t *testing.T) {
 	flow := nodetest.NewFullFlow()
-	n := &Node{Server: true, Port: freePort(t), Datatype: "utf8", SplitLines: true}
+	n := &Node{Server: true, Port: freePort(t), Datatype: "utf8", Framing: tcputil.Framing{Split: tcputil.SplitLine}}
 	stop := nodetest.Start(t, n, nil, flow)
 	var conn net.Conn
 	require.Eventually(t, func() bool {

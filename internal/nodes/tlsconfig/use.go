@@ -59,25 +59,32 @@ type Conn struct {
 	certificateAsked bool
 }
 
-// refusalWait bounds how long Confirm waits for the peer. A peer that says
+// RefusalWait bounds how long Confirm waits for the peer. A peer that says
 // nothing and stays connected costs every message this long.
-const refusalWait = 500 * time.Millisecond
+const RefusalWait = 500 * time.Millisecond
 
 // Confirm finds out whether the peer accepted this side's certificate, after
 // everything was written. With TLS 1.3 the handshake is over before the peer
 // has checked it, so what is written to a peer that then refuses would seem
 // to have arrived. It ends the writing side.
 func (c *Conn) Confirm() error {
-	if !c.certificateAsked || c.ConnectionState().Version < tls.VersionTLS13 {
+	if !c.Unconfirmed() {
 		return nil
 	}
 	_ = c.CloseWrite()
-	_ = c.SetReadDeadline(time.Now().Add(refusalWait))
+	_ = c.SetReadDeadline(time.Now().Add(RefusalWait))
 	_, err := io.Copy(io.Discard, io.LimitReader(c, 1<<20))
 	if Failed(err) {
 		return err
 	}
 	return nil // silence, or an end without a complaint
+}
+
+// Unconfirmed reports whether the peer may still refuse this side's
+// certificate, as described at Confirm. A reader of the connection learns of
+// it.
+func (c *Conn) Unconfirmed() bool {
+	return c.certificateAsked && c.ConnectionState().Version >= tls.VersionTLS13
 }
 
 // Dial connects to address, encrypted if id names a tls-config node. Only

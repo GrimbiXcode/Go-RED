@@ -65,3 +65,20 @@ func TestNode_StartWithoutRuntimeReturnsOnCancel(t *testing.T) {
 	stop := nodetest.Start(t, &Node{}, nil, &nodetest.Recorder{})
 	stop()
 }
+
+func TestNode_Uncaught(t *testing.T) {
+	bus, rest := start(t, &Node{Uncaught: true}) // subscribes first: the order must not matter
+	alsoRest, some := &nodetest.Recorder{}, &nodetest.Recorder{}
+	for n, rec := range map[*Node]*nodetest.Recorder{{Uncaught: true}: alsoRest, {Scope: []string{"a"}}: some} {
+		nodetest.Start(t, n, registry.NewNodeRuntime(registry.RuntimeOptions{NodeID: "catch-x", Events: bus}), rec)
+	}
+
+	assert.Equal(t, registry.Caught, bus.PublishError(registry.NodeErrorEvent{NodeID: "a", Err: errors.New("boom")}))
+	assert.Equal(t, 1, some.Len())
+	assert.Zero(t, rest.Len())
+
+	assert.Equal(t, registry.Caught, bus.PublishError(registry.NodeErrorEvent{NodeID: "b", Err: errors.New("boom")}))
+	assert.Equal(t, 1, some.Len())
+	assert.Equal(t, 1, rest.Len())
+	assert.Equal(t, 1, alsoRest.Len(), "every such node gets it")
+}
