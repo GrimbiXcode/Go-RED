@@ -42,6 +42,7 @@ export interface HeaderProps {
   onShortcuts?: () => void;
   /** Compare the draft with what runs. */
   onShowChanges?: () => void;
+  onShowDeploys?: () => void;
 }
 
 function MenuItem({ onClick, disabled, active, children }: { onClick: () => void; disabled?: boolean; active?: boolean; children: ReactNode }) {
@@ -117,6 +118,7 @@ export function Header({
   onAudit,
   onShortcuts,
   onShowChanges,
+  onShowDeploys,
 }: HeaderProps) {
   const { t, i18n } = useTranslation();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -254,6 +256,11 @@ export function Header({
               {onShowChanges && (
                 <MenuItem onClick={runAndClose(onShowChanges)} disabled={!hasFlow}>
                   {t('header.showChanges')}
+                </MenuItem>
+              )}
+              {onShowDeploys && (
+                <MenuItem onClick={runAndClose(onShowDeploys)} disabled={!hasFlow}>
+                  {t('header.showDeploys')}
                 </MenuItem>
               )}
               <MenuItem onClick={runAndClose(() => onRestartAll?.())} disabled={!onRestartAll || runningFlows === 0}>

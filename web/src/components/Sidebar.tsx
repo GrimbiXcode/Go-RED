@@ -185,6 +185,7 @@ function NodeDetails({ flow, node }: { flow: Flow; node: FlowNode }) {
 
 function FlowDetails({ flow }: { flow: Flow }) {
   const { t } = useTranslation();
+  const setShowDeploys = useEditorStore((state) => state.setShowDeploys);
   const renameFlow = useFlowStore((state) => state.renameFlow);
   const updateFlowConfig = useFlowStore((state) => state.updateFlowConfig);
   // A subflow has no state of its own: it runs inside the flows that place it.
@@ -292,7 +293,14 @@ function FlowDetails({ flow }: { flow: Flow }) {
           </div>
           {!isSubflow && (
             <div className="text-xs text-muted">
-              {t('sidebar.deployed')}: {formatDate(flow.deployedAt, t('sidebar.never'))}
+              {t('sidebar.deployed')}:{' '}
+              {flow.deployedAt ? (
+                <button className="text-accent-text hover:underline" onClick={() => setShowDeploys(true)} title={t('header.showDeploys')}>
+                  {formatDate(flow.deployedAt)}
+                </button>
+              ) : (
+                t('sidebar.never')
+              )}
             </div>
           )}
         </div>

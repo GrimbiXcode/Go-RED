@@ -17,6 +17,7 @@ import { PointsPanel } from './PointsPanel';
 import { ConfigNodesPanel } from './ConfigNodesPanel';
 import { SearchDialog } from './SearchDialog';
 import { ChangesDialog } from './ChangesDialog';
+import { DeploysDialog } from './DeploysDialog';
 import { LibraryDialog } from './LibraryDialog';
 import { AuditDialog } from './AuditDialog';
 import { DevicesDialog } from './DevicesDialog';
@@ -120,6 +121,8 @@ export function FlowEditor() {
   const closeSearch = useEditorStore((state) => state.closeSearch);
   const showChanges = useEditorStore((state) => state.showChanges);
   const setShowChanges = useEditorStore((state) => state.setShowChanges);
+  const showDeploys = useEditorStore((state) => state.showDeploys);
+  const setShowDeploys = useEditorStore((state) => state.setShowDeploys);
   const showLibrary = useEditorStore((state) => state.showLibrary);
   const setShowLibrary = useEditorStore((state) => state.setShowLibrary);
   const [showDevices, setShowDevices] = useState(false);
@@ -447,6 +450,7 @@ export function FlowEditor() {
         onAudit={() => setShowAudit(true)}
         onShortcuts={() => setShowShortcuts(true)}
         onShowChanges={() => setShowChanges(true)}
+        onShowDeploys={() => setShowDeploys(true)}
       />
 
       <div className="flex flex-1 overflow-hidden">
@@ -527,6 +531,8 @@ export function FlowEditor() {
           }}
         />
       )}
+
+      {showDeploys && flow && !subflow && <DeploysDialog flow={flow} onClose={() => setShowDeploys(false)} />}
 
       {showLibrary && (
         <LibraryDialog
