@@ -30,7 +30,7 @@ the server log).
 |---|---|---|---|
 | `GET /api/health` | – | `{status, version, flows, deployed, uptimeSeconds}` | liveness; always public |
 | `GET /api/ready` | – | `{status, failedFlows?, health?}` | readiness; always public. `200` `ready`, or `503` `not ready` while a flow whose deploy failed is not running or a critical `health` node has a fault. `failedFlows` (IDs) and `health` (`flow`, `node`, `name`, `healthy`, `critical`, `faults` with `topic`, `text`, `since`) only for logins that may read flows. A single node that could not start does not count |
-| `GET /api/version` | – | `{version, goVersion, os, arch, variant, packs}` | always public. `variant` is `industrial` (every node), `core` or `custom`, `packs` what was built in of `influx`, `modbus`, `serial`, `sql` (`docs/CONFIGURATION.md`) |
+| `GET /api/version` | – | `{version, goVersion, os, arch, variant, packs}` | always public. `variant` is `industrial` (every node), `core` or `custom`, `packs` what was built in of `influx`, `modbus`, `opcua`, `serial`, `sql` (`docs/CONFIGURATION.md`) |
 | `GET /metrics` | – | Prometheus text format | see *Operations*; guarded by the token like the API |
 | `GET /api/flows` | – | `FlowSummary[]` | every known flow, running or not |
 | `POST /api/flows` | `FlowCreateRequest {id?, name, description?}` | `201 Flow` | `id` is optional; it must be a safe file name |
@@ -1774,6 +1774,50 @@ have no factor; a floating-point value that is not a number is `null`.
   request with Modbus TCP and `rtu-tcp`. A serial line has nothing to tell them
   apart: there the node waits for 100 ms of silence, so `timeoutMs` must be
   longer than the slowest answer.
+
+## OPC UA
+
+An `opcua-endpoint` config node is a server with its named values; `opcua read`,
+`opcua write`, `opcua subscribe`, `opcua method` and `opcua browse` use it, all
+over one connection with one session. It is made for the first request and again
+whenever it is lost, with pauses of 1 to 30 s. Meanwhile requests fail at once.
+
+| Property | Values |
+|---|---|
+| `security`, `policy` | `encrypt` (default), `sign` or `none`; `policy` `best` takes the strongest the server offers of `Basic256Sha256` and newer, older ones only by name |
+| `login` | `none` (default), `user` (`user`, `password`) or `certificate` (`userCertificate`, a `tls-config`) |
+| `trust` | whose certificate is accepted: `listed` (`fingerprints[]`, SHA-256), `ca` (from the authority in the `tls-config` `ca`, and for the host in `url`) or `any` |
+| `certificate` | a `tls-config` with the certificate of this side; empty: that of this server, made when it is first needed and kept in `<dataDir>/certificate/` |
+| `writes`, `methods` | what flows may do: `off` (default), `values` or `all`; methods `false` by default |
+| `values[]` | `{name, nodeId, unit}` |
+
+A node ID is written as OPC UA does: `ns=2;s=Line1.Speed`, `i=2258`, or with the
+URI of the namespace, `nsu=http://example.com/line;s=Speed` (`;` and `%` in the
+URI as `%3B` and `%25`). The index of a namespace can change with the program of
+a controller, its URI does not.
+
+| Type at the server | In messages |
+|---|---|
+| numbers, enumerations | numbers; whole ones beyond 2^53 keep every digit; NaN and infinity are `null` |
+| `DateTime` | dates |
+| `ByteString`, `Byte[]` | buffers |
+| `LocalizedText`, `QualifiedName` | the text |
+| `NodeId`, `Guid`, `StatusCode` | texts |
+| arrays, also with several dimensions | arrays |
+| structures the library knows | objects; others `{type, body}` with the bytes |
+
+- Every value has `msg.quality` (`good`, `uncertain`, `bad`) and `msg.timestamp`,
+  the time of the server for it. With `bad` `error` a bad value is an error, with
+  `null` a message with `null` and the reason in `msg.status`.
+- `opcua write` asks for the type of a value and checks everything before it
+  writes. All values go in one request; the server decides about each.
+- A write or a call that may have arrived is never repeated by the client, and the
+  error says that. For a call it is permanent, so no `queue` repeats it either.
+- `opcua subscribe` gets the changes from the server. After a short interruption
+  the client continues the same subscription, and a server that kept the changes
+  sends them. Otherwise it subscribes again, and each value arrives once as it
+  is. If values change faster than the server may keep, the node warns.
+- `opcua browse` gives `[{nodeId, name, path, class, type?, writable?}]`.
 
 ## SQL databases
 

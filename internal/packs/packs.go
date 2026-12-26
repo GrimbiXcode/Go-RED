@@ -29,6 +29,7 @@ type Pack struct {
 var all = []Pack{
 	{Name: "influx", Types: map[string][]string{"influxdb query": nil, "influxdb write": nil, "influxdb-connection": {"password", "token"}}},
 	{Name: "modbus", Types: map[string][]string{"modbus read": nil, "modbus write": nil, "modbus-device": nil}},
+	{Name: "opcua", Types: map[string][]string{"opcua browse": nil, "opcua method": nil, "opcua read": nil, "opcua subscribe": nil, "opcua write": nil, "opcua-endpoint": {"password"}}},
 	{Name: "serial", Types: map[string][]string{"serial in": nil, "serial out": nil, "serial request": nil, "serial-port": nil}},
 	{Name: "sql", Types: map[string][]string{"sql insert": nil, "sql query": nil, "sql-connection": {"password"}}},
 }

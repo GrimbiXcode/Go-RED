@@ -18,7 +18,9 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/modbusdevice"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/opcuaendpoint"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/websocketclient"
+	"github.com/GrimbiXcode/Go-RED/internal/opcua"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
@@ -106,6 +108,13 @@ func TestNodesConnectOnlyToReleasedTargets(t *testing.T) {
 		assert.ErrorIs(t, err, hostguard.ErrTargetNotReleased)
 		require.NoError(t, m.Close())
 	}
+
+	o := &opcuaendpoint.Node{}
+	require.NoError(t, o.SetConfig(map[string]any{"url": "opc.tcp://127.0.0.1:" + p, "security": "none"}))
+	require.NoError(t, o.Open(registry.NewNodeRuntime(registry.RuntimeOptions{})))
+	defer o.Close()
+	_, _, err := o.Client().Browse(context.Background(), opcua.RootAddress)
+	assert.ErrorIs(t, err, hostguard.ErrTargetNotReleased)
 
 	select {
 	case what := <-reached:
