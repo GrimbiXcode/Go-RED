@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/inject"
 )
 
@@ -29,6 +30,13 @@ func (s *server) handleSearch(w http.ResponseWriter, r *http.Request) {
 // handleGetConfigNodes answers GET /api/config-nodes.
 func (s *server) handleGetConfigNodes(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, dto.ConfigNodesToWire(s.engine.ConfigNodes()))
+}
+
+// handleGetSecrets answers GET /api/secrets: the names, never the values, of
+// the secrets that credential properties may refer to.
+func (s *server) handleGetSecrets(w http.ResponseWriter, _ *http.Request) {
+	names, _ := hostguard.Secrets()
+	writeJSON(w, http.StatusOK, append([]string{}, names...))
 }
 
 // handleGetDeployed answers GET /api/flows/{id}/deployed: what the flow

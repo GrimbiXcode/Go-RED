@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import * as api from '../utils/api';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { NodeEditTray } from '../components/NodeEditTray';
 import { useFlowStore } from '../store/flowStore';
@@ -291,6 +292,27 @@ describe('NodeEditTray credentials', () => {
     expect(input).toHaveValue('new-secret');
     fireEvent.click(screen.getByTestId('config-done'));
     expect(onSave.mock.calls[0][0].config.password).toBe('new-secret');
+  });
+
+  it('refers to a secret of the server instead', async () => {
+    vi.spyOn(api, 'fetchSecretNames').mockResolvedValue(['db', 'mqtt']);
+    const { onSave } = renderTray(broker);
+    const field = within(screen.getByTestId('field-password'));
+    fireEvent.change(await field.findByRole('combobox', { name: 'Source' }), { target: { value: 'mqtt' } });
+    expect(field.queryByPlaceholderText('Stored - type to replace')).toBeNull();
+    fireEvent.click(screen.getByTestId('config-done'));
+    expect(onSave.mock.calls[0][0].config.password).toBe('${secret:mqtt}');
+  });
+
+  it('shows a reference to a secret the server does not have, and goes back to typing', async () => {
+    vi.spyOn(api, 'fetchSecretNames').mockResolvedValue([]);
+    const { onSave } = renderTray({ ...broker, config: { username: 'u', password: '${secret:gone}' } });
+    const select = screen.getByLabelText('Password');
+    expect(select).toHaveDisplayValue('Secret of the server: gone (not found)');
+    fireEvent.change(select, { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'typed' } });
+    fireEvent.click(screen.getByTestId('config-done'));
+    expect(onSave.mock.calls[0][0].config.password).toBe('typed');
   });
 
   it('takes a multi-line secret such as a PEM key in a masked text area', () => {

@@ -145,6 +145,9 @@ func scrubFile(path, key string, creds *CredentialStore, secrets SecretFields) (
 			if !ok {
 				continue
 			}
+			if _, ref := registry.SecretRef(value); ref {
+				continue
+			}
 			delete(config, field)
 			changed = true
 			if value == nil || value == "" || value == registry.SecretPlaceholder {

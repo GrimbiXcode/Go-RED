@@ -19,6 +19,7 @@ the file are an error.
 | `-max-inflight` | `GORED_MAX_INFLIGHT` | `1024` | concurrent node executions per flow (a flow's `maxConcurrency` overrides it) |
 | `-max-messages` | `GORED_MAX_MESSAGES` | `1000` | messages that may wait in a flow before its sources wait, or lose messages if the flow is set to that |
 | `-flow-files`, `-flow-env`, `-flow-commands`, `-deny-nodes` | `GORED_FLOW_FILES`, `GORED_FLOW_ENV`, `GORED_FLOW_COMMANDS`, `GORED_DENY_NODES` | `<dataDir>/files`, –, –, – | what flows may use of this computer, comma-separated. See [What flows may use](#what-flows-may-use) |
+| `-flow-secrets` | `GORED_FLOW_SECRETS` | – | directory with one file per secret that credential fields may name (YAML: `flows.secrets`). See [Secrets from files](#secrets-from-files) |
 | `-flow-network`, `-deny-network` | `GORED_FLOW_NETWORK`, `GORED_DENY_NETWORK` | `*`, – | where flows may connect to, comma-separated. See [Where flows may connect to](#where-flows-may-connect-to) |
 | `-backup-keep`, `-backup-interval` | `GORED_BACKUP_KEEP`, `GORED_BACKUP_INTERVAL` | `5`, `10m` | backups kept per flow and the minimum time between two |
 | `-credential-secret` | `GORED_CREDENTIAL_SECRET` | generated | key that encrypts node credentials in `<dataDir>/credentials.json`; without it a random key is kept in `<dataDir>/.credential-secret` (with a warning) |
@@ -144,7 +145,8 @@ flows:
   env: [PLANT_*, MQTT_HOST]             # default: none
   commands: [uptime, /opt/plant/bin/*]  # default: none
   denyNodes: [exec, "tcp*"]             # default: none
-  network: [10.20.0.0/16]               # default: "*", see the next section
+  secrets: /run/secrets                 # default: none, see the next section
+  network: [10.20.0.0/16]               # default: "*", see below
   denyNetwork: [10.20.0.1]              # default: none
 ```
 
@@ -163,7 +165,7 @@ flows:
 - `PATH`, `HOME`, `USER`, `HOSTNAME`, `TZ`, `LANG` and the like are always
   released.
 - Never released, not even with `"*"`: `GORED_*` variables, the config file,
-  `credentials.json`, `.credential-secret`, `.sessions.json`, `.devices.json`,
+  `credentials.json`, `.credential-secret`, files named by `GORED_*_FILE`, `.sessions.json`, `.devices.json`,
   `.users.json`, the private keys of the editor's port, and `environ` and
   `cmdline` below `/proc`.
 - SQL cannot open other databases (`ATTACH`, `VACUUM INTO`) unless `files` is
@@ -181,6 +183,53 @@ the directories and variables they use, or set `files: ["*"]` and
 `env: ["*"]` to have it as before. Relative file names started at the
 server's working directory. `GORED_ENABLE_EXEC=1` still releases every
 command, unless there is a list.
+
+## Secrets from files
+
+Docker and Kubernetes hand secrets to a container as files. Both the server
+and the nodes can take them from there, so that no password is in a flow, a
+variable or an image.
+
+**The server's own**: `GORED_AUTH_TOKEN_FILE`, `GORED_CREDENTIAL_SECRET_FILE` and
+`GORED_OIDC_CLIENT_SECRET_FILE` name a file with the value. Setting a variable
+with and without `_FILE` is an error.
+
+**Those of nodes**: with `flows.secrets` (`-flow-secrets`, `GORED_FLOW_SECRETS`) set
+to a directory, every credential field of a node offers the files in it under
+*Source*. The flow then holds only the name, as `${secret:mqtt-password}`: it can
+be kept in Git and run elsewhere with other passwords.
+
+```yaml
+# docker-compose.yml
+services:
+  go-red:
+    image: go-red
+    environment:
+      GORED_CREDENTIAL_SECRET_FILE: /run/secrets/go-red-key
+      GORED_FLOW_SECRETS: /run/secrets
+    secrets: [go-red-key, mqtt-password]
+secrets:
+  go-red-key: { file: ./secrets/go-red-key }
+  mqtt-password: { file: ./secrets/mqtt-password }
+```
+
+In Kubernetes, mount the `Secret` as a volume and set `GORED_FLOW_SECRETS` to its
+`mountPath`.
+
+- The server's user must be able to read the files. One line break at the end is
+  left out. Names begin with a letter or digit and have only these, `.`, `_` and `-`; other files are not
+  offered.
+- A secret is read when its node starts. After a change deploy the flow with
+  *Restart every node*, or restart the server; deploying only modified nodes does not
+  notice it. For config nodes of all flows, restart the server or send
+  `{"mode": "full"}` to `POST /api/deploy`.
+- If a secret is missing, the flow does not start, and the error names it.
+- Flows cannot read the files in this directory in any other way, not even with
+  `files: ["*"]`; released commands can. The server's own secrets are never
+  offered, even if they are in the same directory.
+- **Whoever may edit flows can use every secret in the directory**, for example
+  send it to a server of their own. Give Go-RED a directory with only what its
+  flows need.
 
 ## Where flows may connect to
 

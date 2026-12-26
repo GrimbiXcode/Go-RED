@@ -87,10 +87,27 @@ func Protect(files ...string) {
 	}
 }
 
-// checkProtected returns ErrProtected if abs is one of the server's secret
+// checkProtected returns ErrProtected for a file flows may not use as such:
+// what checkOwn refuses, and the secrets the administrator releases to
+// credential properties only.
+func checkProtected(abs string) error {
+	if err := checkOwn(abs); err != nil {
+		return err
+	}
+	resolved, err := resolve(abs)
+	if err != nil {
+		resolved = abs
+	}
+	if active.Load().inSecrets(resolved) {
+		return ErrProtected
+	}
+	return nil
+}
+
+// checkOwn returns ErrProtected if abs is one of the server's secret
 // files, by whatever path, link or spelling it is reached, or shows the
 // environment or command line of a process. The file need not exist.
-func checkProtected(abs string) error {
+func checkOwn(abs string) error {
 	resolved, err := filepath.EvalSymlinks(abs)
 	if err != nil {
 		// A new file, or one that cannot be opened either.

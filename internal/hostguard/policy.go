@@ -34,6 +34,9 @@ type Policy struct {
 	// whatever address it has. "*" leaves out the metadata services of cloud
 	// providers and the server's own port, which need an entry of their own.
 	Network []string
+	// Secrets is a directory whose files flows may name in credential
+	// properties (Secret). They cannot read them as files.
+	Secrets string
 	// DenyNetwork takes away from Network, in the same notation.
 	DenyNetwork []string
 
@@ -68,6 +71,11 @@ func SetPolicy(p Policy) (before Policy, err error) {
 		}
 		if _, err := commandPath(entry); err != nil {
 			slog.Warn("a command released to flows was not found", "command", entry, "err", err)
+		}
+	}
+	if p.Secrets != "" {
+		if info, err := os.Stat(p.Secrets); err != nil || !info.IsDir() {
+			slog.Warn("the directory of the secrets for flows was not found", "directory", p.Secrets)
 		}
 	}
 	return *active.Swap(&p), nil

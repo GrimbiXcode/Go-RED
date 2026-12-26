@@ -48,7 +48,7 @@ func (s *CredentialFlowStore) split(flow *engine.Flow, stored map[string]map[str
 // takeSecrets removes the secret properties from nodes (copies) and
 // returns them per node. A placeholder (a masked value that reached the
 // store) keeps what the credential store already holds (stored); empty
-// values are dropped.
+// values are dropped. References to secrets of the server stay in nodes.
 func takeSecrets(nodes map[string]*engine.Node, stored map[string]map[string]any, secretFields SecretFields) map[string]map[string]any {
 	secrets := map[string]map[string]any{}
 	for id, n := range nodes {
@@ -56,6 +56,9 @@ func takeSecrets(nodes map[string]*engine.Node, stored map[string]map[string]any
 			v, ok := n.Config[field]
 			if !ok {
 				continue
+			}
+			if _, ref := registry.SecretRef(v); ref {
+				continue // not a secret, only where one is
 			}
 			delete(n.Config, field)
 			if v == registry.SecretPlaceholder {
@@ -104,7 +107,11 @@ func fillSecrets(nodes map[string]*engine.Node, stored map[string]map[string]any
 			n.Config = map[string]any{}
 		}
 		for k, v := range fields {
-			n.Config[k] = v
+			// A file edited by hand may refer to a secret of the server where
+			// the store still has the value from before.
+			if _, ref := registry.SecretRef(n.Config[k]); !ref {
+				n.Config[k] = v
+			}
 		}
 	}
 }

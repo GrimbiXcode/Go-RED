@@ -196,6 +196,8 @@ export const fetchSchedule = (config: Record<string, string>): Promise<ScheduleR
 /** Nodes of every flow and subflow that match a query (docs/PROTOCOL.md, "Search"). */
 export const searchNodes = (query: string): Promise<SearchResponse> => apiRequest<SearchResponse>('GET', `/search?q=${encodeURIComponent(query)}`);
 
+/** Names of the server's secrets that credential fields may refer to. */
+export const fetchSecretNames = (): Promise<string[]> => apiRequest<string[]>('GET', '/secrets');
 export const fetchConfigNodes = (): Promise<ConfigNode[]> => apiRequest<ConfigNode[]>('GET', '/config-nodes');
 
 /** Makes a config node of a flow belong to all flows, or a shared one to this flow; ApiError 409 when other flows use it. */

@@ -125,6 +125,26 @@ func (s *server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	for _, st := range stats {
 		fmt.Fprintf(&b, "gored_node_dropped_total{flow=%s,node=%s,type=%s} %d\n", quoteLabel(st.FlowID), quoteLabel(st.NodeID), quoteLabel(st.NodeType), st.Dropped)
 	}
+	header("gored_node_duration_seconds", "How long a node took for a message, waiting included, per node of every running flow since its deploy.", "histogram")
+	for _, st := range stats {
+		labels := fmt.Sprintf("flow=%s,node=%s,type=%s", quoteLabel(st.FlowID), quoteLabel(st.NodeID), quoteLabel(st.NodeType))
+		var total uint64
+		for _, n := range st.Runtime.Counts {
+			total += n
+		}
+		if total == 0 {
+			continue // every node is many series; most config nodes never have a message
+		}
+		var upTo uint64
+		for i, bound := range engine.RuntimeBounds {
+			upTo += st.Runtime.Counts[i]
+			fmt.Fprintf(&b, "gored_node_duration_seconds_bucket{%s,le=\"%g\"} %d\n", labels, bound.Seconds(), upTo)
+		}
+		fmt.Fprintf(&b, "gored_node_duration_seconds_bucket{%s,le=\"+Inf\"} %d\n", labels, total)
+		fmt.Fprintf(&b, "gored_node_duration_seconds_sum{%s} %g\n", labels, st.Runtime.Sum.Seconds())
+		fmt.Fprintf(&b, "gored_node_duration_seconds_count{%s} %d\n", labels, total)
+	}
+
 	header("gored_flow_queued_messages", "Messages waiting in every running flow.", "gauge")
 	queued := s.engine.QueuedMessages()
 	for _, id := range slices.Sorted(maps.Keys(queued)) {

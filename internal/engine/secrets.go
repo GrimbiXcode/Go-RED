@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
@@ -24,6 +25,10 @@ import (
 // Subflow definitions get the same treatment (subflows.go): GetSubflow and
 // GetAllSubflows mask, UpdateSubflow restores placeholders, CreateSubflow
 // drops them and SubflowsUsedBy (exports) strips secrets.
+//
+// A reference to a secret of the server, ${secret:name} (registry.SecretRef),
+// is none itself: it is shown, exported and kept in the flow, and becomes the
+// value when a node starts (withSecrets).
 //
 // Persisting them encrypted is the flow store's job (internal/state).
 
@@ -54,6 +59,34 @@ func (e *FlowEngine) nodeSecrets(nodes map[string]*Node) map[string]map[string]a
 	return out
 }
 
+// withSecrets returns config with the secrets of the server that credential
+// properties refer to. config itself does not change.
+func (e *FlowEngine) withSecrets(nodeType string, config map[string]any) (map[string]any, error) {
+	out, copied := config, false
+	for _, field := range e.secretFields(nodeType) {
+		name, ok := registry.SecretRef(config[field])
+		if !ok {
+			continue
+		}
+		value, err := hostguard.Secret(name)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", field, err)
+		}
+		if !copied {
+			out, copied = maps.Clone(config), true
+		}
+		out[field] = value
+	}
+	return out, nil
+}
+
+// isHidden reports whether a value of a credential property is a secret,
+// not empty and not a reference to one.
+func isHidden(v any) bool {
+	_, ref := registry.SecretRef(v)
+	return isSet(v) && !ref
+}
+
 // isSet reports whether a secret value counts as present.
 func isSet(v any) bool {
 	return v != nil && fmt.Sprint(v) != ""
@@ -67,7 +100,7 @@ func (e *FlowEngine) maskSecrets(f *Flow) { e.maskNodes(f.Nodes) }
 func (e *FlowEngine) maskNodes(nodes map[string]*Node) {
 	for _, n := range nodes {
 		for _, field := range e.secretFields(n.Type) {
-			if v, ok := n.Config[field]; ok && isSet(v) {
+			if isHidden(n.Config[field]) {
 				n.Config[field] = registry.SecretPlaceholder
 			}
 		}
@@ -141,7 +174,9 @@ func (e *FlowEngine) stripSecrets(f *Flow) { e.stripNodes(f.Nodes) }
 func (e *FlowEngine) stripNodes(nodes map[string]*Node) {
 	for _, n := range nodes {
 		for _, field := range e.secretFields(n.Type) {
-			delete(n.Config, field)
+			if _, ref := registry.SecretRef(n.Config[field]); !ref {
+				delete(n.Config, field)
+			}
 		}
 	}
 }

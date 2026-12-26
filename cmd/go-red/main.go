@@ -394,7 +394,7 @@ func releaseToFlows(config Config) error {
 		return err
 	}
 	slog.Info("released to flows", "files", policy.Files, "env", policy.Env, "commands", policy.Commands,
-		"network", policy.Network, "deniedNetwork", policy.DenyNetwork, "deniedNodes", config.Flows.DenyNodes)
+		"network", policy.Network, "deniedNetwork", policy.DenyNetwork, "deniedNodes", config.Flows.DenyNodes, "secrets", policy.Secrets)
 	return nil
 }
 
@@ -605,6 +605,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	handle("DELETE /api/subflows/{id}", s.handleDeleteSubflow)
 	handle("GET /api/links", s.handleGetLinks)
 	handle("GET /api/search", s.handleSearch)
+	handle("GET /api/secrets", s.handleGetSecrets)
 	handle("GET /api/config-nodes", s.handleGetConfigNodes)
 	handle("GET /api/flows/{id}/deployed", s.handleGetDeployed)
 	handle("GET /api/flows/{id}/failed", s.handleListFailed)

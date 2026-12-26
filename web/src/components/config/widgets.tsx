@@ -7,7 +7,7 @@ import { TypedInputWidget } from './TypedInputWidget';
 import { ListWidget } from './ListWidget';
 import { fieldClass, smallButtonClass, type WidgetProps } from './types';
 import { formatWeekdays, parseWeekdays } from '../../lib/weekdays';
-import { fetchDashboards, fetchLinkTargets, fetchPoints } from '../../utils/api';
+import { fetchDashboards, fetchLinkTargets, fetchPoints, fetchSecretNames } from '../../utils/api';
 import { useFlowStore } from '../../store/flowStore';
 import { notify } from '../../store/notificationStore';
 import { useSharedStore } from '../../store/sharedStore';
@@ -79,9 +79,40 @@ function SelectWidget({ id, property, value, onChange, error }: WidgetProps) {
 /** The server returns a stored secret as this marker and keeps the secret when it comes back unchanged. */
 export const SECRET_PLACEHOLDER = '__PWRD__';
 
+/** A secret of the server, by name: not secret itself, so the server returns it as it is. */
+const SECRET_REFERENCE = /^\$\{secret:([A-Za-z0-9][A-Za-z0-9._-]*)\}$/;
+
 function CredentialWidget({ id, property, value, onChange, error }: WidgetProps) {
   const { t } = useTranslation();
   const [show, setShow] = useState(false);
+  const [names, setNames] = useState<string[]>([]);
+  useEffect(() => {
+    let active = true;
+    fetchSecretNames()
+      .then((list) => active && setNames(list))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+  const reference = SECRET_REFERENCE.exec(typeof value === 'string' ? value : '')?.[1] ?? '';
+  const source = (names.length > 0 || reference !== '') && (
+    <select
+      id={reference ? id : undefined}
+      className={fieldClass(reference ? error : undefined)}
+      aria-label={reference ? undefined : t('widgets.secretSource')}
+      value={reference}
+      onChange={(event) => onChange(event.target.value ? `\${secret:${event.target.value}}` : '')}
+    >
+      <option value="">{t('widgets.secretTyped')}</option>
+      {reference !== '' && !names.includes(reference) && <option value={reference}>{t('widgets.secretMissing', { name: reference })}</option>}
+      {names.map((name) => (
+        <option key={name} value={name}>
+          {t('widgets.secretOfServer', { name })}
+        </option>
+      ))}
+    </select>
+  );
   // A stored secret is never sent to the editor: the field stays empty and
   // says so; typing replaces the secret, clearing the field removes it.
   const stored = value === SECRET_PLACEHOLDER;
@@ -112,12 +143,18 @@ function CredentialWidget({ id, property, value, onChange, error }: WidgetProps)
       autoComplete="off"
     />
   );
+  if (reference) {
+    return source;
+  }
   return (
-    <div className="flex gap-1">
-      {field}
-      <button type="button" className={smallButtonClass} onClick={() => setShow((s) => !s)} aria-label={show ? t('widgets.hide') : t('widgets.show')}>
-        {show ? '🙈' : '👁'}
-      </button>
+    <div className="space-y-1">
+      <div className="flex gap-1">
+        {field}
+        <button type="button" className={smallButtonClass} onClick={() => setShow((s) => !s)} aria-label={show ? t('widgets.hide') : t('widgets.show')}>
+          {show ? '🙈' : '👁'}
+        </button>
+      </div>
+      {source}
     </div>
   );
 }
