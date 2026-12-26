@@ -20,7 +20,7 @@ internal/nodes/*/      88 built-in nodes, one package each; base/ = shared helpe
                        httpserver/ = ports and access of HTTP endpoints
 internal/extension/    node types from other processes (JSON lines over stdin/stdout)
 extensions/            example extension and the host for Node-RED contrib nodes (JS)
-internal/hostguard/    what flows may use: files, variables and commands of the host, network targets (setting `flows`)
+internal/hostguard/    what flows may use: files, variables, commands and secret files of the host, network targets (setting `flows`)
 internal/nodered/      Node-RED flows.json import and export
 internal/state/        data directory layout, flow store (schemaVersion, backups, quarantine)
 internal/points/       data points: named values flows write and dashboards show

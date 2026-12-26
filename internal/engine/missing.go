@@ -58,5 +58,9 @@ func (e *FlowEngine) newNode(flowID string, spec *nodeSpec) (registry.Node, erro
 		slog.Warn("node type is blocked on this server, its messages are dropped", "flow", flowID, "node", spec.id, "type", spec.typ)
 		return &missingNode{typ: spec.typ, blocked: true}, nil
 	}
-	return e.registry.InitializeNode(spec.typ, spec.config)
+	config, err := e.withSecrets(spec.typ, spec.config)
+	if err != nil {
+		return nil, err
+	}
+	return e.registry.InitializeNode(spec.typ, config)
 }

@@ -48,9 +48,16 @@ func TestScrubSecretsCleansBackupsAndQuarantine(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(dir, "quarantine/f5.20250101T000000Z.json"), `{"broken`)
 
+	// Where a secret is may stay.
+	const reference = "backups/f7.20250101T000000Z.json"
+	writeFile(t, filepath.Join(dir, reference), plaintextFile("f7", "b", "${secret:mqtt}"))
+
 	n, err := ScrubSecrets(data, creds, secretsOf)
 	require.NoError(t, err)
 	assert.Equal(t, 6, n)
+	kept, err := os.ReadFile(filepath.Join(dir, reference))
+	require.NoError(t, err)
+	assert.Contains(t, string(kept), "${secret:mqtt}")
 
 	_ = filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
 		require.NoError(t, err)

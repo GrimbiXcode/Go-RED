@@ -22,6 +22,7 @@ only in `_test.go` files).
 | `subflow.go` | `Subflow`, `Group`, `EnvVar`, `SubflowPort`, `SubflowTypePrefix`, `$in`/`$out` pseudo nodes, `SubflowID`, `NewSubflow`, `Validate`, `Clone`, `validateGroups` |
 | `scope.go` | scopes (event bus, flow context per instance `<flowID>/<instance>`, env chain, NR_* built-ins, error escalation), `plan`/`planner` with subflow expansion, `collectSubflowsLocked`, `contextIDs` |
 | `subflows.go` | subflow registry: `SetSubflowStore`, `GetSubflow`, `GetAllSubflows` (masked), `CreateSubflow`, `UpdateSubflow`, `DeleteSubflow`, `LoadAllSubflows`, `SubflowsUsedBy` (stripped), cycle check |
+| `histogram.go` | runtimes per node (`Runtimes` in `NodeStats`), measured from `execute` to `completion.finish` |
 | `events.go` | `Event` types, the event hub, debug log, node status, counters, `/metrics` helpers |
 | `mocks_test.go` | test helpers: `funcNode`, `passthrough`, `captureSinkNode`, `register`, `registerReal`, `newFlow`, `wire`, `runtimeOf` |
 | `runtime_test.go`, `dispatch_test.go`, `scheduler_test.go`, `eagerly_ready_test.go`, `engine_test.go`, `events_test.go`, `flow_test.go`, `order_test.go` | unit tests |
@@ -40,6 +41,10 @@ the redeploy: the old runtime is stopped first. `Flow.UpdatedAt` later than
 
 `GetFlow`/`GetAllFlows` return clones. `Deploy` and `AddFlow` take ownership
 of the pointer; callers must not mutate it afterwards.
+
+A credential property may refer to a file of the server (`${secret:name}`,
+`registry.SecretRef`, `hostguard.Secret`): that is not masked, and `withSecrets`
+puts the value in when the node is created.
 
 Secrets (properties with `registry.WidgetCredential`) stay in the
 definitions because deploy needs them, but `GetFlow`/`GetAllFlows` return

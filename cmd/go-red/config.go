@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -84,6 +85,8 @@ type Config struct {
 
 	// Flows is what flows may use of the server's computer.
 	Flows FlowsConfig `yaml:"flows"`
+	// settingFiles are the files that GORED_*_FILE variables named.
+	settingFiles []string
 	// HTTPNodes is what the server demands of the endpoints of flows.
 	HTTPNodes HTTPNodesConfig `yaml:"httpNodes"`
 
@@ -125,6 +128,9 @@ type FlowsConfig struct {
 	// what needs an entry of its own.
 	Network     []string `yaml:"network"`
 	DenyNetwork []string `yaml:"denyNetwork"`
+	// Secrets is a directory with one file per secret, such as /run/secrets.
+	// Credential fields of nodes may name them.
+	Secrets string `yaml:"secrets"`
 }
 
 // flowFilesDir is where flows keep their files unless flows.files says
@@ -134,7 +140,7 @@ func (c Config) flowFilesDir() string { return filepath.Join(c.DataDir, "files")
 // flowPolicy is the part of FlowsConfig that internal/hostguard enforces.
 func (c Config) flowPolicy() hostguard.Policy {
 	p := hostguard.Policy{Files: c.Flows.Files, Env: c.Flows.Env, Commands: c.Flows.Commands,
-		Network: c.Flows.Network, DenyNetwork: c.Flows.DenyNetwork}
+		Network: c.Flows.Network, DenyNetwork: c.Flows.DenyNetwork, Secrets: c.Flows.Secrets}
 	if p.Network == nil {
 		p.Network = []string{hostguard.Everything}
 	}
@@ -316,6 +322,7 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	listFlag(fs, &cfg.Flows.DenyNodes, "deny-nodes", "Comma-separated node types that must not run on this server, e.g. exec,tcp*")
 	listFlag(fs, &cfg.Flows.Network, "flow-network", "Comma-separated addresses flows may connect to, as address, range, name or *.name, each with an optional :port or :from-to, e.g. 10.20.0.0/16,broker.example.com:8883 (default: * for all but cloud metadata and this server)")
 	listFlag(fs, &cfg.Flows.DenyNetwork, "deny-network", "Comma-separated addresses flows may not connect to, written like -flow-network")
+	fs.StringVar(&cfg.Flows.Secrets, "flow-secrets", cfg.Flows.Secrets, "Directory with one file per secret, e.g. /run/secrets, that credential fields of nodes may name (default: none)")
 	secretFlag(fs, &cfg.CredentialSecret, "credential-secret", "Key that encrypts node credentials in credentials.json (prefer GORED_CREDENTIAL_SECRET or the config file; empty: a generated key kept in the data directory)")
 	contextStorage := fs.String("context-storage", formatContextStorage(cfg.ContextStorage), "Context stores as name=module pairs (memory, localfilesystem), e.g. default=memory,file=localfilesystem; default=<name> makes another store the default")
 	fs.DurationVar(&cfg.ContextFlushInterval, "context-flush-interval", cfg.ContextFlushInterval, "How often localfilesystem context stores write changes")
@@ -356,6 +363,7 @@ func (c Config) secretFiles() []string {
 	if c.File != "" {
 		files = append(files, c.File)
 	}
+	files = append(files, c.settingFiles...)
 	return files
 }
 
@@ -399,6 +407,10 @@ func loadConfigFile(path string, cfg *Config) error {
 	}
 	return nil
 }
+
+// secretVars may also come from a file, named by the variable with _FILE
+// at its end, as Docker and Kubernetes provide secrets.
+var secretVars = []string{"GORED_AUTH_TOKEN", "GORED_CREDENTIAL_SECRET", "GORED_OIDC_CLIENT_SECRET"}
 
 // applyEnv overrides cfg with every GORED_* variable that is set.
 func applyEnv(cfg *Config, getenv func(string) string) error {
@@ -477,6 +489,7 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 		{"GORED_DENY_NODES", setList(&cfg.Flows.DenyNodes)},
 		{"GORED_FLOW_NETWORK", setList(&cfg.Flows.Network)},
 		{"GORED_DENY_NETWORK", setList(&cfg.Flows.DenyNetwork)},
+		{"GORED_FLOW_SECRETS", setString(&cfg.Flows.Secrets)},
 		{"GORED_RATE_LIMIT", setInt(&cfg.RateLimit)},
 		{"GORED_BACKUP_KEEP", setInt(&cfg.BackupKeep)},
 		{"GORED_BACKUP_INTERVAL", setDuration(&cfg.BackupInterval)},
@@ -492,6 +505,19 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 	}
 	for _, v := range vars {
 		value := getenv(v.key)
+		if slices.Contains(secretVars, v.key) {
+			file := getenv(v.key + "_FILE")
+			switch {
+			case file != "" && value != "":
+				return fmt.Errorf("%s and %s_FILE are both set", v.key, v.key)
+			case file != "":
+				var err error
+				if value, err = hostguard.ReadSecretFile(file); err != nil {
+					return fmt.Errorf("%s_FILE: %w", v.key, err)
+				}
+				cfg.settingFiles = append(cfg.settingFiles, file)
+			}
+		}
 		if value == "" {
 			continue
 		}

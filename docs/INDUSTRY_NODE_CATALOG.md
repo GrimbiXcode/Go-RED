@@ -50,7 +50,7 @@ laufenden Server geprüft.
 | F2 ✔ | **Function-Node: korrekte Laufzeitumgebung** | Natives `Math`, `flow`, `global`, `context`, `env`, `node.*`, Timer, mehrere Ausgänge, `Buffer` wie in Node.js | Offen: `require` und eigene Bibliotheken | P1 | S |
 | F3 ✔ | **Zustellung ohne stillen Verlust** | Quellen warten, solange zu viele Nachrichten im Flow stehen, und geben das weiter (TCP liest nicht, MQTT ab QoS 1 bestätigt später, HTTP antwortet mit 503). Je Flow umstellbar auf Verwerfen. Jeder Verlust steht am Node, im Debug-Feed und in `/metrics`. 5000 Nachrichten in einem Schwung kommen alle an | Was einen Neustart überstehen muss, geht durch den `queue`-Node (Z1); alles andere, was beim Stopp wartet, geht (sichtbar) verloren | P0 | L |
 | F4 ✔ | **Reihenfolge** | Je Node wählbar: wie sie ankommen (Voreinstellung), streng nacheinander, nacheinander je `msg.topic`, gleichzeitig. Drei Hops mit 5000 Nachrichten ohne Vertauschung | Offen: nach einem Node, der auf Antworten wartet (`http request`), zählt die Reihenfolge der Antworten; wer es strenger braucht, stellt ihn um | P0 | L |
-| F5 ◐ | **Secrets-Speicher** | Verschlüsselte `credentials.json` getrennt vom Flow; Export und API ohne Werte, alte Backups bereinigt | Weitere Anbieter: Datei (Docker/K8s-Secret), später Vault | P1 | M |
+| F5 ✔ | **Secrets-Speicher** | Verschlüsselte `credentials.json` getrennt vom Flow; Export und API ohne Werte, alte Backups bereinigt; Secrets aus Dateien (Docker, Kubernetes) für Server und Nodes, im Flow steht nur der Name | Später: Vault, neue Werte ohne Deploy übernehmen | P1 | M |
 | F6 ✔ | **Grenzen für Flows** | Erledigt: Der Administrator gibt Verzeichnisse, Variablen und Befehle frei und sperrt Node-Typen; ab Werk nur `<dataDir>/files`. Auch die Netzwerkziele lassen sich begrenzen (H6). `GORED_*` und die Dateien mit Geheimnissen des Servers bleiben immer gesperrt | Offen: Grenzen je Flow statt je Instanz | P0 | M |
 | F7 ✔ | **Sicher ab Werk** | Erledigt: ohne Zugangsschutz nur auf diesem Computer erreichbar; im Netz gesperrt, bis der erste Benutzer mit einem Code aus dem Log angelegt ist; HTTPS am Editor-Port mit eigenem oder selbst erzeugtem Zertifikat | Offen: weitere Benutzer im Editor verwalten, Zertifikate automatisch holen (ACME) | P0 | M |
 | F8 ✔ | **Globale Config-Nodes** | Erledigt: Ein Config-Node gehört wahlweise einem Flow oder allen. Gemeinsame bestehen einmal (eine Verbindung, ein Port), zeigen ihre Verwendung und starten bei einer Änderung nur die Nodes neu, die sie benutzen. Der Import aus Node-RED legt Config-Nodes ohne Tab gemeinsam an | Offen: eine gemeinsame WebSocket-Verbindung wartet, solange einer ihrer Flows voll ist; eine gemeinsame SQLite-Datenbank ist eine einzige Verbindung, auch für Transaktionen | P0 | L |
@@ -271,7 +271,7 @@ Regelkreise und Sicherheitsfunktionen gehören in die Steuerung, nicht in Go-RED
 
 | ID | Was | Prio | Größe |
 |---|---|---|---|
-| B1 ◐ | Laufzeit je Node als Histogramm. Füllstand je Flow und Verluste je Node stehen in `/metrics` | P1 | S |
+| B1 ✔ | Erledigt: Laufzeit je Node als Histogramm, Füllstand je Flow und Verluste je Node in `/metrics` | P1 | S |
 | B2 | OpenTelemetry: Spur einer Nachricht durch den Flow, Übergabe an HTTP und MQTT | P2 | M |
 | B3 ✔ | Erledigt: `health`-Node, `/api/ready` und Metriken; ein Flow meldet sich selbst als gesund oder gestört | P1 | S |
 | B4 ✔ | Erledigt: `certificate check` meldet Zertifikate der `tls-config`-Nodes, des Servers und fremder Hosts, bevor sie ablaufen; dazu die Metrik | P1 | S |
@@ -298,7 +298,7 @@ schon genannt:
 |---|---|---|
 | **1 – Verlässlich** ✔ | F1, F3, F4, F6, F7 und das `join`-Zeitlimit sind erledigt | Hängender Code blockiert nichts dauerhaft; Lasttest ohne unbemerkten Verlust und in Reihenfolge; ohne Zugangsschutz ist der Server nur lokal erreichbar |
 | **2 – Absicherbar** ✔ | F8, H1–H3, H5, H6, H10 und D4 (TLS) sind erledigt | Die vier Endpunkte aus 3.2 laufen in einer Instanz; ein Flow kann die Mindestregel nicht umgehen |
-| **3 – Erste Industrieversion** | Erledigt: F2, F10, F11, Z1, Z2, Z3, Z5, Z7, G1, G5, D1, A1, A2, A4, A7, B3, B4, D2, D4, H4, H7. Offen: F15, Rest von F5, B1, dazu P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
+| **3 – Erste Industrieversion** | Erledigt: F2, F5, F10, F11, Z1, Z2, Z3, Z5, Z7, G1, G5, D1, A1, A2, A4, A7, B1, B3, B4, D2, D4, H4, H7. Offen: F15, dazu P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
 | **4 – Firmentauglich** | F13, F14, M1–M3, M10, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
 | **5 – Flotte** | M5–M7, M12, M13, übrige P2 | 50 Edge-Instanzen gestaffelt aktualisiert, eine absichtlich fehlerhafte Version rollt zurück |
 

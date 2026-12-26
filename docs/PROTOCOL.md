@@ -51,6 +51,7 @@ the server log).
 | `DELETE /api/subflows/{id}` | – | `{status: "deleted", subflowId}` | `409` while a flow or another subflow places it |
 | `GET /api/links` | – | `LinkTarget[]` (`flowId`, `flowName`, `nodeId`, `name?`) | the `link in` nodes at the top level of every flow (deployed or not), sorted by flow and node name; the editor's link pickers offer those of other flows as `flowId:nodeId` |
 | `GET /api/search?q=` | – | `SearchResponse` | nodes of every flow and subflow that match, see [Search](#search); at most 200 hits, `more` says that there are others |
+| `GET /api/secrets` | – | `string[]` | names of the secrets in `flows.secrets` that credential properties may refer to, never the values; empty if there are none |
 | `GET /api/config-nodes` | – | `ConfigNode[]` | the config nodes (category `config`) of every flow and subflow and the shared ones, with the IDs of the nodes that use them (`usedBy`); see [Shared config nodes](#shared-config-nodes) for `usedIn` and `changed`. `status` is what a running node shows, e.g. how long the certificates of a `tls-config` are valid; nodes in subflows have none |
 | `POST /api/flows/{id}/nodes/{node}/shared` | – | `MoveConfigNodeResponse {flow, shared}` | makes a config node of the flow a shared one, see [Shared config nodes](#shared-config-nodes); `422` for a node of another kind, `409` if a different shared node has its ID |
 | `DELETE /api/flows/{id}/nodes/{node}/shared` | – | `MoveConfigNodeResponse {flow, shared}` | gives a shared config node to this flow alone; `409` while anything else uses it |
@@ -803,12 +804,21 @@ file (`-config go-red.yaml` or `GORED_CONFIG`; keys `port`, `host`, `noAuth`, `t
 `GORED_TLS_KEY`, `GORED_TLS_SELF_SIGNED`, `GORED_DATA_DIR`, `GORED_WEB_DIR`, `GORED_MAX_INFLIGHT`,
 `GORED_MAX_MESSAGES`, `GORED_LOG_LEVEL`,
 `GORED_AUTH_TOKEN`, `GORED_ALLOWED_ORIGINS`, `GORED_RATE_LIMIT`,
-`GORED_FLOW_FILES`, `GORED_FLOW_ENV`, `GORED_FLOW_COMMANDS`, `GORED_DENY_NODES`,
+`GORED_FLOW_FILES`, `GORED_FLOW_ENV`, `GORED_FLOW_COMMANDS`, `GORED_DENY_NODES`, `GORED_FLOW_SECRETS`,
 `GORED_FLOW_NETWORK`, `GORED_DENY_NETWORK`,
 `GORED_BACKUP_KEEP`, `GORED_BACKUP_INTERVAL`, `GORED_CREDENTIAL_SECRET`,
 `GORED_CONTEXT_STORAGE`,
 `GORED_CONTEXT_FLUSH_INTERVAL`) and the flags of the same
 names (`go-red -help`).
+
+`GORED_AUTH_TOKEN`, `GORED_CREDENTIAL_SECRET` and `GORED_OIDC_CLIENT_SECRET` may
+come from a file instead, named by the variable with `_FILE` at its end.
+
+A credential property whose whole value is `${secret:<name>}` refers to the
+file `<name>` in the directory `flows.secrets`. The reference is no secret: the
+API returns it, and it is in flow files, exports and the Git repository. The
+engine puts the content in when the node starts; a name that does not exist
+fails the deploy. In other properties the text has no meaning.
 
 Node secrets are kept in `<dataDir>/credentials.json` (mode 0600):
 `{version: 1, cipher: "aes-256-gcm", data}` where `data` is the base64 of a

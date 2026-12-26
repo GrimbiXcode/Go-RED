@@ -118,6 +118,27 @@ func brokerFlow(password any) *engine.Flow {
 	return f
 }
 
+// A reference is no secret: it is in the flow file, and wins over a value
+// from before.
+func TestCredentialFlowStoreKeepsReferences(t *testing.T) {
+	const ref = "${secret:mqtt}"
+	dir := t.TempDir()
+	s := newCredFlowStore(t, dir)
+	require.NoError(t, s.SaveFlow(brokerFlow("hunter2")))
+	require.NoError(t, s.SaveFlow(brokerFlow(ref)))
+	assert.Empty(t, s.Credentials().Flow("f1"))
+	files, _ := filepath.Glob(filepath.Join(dir, "*", "f1.json"))
+	require.Len(t, files, 1)
+	raw, err := os.ReadFile(files[0])
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), ref)
+
+	require.NoError(t, s.Credentials().SetFlow("f1", map[string]map[string]any{"b": {"password": "old"}}))
+	loaded, err := s.LoadFlow("f1")
+	require.NoError(t, err)
+	assert.Equal(t, ref, loaded.Nodes["b"].Config["password"])
+}
+
 func TestCredentialFlowStoreKeepsSecretsOutOfFlowFiles(t *testing.T) {
 	dir := t.TempDir()
 	s := newCredFlowStore(t, dir)
