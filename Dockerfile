@@ -18,7 +18,9 @@ RUN go mod download
 COPY . .
 COPY --from=web /src/internal/webui/dist ./internal/webui/dist
 ARG VERSION=dev
-RUN go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/go-red ./cmd/go-red
+# Build tags, e.g. TAGS=core or TAGS=core,with_modbus (internal/packs).
+ARG TAGS=
+RUN go build -trimpath -tags "${TAGS}" -ldflags "-s -w -X main.version=${VERSION}" -o /out/go-red ./cmd/go-red
 
 # --- Runtime ------------------------------------------------------------
 FROM alpine:3.20

@@ -30,7 +30,7 @@ the server log).
 |---|---|---|---|
 | `GET /api/health` | – | `{status, version, flows, deployed, uptimeSeconds}` | liveness; always public |
 | `GET /api/ready` | – | `{status, failedFlows?, health?}` | readiness; always public. `200` `ready`, or `503` `not ready` while a flow whose deploy failed is not running or a critical `health` node has a fault. `failedFlows` (IDs) and `health` (`flow`, `node`, `name`, `healthy`, `critical`, `faults` with `topic`, `text`, `since`) only for logins that may read flows. A single node that could not start does not count |
-| `GET /api/version` | – | `{version, goVersion, os, arch}` | always public |
+| `GET /api/version` | – | `{version, goVersion, os, arch, variant, packs}` | always public. `variant` is `industrial` (every node), `core` or `custom`, `packs` what was built in of `influx`, `modbus`, `serial`, `sql` (`docs/CONFIGURATION.md`) |
 | `GET /metrics` | – | Prometheus text format | see *Operations*; guarded by the token like the API |
 | `GET /api/flows` | – | `FlowSummary[]` | every known flow, running or not |
 | `POST /api/flows` | `FlowCreateRequest {id?, name, description?}` | `201 Flow` | `id` is optional; it must be a safe file name |
@@ -775,7 +775,7 @@ over the limit the answer is `429` with `Retry-After: 1`.
 
 | Series | Labels | Meaning |
 |---|---|---|
-| `gored_build_info` | `version`, `go` | always 1 |
+| `gored_build_info` | `version`, `go`, `variant` | always 1 |
 | `gored_uptime_seconds` | – | seconds since start |
 | `gored_flows` | `status` (`running`, `draft`, `error`) | known flows by status |
 | `gored_node_messages_total` | `flow`, `node`, `type` | messages a node handled since its flow was deployed |

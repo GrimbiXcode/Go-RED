@@ -32,9 +32,15 @@ DATA_DIR?=data
 VERSION?=$(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS=-ldflags "-X main.version=$(VERSION)"
 
+# Build tags, e.g. `make build TAGS=core` or TAGS=core,with_modbus (internal/packs)
+TAGS?=
+
 # Minimum tool versions (Go follows go.mod, Node follows CI)
 GO_MIN_MINOR=$(shell sed -n 's/^go 1\.\([0-9]*\).*/\1/p' go.mod)
 NODE_MIN_MAJOR=22
+
+# What the build without packs is tested with
+CORE_TESTS=./cmd/... ./internal/packs ./internal/nodes ./internal/nodered
 
 # Hot reload for the backend. Looked up in Go's bin directory only: a bare
 # `air` on PATH may be something else entirely (JetBrains ships an `air` too).
@@ -95,7 +101,7 @@ all: build-all
 build: go.mod ## Build the binary with whatever editor build is present (fast, Go only)
 	@echo "Building Go—RED..."
 	@mkdir -p $(BIN_DIR)
-	$(GOBUILD) -o $(BIN_DIR)/$(BINARY_NAME) $(LDFLAGS) ./$(CMD_DIR)
+	$(GOBUILD) -tags "$(TAGS)" -o $(BIN_DIR)/$(BINARY_NAME) $(LDFLAGS) ./$(CMD_DIR)
 	@echo "Build complete: $(BIN_DIR)/$(BINARY_NAME)"
 
 build-web: $(WEB_DIST) ## Build the editor into internal/webui/dist, where the Go binary embeds it
@@ -118,7 +124,7 @@ $(WEB_DIST): $(WEB_DEPS) $(WEB_SOURCES)
 $(BIN_DIR)/$(BINARY_NAME): $(WEB_DIST) $(GO_SOURCES)
 	@echo "Building Go—RED..."
 	@mkdir -p $(BIN_DIR)
-	$(GOBUILD) -o $@ $(LDFLAGS) ./$(CMD_DIR)
+	$(GOBUILD) -tags "$(TAGS)" -o $@ $(LDFLAGS) ./$(CMD_DIR)
 	@echo "Build complete: $@"
 
 ##@ Run
@@ -146,6 +152,7 @@ run-frontend: $(WEB_DEPS) ## Run only the editor's dev server
 test: go.mod ## Run Go tests with the race detector
 	@echo "Running Go backend tests..."
 	$(GOTEST) -race ./...
+	$(GOTEST) -tags core $(CORE_TESTS)
 
 test-frontend: $(WEB_DEPS) ## Run the editor's unit tests once
 	@echo "Running frontend tests..."
@@ -157,10 +164,11 @@ e2e: $(WEB_DEPS) ## Run the Playwright end-to-end tests against the real server
 	cd $(WEB_DIR) && npm run e2e:full
 
 # Static checks for the Go side (what CI runs).
-lint: go.mod ## gofmt + go vet
+lint: go.mod ## gofmt + go vet, for both variants
 	@echo "Checking gofmt..."
 	@UNFORMATTED=$$(gofmt -l .); if [ -n "$$UNFORMATTED" ]; then echo "$$UNFORMATTED"; exit 1; fi
 	$(GOCMD) vet ./...
+	$(GOCMD) vet -tags core ./...
 
 check: lint test check-types $(WEB_DEPS) ## Everything CI checks, locally: Go and web
 	cd $(WEB_DIR) && npm run typecheck && npm run lint && npx vitest run && npm run build
@@ -199,7 +207,7 @@ clean-all: clean ## Also remove the editor's node_modules
 
 docker-build: ## Build the Docker image
 	@echo "Building Docker image..."
-	docker build -t ghcr.io/grimbixcode/go-red:latest -t ghcr.io/grimbixcode/go-red:$(VERSION) .
+	docker build --build-arg TAGS="$(TAGS)" -t ghcr.io/grimbixcode/go-red:latest -t ghcr.io/grimbixcode/go-red:$(VERSION) .
 
 docker-run: ## Run the Docker image on http://localhost:8080
 	@echo "Running Docker container... the first start prints a setup code (setupCode=...) that the editor asks for"

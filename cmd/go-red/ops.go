@@ -15,6 +15,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/queuenode"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
+	"github.com/GrimbiXcode/Go-RED/internal/packs"
 )
 
 // handleVersion answers GET /api/version.
@@ -24,6 +25,8 @@ func (s *server) handleVersion(w http.ResponseWriter, r *http.Request) {
 		"goVersion": runtime.Version(),
 		"os":        runtime.GOOS,
 		"arch":      runtime.GOARCH,
+		"variant":   packs.Variant(),
+		"packs":     packs.Included(),
 	})
 }
 
@@ -86,7 +89,7 @@ func (s *server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 
 	header("gored_build_info", "Build information of the running server.", "gauge")
-	fmt.Fprintf(&b, "gored_build_info{version=%s,go=%s} 1\n", quoteLabel(version), quoteLabel(runtime.Version()))
+	fmt.Fprintf(&b, "gored_build_info{version=%s,go=%s,variant=%s} 1\n", quoteLabel(version), quoteLabel(runtime.Version()), quoteLabel(packs.Variant()))
 
 	header("gored_uptime_seconds", "Seconds since the server started.", "gauge")
 	fmt.Fprintf(&b, "gored_uptime_seconds %d\n", int(time.Since(s.startedAt).Seconds()))

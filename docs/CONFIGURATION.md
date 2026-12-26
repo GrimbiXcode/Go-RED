@@ -184,6 +184,29 @@ the directories and variables they use, or set `files: ["*"]` and
 server's working directory. `GORED_ENABLE_EXEC=1` still releases every
 command, unless there is a list.
 
+## Variants
+
+There are two builds of every release. They read the same data directory and
+the same configuration.
+
+| Variant | Download, image | Nodes |
+|---|---|---|
+| `industrial` | `go-red_…`, `ghcr.io/grimbixcode/go-red:latest` | all |
+| `core` | `go-red-core_…`, `ghcr.io/grimbixcode/go-red:core` | without SQL servers (SQLite stays), InfluxDB, Modbus and serial ports |
+
+`core` has less third-party code to keep track of and a shorter palette. It is
+only about a tenth smaller. If in doubt, take the full one.
+
+From source you choose the packs yourself: `make build TAGS=core`, or
+`make build TAGS=core,with_modbus` for `core` plus one pack (`with_influx`,
+`with_modbus`, `with_serial`, `with_sql`). The same goes for
+`docker build --build-arg TAGS=core .`. `go-red -version` and `GET /api/version`
+say what you have.
+
+A flow with nodes that the build lacks still runs: these nodes drop their
+messages and show *not in this build*. Their settings and passwords are kept
+for the other variant.
+
 ## Secrets from files
 
 Docker and Kubernetes hand secrets to a container as files. Both the server

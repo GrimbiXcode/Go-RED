@@ -18,6 +18,7 @@ internal/engine/       flows, per-flow dispatch, runtime events, benchmarks
 internal/registry/     node types, schema v2, NodeRuntime, context stores
 internal/nodes/*/      88 built-in nodes, one package each; base/ = shared helpers,
                        httpserver/ = ports and access of HTTP endpoints
+internal/packs/        which nodes are in the build: everything, or with the build tag `core` without SQL, InfluxDB, Modbus, serial
 internal/extension/    node types from other processes (JSON lines over stdin/stdout)
 extensions/            example extension and the host for Node-RED contrib nodes (JS)
 internal/hostguard/    what flows may use: files, variables, commands and secret files of the host, network targets (setting `flows`)
@@ -50,7 +51,7 @@ docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, pl
 | Task | Command |
 |---|---|
 | Everything CI checks | `make check` (gofmt, vet, race tests, generated types, web typecheck/lint/tests/build) |
-| Go tests | `go test -race ./...` |
+| Go tests | `go test -race ./...`; the variant without packs: `go test -tags core ./cmd/... ./internal/packs ./internal/nodes ./internal/nodered` |
 | SQL nodes on real databases | `GORED_TEST_POSTGRES=host:port GORED_TEST_MYSQL=host:port go test ./internal/nodes/sql...` (user, database `gored`, password `secret`; tables `gored_*` are dropped; CI does it. `GORED_TEST_SQLSERVER` does the same for SQL Server, not in CI) |
 | InfluxDB nodes on real databases | `GORED_TEST_INFLUX1=host:port GORED_TEST_INFLUX2=host:port GORED_TEST_INFLUX2_TOKEN=… go test ./internal/nodes/influxquery` (organization, database and user `gored`, password `secret`; CI does it. `GORED_TEST_INFLUX3` and its token do the same for InfluxDB 3, not in CI) |
 | Benchmarks | `go test ./internal/engine -run '^$' -bench . -benchtime 20000x` (numbers in `docs/PERFORMANCE.md`) |

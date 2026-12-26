@@ -21,17 +21,40 @@ builds:
     goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
     flags: [-trimpath]
-    ldflags:
+    ldflags: &ldflags
       - -s -w -X main.version={{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+  # The small variant, without the packs of internal/packs.
+  - id: go-red-core
+    main: ./cmd/go-red
+    binary: go-red
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath, -tags=core]
+    ldflags: *ldflags
     mod_timestamp: "{{ .CommitTimestamp }}"
 
 archives:
   - id: default
+    ids: [go-red]
     formats: [tar.gz]
     format_overrides:
       - goos: windows
         formats: [zip]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+      - docs/PROTOCOL.md
+  - id: core
+    ids: [go-red-core]
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "{{ .ProjectName }}-core_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     files:
       - LICENSE
       - README.md
@@ -68,6 +91,7 @@ changelog:
 # Dockerfile.goreleaser copies from.
 dockers_v2:
   - id: go-red
+    ids: [go-red]
     dockerfile: Dockerfile.goreleaser
     images:
       - ghcr.io/grimbixcode/go-red
@@ -83,6 +107,23 @@ dockers_v2:
       org.opencontainers.image.revision: "{{ .FullCommit }}"
       org.opencontainers.image.source: https://github.com/GrimbiXcode/Go-RED
       org.opencontainers.image.licenses: MIT
+  - id: go-red-core
+    ids: [go-red-core]
+    dockerfile: Dockerfile.goreleaser
+    images:
+      - ghcr.io/grimbixcode/go-red
+    tags:
+      - "{{ .Version }}-core"
+      - core
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    labels:
+      org.opencontainers.image.title: "{{ .ProjectName }} core"
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.source: https://github.com/GrimbiXcode/Go-RED
+      org.opencontainers.image.licenses: MIT
 
 release:
   github:
@@ -92,3 +133,4 @@ release:
   footer: |
     Binaries embed the editor; run `./go-red` and open http://localhost:8080.
     Docker: `docker run -p 8080:8080 -v go-red-data:/app/data ghcr.io/grimbixcode/go-red:{{ .Version }}`, then create your user with the setup code from the log.
+    `go-red-core` and the image tag `{{ .Version }}-core` lack the nodes for SQL servers, InfluxDB, Modbus and serial ports.

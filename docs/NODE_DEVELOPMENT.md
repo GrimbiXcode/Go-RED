@@ -213,8 +213,10 @@ func init() {
 }
 ```
 
-Blank-import the package in `cmd/go-red/main.go` and in
-`internal/nodes/schema_test.go`, otherwise it is neither served nor checked.
+Blank-import the package in `internal/packs/core.go`; a test fails if you forget
+it. Nodes that bring a driver or a protocol of their own go into a pack that
+the variant `core` leaves out: a file such as `internal/packs/modbus.go`, and
+an entry with the types and their secret properties in `packs.go`.
 
 ### Configuration schema
 

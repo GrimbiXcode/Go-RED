@@ -41,8 +41,9 @@ Package names differ from the registered type where the type is a Go keyword
 (`switch`, `range`) or would shadow an import (`exec`, `json`, `yaml`, `csv`, `xml`,
 `html`, `sort`); `NodeMetadata.Type` and the factory key stay the Node-RED name.
 
-A new node must be blank-imported in `cmd/go-red/main.go` and in `schema_test.go`,
-otherwise it is neither served nor checked.
+A new node must be blank-imported in `internal/packs` (`core.go`, or the file of a
+pack that the build tag `core` leaves out; then also in the table in `packs.go`).
+`packs_test.go` fails if it is in none.
 
 ## Registration and the node contract
 
