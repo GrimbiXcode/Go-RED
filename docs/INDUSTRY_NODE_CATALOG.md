@@ -204,7 +204,7 @@ gleichzeitig aktive Instanzen nicht sicher ausschließen; das gehört in die Dok
 | ID | Node | Zweck | Prio | Größe | Braucht |
 |---|---|---|---|---|---|
 | Z1 ✔ | `queue` | Erledigt: Pufferung auf Platte (SQLite), übersteht Neustart, Absturz und Stromausfall; bestätigt durch den nächsten oder einen gewählten Node, sonst Wiederholung mit wachsender Pause; Grenzen für Anzahl, Größe, Alter und Versuche mit eigenem Ausgang; Füllstand in `/metrics`. Zustellung mindestens einmal | P1 | M | F3, F4 |
-| Z2 ✔ | Puffer an Ausgängen | Erledigt: dieselbe Queue als Schalter in `mqtt out`, `http request`, `sql query`, `sql insert` und `influxdb write`; hält die Reihenfolge, gibt fehlerhafte Nachrichten sofort auf und wartet bei allen anderen Fehlern | P1 | M | Z1 |
+| Z2 ✔ | Puffer an Ausgängen | Erledigt: dieselbe Queue als Schalter in `mqtt out`, `http request`, `sql query`, `sql insert`, `influxdb write` und `notify` (an einen Kanal); hält die Reihenfolge, gibt fehlerhafte Nachrichten sofort auf und wartet bei allen anderen Fehlern | P1 | M | Z1 |
 | Z3 ✔ | `retry` | Erledigt: Wiederholung mit wachsender Pause und Obergrenze, jede Nachricht für sich, bestätigt durch den nächsten oder einen gewählten Node; danach Fehlerausgang, `catch` oder Fehlerablage | P1 | S | F10 |
 | Z4 | `circuit breaker` | Defektes Ziel schonen und nach Pause testen | P2 | S | – |
 | Z5 ✔ | `watchdog` | Erledigt: meldet je Topic, wenn Nachrichten ausbleiben oder ein Wert sich nicht mehr ändert, und wenn sie wieder kommen; Liste erwarteter Topics, Wiederholung | P1 | S | – |
@@ -250,7 +250,7 @@ bis es jemand ausdrücklich freigibt, und wird im Audit-Log festgehalten.
 | ID | Node | Zweck | Prio | Größe | Braucht |
 |---|---|---|---|---|---|
 | A1 ✔ | `alarm` | Erledigt: Grenzwerte mit Hysterese und Verzögerung oder wahr/falsch, ein Alarm je Topic, Quittieren am Dashboard oder per Nachricht, Zurückstellen mit Frist, Text für E-Mail. Offen: Überwachung, ob überhaupt Werte kommen; Liste und Verlauf der Alarme | P1 | M | F9 |
-| A2 ◐ | `notify` | Vorhanden: Hinweise und Rückfragen auf den Dashboards, E-Mail. Offen: Teams, Slack, Webhook; Eskalation nach Zeit und Bereitschaft | P1 | M | A1 |
+| A2 ✔ | `notify`, `escalate` | Erledigt: Hinweise und Rückfragen auf den Dashboards, E-Mail; Teams, Slack und Webhook über einen gemeinsamen Kanal (`notify-channel`), mit Puffer; `escalate` gibt Alarme Stufe für Stufe weiter, bis jemand quittiert; `on-call` sagt, wer Bereitschaft hat (im Wechsel oder nach Plan, mit Ausnahmen). Offen: SMS und Anruf als eigener Kanal, Quittieren direkt im Chat | P1 | M | A1 |
 | A3 ◐ | `scheduler` | Vorhanden: Cron im `inject`. Offen: Zeitzone je Plan, Feiertage, Schichtplan | P2 | S | – |
 | A4 ✔ | `aggregate` | Erledigt: Mittel, Min, Max, Summe, Anzahl, Median, Perzentil, Standardabweichung über Zeitfenster nach der Uhr (mit Messzeit, auch nach einem Ausfall), Zählfenster oder gleitend. Offen: zeitgewichtetes Mittel, Fenster über einen Tag | P1 | S | F4 |
 | A5 | `state machine` | Zustände und Übergänge als Konfiguration, mit Dauer je Zustand | P2 | M | F9 |
@@ -298,7 +298,7 @@ schon genannt:
 |---|---|---|
 | **1 – Verlässlich** ✔ | F1, F3, F4, F6, F7 und das `join`-Zeitlimit sind erledigt | Hängender Code blockiert nichts dauerhaft; Lasttest ohne unbemerkten Verlust und in Reihenfolge; ohne Zugangsschutz ist der Server nur lokal erreichbar |
 | **2 – Absicherbar** ✔ | F8, H1–H3, H5, H6, H10 und D4 (TLS) sind erledigt | Die vier Endpunkte aus 3.2 laufen in einer Instanz; ein Flow kann die Mindestregel nicht umgehen |
-| **3 – Erste Industrieversion** | Erledigt: F2, F10, F11, Z1, Z2, Z3, Z5, Z7, G1, G5, D1, A1, A4, A7, B3, B4, D2, D4, H4, H7. Offen: F15, Rest von F5, A2, B1, dazu P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
+| **3 – Erste Industrieversion** | Erledigt: F2, F10, F11, Z1, Z2, Z3, Z5, Z7, G1, G5, D1, A1, A2, A4, A7, B3, B4, D2, D4, H4, H7. Offen: F15, Rest von F5, B1, dazu P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
 | **4 – Firmentauglich** | F13, F14, M1–M3, M10, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
 | **5 – Flotte** | M5–M7, M12, M13, übrige P2 | 50 Edge-Instanzen gestaffelt aktualisiert, eine absichtlich fehlerhafte Version rollt zurück |
 

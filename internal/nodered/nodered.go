@@ -61,6 +61,7 @@ const (
 var configTypes = map[string]bool{
 	"mqtt-broker": true, "tls-config": true, "websocket-listener": true, "websocket-client": true, "http proxy": true,
 	"sqlitedb": true, "serial-port": true, "http-listener": true, "http-auth": true, "http-login": true, "http-client": true,
+	"notify-channel": true, "on-call": true,
 }
 
 // unknownConfigKey marks, in the config of a node of an unknown type, that
@@ -348,9 +349,24 @@ func (im *importer) addConfig(cfg Raw, nodes map[string]*engine.Node) {
 // is the ID of a config node in the export counts.
 func (im *importer) unknownRefs(config map[string]interface{}, refs map[string]bool) {
 	for _, v := range config {
-		if id, ok := v.(string); ok && im.configs[id] != nil {
-			refs[id] = true
+		im.collectRefs(v, refs)
+	}
+}
+
+// collectRefs looks for the IDs of config nodes also in lists, such as the
+// steps of "escalate".
+func (im *importer) collectRefs(v interface{}, refs map[string]bool) {
+	switch v := v.(type) {
+	case string:
+		if im.configs[v] != nil {
+			refs[v] = true
 		}
+	case []interface{}:
+		for _, element := range v {
+			im.collectRefs(element, refs)
+		}
+	case map[string]interface{}:
+		im.unknownRefs(v, refs)
 	}
 }
 
@@ -444,7 +460,7 @@ func convertNode(raw Raw, w *warnings) *engine.Node {
 
 // builtinNames are types of Go-RED's own whose names packages for Node-RED
 // use for something else.
-var builtinNames = map[string]bool{"aggregate": true, "alarm": true, "counter": true, "health": true, "queue": true, "retry": true, "validate": true, "watchdog": true}
+var builtinNames = map[string]bool{"aggregate": true, "alarm": true, "counter": true, "escalate": true, "health": true, "queue": true, "retry": true, "validate": true, "watchdog": true}
 
 // foreign reports whether a node has settings but none that its type has
 // here.

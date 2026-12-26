@@ -23,7 +23,7 @@ flowchart LR
         WebUI["internal/webui<br/>embedded editor build"]
         Engine["internal/engine<br/>flows, dispatch, events"]
         Registry["internal/registry<br/>node types, schemas, NodeRuntime"]
-        Nodes["internal/nodes/*<br/>85 built-in nodes, shared base helpers"]
+        Nodes["internal/nodes/*<br/>88 built-in nodes, shared base helpers"]
         NodeRED["internal/nodered<br/>flows.json import/export"]
         State["internal/state<br/>flow files, backups, quarantine"]
     end
@@ -496,7 +496,11 @@ it carries an ID, and the page fetches the picture when it is ready for one.
 The `alarm` node posts notices with an `Acknowledge` callback; its state is
 in `internal/nodes/alarm/state.go`, free of clocks and messages, and is kept
 in the node's context. `counter` (`meter.go`) and `aggregate` (`series.go`)
-are built the same way.
+are built the same way. `escalate` has its rules in `due`, which only
+needs a time; `Start` sends what it returns and takes back what the stopping flow
+no longer took. A `notify-channel` node has one goroutine that sends for all
+`notify` nodes, so that messages keep their order and those that wait share a
+request.
 Custom tiles run in a sandboxed iframe (`web/src/dashboard/sandbox.ts`); the
 page passes them the points they list and takes nothing back but a height.
 
