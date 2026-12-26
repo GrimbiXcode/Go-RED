@@ -33,7 +33,7 @@ func start(t *testing.T, config map[string]interface{}, nodes map[string]registr
 	})
 	nodetest.Start(t, n, rt, outputFunc(func(_ int, msg registry.Msg) {
 		msgs <- msg
-		msg[KeyResponseHandle].(*ResponseHandle).Write(200, nil, []byte("ok"))
+		msg[KeyResponseHandle].(*ResponseHandle).Put(Reply{Status: 200, Body: []byte("ok")})
 	}))
 	select {
 	case s := <-statuses:

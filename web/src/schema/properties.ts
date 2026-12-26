@@ -153,15 +153,17 @@ export function withDefaults(schema: Schema | null | undefined, config: Record<s
   return next;
 }
 
-/** A property is shown unless its visibleWhen rule points at a value the config does not have. */
+/**
+ * A property is shown unless its visibleWhen rule points at a value the config does not have, or at a property that is
+ * hidden itself.
+ */
 export function isVisible(prop: Property, config: Record<string, unknown>, schema?: Schema | null): boolean {
   const rule = prop.visibleWhen;
   if (!rule) return true;
+  const other = schema?.properties?.[rule.property];
+  if (other && !isVisible(other, config, schema)) return false;
   let actual = config[rule.property];
-  if (actual === undefined) {
-    const other = schema?.properties?.[rule.property];
-    actual = other ? defaultOf(other) : undefined;
-  }
+  if (actual === undefined) actual = other ? defaultOf(other) : undefined;
   const text = actual === undefined || actual === null ? '' : String(actual);
   return rule.values.includes(text);
 }

@@ -94,6 +94,7 @@ describe('property resolution', () => {
         gap: prop({ type: 'number', visibleWhen: { property: 'mode', values: ['b'] } }),
         flag: prop({ type: 'boolean', default: false }),
         detail: prop({ visibleWhen: { property: 'flag', values: ['true'] } }),
+        gapUnit: prop({ visibleWhen: { property: 'gap', values: ['5'] } }),
       },
       required: [],
     };
@@ -101,6 +102,9 @@ describe('property resolution', () => {
     expect(isVisible(schema.properties.gap, { mode: 'b' }, schema)).toBe(true);
     expect(isVisible(schema.properties.detail, { flag: true }, schema)).toBe(true);
     expect(isVisible(schema.properties.detail, {}, schema)).toBe(false);
+    // What hangs on a hidden property is hidden, too.
+    expect(isVisible(schema.properties.gapUnit, { mode: 'b', gap: 5 }, schema)).toBe(true);
+    expect(isVisible(schema.properties.gapUnit, { gap: 5 }, schema)).toBe(false);
   });
 
   it('fills defaults, including typed input and list defaults', () => {

@@ -16,7 +16,7 @@ cmd/go-red/            server: main.go (wiring), config.go (flags/env/YAML),
 cmd/gentypes/          go generate: Go DTOs -> web/src/types/generated.ts
 internal/engine/       flows, per-flow dispatch, runtime events, benchmarks
 internal/registry/     node types, schema v2, NodeRuntime, context stores
-internal/nodes/*/      84 built-in nodes, one package each; base/ = shared helpers,
+internal/nodes/*/      85 built-in nodes, one package each; base/ = shared helpers,
                        httpserver/ = ports and access of HTTP endpoints
 internal/extension/    node types from other processes (JSON lines over stdin/stdout)
 extensions/            example extension and the host for Node-RED contrib nodes (JS)
@@ -32,7 +32,7 @@ internal/msgschema/    checking messages and JSON bodies against a JSON schema
 internal/frame/        named values from the bytes of a telegram and back, checksums; numbers of Modbus
 internal/modbus/       Modbus client (TCP, RTU) and the types of values; modbustest/ = a device for tests
 internal/sqldb/        SQL of PostgreSQL, MySQL, SQL Server and SQLite: parameters, values, inserting rows
-internal/influx/        InfluxDB 1, 2 and 3 over HTTP: lines to write, queries and their rows
+internal/influx/       InfluxDB 1, 2 and 3 over HTTP: lines to write, queries and their rows
 internal/notices/      notices and questions of flows, shown by the dashboards (memory only)
 internal/dashboard/    dashboards (sections of tiles), one JSON file each
 internal/history/      versions, branches and remote of the project in a Git repository (go-git)

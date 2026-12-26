@@ -850,7 +850,7 @@ the file and the secret for a Node-RED export.
 | `wires[i][j]` | a connection from output port `i` to the target's `input`; port `0` is `output`, a switch's and a function's ports are `"0"`, `"1"`, … |
 | `d: true` | `disabled: true` |
 | a node of a package whose type is also one of Go-RED's own (`counter`, `aggregate`, `alarm`, `queue`, `watchdog`, `health`, `retry`, `validate`) | becomes Go-RED's node; with a warning if it has none of its settings |
-| config nodes (`mqtt-broker`, `tls-config`, `websocket-listener`, `websocket-client`, `http proxy`, anything without `wires`) | without `z` a [shared config node](#shared-config-nodes); with the `z` of a tab or subflow a node of that flow or subflow, copied into others that reference it (`broker`, `server`, `tls`, `proxy`). The export writes `z` accordingly, and leaves it out for one that several tabs have a copy of. `global-config` (global environment variables) is not imported. `listener`, `auth`, `roles`, `subjectParam` and `schema` of `http in` and `websocket-listener` and the nodes they name are kept in both directions, as are the login profile, repeating and paging of `http request`, which has no login in Node-RED if it used a profile, and `clientCerts` of `tcp in`. **Node-RED ignores them: an endpoint exported to Node-RED is open there, and a `tcp in` accepts clients without a certificate** |
+| config nodes (`mqtt-broker`, `tls-config`, `websocket-listener`, `websocket-client`, `http proxy`, anything without `wires`) | without `z` a [shared config node](#shared-config-nodes); with the `z` of a tab or subflow a node of that flow or subflow, copied into others that reference it (`broker`, `server`, `tls`, `proxy`). The export writes `z` accordingly, and leaves it out for one that several tabs have a copy of. `global-config` (global environment variables) is not imported. `listener`, `auth`, `roles`, `subjectParam` and `schema` of `http in` and `websocket-listener` and the nodes they name are kept in both directions, as are the login profile, repeating and paging of `http request`, which has no login in Node-RED if it used a profile and no address if it used an `http-client`, what only Go-RED's `http response` can answer with, and `clientCerts` of `tcp in`. **Node-RED ignores them: an endpoint exported to Node-RED is open there, and a `tcp in` accepts clients without a certificate** |
 | `subflow` | a `Subflow` with a fresh id `sf-<uuid>` (`name`, `info` → description, `category`, `color`, `icon`, `env`, `outputLabels` → output labels); its nodes (`z` = the subflow id) become the subflow's nodes; `in[0].wires` become connections from `$in`, `out[k].wires` connections to `$out` port `k` (a wire from the subflow's own id is `$in` → `$out`). A second input and the status output are dropped with a warning |
 | `subflow:<id>` | an instance node of type `subflow:<new id>`; `env` → `config.env`; output ports `"0"`, `"1"`, … |
 | `group` | a `Group` of its tab or subflow (`nodes`, `style`, `env`, `x`, `y`, `w`, `h`); members on another tab are dropped with a warning |
@@ -1037,8 +1037,44 @@ Every other refusal gives no reason away; the server's log has it.
 The flow gets `msg.auth = {method, subject, scopes, claims?}` when the profile
 asked who is calling, `msg.req.ip`, and with `upload` the files as
 `msg.req.files` (`{fieldname, originalname, mimetype, size, buffer}`).
+`msg.req.cookies` has the cookies by name.
 `Authorization`, `Proxy-Authorization` and the profile's key header are taken
 out of `msg.req.headers`.
+
+### Answers
+
+`http response` answers with what `send` says:
+
+| `send` | Answer |
+|---|---|
+| `payload` (default) | `msg.payload`: text as `text/plain`, a buffer as it is, everything else as JSON |
+| `file` | the file named by `file` (a typed value, `msg.filename` by default), with ranges and `If-Modified-Since` when the status is 200. With `folder`, the name is a path below it: `..`, hidden names and `\` are answered with 404, a path that ends with `/` is its `index.html` |
+| `stream` | the payload of each message that carries the request, in the order they arrive; objects as one line of JSON each. The last one has `msg.complete`, or is the last of `msg.parts.count` |
+| `events` | server-sent events. A message with a request connects its client, and is an event itself only with `sendFirst`; a later one with the same request goes to that client alone; one without a request goes to all clients. `msg.event` is the name, `msg.eventId` the ID |
+
+- A file that does not exist is answered with 404 and no error (`msg.statusCode`
+  is then 404 in the message that goes on); one that `flows.files` does not
+  release with 500 and an error.
+- The status is `statusCode`, else `msg.statusCode`, else 200; anything but 200 to
+  599 is an error. `headers` win over `msg.headers`, these over what the node sets
+  itself. A list is a header that comes several times. `Content-Length`,
+  `Connection`, `Transfer-Encoding` and the like are left out: the server sets them.
+- `protection` is `standard` (`X-Content-Type-Options: nosniff`), `data` (also
+  `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and a
+  `Content-Security-Policy` under which nothing runs), `page` (not in frames of
+  other sites, `Referrer-Policy: same-origin`) or `off`.
+- `cookies` is a list of `{name, value, days, scripts}`, `msg.cookies` maps names to
+  a value, `null` (delete) or `{value, maxAge, expires, path, domain, httpOnly,
+  secure, sameSite}` with `maxAge` in ms, as in Node-RED. Without other settings a
+  cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` if the request came over TLS.
+- `saveAs` offers the answer as a download with that name.
+- The response timeout of `http in` is for the beginning of the answer and for each
+  pause in a `stream`. A stream that is too late, or whose flow stops, is broken
+  off, so that the client does not take it for complete. Event streams have no
+  such limit; they carry a comment every 20 s, and the credentials of the client
+  are checked every minute and when they expire, as for WebSockets.
+- A client gets 30 s for every 64 KB. With `events`, one that is more than 1 MiB
+  behind is disconnected.
 
 ### WebSocket endpoints
 
@@ -1137,6 +1173,17 @@ client credentials, Basic, Digest or a fixed token. A token is asked for once
 and used by all nodes until shortly before it ends; after a `401` one new token
 is tried. A redirect to another name, port or protocol (other than from `http`
 to `https`) never gets the login, and `hosts` of the profile limits it further.
+
+With `client`, the ID of an `http-client` node, `url` is a path below its `url`,
+and its `login`, `tls` and `proxy` count instead of those of the node; its
+`headers` are sent too, those of the node win. An address that leads out of the
+base address is an error of the message. All nodes with the same client share its
+connections and send at most `parallel` requests at a time (10; 0: any number).
+After `failures` failed requests in a row (5; 0: off), requests fail without being
+sent for `pauseMs` (30 s); then a single one tries, and its answer ends the pause or
+begins a new one. Failed is what got no answer in time or 502, 503 or 504; each try
+of `retries` counts. A request that was not sent is not repeated by `retries`, but
+by the buffer.
 
 `retries` (0 to 10) repeats a request that did not get through or was answered
 with 408, 429, 502, 503 or 504. `retryDelayMs` is the first wait; it doubles up
@@ -1253,7 +1300,7 @@ string → text), so older schemas keep working.
 | `items` | schema of one element of a `list` array |
 | `nodeTypes`, `multiple` | `nodeSelect` offers nodes of these types from the same flow; with `multiple` the value is an array of IDs |
 | `crossFlow` | `nodeSelect` also offers the `link in` nodes of other flows (`GET /api/links`), stored as `flowId:nodeId` |
-| `visibleWhen` | `{property, values}`: shown only while the other property's value, as a string, is one of `values` |
+| `visibleWhen` | `{property, values}`: shown only while the other property is shown and its value, as a string, is one of `values` |
 
 ### Typed values
 

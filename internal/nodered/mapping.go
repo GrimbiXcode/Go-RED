@@ -483,6 +483,10 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		if code := num(raw["statusCode"]); code > 0 {
 			c["statusCode"] = code
 		}
+		if headers, ok := raw["headers"].(map[string]interface{}); ok {
+			c["headers"] = headers
+		}
+		copyProperties(responseProperties, raw, c)
 	case "mqtt in":
 		c["broker"] = str(raw["broker"])
 		c["topic"] = str(raw["topic"])
@@ -906,6 +910,10 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 		}
 	case "http response":
 		out["statusCode"] = str(num(c["statusCode"]))
+		if out["headers"] = c["headers"]; c["headers"] == nil {
+			out["headers"] = map[string]interface{}{}
+		}
+		copyProperties(responseProperties, c, out)
 	case "mqtt in":
 		out["broker"] = str(c["broker"])
 		out["topic"] = str(c["topic"])

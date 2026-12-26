@@ -14,9 +14,11 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/GrimbiXcode/Go-RED/internal/msgschema"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
@@ -43,6 +45,7 @@ type Node struct {
 	// SkipBodyParsing makes the body a buffer, as it came.
 	SkipBodyParsing bool
 	schema          *msgschema.Schema // of the body, nil without one
+	timing          timing            // zero: usualTiming
 }
 
 // Start serves the endpoint until ctx is cancelled; every request still
@@ -93,11 +96,15 @@ func (n *Node) handle(flowCtx context.Context, out registry.Output, w http.Respo
 	if !ok {
 		return
 	}
-	handle := newResponseHandle(w)
+	handle := newResponseHandle(w, r)
+	if n.timing != (timing{}) {
+		handle.timing = n.timing
+	}
 	req := map[string]interface{}{
 		"method":  r.Method,
 		"url":     r.URL.String(),
 		"headers": headerToMap(r.FlowHeaders()),
+		"cookies": cookiesToMap(r.Cookies()),
 		"query":   queryToMap(r.URL.Query()),
 		"params":  paramsToMap(r.Params),
 		"ip":      r.Client.String(),
@@ -113,8 +120,6 @@ func (n *Node) handle(flowCtx context.Context, out registry.Output, w http.Respo
 	if timeout <= 0 {
 		timeout = defaultResponseTimeout
 	}
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
 
 	// A full flow gets the time of a response to take the request.
 	sendCtx, cancel := context.WithTimeout(r.Context(), timeout)
@@ -122,27 +127,31 @@ func (n *Node) handle(flowCtx context.Context, out registry.Output, w http.Respo
 	defer context.AfterFunc(flowCtx, cancel)()
 	if err := registry.SendWait(sendCtx, out, 0, msg); err != nil {
 		w.Header().Set("Retry-After", "1")
-		handle.Write(http.StatusServiceUnavailable, nil, []byte("http in: the flow is busy"))
-		return
+		handle.Put(Reply{Status: http.StatusServiceUnavailable, Body: []byte("http in: the flow is busy")})
 	}
-	select {
-	case <-handle.Done():
-	case <-timer.C:
-		handle.Write(http.StatusGatewayTimeout, nil, []byte("http in: no http response within timeout"))
-	case <-flowCtx.Done():
-		handle.Write(http.StatusServiceUnavailable, nil, []byte("http in: flow undeployed before a response was sent"))
-	case <-r.Context().Done():
-		// The client went away; there is nobody left to answer, but
-		// marking the handle done keeps a later "http response" from
-		// writing to a dead connection.
-		handle.Write(http.StatusServiceUnavailable, nil, nil)
-	}
+	handle.serve(flowCtx, timeout)
 }
 
 func headerToMap(h http.Header) map[string]interface{} {
 	out := make(map[string]interface{}, len(h))
 	for k := range h {
 		out[strings.ToLower(k)] = h.Get(k)
+	}
+	return out
+}
+
+// cookiesToMap undoes the encoding "http response" and Express use.
+func cookiesToMap(cookies []*http.Cookie) map[string]interface{} {
+	out := make(map[string]interface{}, len(cookies))
+	for _, c := range cookies {
+		if _, seen := out[c.Name]; seen {
+			continue // the first is the most specific
+		}
+		if out[c.Name] = c.Value; strings.Contains(c.Value, "%") {
+			if value, err := url.PathUnescape(c.Value); err == nil && utf8.ValidString(value) {
+				out[c.Name] = value
+			}
+		}
 	}
 	return out
 }
@@ -289,7 +298,7 @@ func init() {
 	}
 }
 
-const helpText = "**Creates an HTTP endpoint.** Requests to the path become messages with `msg.payload` (body) and `msg.req` (headers, query, params, ip). Wire an `http response` node to answer; otherwise the request times out.\n\n" +
+const helpText = "**Creates an HTTP endpoint.** Requests to the path become messages with `msg.payload` (body) and `msg.req` (headers, cookies, query, params, ip). Wire an `http response` node to answer; otherwise the request times out.\n\n" +
 	"`:id` in a path is a parameter: `/users/:id`. `*` at the end stands for the rest, `msg.req.params[\"0\"]`. Two endpoints cannot have the same method and path. `GET` also answers `HEAD`.\n\n" +
 	"**Access.** The profile (`http-auth`) says who may call; without one the endpoint stays closed unless the server's administrator allows its path. The flow finds the caller in `msg.auth` (`method`, `subject`, `scopes`, `claims`). *Required roles* and *Caller must be* narrow it further: with `/machines/:id/state` and `:id`, press-07 only gets to `/machines/press-07/state`. The listener (`http-listener`) sets port and TLS.\n\n" +
 	"**Request.** With *Accept file uploads*, the fields of a form are the payload and its files `msg.req.files` (`fieldname`, `originalname`, `mimetype`, `size`, `buffer`). JSON becomes an object, other text stays text, and what is neither becomes a buffer; *Body as a buffer* gives every body exactly as it came, for example to check a signature. A body that is too large is answered with 413, one that does not match the JSON schema with 422 and the reasons."

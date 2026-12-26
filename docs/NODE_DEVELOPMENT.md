@@ -120,7 +120,7 @@ A node handles one message at a time unless it says otherwise. Before it
 waits for something other messages need not wait for, it calls
 `registry.AllowNext(ctx)`; what it did before that happens in order. `http
 request` calls it before the request, `mqtt out` after handing the message to
-the connection, `http response` before writing to a client that may be slow.
+the connection, `http response` before waiting for a client that may be slow.
 A node whose effects must stay in order (`file`, `sqlite`, `tcp out`) does not
 call it. Without the call, a slow `Receive` holds up the node's later
 messages. The user's setting `ordered` overrides the call.
@@ -237,7 +237,8 @@ Blank-import the package in `cmd/go-red/main.go` and in
 - Use `WidgetNodeSelect` with `NodeTypes` to reference a config node of the
   same flow or a shared one (`mqtt-broker`, `tls-config`, ...), `WidgetDuration` with `Unit`
   for times, `WidgetCode` with `Language` for code and templates.
-- `VisibleWhen` hides a property until another one has a matching value.
+- `VisibleWhen` hides a property until another one has a matching value; what
+  hangs on a hidden property is hidden, too.
 - Add a `Help` text in Markdown; the tray and the Info sidebar show it.
 
 `internal/nodes/schema_test.go` runs `NodeMetadata.Check` over every
