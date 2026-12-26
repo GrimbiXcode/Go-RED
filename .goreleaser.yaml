@@ -133,4 +133,4 @@ release:
   footer: |
     Binaries embed the editor; run `./go-red` and open http://localhost:8080.
     Docker: `docker run -p 8080:8080 -v go-red-data:/app/data ghcr.io/grimbixcode/go-red:{{ .Version }}`, then create your user with the setup code from the log.
-    `go-red-core` and the image tag `{{ .Version }}-core` lack the nodes for SQL servers, InfluxDB, Modbus and serial ports.
+    `go-red-core` and the image tag `{{ .Version }}-core` lack the nodes for SQL servers, InfluxDB, Modbus, OPC UA and serial ports.

@@ -28,6 +28,8 @@ import type {
   LibraryEntry,
   LibraryItem,
   LinkTarget,
+  ExploreRequest,
+  ExploreResult,
   MoveConfigNodeResponse,
   PointDefinition,
   PointState,
@@ -242,6 +244,10 @@ export const fetchConfigNodes = (): Promise<ConfigNode[]> => apiRequest<ConfigNo
 export const moveConfigNode = (flowId: string, nodeId: string, toShared: boolean): Promise<MoveConfigNodeResponse> =>
   apiRequest<MoveConfigNodeResponse>(toShared ? 'POST' : 'DELETE', `/flows/${flowId}/nodes/${encodeURIComponent(nodeId)}/shared`);
 
+/** What the other side of a config node has; ApiError 502 with what went wrong on the way there. */
+export const exploreNode = (flowId: string, nodeId: string, request: ExploreRequest): Promise<ExploreResult> =>
+  apiRequest<ExploreResult, ExploreRequest>('POST', `/flows/${flowId}/nodes/${encodeURIComponent(nodeId)}/explore`, request);
+
 /** The parameters of this server, what uses them and what still runs with old values. Secrets are masked. */
 export const fetchParameters = (): Promise<ParametersResponse> => apiRequest<ParametersResponse>('GET', '/parameters');
 /** Replaces all of them; ApiError 409 when somebody else saved in between. */
@@ -379,7 +385,8 @@ export const exportFlow = async (flowId: string, format: ExportFormat = 'go-red'
   saveFile(new Blob([dataStr], { type: 'application/json' }), format === 'node-red' ? `flow-${flowId}.node-red.json` : `flow-${flowId}.json`);
 };
 
-function saveFile(data: Blob, name: string): void {
+/** Hands the browser a file to save. */
+export function saveFile(data: Blob, name: string): void {
   const url = URL.createObjectURL(data);
   const link = document.createElement('a');
   link.href = url;

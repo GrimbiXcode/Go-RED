@@ -19,6 +19,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
+	"github.com/GrimbiXcode/Go-RED/internal/appcert"
 	"github.com/GrimbiXcode/Go-RED/internal/extension"
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/instance"
@@ -410,6 +411,10 @@ func (c Config) secretFiles() []string {
 	files = append(files, filepath.Join(c.DataDir, "instance.json"), filepath.Join(c.DataDir, "parameters.json"))
 	files = append(files, filepath.Join(c.DataDir, sessionsFile), filepath.Join(c.DataDir, devicesFile))
 	files = append(files, filepath.Join(c.DataDir, usersFile), filepath.Join(c.DataDir, selfSignedKeyFile))
+	certificate := filepath.Join(c.DataDir, "certificate")
+	for _, name := range []string{appcert.File, appcert.KeyFile} {
+		files = append(files, filepath.Join(certificate, name), filepath.Join(certificate, name+".tmp"))
+	}
 	if c.TLS.Key != "" {
 		files = append(files, c.TLS.Key)
 	}

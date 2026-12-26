@@ -54,6 +54,7 @@ var auditActions = map[string]string{
 	"POST /api/deploy":                             "flow.deployAll",
 	"POST /api/flows/{id}/nodes/{node}/shared":     "flow.shareNode",
 	"DELETE /api/flows/{id}/nodes/{node}/shared":   "flow.unshareNode",
+	"POST /api/flows/{id}/nodes/{node}/explore":    "flow.explore",
 	"DELETE /api/flows/{id}/failed":                "message.deleteAll",
 	"POST /api/flows/{id}/failed/resend":           "message.resendAll",
 	"DELETE /api/flows/{id}/failed/{message}":      "message.delete",

@@ -196,6 +196,9 @@ type FlowEngine struct {
 	// failed keeps failed messages (failed.go).
 	failed *failedStore
 
+	// exploring are the instances that look around for the editor (explore.go).
+	exploring explorers
+
 	// events fans runtime events out to subscribers (see events.go).
 	events *eventHub
 
@@ -278,6 +281,7 @@ func (e *FlowEngine) Stop() error {
 	e.stopped = true
 
 	e.cancel()
+	e.exploring.stop()
 	e.mu.Lock()
 	for id, fr := range e.active {
 		if id != SharedFlowID {

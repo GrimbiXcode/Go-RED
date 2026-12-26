@@ -26,6 +26,7 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/cmd/go-red/websocket"
 	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
+	"github.com/GrimbiXcode/Go-RED/internal/appcert"
 	"github.com/GrimbiXcode/Go-RED/internal/audit"
 	"github.com/GrimbiXcode/Go-RED/internal/dashboard"
 	"github.com/GrimbiXcode/Go-RED/internal/deploys"
@@ -160,6 +161,7 @@ func main() {
 	}
 	here := instance.Identity{ID: instanceID, Name: config.Instance.Name, Labels: config.Instance.Labels}
 	instance.Set(here)
+	appcert.Use(data.Certificate())
 	slog.Info("instance", "id", here.ID, "name", here.Name, "labels", formatLabels(here.Labels))
 	auditLog, err := audit.Open(data, audit.Options{Days: config.Audit.Days, Echo: config.Audit.Log})
 	if err != nil {
@@ -570,6 +572,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	handle("GET /api/flows/{id}/export", s.handleExportFlow)
 	handle("POST /api/flows/{id}/nodes/{node}/shared", s.handleShareNode)
 	handle("DELETE /api/flows/{id}/nodes/{node}/shared", s.handleUnshareNode)
+	handle("POST /api/flows/{id}/nodes/{node}/explore", s.handleExplore)
 	handle("GET /api/subflows", s.handleGetSubflows)
 	handle("POST /api/subflows", s.handleCreateSubflow)
 	handle("GET /api/subflows/{id}", s.handleGetSubflow)
@@ -821,6 +824,8 @@ func statusForError(err error) int {
 	case errors.Is(err, engine.ErrInvalidFlow), errors.Is(err, engine.ErrNodeInit),
 		errors.Is(err, engine.ErrInvalidSubflow):
 		return http.StatusUnprocessableEntity
+	case errors.Is(err, engine.ErrExplore):
+		return http.StatusBadGateway
 	case errors.Is(err, registry.ErrFlowFull), errors.Is(err, registry.ErrNoQueues):
 		return http.StatusServiceUnavailable
 	default:

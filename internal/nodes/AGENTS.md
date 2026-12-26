@@ -34,8 +34,8 @@ Registered type, package and interfaces (`I` = `InputNode`, `S` = `Starter`,
 | `storage` | `file` (I S), `file in` → `filein` (I S), `watch` (S), `sqlite` → `sqlitenode` (I), `sql query` → `sqlquery` (I S), `sql insert` → `sqlinsert` (I S C), `influxdb write` → `influxwrite` (I S C), `influxdb query` → `influxquery` (I S), `queue` → `queuenode` (I S O C) |
 | `network` | `http in` → `httpin` (S), `http response` → `httpresponse` (I S), `http request` → `httprequest` (I S), `mqtt in` → `mqttin` (S), `mqtt out` → `mqttout` (I), `websocket in` → `websocketin` (S), `websocket out` → `websocketout` (I), `tcp in` → `tcpin` (S), `tcp out` → `tcpout` (I S C), `tcp request` → `tcprequest` (I S C), `udp in` → `udpin` (S), `udp out` → `udpout` (I), `e-mail` → `emailout` (I), `e-mail in` → `emailin` (I S), `serial in` → `serialin` (S), `serial out` → `serialout` (I S), `serial request` → `serialrequest` (I S), `feedparse` (S) |
 | `dashboard` | `point` (I S), `command` (S), `notify` (I S), `ask` (I C) |
-| `protocol` | `modbus read` → `modbusread` (I S), `modbus write` → `modbuswrite` (I S) |
-| `config` | `http-listener` → `httplistener`, `http-auth` → `httpauth`, `http-login` → `httplogin` (O), `http-client` → `httpclientnode` (O C), `notify-channel` → `notifychannel` (O C), `on-call` → `oncall`, `modbus-device` → `modbusdevice` (O C), `sql-connection` → `sqlconnection` (O C), `influxdb-connection` → `influxconnection` (O C), `tls-config` → `tlsconfig` (O C), `http proxy` → `httpproxy`, `mqtt-broker` → `mqttbroker` (C), `websocket-listener` → `websocketlistener` (O C), `websocket-client` → `websocketclient` (C), `sqlitedb` (C), `serial-port` → `serialport` (C) |
+| `protocol` | `modbus read` → `modbusread` (I S), `modbus write` → `modbuswrite` (I S), `opcua read` → `opcuaread` (I S), `opcua write` → `opcuawrite` (I S), `opcua subscribe` → `opcuasubscribe` (S), `opcua method` → `opcuamethod` (I S), `opcua browse` → `opcuabrowse` (I) |
+| `config` | `http-listener` → `httplistener`, `http-auth` → `httpauth`, `http-login` → `httplogin` (O), `http-client` → `httpclientnode` (O C), `notify-channel` → `notifychannel` (O C), `on-call` → `oncall`, `modbus-device` → `modbusdevice` (O C), `opcua-endpoint` → `opcuaendpoint` (O C), `sql-connection` → `sqlconnection` (O C), `influxdb-connection` → `influxconnection` (O C), `tls-config` → `tlsconfig` (O C), `http proxy` → `httpproxy`, `mqtt-broker` → `mqttbroker` (C), `websocket-listener` → `websocketlistener` (O C), `websocket-client` → `websocketclient` (C), `sqlitedb` (C), `serial-port` → `serialport` (C) |
 
 Package names differ from the registered type where the type is a Go keyword
 (`switch`, `range`) or would shadow an import (`exec`, `json`, `yaml`, `csv`, `xml`,
@@ -202,6 +202,12 @@ fake clock instead of sleeping.
   decides what may be repeated: never a write that may have arrived. A protocol for another
   kind of controller belongs into a package beside `internal/modbus`, with the same pattern:
   named values in the config node, writing off by default, every write logged.
+- `opcuaendpoint` has the connection and the permissions (`MayWrite`, `MayCall`); the other
+  `opcua…` packages find it with `opcuaendpoint.Find`. Everything about the protocol is in
+  `internal/opcua`, the only package that imports the library: it dials through
+  `hostguard.Dialer`, repeats reads but never a write or a call, and makes a new session when
+  the library gives up. Tests use `opcuaendpoint/endpointtest` with the server in
+  `internal/opcua/opcuatest`; a server costs seconds with `-race`, so share it within a test.
 - `sqlconnection` and `sqlitedb` implement `sqldb.Database`. Values reach a database only as
   arguments made by `sqldb.Dialect.Argument`, names only through its quoting; never put text
   from a message into a statement. A test of SQL belongs into `eachDatabase` (`sqlinsert`).

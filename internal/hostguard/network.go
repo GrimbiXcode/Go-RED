@@ -274,22 +274,40 @@ func Dial(ctx context.Context, dialer net.Dialer, network, address string) (net.
 	if !strings.HasPrefix(network, "tcp") && !strings.HasPrefix(network, "udp") {
 		return nil, fmt.Errorf("%w: %s", ErrTargetNotReleased, network)
 	}
+	if err := guard(&dialer, address); err != nil {
+		return nil, err
+	}
+	return dialer.DialContext(ctx, network, address)
+}
+
+// Dialer returns a dialer that flows may use for this address, for libraries
+// that want one instead of a function. It checks like Dial, always against
+// the name in address: use it for no other.
+func Dialer(address string) (*net.Dialer, error) {
+	dialer := &net.Dialer{}
+	return dialer, guard(dialer, address)
+}
+
+func guard(dialer *net.Dialer, address string) error {
 	if err := CheckTarget(address); err != nil {
-		return nil, fmt.Errorf("dial %s: %w", address, err)
+		return fmt.Errorf("dial %s: %w", address, err)
 	}
 	name, _, _, err := splitTarget(address)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	dialer.Control = nil
-	dialer.ControlContext = func(_ context.Context, _, resolved string, _ syscall.RawConn) error {
+	dialer.ControlContext = func(_ context.Context, network, resolved string, _ syscall.RawConn) error {
+		if !strings.HasPrefix(network, "tcp") && !strings.HasPrefix(network, "udp") {
+			return fmt.Errorf("%w: %s", ErrTargetNotReleased, network)
+		}
 		to, err := netip.ParseAddrPort(resolved)
 		if err != nil {
 			return err
 		}
 		return active.Load().checkAddr(name, to.Addr(), to.Port())
 	}
-	return dialer.DialContext(ctx, network, address)
+	return nil
 }
 
 // Proxy makes a function for http.Transport.Proxy fit for flows: what goes

@@ -205,6 +205,38 @@ export interface MoveConfigNodeResponse {
   shared: Flow;
 }
 
+export interface ExploreRequest {
+  kind: string;
+  parent?: string;
+  config?: Record<string, any>;
+}
+
+export interface ExploreItem {
+  id: string;
+  name: string;
+  kind: string;
+  type?: string;
+  writable?: boolean;
+}
+
+export interface PeerCertificate {
+  subject: string;
+  issuer: string;
+  notBefore: string;
+  notAfter: string;
+  sha256: string;
+  sha1: string;
+  pem?: string;
+}
+
+export interface ExploreResult {
+  items?: ExploreItem[];
+  more?: boolean;
+  offers?: string[];
+  peer?: PeerCertificate;
+  own?: PeerCertificate;
+}
+
 export interface DeployedFlow {
   flow: Flow;
   changedSecrets: Record<string, string[]>;
@@ -862,6 +894,12 @@ export interface Condition {
   values: string[];
 }
 
+export interface ExploreHint {
+  kind: string;
+  via?: string;
+  id?: string;
+}
+
 export interface Property {
   type: string;
   description: string;
@@ -885,6 +923,7 @@ export interface Property {
   crossFlow?: boolean;
   visibleWhen?: Condition;
   multiline?: boolean;
+  explore?: ExploreHint;
 }
 
 export interface Schema {
