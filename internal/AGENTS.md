@@ -22,6 +22,7 @@ internal/
 ├── instance/    ID, name and labels of this server, and the GR_* variables made of them
 ├── audit/       audit.db: who did what; what a save changed in a flow
 ├── deploys/     deploys.db: what each deploy made run, without secrets; implements engine.DeployLog
+├── parameters/  Set: the parameters of this server, an immutable value; stored by state, used by the engine
 ├── state/       persistence: DataDir layout, FlowStore (flow files, backups, quarantine, migrations)
 ├── typedvalue/  Node-RED style typed inputs ({type, value} / {type, path}) and resolvers
 └── webui/       the built editor embedded with go:embed (Dist()); dist/ is written by npm run build
@@ -34,8 +35,9 @@ hostguard    imports no other internal package
 registry     -> hostguard
 typedvalue   -> hostguard
 webui        imports no other internal package
-engine       -> registry, hostguard
-state        -> engine, registry (implements engine.FlowStore, registry.ContextStorage)
+engine       -> registry, hostguard, parameters, instance
+parameters   imports no other internal package
+state        -> engine, registry, parameters (implements engine.FlowStore, registry.ContextStorage)
 timeline     -> state
 instance     imports no other internal package (engine needs it; its ID comes from state)
 audit        -> engine, registry, state
@@ -43,7 +45,7 @@ deploys      -> engine, state
 points       -> registry, state, timeline
 dashboard    -> points, state
 nodered      -> engine
-dto          -> engine, points, dashboard, audit
+dto          -> engine, points, dashboard, audit, parameters, registry
 nodes/base   -> registry, typedvalue
 nodes/<x>    -> registry, nodes/base, typedvalue, hostguard, and at most a sibling node package
                 (httprequest -> httpproxy, tlsconfig; httpresponse, websocketlistener -> httpin;

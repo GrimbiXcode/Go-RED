@@ -143,7 +143,7 @@ no-op.
 | `Debug(registry.DebugOutput)` | – | debug sidebar entry (the debug node) |
 | `NodeContext`, `FlowContext`, `GlobalContext` | `context`, `flow`, `global` | `registry.ContextStore` (Get/Set/Delete/Keys) of the default store; context survives a redeploy |
 | `Context(scope, store)` | `flow.get(key, store)` | the same scope in a named context store (unknown name: default) |
-| `Env(name)` | `env.get` | flow environment first, then what the server releases of the process environment |
+| `Env(name)` | `env.get` | variables of groups and subflows, parameters of the server, flow environment, then what the server releases of the process environment; never a secret. A setting `${NAME}` is resolved before `SetConfig` sees it |
 | `Deliver(nodeID, msg)` | – | hand a message to another node's input (link out); `flowId:nodeId` reaches a top-level `link in` of another running flow |
 | `FindLink(nameOrID)` | – | resolve a `link in` by ID or name, own scope first, then every running flow (dynamic link call) |
 | `GetNode(id)` | `RED.nodes.getNode` | a config node's live instance |

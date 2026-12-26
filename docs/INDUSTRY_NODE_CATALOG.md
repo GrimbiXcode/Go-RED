@@ -176,7 +176,7 @@ flowchart TB
 |---|---|---|---|---|---|
 | M1 ✔ | **Identität** | Erledigt: feste Instanz-ID, Name, Labels (`werk=a`, `linie=1`) in Editor, Metriken, Log, Audit-Export und als Umgebungsvariablen der Flows (`GR_LABEL_LINIE`) | P1 | S | – |
 | M2 ✔ | **Versionen, Diff und Rollback** | Versionen mit Kommentar, visueller Vergleich, Wiederherstellen einzelner Flows. Jeder Deploy wird je Flow festgehalten (die letzten 50, mit Person und Projektversion); „Frühere Deploys…“ zeigt, was läuft, und kehrt in einem Schritt zurück. Nach einem Neustart läuft der zuletzt deployte Stand | P1 | M | F14 |
-| M3 ◐ | **Umgebungen** | Vorhanden: Variablen je Flow, Gruppe und Subflow. Offen: Parametersatz je Instanz (Adressen, Grenzwerte, Secret-Verweise) statt Kopien des Flows | P1 | M | F5 |
+| M3 ✔ | **Umgebungen** | Parameter je Server („Parameter…“ im Hauptmenü): Text, Zahl, Ja/Nein, geheim. Ein Feld mit `${NAME}` bekommt den Wert beim Start des Nodes; der Flow bleibt auf jedem Server gleich. Fehlende Namen und Flows, die noch mit alten Werten laufen, werden angezeigt | P1 | M | F5 |
 | M4 ✔ | **Git-Abgleich** | Branches, Zusammenführen mit Konfliktlösung, Holen und Senden zu einem Git-Server | – | – | – |
 | M5 | **Edge-Agent und Hub** | Registrierung mit Einmalcode, Zustand, Fernzugriff auf Logs und Debug | P2 | XL | F13, F14, M1–M3 |
 | M6 | **Gestaffelter Rollout** | Gruppen, erst 1, dann 10 %, dann alle; Abbruch und Rollback bei Fehlern; Freigabe durch zweite Person | P2 | L | M5 |

@@ -101,15 +101,11 @@ func collectStrings(v any, out map[string]bool) {
 
 // sharedForLocked returns the shared nodes to run for def: as they run now,
 // except that those def refers to, directly or through others, are as in the
-// draft. def nil means all of them.
-func (e *FlowEngine) sharedForLocked(def *Flow) *Flow {
+// draft. refs are the IDs of the latter, among others.
+func (e *FlowEngine) sharedForLocked(def *Flow) (next *Flow, refs map[string]bool) {
 	draft := e.flows[SharedFlowID]
-	if def == nil {
-		return draft.Clone()
-	}
-	next := e.active[SharedFlowID].def.Clone()
-	refs := stateRefs(def, slices.Collect(maps.Values(e.collectSubflowsLocked(def.Nodes))))
-	todo := slices.Collect(maps.Keys(refs))
+	next = e.active[SharedFlowID].def.Clone()
+	todo := slices.Collect(maps.Keys(stateRefs(def, slices.Collect(maps.Values(e.collectSubflowsLocked(def.Nodes))))))
 	done := map[string]bool{}
 	for len(todo) > 0 {
 		id := todo[len(todo)-1]
@@ -133,7 +129,16 @@ func (e *FlowEngine) sharedForLocked(def *Flow) *Flow {
 		collectStrings(n.Config, more)
 		todo = slices.AppendSeq(todo, maps.Keys(more))
 	}
-	return next
+	return next, done
+}
+
+// prepareSharedForLocked prepares the shared nodes for a deploy of def. Those
+// it refers to also restart if a parameter has another value by now.
+func (e *FlowEngine) prepareSharedForLocked(def *Flow, cause deployCause) (*sharedDeploy, error) {
+	next, refs := e.sharedForLocked(def)
+	renew := e.outdatedSharedLocked()
+	maps.DeleteFunc(renew, func(id string, _ bool) bool { return !refs[id] || def.Nodes[id] != nil })
+	return e.prepareSharedLocked(next, renew, def.ID, cause)
 }
 
 // sharedDeploy is a prepared change of the running shared nodes, together
@@ -149,23 +154,18 @@ type sharedDeploy struct {
 	cause    deployCause
 }
 
-// prepareSharedLocked prepares running the shared nodes as in next; all
-// restarts the unchanged ones, too. The flow except is about to be deployed
-// itself. An error leaves everything as it is.
-func (e *FlowEngine) prepareSharedLocked(next *Flow, all bool, except string, cause deployCause) (*sharedDeploy, error) {
+// prepareSharedLocked prepares running the shared nodes as in next. Those in
+// renew restart even if they did not change. The flow except is about to be
+// deployed itself. An error leaves everything as it is.
+func (e *FlowEngine) prepareSharedLocked(next *Flow, renew map[string]bool, except string, cause deployCause) (*sharedDeploy, error) {
 	fr := e.active[SharedFlowID]
 	g, err := plan(next, nil)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidFlow, err)
 	}
 	running := fr.nodes()
-	changed := changedNodes(fr.def, next, g.nodes, running, nil)
+	changed := changedNodes(fr.def, next, g.nodes, running, renew)
 	affected := maps.Clone(changed)
-	for i := range g.nodes {
-		if all {
-			changed[g.nodes[i].id], affected[g.nodes[i].id] = true, true
-		}
-	}
 	for id := range running {
 		if n, ok := next.Nodes[id]; !ok || n.Disabled {
 			affected[id] = true
@@ -458,7 +458,13 @@ func (e *FlowEngine) deploySharedLocked(all bool, cause deployCause) error {
 	if err := e.checkShared(def); err != nil {
 		return err
 	}
-	sd, err := e.prepareSharedLocked(def.Clone(), all, "", cause)
+	renew := e.outdatedSharedLocked()
+	if all {
+		for id := range def.Nodes {
+			renew[id] = true
+		}
+	}
+	sd, err := e.prepareSharedLocked(def.Clone(), renew, "", cause)
 	if err != nil {
 		return err
 	}
@@ -477,7 +483,7 @@ func (e *FlowEngine) startSharedLocked() {
 	}
 	complete := true
 	for {
-		sd, err := e.prepareSharedLocked(next, false, "", deployCause{})
+		sd, err := e.prepareSharedLocked(next, nil, "", deployCause{})
 		if err == nil {
 			sd.apply()
 			if complete { // otherwise the next start tries the others again

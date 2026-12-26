@@ -419,7 +419,7 @@ func (e *FlowEngine) hasEditsLocked(def *Flow, restore map[string]bool) bool {
 // resumeLocked runs a flow again as it ran before a deploy that failed.
 func (e *FlowEngine) resumeLocked(def *Flow, was *flowRuntime, shared *Flow) {
 	if e.active[SharedFlowID].def != shared {
-		sd, err := e.prepareSharedLocked(shared.Clone(), false, def.ID, deployCause{kind: KindStart})
+		sd, err := e.prepareSharedLocked(shared.Clone(), nil, def.ID, deployCause{kind: KindStart})
 		if err != nil {
 			slog.Error("the shared config nodes do not run as before", "err", err)
 		}
@@ -548,7 +548,7 @@ func (e *FlowEngine) replaceDraftsLocked(next *Flow, state DeployState, restore 
 
 // currentSecrets gives nodes of a kept state the secrets that the same nodes
 // have now. A secret that is gone comes back with its last value, and a
-// reference to a secret of the server belongs to the state.
+// reference to one (registry.IsReference) belongs to the state.
 func (e *FlowEngine) currentSecrets(now, nodes map[string]*Node) {
 	for id, n := range nodes {
 		cur := now[id]
@@ -556,7 +556,7 @@ func (e *FlowEngine) currentSecrets(now, nodes map[string]*Node) {
 			continue
 		}
 		for _, field := range e.secretFields(n.Type) {
-			if _, ref := registry.SecretRef(n.Config[field]); ref {
+			if registry.IsReference(n.Config[field]) {
 				continue
 			}
 			if v := cur.Config[field]; isSet(v) && isSet(n.Config[field]) {

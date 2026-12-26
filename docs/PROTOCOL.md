@@ -155,10 +155,13 @@ built-ins `NR_NODE_ID`,
 `NR_FLOW_ID`, `NR_FLOW_NAME`, `NR_SUBFLOW_ID`, `NR_SUBFLOW_NAME`,
 `NR_SUBFLOW_PATH`; the node's groups, innermost first; inside a subflow the
 instance's overrides and the subflow's defaults, then everything that
-applies to the instance node itself; the flow's `config.environment`; the
-process environment, as far as the server releases it to flows (setting
+applies to the instance node itself; the [parameters](#parameters-of-a-server) of the server; the flow's
+`config.environment`, which so gives them defaults; the process environment, as far as the server releases it to flows (setting
 `flows.env`); everything else, and always `GORED_*`, reads as unset. An `EnvVar` of type `env` names a variable that is
-looked up one level further out.
+looked up one level further out; `${NAME}` as its value does the same.
+A property of a node whose whole value is `${NAME}`, or a string with nothing else in a
+list or an object of it, takes the value of that variable, see
+[Parameters of a server](#parameters-of-a-server).
 
 **Secrets.** Config properties whose schema widget is `credential` (the
 passwords of MQTT broker, HTTP proxy and HTTP request, whose `password` is
@@ -792,7 +795,7 @@ at that time, `result` and `details`.
 
 - `action` is `<kind>.<verb>`. Kinds are `flow`, `subflow`, `message`
   (sending one from the editor, failed messages), `point`, `dashboard`, `project`,
-  `library`, `context`, `access` (logins, users, devices), `server` and
+  `library`, `parameter`, `context`, `access` (logins, users, devices), `server` and
   `audit`. `auditActions` in `cmd/go-red/audit.go` lists what every route is.
 - `result` is `ok`, `failed` (with `details.status` and `details.error`) or
   `denied` for a missing permission. Failed logins and refused requests get at
@@ -865,7 +868,8 @@ A credential property whose whole value is `${secret:<name>}` refers to the
 file `<name>` in the directory `flows.secrets`. The reference is no secret: the
 API returns it, and it is in flow files, exports and the Git repository. The
 engine puts the content in when the node starts; a name that does not exist
-fails the deploy. In other properties the text has no meaning.
+fails the deploy. In other properties the text has no meaning. `${NAME}` is
+likewise a reference and no secret, see *Parameters of a server*.
 
 Node secrets are kept in `<dataDir>/credentials.json` (mode 0600):
 `{version: 1, cipher: "aes-256-gcm", data}` where `data` is the base64 of a
@@ -1535,6 +1539,44 @@ subflow, and `changed` says that the draft does not run yet.
 Moving a config node (`POST`/`DELETE …/nodes/{node}/shared`) keeps its ID and
 its secrets. Config nodes of the flow that it refers to become shared with it.
 Both drafts change; the next deploy of the flow takes both over.
+
+## Parameters of a server
+
+A parameter is a named value that belongs to the server and not to a flow: the
+address of the machine next to it, a limit, a password. The same flow then runs on
+every server. They are kept in `<dataDir>/parameters.json` (mode 0600), the values
+of secrets in `credentials.json`; neither versions of the project nor exports of flows have them.
+
+| Endpoint | Body | Response |
+|---|---|---|
+| `GET /api/parameters` | – | `ParametersResponse {revision, parameters, uses, missing, outdated}` |
+| `PUT /api/parameters` | `ParametersRequest {revision, parameters}` | `ParametersResponse`. Replaces all of them; `409` if `revision` is not the current one, `422` for an invalid one |
+| `POST /api/parameters/apply` | – | `DeployAllResponse` with the mode `parameters`: restarts what is in `outdated`. Rate limited |
+
+A `Parameter` has a `name` (letters, digits and `_`, not starting with a digit, nor with `GR_` or
+`NR_`), a `kind` (`text`, `number`, `boolean`, `secret`), a `value` and a
+`description`. A secret reads as `"__PWRD__"`; sent back under the same name it keeps its
+value. It may itself be a reference to a file, `${secret:<name>}`.
+`uses` says which flows and subflows refer to a parameter, `missing` lists names that are
+referred to and set nowhere. A name put together by code is not found.
+
+**Using one.** `${NAME}` as the whole value of a property stands for the variable of that name
+(the order is that of `env`, see above), so also for a variable of a group, subflow or flow. The value is
+converted to the type of the property and checked like one that was typed in.
+It is put in when the node starts; the draft, exports and versions keep `${NAME}`. The deploy
+fails, and says why, if the name is unknown or the value does not fit. Text around
+it (`http://${HOST}/`) is not replaced. Not possible are references to nodes, code,
+the number of outputs, and the buffer of an output node. A property that was
+literally `${NAME}` before is a reference now.
+
+A `secret` only goes into credential properties. Anywhere else, `env` values and `env.get`
+included, it is refused or reads as unset.
+
+**Changing one** touches nothing that runs. A flow keeps the values it started
+with, all its nodes the same ones, and is `outdated` until it starts again: with `apply`, which runs it as it
+was deployed, without edits made since, or with the next deploy (one with `mode=nodes` then
+restarts every node). A flow that cannot start with the new values keeps running with
+the old ones. A rollback and a restart of the server use the values of now.
 
 ## Stored messages: `queue`
 

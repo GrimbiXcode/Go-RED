@@ -37,7 +37,8 @@ func ParseDeployMode(s string) (DeployMode, error) {
 // mode a running flow restarts only its modified nodes, as long as nothing
 // that every node sees changed: the flow's name, its config (environment,
 // concurrency) and its groups must be the same, and neither version may
-// place subflow instances. Otherwise, and for a flow that is not running,
+// place subflow instances. Nor may a parameter it refers to have another
+// value by now. Otherwise, and for a flow that is not running,
 // it is a full deploy.
 func (e *FlowEngine) DeployFlowMode(flowID string, mode DeployMode, opts ...DeployOption) error {
 	e.mu.Lock()
@@ -71,7 +72,8 @@ func (e *FlowEngine) canRedeployNodesLocked(fr *flowRuntime, def *Flow) bool {
 		len(e.collectSubflowsLocked(def.Nodes)) == 0 &&
 		old.Name == def.Name &&
 		reflect.DeepEqual(old.Config, def.Config) &&
-		sameGroups(old.Groups, def.Groups)
+		sameGroups(old.Groups, def.Groups) &&
+		!e.outdatedLocked(fr, def)
 }
 
 // sameGroups compares groups by what nodes see (members, name, env), not
@@ -103,7 +105,7 @@ func (e *FlowEngine) redeployNodesLocked(fr *flowRuntime, def *Flow, cause deplo
 		node, err := errPlan(err)
 		return fmt.Errorf("%w %s: %v", ErrNodeInit, node, err)
 	}
-	shared, err := e.prepareSharedLocked(e.sharedForLocked(def), false, fr.id, cause)
+	shared, err := e.prepareSharedForLocked(def, cause)
 	if err != nil {
 		return err
 	}
@@ -241,15 +243,16 @@ func (sw *nodeSwap) install() {
 // changedNodes returns the IDs among specs that need a new instance: nodes
 // that did not run before, nodes whose type, name or config changed, and
 // nodes whose config refers to such a node or to one that is gone (a
-// config node such as a broker, a link target), transitively. users change
-// for another reason: they use a shared config node that does.
-func changedNodes(old, next *Flow, specs []nodeSpec, running map[string]*nodeInstance, users map[string]bool) map[string]bool {
+// config node such as a broker, a link target), transitively. renew are
+// others that have to change, too: they use a shared config node that does,
+// or a parameter with a new value.
+func changedNodes(old, next *Flow, specs []nodeSpec, running map[string]*nodeInstance, renew map[string]bool) map[string]bool {
 	changed := map[string]bool{}
 	for i := range specs {
 		id := specs[i].id
 		o, wasThere := old.Nodes[ownerOf(id)]
 		n := next.Nodes[ownerOf(id)]
-		if _, ran := running[id]; !ran || !wasThere || users[id] || o.Type != n.Type || o.Name != n.Name || o.Processing != n.Processing || !reflect.DeepEqual(o.Config, n.Config) {
+		if _, ran := running[id]; !ran || !wasThere || renew[id] || o.Type != n.Type || o.Name != n.Name || o.Processing != n.Processing || !reflect.DeepEqual(o.Config, n.Config) {
 			changed[id] = true
 		}
 	}

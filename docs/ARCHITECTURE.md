@@ -188,7 +188,10 @@ environment: the instance's property overrides over the subflow's
 defaults, then the environment of the instance in its parent scope. A
 node's lookup is NR_* built-ins (`NR_NODE_ID`, `NR_FLOW_NAME`,
 `NR_SUBFLOW_PATH`, ...), then its groups' variables (innermost first), then
-its scope, ending in the flow's environment and the process. An error no
+its scope, ending in the parameters of the server (`internal/parameters`), the flow's environment and the process.
+A property that is `${NAME}` gets its value from the same lookup, once, when the node
+is made (`registry.NodeMetadata.ResolveEnv`): the definition keeps the reference, and a
+runtime the set of parameters it started with, so that all nodes of a flow agree. An error no
 Catch node in a subflow handles is passed to the parent scope as an error
 of the instance node. `Deliver` resolves IDs within the scope, `GetNode`
 in the scope, then outwards, so config nodes of the flow work inside
@@ -538,7 +541,7 @@ resolves labels, widgets, order, groups and visibility, and validates the
 config (required, min/max, pattern, select values, typed inputs, list
 items) on every change; *Done* is enabled only while the form is valid.
 Widgets live in `components/config/` (text, number, select, typed input,
-CodeMirror 6 code and JSON editors with `msg.` completions, rule lists with
+a parameter instead of a value, CodeMirror 6 code and JSON editors with `msg.` completions, rule lists with
 drag ordering, key/value maps, durations with unit conversion, node
 references). Output ports can depend on the config (`outputsFrom`): the
 canvas draws and labels them, and saving a node drops the connections on

@@ -30,6 +30,7 @@ internal/adminauth/    permissions, users, sessions, paired devices
 internal/audit/        log of who did what (SQLite), what a save changed
 internal/deploys/      what each deploy made run (SQLite), for rollback and restart
 internal/instance/     ID, name and labels of this server
+internal/parameters/   values of this server that settings refer to as ${NAME}
 internal/queue/        messages of queue nodes and failed messages on disk (SQLite)
 internal/msgcodec/     messages as JSON and back, with buffers, times and large integers
 internal/msgschema/    checking messages and JSON bodies against a JSON schema

@@ -207,6 +207,13 @@ func main() {
 	slog.Info("context stores", "stores", flowEngine.ContextStoreNames(), "default", defaultContextStore)
 	flowEngine.SetFlowStore(flowStore)
 	flowEngine.SetSubflowStore(subflowStore)
+	parameterStore, err := state.OpenParameters(data, flowStore.Credentials())
+	if err != nil {
+		slog.Error("failed to open the parameters", "err", err)
+		os.Exit(1)
+	}
+	set, _ := parameterStore.Current()
+	flowEngine.SetParameters(set)
 	deployStore, err := deploys.Open(data, deploys.Options{Credentials: flowStore.Credentials(), SecretFields: nodeRegistry.SecretFields, Learn: nodeRegistry.LearnSecrets})
 	if err != nil {
 		// Everything else works without it.
@@ -262,6 +269,7 @@ func main() {
 			Dashboards:          dashboards,
 			Audit:               auditLog,
 			Deploys:             deployStore,
+			Parameters:          parameterStore,
 			AuthToken:           config.AuthToken,
 			AllowedOrigins:      config.AllowedOrigins,
 			RateLimitPerMinute:  config.RateLimit,
@@ -478,6 +486,7 @@ type server struct {
 	dashboards *dashboard.Store
 	audit      *audit.Log     // nil: no log
 	deploys    *deploys.Store // nil: deployed states are not kept
+	parameters *state.ParameterStore
 	// allowedOrigins is the origin policy, for the dashboard socket.
 	allowedOrigins []string
 }
@@ -494,6 +503,7 @@ type routerOptions struct {
 	Dashboards         *dashboard.Store
 	Audit              *audit.Log
 	Deploys            *deploys.Store
+	Parameters         *state.ParameterStore
 	AuthToken          string
 	AllowedOrigins     []string
 	RateLimitPerMinute int
@@ -528,7 +538,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	if ws != nil {
 		notify = ws
 	}
-	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, credentials: opts.Credentials, points: opts.Points, notices: opts.Notices, history: opts.History, dashboards: opts.Dashboards, audit: opts.Audit, deploys: opts.Deploys, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
+	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, credentials: opts.Credentials, points: opts.Points, notices: opts.Notices, history: opts.History, dashboards: opts.Dashboards, audit: opts.Audit, deploys: opts.Deploys, parameters: opts.Parameters, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
 	limiter := newRateLimiter(opts.RateLimitPerMinute)
 	auth := newAuthenticator(opts)
 	logins := newRateLimiter(opts.RateLimitPerMinute)
@@ -570,6 +580,9 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	handle("GET /api/search", s.handleSearch)
 	handle("GET /api/secrets", s.handleGetSecrets)
 	handle("GET /api/config-nodes", s.handleGetConfigNodes)
+	handle("GET /api/parameters", s.handleGetParameters)
+	handle("PUT /api/parameters", s.handlePutParameters)
+	handle("POST /api/parameters/apply", limiter.limit(s.handleApplyParameters))
 	handle("GET /api/flows/{id}/deployed", s.handleGetDeployed)
 	handle("GET /api/flows/{id}/deploys", s.handleListDeploys)
 	handle("GET /api/flows/{id}/deploys/{deploy}", s.handleGetDeploy)
@@ -999,11 +1012,18 @@ func (s *server) handleDeployAll(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "mode must be full, flows or nodes")
 		return
 	}
+	noteOf(r).detail("mode", request.Mode)
+	writeJSON(w, http.StatusOK, dto.DeployAllResponse{Mode: request.Mode, Results: s.deployResults(r, results)})
+}
+
+// deployResults converts the results of a deploy of several flows, and notes
+// them.
+func (s *server) deployResults(r *http.Request, results []engine.DeployResult) []dto.DeployResponse {
 	note, failed := noteOf(r), []string{}
-	response := dto.DeployAllResponse{Mode: request.Mode, Results: make([]dto.DeployResponse, 0, len(results))}
+	out := make([]dto.DeployResponse, 0, len(results))
 	for _, result := range results {
 		if result.Err == nil {
-			response.Results = append(response.Results, s.deployResponse(result.FlowID, dto.FlowStatusRunning))
+			out = append(out, s.deployResponse(result.FlowID, dto.FlowStatusRunning))
 			continue
 		}
 		failed = append(failed, result.FlowID)
@@ -1015,14 +1035,13 @@ func (s *server) handleDeployAll(w http.ResponseWriter, r *http.Request) {
 		} else {
 			slog.Error("deploy failed", "flow", result.FlowID, "err", result.Err)
 		}
-		response.Results = append(response.Results, entry)
+		out = append(out, entry)
 	}
-	note.detail("mode", request.Mode)
 	note.detail("deployed", len(results)-len(failed))
 	if len(failed) > 0 {
 		note.detail("failed", failed)
 	}
-	writeJSON(w, http.StatusOK, response)
+	return out
 }
 
 func (s *server) handleUndeployFlow(w http.ResponseWriter, r *http.Request) {

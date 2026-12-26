@@ -56,7 +56,7 @@ func (n *missingNode) Receive(ctx context.Context, _ registry.Msg, _ registry.Ou
 
 // newNode creates and configures the node of spec, or a missingNode when
 // its type is not registered or blocked.
-func (e *FlowEngine) newNode(flowID string, spec *nodeSpec) (registry.Node, error) {
+func (e *FlowEngine) newNode(flowID string, spec *nodeSpec, env envFunc) (registry.Node, error) {
 	if !e.registry.IsRegistered(spec.typ) {
 		pack := e.registry.AbsentPack(spec.typ)
 		slog.Warn("node type is not available, its messages are dropped", "flow", flowID, "node", spec.id, "type", spec.typ, "missingPack", pack)
@@ -66,7 +66,7 @@ func (e *FlowEngine) newNode(flowID string, spec *nodeSpec) (registry.Node, erro
 		slog.Warn("node type is blocked on this server, its messages are dropped", "flow", flowID, "node", spec.id, "type", spec.typ)
 		return &missingNode{typ: spec.typ, blocked: true}, nil
 	}
-	config, err := e.withSecrets(spec.typ, spec.config)
+	config, err := e.nodeConfig(spec.typ, spec.config, env)
 	if err != nil {
 		return nil, err
 	}

@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/instance"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
@@ -22,9 +21,6 @@ import (
 // inside a scope are local; the runtime keys instances by their full ID,
 // the local ID prefixed with the path of instance IDs ("inst/inner",
 // "outer/inner/node").
-
-// envFunc looks up an environment variable.
-type envFunc func(name string) (string, bool)
 
 // scope is one level of nesting in a deployed flow.
 type scope struct {
@@ -69,13 +65,7 @@ func (sc *scope) init(e *FlowEngine, fr *flowRuntime) {
 	sc.events = registry.NewEventBus()
 	if sc.parent == nil {
 		sc.flowContextID = fr.id
-		flowEnv := fr.def.Config.Environment
-		sc.env = func(name string) (string, bool) {
-			if v, ok := flowEnv[name]; ok {
-				return v, true
-			}
-			return hostguard.LookupEnv(name)
-		}
+		sc.env = rootEnv(fr.params, fr.def.Config.Environment)
 	} else {
 		sc.flowContextID = fr.id + "/" + sc.instance.id
 		vars := mergeEnv(sc.subflow.Env, instanceEnv(sc.instance.config))
@@ -146,8 +136,8 @@ func (sc *scope) publishError(evt registry.NodeErrorEvent) registry.Handling {
 }
 
 // layerEnv returns a lookup that answers from vars and falls through to
-// outer. A variable of type "env" names another variable, looked up in
-// outer.
+// outer. A variable can take its value from another one (EnvVar.refersTo),
+// looked up in outer.
 func layerEnv(vars []EnvVar, outer envFunc) envFunc {
 	if len(vars) == 0 {
 		return outer
@@ -156,15 +146,15 @@ func layerEnv(vars []EnvVar, outer envFunc) envFunc {
 	for _, v := range vars {
 		byName[v.Name] = v
 	}
-	return func(name string) (string, bool) {
+	return func(name string) (envValue, bool) {
 		v, ok := byName[name]
 		if !ok {
 			return outer(name)
 		}
-		if v.Type == "env" {
-			return outer(v.Value)
+		if other, ok := v.refersTo(); ok {
+			return outer(other)
 		}
-		return v.Value, true
+		return envValue{text: v.Value}, true
 	}
 }
 
@@ -236,13 +226,13 @@ func builtinEnv(def *Flow, sc *scope, spec *nodeSpec) map[string]string {
 // withBuiltins puts the NR_* variables, and those about this server
 // (instance.Identity.Env), in front of env.
 func withBuiltins(builtins map[string]string, env envFunc) envFunc {
-	return func(name string) (string, bool) {
+	return func(name string) (envValue, bool) {
 		if v, ok := instance.Current().Env(name); ok {
-			return v, true
+			return envValue{text: v}, true
 		}
 		if strings.HasPrefix(name, "NR_") {
 			if v, ok := builtins[name]; ok {
-				return v, true
+				return envValue{text: v}, true
 			}
 		}
 		return env(name)

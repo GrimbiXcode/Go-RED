@@ -79,7 +79,7 @@ func (s *server) unmaskNodes(nodes map[string]*engine.Node, set map[string][]str
 	for id, n := range nodes {
 		for _, field := range s.registry.SecretFields(n.Type) {
 			if v, ok := n.Config[field]; ok {
-				if _, ref := registry.SecretRef(v); ref || v == registry.SecretPlaceholder {
+				if registry.IsReference(v) || v == registry.SecretPlaceholder {
 					set[id] = append(set[id], field)
 				}
 				delete(n.Config, field)

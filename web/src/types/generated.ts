@@ -245,6 +245,31 @@ export interface FlowDeployState {
   dependencies: DeployDependency[];
 }
 
+export interface Parameter {
+  name: string;
+  kind: string;
+  value: any;
+  description?: string;
+}
+
+export interface ParameterUse {
+  name: string;
+  usedIn: ConfigNodeUse[];
+}
+
+export interface ParametersResponse {
+  revision: number;
+  parameters: Parameter[];
+  uses: ParameterUse[];
+  missing: ParameterUse[];
+  outdated: NodeContainer[];
+}
+
+export interface ParametersRequest {
+  revision: number;
+  parameters: Parameter[];
+}
+
 export interface RollbackRequest {
   deploy: number;
   mode?: string;

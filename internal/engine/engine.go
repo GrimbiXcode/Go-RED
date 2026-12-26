@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/GrimbiXcode/Go-RED/internal/parameters"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/google/uuid"
 )
@@ -165,7 +166,8 @@ type FlowEngine struct {
 	registry     *registry.NodeRegistry
 	store        FlowStore
 	subflowStore SubflowStore
-	deploys      DeployLog // nil: deployed states are not kept (deploylog.go)
+	deploys      DeployLog       // nil: deployed states are not kept (deploylog.go)
+	params       *parameters.Set // of the server (parameters.go)
 	config       EngineConfig
 
 	// contexts are the named context stores, defaultContext the one used
@@ -362,7 +364,7 @@ func (e *FlowEngine) deployLocked(def *Flow, cause deployCause) error {
 	if err := def.Validate(); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidFlow, err)
 	}
-	shared, err := e.prepareSharedLocked(e.sharedForLocked(def), false, def.ID, cause)
+	shared, err := e.prepareSharedForLocked(def, cause)
 	if err != nil {
 		return err
 	}
@@ -412,19 +414,26 @@ func (e *FlowEngine) launchLocked(def, snapshot *Flow, subflows map[string]*Subf
 		return nil, deployErr
 	}
 
+	e.runLocked(fr)
+	return fr, nil
+}
+
+// runLocked starts a runtime that newFlowRuntime made; none of the same flow
+// runs any more.
+func (e *FlowEngine) runLocked(fr *flowRuntime) {
+	e.clearNodeStatus(fr.id)
 	// Context lives on across a redeploy, except that of nodes that are
 	// gone, as Node-RED cleans it on every deploy: inside subflow
 	// instances that means full IDs, and the flow context of instances
 	// that are gone. Stores that persist also drop what nodes removed
 	// while the server was down left behind.
-	nodes, flows := e.contextIDs(snapshot, subflows)
-	e.cleanContexts(def.ID, nodes, flows)
+	nodes, flows := e.contextIDs(fr.def, fr.subflows)
+	e.cleanContexts(fr.id, nodes, flows)
 	fr.start()
 
-	e.active[def.ID] = fr
+	e.active[fr.id] = fr
 	e.publishRoutesLocked()
-	slog.Info("flow deployed", "flow", def.ID, "nodes", len(fr.nodes()), "connections", len(snapshot.Connections))
-	return fr, nil
+	slog.Info("flow deployed", "flow", fr.id, "nodes", len(fr.nodes()), "connections", len(fr.def.Connections))
 }
 
 // stopGrace is how long a stopping flow waits for nodes that do not react to

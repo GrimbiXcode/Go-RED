@@ -76,7 +76,7 @@ func takeSecrets(nodes map[string]*engine.Node, stored map[string]map[string]any
 			if !ok {
 				continue
 			}
-			if _, ref := registry.SecretRef(v); ref {
+			if registry.IsReference(v) {
 				continue // not a secret, only where one is
 			}
 			delete(n.Config, field)
@@ -128,7 +128,7 @@ func fillSecrets(nodes map[string]*engine.Node, stored map[string]map[string]any
 		for k, v := range fields {
 			// A file edited by hand may refer to a secret of the server where
 			// the store still has the value from before.
-			if _, ref := registry.SecretRef(n.Config[k]); !ref {
+			if !registry.IsReference(n.Config[k]) {
 				n.Config[k] = v
 			}
 		}

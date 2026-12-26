@@ -407,7 +407,7 @@ func (c Config) secretFiles() []string {
 		db := filepath.Join(c.DataDir, name)
 		files = append(files, db, db+"-wal", db+"-shm")
 	}
-	files = append(files, filepath.Join(c.DataDir, "instance.json"))
+	files = append(files, filepath.Join(c.DataDir, "instance.json"), filepath.Join(c.DataDir, "parameters.json"))
 	files = append(files, filepath.Join(c.DataDir, sessionsFile), filepath.Join(c.DataDir, devicesFile))
 	files = append(files, filepath.Join(c.DataDir, usersFile), filepath.Join(c.DataDir, selfSignedKeyFile))
 	if c.TLS.Key != "" {

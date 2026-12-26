@@ -22,6 +22,7 @@ only in `_test.go` files).
 | `flow.go` | `Flow`, `Node`, `NodeConnection`, `FlowConfig`, `FlowStatus`, `NewFlow`, `AddNode`/`RemoveNode`/`AddConnection`/`RemoveConnection`, `Validate` (incl. groups), `Clone`, `Groups` |
 | `subflow.go` | `Subflow`, `Group`, `EnvVar`, `SubflowPort`, `SubflowTypePrefix`, `$in`/`$out` pseudo nodes, `SubflowID`, `NewSubflow`, `Validate`, `Clone`, `validateGroups` |
 | `scope.go` | scopes (event bus, flow context per instance `<flowID>/<instance>`, env chain, NR_* built-ins, error escalation), `plan`/`planner` with subflow expansion, `collectSubflowsLocked`, `contextIDs` |
+| `parameters.go` | what `${NAME}` stands for (`envFunc`, `nodeConfig`), `SetParameters`, which flows run with old ones (`OutdatedFlows`, `RestartOutdated`), `ParameterUses` |
 | `subflows.go` | subflow registry: `SetSubflowStore`, `GetSubflow`, `GetAllSubflows` (masked), `CreateSubflow`, `UpdateSubflow`, `DeleteSubflow`, `LoadAllSubflows`, `SubflowsUsedBy` (stripped), cycle check |
 | `histogram.go` | runtimes per node (`Runtimes` in `NodeStats`), measured from `execute` to `completion.finish` |
 | `events.go` | `Event` types, the event hub, debug log, node status, counters, `/metrics` helpers |
