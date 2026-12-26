@@ -59,7 +59,7 @@ laufenden Server geprüft.
 | F11 ✔ | **Binärdaten als eigener Typ** | Erledigt: Bytes, die kein Text sind, bleiben in jedem Node ein Buffer, auch im Kontext auf der Platte und in `queue`; Debug, Kontext und Fehlerablage zeigen sie als Hexdump; `mqtt in`, `http request` und `http in` lassen die Form wählen | Offen: `split` nach fester Länge und an beliebigen Bytes | P1 | M |
 | F12 ✔ | **Subflows, `link call`, Links über Flows** | Subflows mit Parametern, Gruppen, `link call`, Links zwischen Flows | – | – | – |
 | F13 ◐ | **Benutzer, Rollen, OIDC** | Benutzer mit Passwort; Rechte: alles, nur lesen, einzelne Dashboards ansehen oder bedienen; gekoppelte Geräte | OIDC (offener Pull Request #8) und darüber MFA; Rollen entwickeln und freigeben; Rechte je Flow-Gruppe | P1 | M |
-| F14 | **Audit-Log** | Nur Befehle an Datenpunkte werden mit Person festgehalten | Wer hat wann was geändert, deployt, eingespeist; nur anfügbar, exportierbar | P1 | M |
+| F14 ✔ | **Audit-Log** | Erledigt: Wer hat wann was geändert, deployt, eingespeist, bedient oder sich angemeldet, auch Abgelehntes; nur anfügbar, im Editor zu filtern, als CSV und JSON zu exportieren, auf Wunsch auch im Serverlog | Offen: Weitergabe an Syslog, Schutz gegen Änderung durch Betreiber des Servers | P1 | M |
 | F15 ✔ | **Pakete und Bauweise** | Zwei Varianten: `industrial` mit allen Nodes und `core` ohne SQL-Server, InfluxDB, Modbus und Seriell (`internal/packs`, Build-Tags); einzelne Pakete lassen sich beim Bauen dazunehmen. Fehlt ein Node im Build, läuft der Flow ohne ihn weiter. Version 1 des Erweiterungsprotokolls ist stabil ([`EXTENSIONS.md`](EXTENSIONS.md)) | Weitere Protokolle (OPC UA, S7) als eigene Pakete | P1 | M |
 
 ## 3. HTTP und Web-Endpunkte (H)
@@ -134,7 +134,7 @@ Beim Bauen anders entschieden als geplant:
 | ID | Node | Art | Inhalt | Prio | Größe | Braucht |
 |---|---|---|---|---|---|---|
 | H1 ✔ | `http-listener` | Config | Port, Adresse, TLS mit Nachladen, Client-CA, CORS, Basispfad, vertrauenswürdige Proxys, Größen- und Zeitgrenzen. Instanzweit nutzbar (F8) | P0 | M | F8 |
-| H2 ✔ | `http-auth` | Config | Basic, API-Key, Bearer, JWT/JWKS (OIDC), HMAC, mTLS; dazu IP-Liste, Rate-Limit, Rollen. Instanzweit nutzbar (F8). Offen: Verlauf der Ablehnungen im Audit-Log (F14), heute Log und `/metrics` | P0 | M | F5, F8 |
+| H2 ✔ | `http-auth` | Config | Basic, API-Key, Bearer, JWT/JWKS (OIDC), HMAC, mTLS; dazu IP-Liste, Rate-Limit, Rollen. Instanzweit nutzbar (F8). Ablehnungen stehen im Log und in `/metrics` | P0 | M | F5, F8 |
 | H3 ✔ | `http in` | erweitert | Listener- und Profilwahl, `HEAD`/`OPTIONS`, Uploads, Wildcards, JSON-Schema; doppelte Route ist ein Fehler am Node; zu große Bodys `413`; Schloss-Symbol am Node | P0 | M | H1, H2 |
 | H4 ✔ | `http response` | erweitert | Header und Cookies als Felder, `msg.cookies` und `msg.req.cookies`; Schutz im Browser (Standard, Daten, Seite); Datei oder ganzer Ordner mit Teilabruf, als Download; Antwort in Stücken; Live-Ereignisse (SSE) an alle verbundenen Clients | P1 | S | – |
 | H5 ✔ | `websocket-listener` | erweitert | Dieselben Listener und Profile, Herkunftsprüfung; Antwort an den Absender, an einen Benutzer oder ein Gerät oder an alle; `msg.auth` und `msg.req`; Meldung, wer kommt und geht; offene Verbindungen enden mit dem Token oder Zertifikat, stumme werden getrennt | P0 | S | H1, H2 |
@@ -174,7 +174,7 @@ flowchart TB
 
 | ID | Was | Inhalt | Prio | Größe | Braucht |
 |---|---|---|---|---|---|
-| M1 | **Identität** | feste Instanz-ID, Name, Labels (`werk=a`, `linie=1`) in Metriken, Logs und Ereignissen | P1 | S | – |
+| M1 ✔ | **Identität** | Erledigt: feste Instanz-ID, Name, Labels (`werk=a`, `linie=1`) in Editor, Metriken, Log, Audit-Export und als Umgebungsvariablen der Flows (`GR_LABEL_LINIE`) | P1 | S | – |
 | M2 ◐ | **Versionen und Diff** | Vorhanden: Versionen mit Kommentar, visueller Vergleich, Wiederherstellen einzelner Flows. Offen: Stand je Deploy, laufende Version sichtbar, Rollback in einem Schritt | P1 | M | F14 |
 | M3 ◐ | **Umgebungen** | Vorhanden: Variablen je Flow, Gruppe und Subflow. Offen: Parametersatz je Instanz (Adressen, Grenzwerte, Secret-Verweise) statt Kopien des Flows | P1 | M | F5 |
 | M4 ✔ | **Git-Abgleich** | Branches, Zusammenführen mit Konfliktlösung, Holen und Senden zu einem Git-Server | – | – | – |
@@ -186,7 +186,7 @@ flowchart TB
 
 | ID | Node | Zweck | Prio | Größe | Braucht |
 |---|---|---|---|---|---|
-| M10 | `instance` | Eigene ID, Labels und Umgebung in die Nachricht schreiben | P1 | S | M1 |
+| M10 ✔ | `instance` | Schreibt eigene ID, Name, Labels und Rechnername in die Nachricht | P1 | S | M1 |
 | M11 | `remote link in` / `out` / `call` | Nachrichten zwischen Instanzen wie über einen Draht, mit Pufferung; Transport zuerst über den vorhandenen MQTT-Broker, später über den Hub | P1 | M | M1, Z1 |
 | M12 | `fleet status` | Löst aus, wenn eine Instanz offline geht, veraltet ist oder Fehler meldet | P2 | S | M5 |
 | M13 | `leader gate` | Lässt Nachrichten nur auf der aktiven Instanz durch, verhindert doppelte Stellbefehle | P2 | S | M7 |
@@ -299,7 +299,7 @@ schon genannt:
 | **1 – Verlässlich** ✔ | F1, F3, F4, F6, F7 und das `join`-Zeitlimit sind erledigt | Hängender Code blockiert nichts dauerhaft; Lasttest ohne unbemerkten Verlust und in Reihenfolge; ohne Zugangsschutz ist der Server nur lokal erreichbar |
 | **2 – Absicherbar** ✔ | F8, H1–H3, H5, H6, H10 und D4 (TLS) sind erledigt | Die vier Endpunkte aus 3.2 laufen in einer Instanz; ein Flow kann die Mindestregel nicht umgehen |
 | **3 – Erste Industrieversion** | Erledigt: F2, F5, F10, F11, F15, Z1, Z2, Z3, Z5, Z7, G1, G5, D1, A1, A2, A4, A7, B1, B3, B4, D2, D4, H4, H7, P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
-| **4 – Firmentauglich** | F13, F14, M1–M3, M10, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
+| **4 – Firmentauglich** | F13, F14 ✔, M1 ✔, M2, M3, M10 ✔, M11, G2, G3 | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
 | **5 – Flotte** | M5–M7, M12, M13, übrige P2 | 50 Edge-Instanzen gestaffelt aktualisiert, eine absichtlich fehlerhafte Version rollt zurück |
 
 Begleitend ab Etappe 1, nach außen klein, für Kunden wichtig: SBOM je Release, signierte

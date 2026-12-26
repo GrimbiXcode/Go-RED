@@ -30,13 +30,13 @@ only answers on your own computer until you
 
 ## What you get
 
-- **Editor** with 88 built-in nodes, subflows, undo, search and Git projects (branches, sync, merging by node), in
+- **Editor** with 89 built-in nodes, subflows, undo, search and Git projects (branches, sync, merging by node), in
   English and German.
 - **Dashboards** for phone, tablet and desktop: right-click a node and choose
   *Show on dashboard*.
 - **Node-RED compatible**: imports and exports `flows.json`, runs JavaScript
   functions and JSONata, and offers the same admin API.
-- **Safe to run**: closed to the network until there is a login, HTTPS, encrypted credentials, users and rights, automatic
+- **Safe to run**: closed to the network until there is a login, HTTPS, encrypted credentials, users and rights, a log of who did what, automatic
   backups, Prometheus metrics.
 
 Not included: installing npm nodes from the editor. Some of them run through

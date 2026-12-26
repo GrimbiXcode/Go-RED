@@ -23,6 +23,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
+	"github.com/GrimbiXcode/Go-RED/internal/audit"
 )
 
 // Sign-in through an OpenID Connect provider (docs/PROTOCOL.md, "OpenID
@@ -253,6 +254,9 @@ type oidcSession struct {
 
 // oidcAuth runs the sign-in and keeps its sessions.
 type oidcAuth struct {
+	// loggedIn is authenticator.loggedIn.
+	loggedIn func(r *http.Request, action, user string, result audit.Result, details map[string]any)
+
 	cfg      oidcSettings
 	secure   bool   // the redirect URL is https, so cookies are Secure
 	root     string // the editor's address, to come back to after signing out
@@ -399,12 +403,21 @@ func (a *oidcAuth) handleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.user.permission == adminauth.PermissionNone {
 		slog.Warn("oidc sign-in refused: no permissions", "user", s.user.name, "subject", sanitizeString(s.user.subject))
+		a.report(r, s.user.name, audit.Denied)
 		authErrorPage(w, http.StatusForbidden, "Your account is not allowed to use this Go-RED server.")
 		return
 	}
 	slog.Info("login", "user", s.user.name, "via", "oidc", "permission", string(s.user.permission))
+	a.report(r, s.user.name, audit.OK)
 	a.setCookie(w, tokenCookieName, a.keep(s), oidcTokenPath, tokenCookieTTL, http.SameSiteStrictMode)
 	http.Redirect(w, r, st.Next, http.StatusFound)
+}
+
+// report tells the audit log who signed in.
+func (a *oidcAuth) report(r *http.Request, user string, result audit.Result) {
+	if a.loggedIn != nil {
+		a.loggedIn(r, "login", user, result, map[string]any{"provider": true})
+	}
 }
 
 // exchange trades the code for a session.

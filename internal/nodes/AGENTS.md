@@ -28,7 +28,7 @@ Registered type, package and interfaces (`I` = `InputNode`, `S` = `Starter`,
 |---|---|
 | `input` | `inject` (I S C), `certificate check` → `certcheck` (I S O) |
 | `output` | `debug` (I) |
-| `function` | `function` (I S C, goja), `change` (I), `range` → `rangenode` (I), `rbe` (I), `template` (I), `delay` (I S C), `trigger` (I C), `alarm` (I S O), `escalate` (I S O), `counter` (I O), `aggregate` (I S O C), `watchdog` (I S O), `validate` (I), `health` (I S O C), `exec` → `execnode` (I S) |
+| `function` | `function` (I S C, goja), `change` (I), `range` → `rangenode` (I), `rbe` (I), `template` (I), `delay` (I S C), `trigger` (I C), `alarm` (I S O), `escalate` (I S O), `counter` (I O), `aggregate` (I S O C), `watchdog` (I S O), `validate` (I), `instance` (I), `health` (I S O C), `exec` → `execnode` (I S) |
 | `parser` | `json` → `jsonnode`, `yaml` → `yamlnode`, `csv` → `csvnode`, `xml` → `xmlnode`, `html` → `htmlnode`, `buffer parser` → `bufferparser`, `buffer builder` → `bufferbuilder` (all I) |
 | `flow-control` | `junction` (I), `comment` (–), `catch` (S R), `status` (S R), `complete` (S R), `link in` → `linkin` (I, via Deliver), `link out` → `linkout` (I), `link call` → `linkcall` (I C), `switch` → `switchnode` (I), `split` (I), `join` (I S C), `sort` → `sortnode` (I), `batch` (I S C), `retry` (I S O) |
 | `storage` | `file` (I S), `file in` → `filein` (I S), `watch` (S), `sqlite` → `sqlitenode` (I), `sql query` → `sqlquery` (I S), `sql insert` → `sqlinsert` (I S C), `influxdb write` → `influxwrite` (I S C), `influxdb query` → `influxquery` (I S), `queue` → `queuenode` (I S O C) |

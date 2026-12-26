@@ -30,6 +30,7 @@ func (s *server) handleUnshareNode(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) moveConfigNode(w http.ResponseWriter, r *http.Request, move func(flowID, nodeID string) (flow, shared *engine.Flow, err error)) {
+	noteOf(r).detail("node", r.PathValue("node"))
 	flow, shared, err := move(r.PathValue("id"), r.PathValue("node"))
 	if err != nil {
 		writeEngineError(w, err)

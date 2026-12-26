@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronDown, Menu, Monitor, Moon, Redo2, Sun, Undo2 } from 'lucide-react';
 import { SUPPORTED_LANGUAGES, setLanguage, type Language } from '../i18n';
 import { THEME_PREFERENCES, useThemeStore, type ThemePreference } from '../lib/theme';
+import { useAccessStore } from '../lib/access';
 import { getUser, signOut } from '../lib/auth';
 import { WebSocketStatus } from './WebSocketStatus';
 import { DASHBOARD_URL } from '../lib/points';
@@ -36,6 +37,8 @@ export interface HeaderProps {
   onLibrary?: () => void;
   onVersions?: () => void;
   onDevices?: () => void;
+  /** Who did what; only for those who may edit. */
+  onAudit?: () => void;
   onShortcuts?: () => void;
   /** Compare the draft with what runs. */
   onShowChanges?: () => void;
@@ -111,12 +114,18 @@ export function Header({
   onLibrary,
   onVersions,
   onDevices,
+  onAudit,
   onShortcuts,
   onShowChanges,
 }: HeaderProps) {
   const { t, i18n } = useTranslation();
   const [menuOpen, setMenuOpen] = useState(false);
   const user = getUser();
+  const access = useAccessStore((state) => state.access);
+  const instance = access?.instance;
+  useEffect(() => {
+    if (instance?.name) document.title = `${instance.name} – Go-RED`;
+  }, [instance?.name]);
   const [deployMenuOpen, setDeployMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const deployRef = useRef<HTMLDivElement>(null);
@@ -178,6 +187,15 @@ export function Header({
             <span className="text-accent">Go</span>-RED
           </span>
         </div>
+        {instance?.name && (
+          <span
+            className="text-sm text-white/85 truncate max-w-[16rem]"
+            data-testid="instance-name"
+            title={[instance.name, ...Object.entries(instance.labels ?? {}).map(([key, value]) => `${key}: ${value}`)].join('\n')}
+          >
+            {instance.name}
+          </span>
+        )}
         <WebSocketStatus variant="dot" onlyProblems />
       </div>
 
@@ -282,6 +300,7 @@ export function Header({
               <div className="my-1 border-t border-line" />
               {onSearch && <MenuItem onClick={runAndClose(onSearch)}>{t('header.search')}</MenuItem>}
               {onDevices && <MenuItem onClick={runAndClose(onDevices)}>{t('header.devices')}</MenuItem>}
+              {onAudit && access?.edit !== false && <MenuItem onClick={runAndClose(onAudit)}>{t('header.audit')}</MenuItem>}
               {onShortcuts && <MenuItem onClick={runAndClose(onShortcuts)}>{t('header.shortcuts')}</MenuItem>}
               <div className="my-1 border-t border-line" />
               <MenuSection label={t('language.label')} />

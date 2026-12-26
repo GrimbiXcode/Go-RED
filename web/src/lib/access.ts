@@ -1,6 +1,10 @@
+import { create } from 'zustand';
 import type { Access } from '../types/generated';
 import { authHeaders, authRequired } from './auth';
 import { HOME_DASHBOARD } from './points';
+
+/** The last answer of the server about this login. */
+export const useAccessStore = create<{ access: Access | null }>(() => ({ access: null }));
 
 /** What the login may do. Only the server decides; pages use this to hide what would be refused. */
 export async function fetchAccess(): Promise<Access | null> {
@@ -9,7 +13,9 @@ export async function fetchAccess(): Promise<Access | null> {
     if (response.status === 401) authRequired();
     if (!response.ok) return null;
     const access = (await response.json()) as Access;
-    return Array.isArray(access?.dashboards) ? access : null;
+    if (!Array.isArray(access?.dashboards)) return null;
+    useAccessStore.setState({ access });
+    return access;
   } catch {
     return null;
   }

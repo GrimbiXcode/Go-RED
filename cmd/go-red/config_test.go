@@ -205,6 +205,7 @@ func TestSecretFiles(t *testing.T) {
 		filepath.Join("d", "credentials.json"), filepath.Join("d", ".credential-secret"),
 		filepath.Join("d", ".sessions.json"), filepath.Join("d", ".devices.json"),
 		filepath.Join("d", ".users.json"), filepath.Join("d", ".tls-key.pem"), file,
+		filepath.Join("d", "audit.db"), filepath.Join("d", "audit.db-wal"), filepath.Join("d", "audit.db-shm"), filepath.Join("d", "instance.json"),
 	}, cfg.secretFiles())
 	cfg.TLS.Key = "/etc/key.pem"
 	assert.Contains(t, cfg.secretFiles(), "/etc/key.pem")

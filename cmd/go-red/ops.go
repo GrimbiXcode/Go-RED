@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
+	"github.com/GrimbiXcode/Go-RED/internal/instance"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/health"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/queuenode"
@@ -90,6 +91,15 @@ func (s *server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 
 	header("gored_build_info", "Build information of the running server.", "gauge")
 	fmt.Fprintf(&b, "gored_build_info{version=%s,go=%s,variant=%s} 1\n", quoteLabel(version), quoteLabel(runtime.Version()), quoteLabel(packs.Variant()))
+
+	if here := instance.Current(); here.ID != "" {
+		header("gored_instance_info", "Which server this is, with the labels its operator gave it.", "gauge")
+		fmt.Fprintf(&b, "gored_instance_info{id=%s,name=%s", quoteLabel(here.ID), quoteLabel(here.Name))
+		for _, key := range slices.Sorted(maps.Keys(here.Labels)) {
+			fmt.Fprintf(&b, ",%s=%s", key, quoteLabel(here.Labels[key]))
+		}
+		b.WriteString("} 1\n")
+	}
 
 	header("gored_uptime_seconds", "Seconds since the server started.", "gauge")
 	fmt.Fprintf(&b, "gored_uptime_seconds %d\n", int(time.Since(s.startedAt).Seconds()))

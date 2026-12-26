@@ -26,12 +26,14 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/cmd/go-red/websocket"
 	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
+	"github.com/GrimbiXcode/Go-RED/internal/audit"
 	"github.com/GrimbiXcode/Go-RED/internal/dashboard"
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
 	"github.com/GrimbiXcode/Go-RED/internal/extension"
 	"github.com/GrimbiXcode/Go-RED/internal/history"
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
+	"github.com/GrimbiXcode/Go-RED/internal/instance"
 	"github.com/GrimbiXcode/Go-RED/internal/nodered"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
@@ -61,7 +63,7 @@ func main() {
 		fmt.Printf("go-red %s (%s)\n", version, packs.Variant())
 		os.Exit(0)
 	}
-	setupLogging(config.LogLevel)
+	setupLogging(config.LogLevel, config.Instance.Name)
 	if config.HashPassword {
 		hash, err := hashPasswordFromStdin(os.Stdin)
 		if err != nil {
@@ -150,6 +152,20 @@ func main() {
 		os.Exit(1)
 	}
 
+	instanceID, err := state.InstanceID(data)
+	if err != nil {
+		slog.Error("this instance has no ID", "err", err)
+		os.Exit(1)
+	}
+	here := instance.Identity{ID: instanceID, Name: config.Instance.Name, Labels: config.Instance.Labels}
+	instance.Set(here)
+	slog.Info("instance", "id", here.ID, "name", here.Name, "labels", formatLabels(here.Labels))
+	auditLog, err := audit.Open(data, audit.Options{Days: config.Audit.Days, Echo: config.Audit.Log})
+	if err != nil {
+		// A plant must not stand still because of it.
+		slog.Error("nobody's actions are logged: the audit log cannot be opened", "err", err)
+	}
+
 	noticeManager := notices.NewManager()
 	pointManager, err := points.Open(data)
 	if err != nil {
@@ -236,6 +252,7 @@ func main() {
 			Notices:             noticeManager,
 			History:             history,
 			Dashboards:          dashboards,
+			Audit:               auditLog,
 			AuthToken:           config.AuthToken,
 			AllowedOrigins:      config.AllowedOrigins,
 			RateLimitPerMinute:  config.RateLimit,
@@ -269,6 +286,7 @@ func main() {
 		}()
 	}
 	logExposure(config, access)
+	auditServer(auditLog, "start", map[string]any{"version": version, "variant": packs.Variant()})
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
@@ -294,6 +312,10 @@ func main() {
 		if err := history.Close(); err != nil {
 			slog.Warn("history", "err", err)
 		}
+	}
+	auditServer(auditLog, "stop", nil)
+	if err := auditLog.Close(); err != nil {
+		slog.Warn("audit log", "err", err)
 	}
 	slog.Info("shutdown complete")
 }
@@ -375,8 +397,9 @@ func openFlowStore(config Config, reg *registry.NodeRegistry) (*state.Credential
 
 // setupLogging installs a leveled slog handler as the process-wide default.
 // The standard log package is routed through it too, so node packages that
-// still use log.Printf end up in the same stream.
-func setupLogging(level string) {
+// still use log.Printf end up in the same stream. Every line has the name of
+// the instance, if it has one.
+func setupLogging(level, instanceName string) {
 	var lvl slog.Level
 	switch strings.ToLower(level) {
 	case "debug":
@@ -388,7 +411,11 @@ func setupLogging(level string) {
 	default:
 		lvl = slog.LevelInfo
 	}
-	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl})))
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl}))
+	if instanceName != "" {
+		logger = logger.With("instance", instanceName)
+	}
+	slog.SetDefault(logger)
 }
 
 // Notifier is how the REST handlers tell connected WebSocket clients about
@@ -435,6 +462,7 @@ type server struct {
 	notices    *notices.Manager
 	history    *timeline.Store // nil: no history
 	dashboards *dashboard.Store
+	audit      *audit.Log // nil: no log
 	// allowedOrigins is the origin policy, for the dashboard socket.
 	allowedOrigins []string
 }
@@ -449,6 +477,7 @@ type routerOptions struct {
 	Notices            *notices.Manager
 	History            *timeline.Store
 	Dashboards         *dashboard.Store
+	Audit              *audit.Log
 	AuthToken          string
 	AllowedOrigins     []string
 	RateLimitPerMinute int
@@ -483,7 +512,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	if ws != nil {
 		notify = ws
 	}
-	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, credentials: opts.Credentials, points: opts.Points, notices: opts.Notices, history: opts.History, dashboards: opts.Dashboards, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
+	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, credentials: opts.Credentials, points: opts.Points, notices: opts.Notices, history: opts.History, dashboards: opts.Dashboards, audit: opts.Audit, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
 	limiter := newRateLimiter(opts.RateLimitPerMinute)
 	auth := newAuthenticator(opts)
 	logins := newRateLimiter(opts.RateLimitPerMinute)
@@ -496,7 +525,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	var patterns []string
 	handle := func(pattern string, h http.HandlerFunc) {
 		patterns = append(patterns, pattern)
-		mux.HandleFunc(pattern, h)
+		mux.HandleFunc(pattern, s.audited(pattern, h))
 	}
 	handle("GET /api/health", s.handleHealth)
 	handle("GET /api/ready", s.handleReady)
@@ -597,6 +626,8 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	handle("GET /context/{scope}/{id}/{key}", s.handleAdminGetContext)
 	handle("DELETE /context/{scope}/{id}/{key}", s.handleAdminDeleteContext)
 	handle("GET /api/me", s.handleMe)
+	handle("GET /api/audit", s.handleAudit)
+	handle("GET /api/audit/export", s.handleAuditExport)
 	handle("GET /api/devices", s.handleListDevices)
 	handle("POST /api/devices", s.handleApproveDevice)
 	handle("PUT /api/devices/{id}", s.handleUpdateDevice)
@@ -613,6 +644,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	handle("POST "+oidcTokenPath, auth.viaOIDC((*oidcAuth).handleToken))
 	if ws != nil {
 		ws.GetHub().StillAllowed = s.sameLogin
+		ws.Inject = s.inject
 		handle("GET /ws", ws.ServeWebSocket)
 	}
 	// Not the page of the editor: a client would take it for success.
@@ -828,6 +860,7 @@ func (s *server) handleCreateFlow(w http.ResponseWriter, r *http.Request) {
 		writeEngineError(w, err)
 		return
 	}
+	noteOf(r).about(flow.ID, flow.Name)
 	s.notify.FlowChanged(flow.ID)
 	writeJSON(w, http.StatusCreated, dto.ToWire(flow))
 }
@@ -869,6 +902,7 @@ func (s *server) handleUpdateFlow(w http.ResponseWriter, r *http.Request) {
 	flowID := r.PathValue("id")
 	if request.OnlyOrder() {
 		// Moving a tab is no edit: no new revision, no undeployed change.
+		noteOf(r).nothing = true
 		if err := s.engine.SetFlowOrder(flowID, *request.Order); err != nil {
 			writeEngineError(w, err)
 			return
@@ -886,7 +920,9 @@ func (s *server) handleUpdateFlow(w http.ResponseWriter, r *http.Request) {
 		if request.BaseRevision != nil && *request.BaseRevision != f.Revision() {
 			return engine.ErrConflict
 		}
+		before := f.Clone()
 		request.ApplyTo(f)
+		noteOf(r).flowChange(before, f)
 		return nil
 	})
 	if err != nil {
@@ -916,6 +952,7 @@ func (s *server) handleDeployFlow(w http.ResponseWriter, r *http.Request) {
 		writeEngineError(w, err)
 		return
 	}
+	noteOf(r).detail("mode", string(mode))
 	if err := s.engine.DeployFlowMode(flowID, mode); err != nil {
 		writeEngineError(w, err)
 		return
@@ -943,12 +980,14 @@ func (s *server) handleDeployAll(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "mode must be full, flows or nodes")
 		return
 	}
+	note, failed := noteOf(r), []string{}
 	response := dto.DeployAllResponse{Mode: request.Mode, Results: make([]dto.DeployResponse, 0, len(results))}
 	for _, result := range results {
 		if result.Err == nil {
 			response.Results = append(response.Results, s.deployResponse(result.FlowID, dto.FlowStatusRunning))
 			continue
 		}
+		failed = append(failed, result.FlowID)
 		// A failed deploy of modified nodes leaves the flow running.
 		entry := s.deployResponse(result.FlowID, "")
 		entry.Message = "internal error"
@@ -958,6 +997,11 @@ func (s *server) handleDeployAll(w http.ResponseWriter, r *http.Request) {
 			slog.Error("deploy failed", "flow", result.FlowID, "err", result.Err)
 		}
 		response.Results = append(response.Results, entry)
+	}
+	note.detail("mode", request.Mode)
+	note.detail("deployed", len(results)-len(failed))
+	if len(failed) > 0 {
+		note.detail("failed", failed)
 	}
 	writeJSON(w, http.StatusOK, response)
 }

@@ -53,6 +53,7 @@ func (s *server) handleCreateDashboard(w http.ResponseWriter, r *http.Request) {
 		writeDashboardError(w, err)
 		return
 	}
+	noteOf(r).about(d.ID, d.Name)
 	writeJSON(w, http.StatusCreated, dto.DashboardToWire(d))
 }
 

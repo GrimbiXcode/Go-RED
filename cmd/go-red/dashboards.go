@@ -129,6 +129,7 @@ func (s *server) handleCreatePoint(w http.ResponseWriter, r *http.Request) {
 		writeDashboardError(w, err)
 		return
 	}
+	noteOf(r).about(def.Path, "")
 	p, _ := s.points.Get(def.Path)
 	writeJSON(w, http.StatusCreated, dto.PointToWire(p, s.engine.FlowName))
 }
@@ -255,6 +256,9 @@ func (s *server) handleCommand(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	id, _ := identityOf(r)
+	noteOf(r).about(body.Point, "")
+	noteOf(r).detail("value", body.Value)
+	noteOf(r).detail("dashboard", d.ID)
 	p, err := s.points.Operate(body.Point, body.Value, id.Username)
 	if err != nil {
 		writeDashboardError(w, err)
@@ -282,6 +286,8 @@ func (s *server) handleAnswer(w http.ResponseWriter, r *http.Request) {
 		writeDashboardError(w, notices.ErrClosed)
 		return
 	}
+	noteOf(r).detail("question", body.Question)
+	noteOf(r).detail("value", body.Value)
 	who, _ := identityOf(r)
 	if err := s.notices.Answer(body.Question, id, who.Username, body.Value); err != nil {
 		writeDashboardError(w, err)

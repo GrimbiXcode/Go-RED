@@ -19,6 +19,8 @@ internal/
 ├── nodered/     Node-RED flows.json import/export (engine.Flow <-> Node-RED arrays; ExportAll/AdminID for the admin API)
 ├── nodes/       one package per built-in node type, plus nodes/base helpers
 ├── registry/    the node API (Node, InputNode, Starter, Output), NodeMetadata/schema, NodeRuntime
+├── instance/    ID, name and labels of this server, and the GR_* variables made of them
+├── audit/       audit.db: who did what; what a save changed in a flow
 ├── state/       persistence: DataDir layout, FlowStore (flow files, backups, quarantine, migrations)
 ├── typedvalue/  Node-RED style typed inputs ({type, value} / {type, path}) and resolvers
 └── webui/       the built editor embedded with go:embed (Dist()); dist/ is written by npm run build
@@ -34,10 +36,12 @@ webui        imports no other internal package
 engine       -> registry, hostguard
 state        -> engine, registry (implements engine.FlowStore, registry.ContextStorage)
 timeline     -> state
+instance     imports no other internal package (engine needs it; its ID comes from state)
+audit        -> engine, registry, state
 points       -> registry, state, timeline
 dashboard    -> points, state
 nodered      -> engine
-dto          -> engine, points, dashboard
+dto          -> engine, points, dashboard, audit
 nodes/base   -> registry, typedvalue
 nodes/<x>    -> registry, nodes/base, typedvalue, hostguard, and at most a sibling node package
                 (httprequest -> httpproxy, tlsconfig; httpresponse, websocketlistener -> httpin;
@@ -45,7 +49,7 @@ nodes/<x>    -> registry, nodes/base, typedvalue, hostguard, and at most a sibli
                  serialin, serialout, serialrequest -> serialport; emailin, emailout -> mailutil;
                  point, command -> internal/points for the path check)
 extension    -> registry, hostguard
-cmd/go-red   -> engine, registry, hostguard, state, dto, points, dashboard, nodered, extension, webui, nodes/* (blank imports)
+cmd/go-red   -> engine, registry, hostguard, instance, audit, state, dto, points, dashboard, nodered, extension, webui, nodes/* (blank imports)
 cmd/gentypes -> dto, registry, cmd/go-red/websocket
 ```
 

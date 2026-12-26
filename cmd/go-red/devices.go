@@ -9,6 +9,7 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
+	"github.com/GrimbiXcode/Go-RED/internal/instance"
 )
 
 // Who may do what, and paired devices (docs/PROTOCOL.md, "Rights for
@@ -47,6 +48,9 @@ func (s *server) handleMe(w http.ResponseWriter, r *http.Request) {
 	id, _ := identityOf(r)
 	may := permissionOf(r)
 	out := dto.Access{User: id.Username, Device: id.Device != "", Anonymous: id.Anonymous, Editor: may.CanRead(), Edit: may.CanWrite(), Dashboards: []dto.DashboardRight{}}
+	if here := instance.Current(); may.CanRead() && here.ID != "" {
+		out.Instance = &dto.Instance{ID: here.ID, Name: here.Name, Labels: here.Labels}
+	}
 	if s.dashboards != nil {
 		for _, d := range s.dashboards.List() {
 			if may.CanView(d.ID) {
@@ -153,6 +157,8 @@ func (s *server) handleApproveDevice(w http.ResponseWriter, r *http.Request) {
 		writeDeviceError(w, err)
 		return
 	}
+	noteOf(r).about(d.ID, d.Name)
+	noteOf(r).detail("dashboards", permissionDetails(d.Permission))
 	by, _ := identityOf(r)
 	slog.Info("device paired", "device", d.ID, "name", d.Name, "permission", string(d.Permission), "by", by.Username)
 	writeJSON(w, http.StatusCreated, s.wireDevice(d))
@@ -168,6 +174,8 @@ func (s *server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		writeDeviceError(w, err)
 		return
 	}
+	noteOf(r).about(d.ID, d.Name)
+	noteOf(r).detail("dashboards", permissionDetails(d.Permission))
 	writeJSON(w, http.StatusOK, s.wireDevice(d))
 }
 

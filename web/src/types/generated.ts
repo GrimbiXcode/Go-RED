@@ -574,6 +574,12 @@ export interface DashboardRight {
   operate: boolean;
 }
 
+export interface Instance {
+  id: string;
+  name?: string;
+  labels?: Record<string, string>;
+}
+
 export interface Access {
   user?: string;
   device?: boolean;
@@ -581,6 +587,7 @@ export interface Access {
   editor: boolean;
   edit: boolean;
   dashboards: DashboardRight[];
+  instance?: Instance;
 }
 
 export interface SetupInfo {
@@ -614,6 +621,25 @@ export interface PairingStart {
   secret: string;
   expiresIn: number;
   interval: number;
+}
+
+export interface AuditEntry {
+  id: number;
+  time: string;
+  user?: string;
+  via: string;
+  address?: string;
+  action: string;
+  target?: string;
+  name?: string;
+  result: string;
+  details?: Record<string, any>;
+}
+
+export interface AuditPage {
+  entries: AuditEntry[];
+  more: boolean;
+  users: string[];
 }
 
 export interface PairingRequest {

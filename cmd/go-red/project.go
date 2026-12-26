@@ -260,6 +260,8 @@ func (s *server) handleSaveVersion(w http.ResponseWriter, r *http.Request) {
 		writeProjectError(w, err)
 		return
 	}
+	noteOf(r).about(version.Hash, "")
+	noteOf(r).detail("message", message)
 	writeJSON(w, http.StatusCreated, versionToWire(version))
 }
 
@@ -304,6 +306,9 @@ func (s *server) handleRestoreVersion(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	noteOf(r).about(request.ID, "")
+	noteOf(r).detail("kind", request.Kind)
+	noteOf(r).detail("version", request.Version)
 	_, files, err := s.project.Get(request.Version)
 	if err != nil {
 		writeProjectError(w, err)

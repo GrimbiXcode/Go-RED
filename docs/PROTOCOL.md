@@ -145,7 +145,9 @@ snapshot of every subflow it uses; nodes inside an instance get the IDs
 `<instance>/<inner>` in debug messages, node statuses and metrics.
 
 Environment variables a node reads (`env` typed values, `env.get` in a
-Function node) are looked up in this order: the built-ins `NR_NODE_ID`,
+Function node) are looked up in this order: `GR_INSTANCE_ID`, `GR_INSTANCE_NAME` and
+`GR_LABEL_<LABEL>` of the server (`docs/CONFIGURATION.md`, *Several servers*); the
+built-ins `NR_NODE_ID`,
 `NR_NODE_NAME`, `NR_NODE_PATH`, `NR_GROUP_ID`, `NR_GROUP_NAME`,
 `NR_FLOW_ID`, `NR_FLOW_NAME`, `NR_SUBFLOW_ID`, `NR_SUBFLOW_NAME`,
 `NR_SUBFLOW_PATH`; the node's groups, innermost first; inside a subflow the
@@ -630,7 +632,7 @@ adminAuth:
       permissions: "*"       # everything
     - username: viewer
       password: "$2a$08$..."
-      permissions: read      # GET requests and the WebSocket only
+      permissions: read      # GET requests and watching over the WebSocket
     - username: family
       password: "$2a$08$..."
       permissions: [dashboard:home:operate, dashboard:garden]
@@ -727,6 +729,8 @@ user without it reaches exactly
 - `GET /api/dashboards/{id}`, `/live`, `/history`, `/image` and `/commands` of these;
 - `POST /api/dashboards/{id}/commands` and `/answers` where operating is allowed.
 
+The [audit log](#audit-log) needs `*`, because it names people.
+
 Everything else is `403`, or `401` if the request has no login and the right
 comes from `default`. New endpoints are closed until they are added to
 `allowed` in `cmd/go-red/auth.go`; `access_test.go` calls every route.
@@ -736,7 +740,8 @@ ID of a deleted one is open to the same users.
 
 `GET /api/me` (`Access`) says who the request comes from (`user`, `device`,
 `anonymous`), whether the editor is open (`editor`) and changes are allowed
-(`edit`), and lists the dashboards with `operate`. Pages use it to hide what
+(`edit`), and lists the dashboards with `operate`. Whoever may open the
+editor also gets `instance` (`id`, `name`, `labels`). Pages use it to hide what
 would be refused. The editor sends a user without `read` to the first own
 dashboard. A live socket checks its login every 10 s, the editor's WebSocket
 every 30 s, and closes when that ended or its rights changed.
@@ -763,6 +768,44 @@ and the devices have to be paired again. Commands carry the name of the
 device as user, which therefore must not be the name of a user in the config.
 Deleting a dashboard takes the rights for it from every device.
 
+### Audit log
+
+`<dataDir>/audit.db` (SQLite, mode 0600) keeps who did what. Entries are only
+added; nothing in Go-RED changes or deletes one before its time
+(`-audit-days`, default 365, `0` for good). Flows cannot reach the file.
+Whoever may write to the data directory can change it: send the entries
+elsewhere too (`-audit-log` writes them to the server's log) if it has to be
+proof against that.
+
+| Endpoint | Query | Response |
+|---|---|---|
+| `GET /api/audit` | `user`, `kind`, `target`, `result`, `from`, `to` (RFC 3339), `before` (an entry's `id`) | `AuditPage`: up to 100 entries, the newest first, `more`, and all names in the log |
+| `GET /api/audit/export` | the same, `format=csv` (default) or `jsonl` | every matching entry, the oldest first, with the ID of the instance. The export gets an entry itself |
+
+Both need the permission `*`. An `AuditEntry` has `time`, `user` (empty without a
+login by name), `via` (`login`, `device`, `token`, `anonymous`, `open` for a
+server without logins, `server`), `address`, `action`, `target` and its `name`
+at that time, `result` and `details`.
+
+- `action` is `<kind>.<verb>`. Kinds are `flow`, `subflow`, `message`
+  (sending one from the editor, failed messages), `point`, `dashboard`, `project`,
+  `library`, `context`, `access` (logins, users, devices), `server` and
+  `audit`. `auditActions` in `cmd/go-red/audit.go` lists what every route is.
+- `result` is `ok`, `failed` (with `details.status` and `details.error`) or
+  `denied` for a missing permission. Failed logins and refused requests get at
+  most 30 entries per address and minute. The name of a failed login is only
+  kept if that user exists.
+- A saved flow lists its nodes that were `added`, `removed` or `changed`, with the
+  names of the changed fields but not their values. The editor saves while one
+  works, so a sitting has many entries; its dialog shows them as one. A save
+  that changes nothing and one that lost to a newer revision get none.
+- Actions on several flows (import, merging, switching branches, `POST /flows`)
+  list the changed ones in `details.flows`.
+- Reading gets no entry, and neither do messages that flows send themselves.
+
+An entry is on disk before the request is over. If it cannot be written, the
+action still counts and the entry goes to the server's log.
+
 ### Rate limit
 
 Import and deploy are rate limited per client address: `-rate-limit N`
@@ -776,6 +819,7 @@ over the limit the answer is `429` with `Retry-After: 1`.
 | Series | Labels | Meaning |
 |---|---|---|
 | `gored_build_info` | `version`, `go`, `variant` | always 1 |
+| `gored_instance_info` | `id`, `name`, and the labels of the instance | always 1; tells servers apart. To get a label onto another series: `gored_flows * on (instance) group_left (line) gored_instance_info` |
 | `gored_uptime_seconds` | – | seconds since start |
 | `gored_flows` | `status` (`running`, `draft`, `error`) | known flows by status |
 | `gored_node_messages_total` | `flow`, `node`, `type` | messages a node handled since its flow was deployed |
@@ -1014,7 +1058,7 @@ message, never silently dropped.
 | `flow:get` | `{flowId}` | `flow:get` with a `Flow`, or `error` |
 | `state:sync` | – | `state:sync {flows: Flow[], subflows: Subflow[], nodeTypes: NodeMetadata[]}` |
 | `subflow:list` | – | `subflow:list {subflows: Subflow[]}` |
-| `message:send` | `{flowId, nodeId, payload}` | hands `payload` (a message object) to the input of the node of a running flow, like a wire would; an inject node answers by sending its message. Answers `message:send {status: "sent", flowId, nodeId}` or `error` |
+| `message:send` | `{flowId, nodeId, payload}` | hands `payload` (a message object) to the input of the node of a running flow, like a wire would; an inject node answers by sending its message. Needs the permission `*`, otherwise the answer is `error` with `permission denied`. Answers `message:send {status: "sent", flowId, nodeId}` or `error` |
 | `ping` | – | `pong {message: "pong"}` |
 
 The editor subscribes to the flow it has open, unsubscribes from the previous

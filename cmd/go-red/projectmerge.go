@@ -44,6 +44,8 @@ func (s *server) handleMerge(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "kind must be merge, revert, pick or reset")
 		return
 	}
+	noteOf(r).about(request.Version, "")
+	noteOf(r).detail("kind", request.Kind)
 	s.projectMu.Lock()
 	defer s.projectMu.Unlock()
 	result, err := s.merge(request, message, authorOf(r))

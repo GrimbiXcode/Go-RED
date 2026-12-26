@@ -37,6 +37,7 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httprequest"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/httpresponse"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/inject"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/instance"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/join"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/jsonnode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/junction"

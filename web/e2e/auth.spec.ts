@@ -107,5 +107,17 @@ test.describe('users', () => {
     await tablet.bringToFront();
     await expect(tablet.getByTestId('token-prompt')).toBeVisible({ timeout: 25_000 });
     await wall.close();
+
+    // The audit log knows all of it.
+    await page.bringToFront();
+    await page.getByTestId('devices-dialog').getByRole('button', { name: 'Close' }).click();
+    await page.getByRole('button', { name: 'Main menu' }).click();
+    await page.getByRole('menuitem', { name: 'Audit log…' }).click();
+    const log = page.getByTestId('audit-dialog');
+    await expect(log).toContainText('admin · Revoked the device Wall');
+    await expect(log).toContainText('Wall · Operated hall/light');
+    await log.getByLabel('Area').selectOption('flow');
+    await expect(log.getByTestId('audit-entry').filter({ hasText: 'Wall' })).toHaveCount(0);
+    await expect(log).toContainText('admin · Deployed the flow Light');
   });
 });
