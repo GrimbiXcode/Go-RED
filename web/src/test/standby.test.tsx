@@ -126,10 +126,10 @@ describe('a server of a standby group', () => {
     act(() => useStandbyStore.getState().apply({ held: true, active: true, group: 'Hall 1' }));
     expect(screen.getByTestId('standby')).toHaveTextContent('Active server');
     act(() => useStandbyStore.getState().apply({ held: true, active: false, group: 'Hall 1', holder: 'Line A', reason: 'reserve' }));
-    expect(screen.getByTestId('standby')).toHaveTextContent('Reserve: no flows run here');
-    expect(screen.getByTestId('standby').title).toContain('The flows run on Line A.');
+    expect(screen.getByTestId('standby')).toHaveTextContent('Reserve: the flows wait here');
+    expect(screen.getByTestId('standby').title).toContain('The flows run on Line A,');
     act(() => useStandbyStore.getState().apply({ held: true, active: false, group: 'Hall 1', reason: 'hub' }));
-    expect(screen.getByTestId('standby')).toHaveTextContent('No flows run here');
+    expect(screen.getByTestId('standby')).toHaveTextContent('The flows are stopped here');
   });
 
   it('runs its flows by itself only after a warning', async () => {

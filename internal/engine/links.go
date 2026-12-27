@@ -27,7 +27,9 @@ func SplitLinkTarget(target string) (flowID, nodeID string, ok bool) {
 func (e *FlowEngine) publishRoutesLocked() {
 	routes := make(map[string]*flowRuntime, len(e.active))
 	for id, fr := range e.active {
-		routes[id] = fr
+		if fr.started || id == SharedFlowID { // on a reserve the others only wait
+			routes[id] = fr
+		}
 	}
 	e.routes.Store(&routes)
 }

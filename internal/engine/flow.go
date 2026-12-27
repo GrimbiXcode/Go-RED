@@ -125,6 +125,10 @@ type FlowConfig struct {
 	// KeepFailed says which failed messages are stored, to look at them and
 	// to send them again.
 	KeepFailed KeepFailed `json:"keepFailed,omitempty"`
+
+	// RunOnReserve keeps the flow running while this server is the reserve of
+	// another one (passive.go).
+	RunOnReserve bool `json:"runOnReserve,omitempty"`
 }
 
 // Flow represents a complete flow definition.

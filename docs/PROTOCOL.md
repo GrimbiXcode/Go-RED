@@ -115,7 +115,8 @@ of the flow run at the same time; `0` (the default) means the server-wide
 from outside while `-max-messages` messages wait in the flow: absent, their
 source waits; `drop`, they are lost and counted. `Flow.config.keepFailed` says
 which [failed messages](#failed-messages) are stored: absent, none;
-`unhandled`, those no Catch node took; `all`. All three take effect with the
+`unhandled`, those no Catch node took; `all`. `Flow.config.runOnReserve` keeps the
+flow running on the reserve of a standby group (see *Standby groups*). All take effect with the
 next deploy. `Flow.order` (also on `FlowSummary`) is the tab position;
 `GET /api/flows` is sorted by it (then by `createdAt`), a new flow gets
 `max + 1`, and the editor writes new positions with `PUT {order}` when tabs
@@ -1018,7 +1019,14 @@ already), `notallowed` (not connected, or does not allow it), `notready`, `group
   whether only its own line is down, and two active ones are worse than none.
   The hub starting again within that time changes nothing. If it was away longer, the server
   that was active goes on.
-- A reserve does everything but run flows: they can be edited, deployed and
+- Flows with `Flow.config.runOnReserve` run on all servers of the group, all the time, together
+  with the shared config nodes they use. So they have their connections and values
+  ready when the server takes over. A `leader gate` node in front of what acts lets
+  messages through (output 1) only while the lease of its server counts, and otherwise sends
+  them to output 2. With `takeover` `last` it keeps the last message of each `msg.topic` (at
+  most 1000) on a reserve, and sends those not older than `maxAge` seconds when the server
+  takes over. Links do not reach flows that wait.
+- Otherwise a reserve does everything but run flows: they can be edited, deployed and
   rolled out, and wait with their status `running`. Nodes do not start, so there are no
   connections, timers and HTTP endpoints. Sending a message there is a `409`.
 - Not shared are context, queues, failed messages and data points: a reserve starts
@@ -1188,7 +1196,7 @@ context to the flow with most of the tab's nodes (from the installation's
 (also the nodes inside subflow instances) is listed as skipped.
 
 Flows are persisted one file per flow under `<dataDir>/flows/<id>.json`:
-the flow's JSON object plus a top-level `schemaVersion` (currently 10; files
+the flow's JSON object plus a top-level `schemaVersion` (currently 11; files
 without it count as version 1 and are migrated on load). Version 10 replaced
 `splitLines` of `tcp in` by `split`; the migration writes `split: "line"`
 where it was on. Version 8 let

@@ -204,6 +204,9 @@ func (a *Agent) Rollout() *RolloutState { return a.trials.state() }
 // Duty says whether this server runs its flows.
 func (a *Agent) Duty() Duty { return a.duty.state() }
 
+// Leads reports whether this server may act for its group at this moment.
+func (a *Agent) Leads() bool { return a.duty.leads() }
+
 func isLoopback(host string) bool {
 	ip := net.ParseIP(host)
 	return host == "localhost" || ip != nil && ip.IsLoopback()

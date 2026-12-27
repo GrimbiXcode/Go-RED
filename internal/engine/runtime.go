@@ -46,6 +46,11 @@ type flowRuntime struct {
 	// keep is def.Config.KeepFailed, which only a new runtime changes.
 	keep KeepFailed
 
+	// hot says that it runs in a passive engine as well, started that its nodes
+	// were started (passive.go). The latter is guarded by e.mu; for the shared
+	// nodes, both count per node.
+	hot, started bool
+
 	// sched queues the messages and runs the nodes (scheduler.go).
 	sched *scheduler
 
@@ -94,6 +99,8 @@ type nodeInstance struct {
 	node  registry.Node
 	input registry.InputNode // nil for nodes without Receive
 	rt    *registry.NodeRuntime
+	// hot: see flowRuntime.hot.
+	hot bool
 	// timeout bounds one Receive.
 	timeout time.Duration
 
@@ -207,9 +214,14 @@ func (e *FlowEngine) newFlowRuntime(def *Flow, subflows map[string]*Subflow) (*f
 		subflows: subflows,
 		params:   e.params,
 		keep:     def.Config.KeepFailed,
+		hot:      def.Config.RunOnReserve,
 	}
 	fr.sched = newScheduler(e.config.MessageBufferSize, e.inflightLimit(def), def.Config.Overflow == OverflowDrop, e.config.DefaultTimeout, fr.execute)
-	fr.ctx, fr.cancel = context.WithCancel(e.running.context())
+	parent := e.running.context()
+	if fr.hot || fr.id == SharedFlowID {
+		parent = e.ctx
+	}
+	fr.ctx, fr.cancel = context.WithCancel(parent)
 	nodes := make(map[string]*nodeInstance, len(g.nodes))
 	fr.nodeSet.Store(&nodes)
 	fr.scopes = make(map[string]*scope, len(g.scopes))
@@ -258,14 +270,20 @@ func (fr *flowRuntime) newInstance(def *Flow, spec *nodeSpec) (*nodeInstance, er
 	if err != nil {
 		return nil, err
 	}
-	inst := &nodeInstance{id: spec.id, shown: ownerOf(spec.id), local: spec.local, typ: spec.typ, name: spec.name, sc: spec.sc, config: spec.config, params: params, node: node, processing: spec.processing, fr: fr}
+	inst := &nodeInstance{id: spec.id, shown: ownerOf(spec.id), local: spec.local, typ: spec.typ, name: spec.name, sc: spec.sc, config: spec.config, params: params, node: node, processing: spec.processing, fr: fr, hot: fr.hot}
 	inst.lane.inst = inst
 	inst.input, _ = node.(registry.InputNode)
 	inst.timeout = fr.engine.config.DefaultTimeout
 	if n, ok := node.(registry.TimeLimited); ok {
 		inst.timeout = max(inst.timeout, n.ReceiveTimeout())
 	}
-	inst.ctx, inst.cancel = context.WithCancel(fr.ctx)
+	parent := fr.ctx
+	if fr.id == SharedFlowID {
+		if inst.hot = fr.engine.hotShared[spec.id]; !inst.hot {
+			parent = fr.engine.running.context()
+		}
+	}
+	inst.ctx, inst.cancel = context.WithCancel(parent)
 	inst.rt = fr.engine.newNodeRuntime(fr, inst, env)
 	return inst, nil
 }
@@ -380,6 +398,7 @@ func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, env env
 		Status:  fr.statusOf(inst),
 		Points:  e.config.Points,
 		Notices: e.config.Notices,
+		Leads:   e.leads,
 		Error: func(err error, msg registry.Msg) {
 			if msg != nil && (fr.keep != KeepFailedOff || sc.wantsErrors()) {
 				msg = registry.CloneMsg(msg)
@@ -594,16 +613,20 @@ func (fr *flowRuntime) showLoss(inst *nodeInstance, n uint64, reason string) {
 // start calls every Starter and waits until every EagerlyReadyNode
 // signalled ready (bounded by eagerReadyTimeout).
 func (fr *flowRuntime) start() {
+	fr.started = fr.hot || !fr.engine.passive.Load()
 	fr.startNodes(fr.nodes())
 }
 
 // startNodes calls Start of every Starter in insts, each in a goroutine of
 // its own with the instance's context, and waits until every
 // EagerlyReadyNode signalled ready (bounded by eagerReadyTimeout). In a passive
-// engine they wait (passive.go). Must be called with e.mu held.
-func (fr *flowRuntime) startNodes(insts map[string]*nodeInstance) {
-	if fr.engine.passive {
-		return
+// engine only the hot ones start (passive.go). Must be called with e.mu held.
+func (fr *flowRuntime) startNodes(all map[string]*nodeInstance) {
+	insts := make(map[string]*nodeInstance, len(all))
+	for id, inst := range all {
+		if inst.hot || !fr.engine.passive.Load() {
+			insts[id] = inst
+		}
 	}
 	for _, inst := range insts {
 		if opener, ok := inst.node.(registry.Opener); ok {

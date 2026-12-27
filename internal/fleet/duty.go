@@ -210,6 +210,14 @@ func (d *duty) state() Duty {
 	return d.stateLocked()
 }
 
+// leads reports whether this server may act right now. Unlike state it does not
+// rely on watch having looked at the clock.
+func (d *duty) leads() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.stateLocked().Active && (!d.held || !expired(d.until, time.Now()))
+}
+
 // tellLocked reports what changed.
 func (d *duty) tellLocked() {
 	s := d.stateLocked()

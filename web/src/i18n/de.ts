@@ -184,6 +184,8 @@ const de: TranslationResource = {
     about: 'Über diesen Node-Typ',
     disabled: 'Deaktiviert',
     outputs: 'Ausgänge',
+    runOnReserve: 'Auch auf der Reserve ausführen',
+    runOnReserveHint: 'Für Server in einer Reserve-Gruppe. Setze einen Node „Leader gate“ vor alles, was etwas auslöst, sonst tun mehrere Server das Gleiche.',
     dropped_one: '{{count}} Nachricht verloren',
     dropped_other: '{{count}} Nachrichten verloren',
     overflow: {
@@ -932,11 +934,11 @@ const de: TranslationResource = {
       deleteSure: 'Wirklich löschen?',
       deleteHint: 'Der aktive Server macht allein weiter. Auf den anderen bleiben die Flows angehalten, bis sie dort jemand startet.',
       isActive: 'Aktiver Server',
-      isReserve: 'Reserve: Hier laufen keine Flows',
-      isStopped: 'Hier laufen keine Flows',
+      isReserve: 'Reserve: Die Flows warten hier',
+      isStopped: 'Die Flows sind hier angehalten',
       activeHint: 'Dieser Server ist der aktive der Reserve-Gruppe „{{group}}“.',
       why: {
-        reserve: 'Dieser Server ist eine Reserve der Gruppe „{{group}}“. Die Flows laufen auf {{server}}.',
+        reserve: 'Dieser Server ist eine Reserve der Gruppe „{{group}}“. Die Flows laufen auf {{server}}, hier nur die, die auch auf der Reserve laufen.',
         nobody: 'Dieser Server ist eine Reserve der Gruppe „{{group}}“. Er übernimmt, wenn der Hub es sagt.',
         hub: 'Die Flows laufen hier nicht, weil der Hub nicht antwortet. Vielleicht führt sie ein anderer Server der Gruppe „{{group}}“ aus.',
         orphan: 'Die Reserve-Gruppe dieses Servers gibt es nicht mehr. Die Flows laufen hier erst, wenn sie jemand startet.',
@@ -1156,7 +1158,7 @@ const de: TranslationResource = {
     saveAndGo: 'Speichern und weiter',
     go: 'Weiter',
     failed: 'Das hat nicht geklappt: {{message}}',
-    property: { order: 'Reihenfolge', env: 'Umgebungsvariablen', environment: 'Umgebungsvariablen', maxConcurrency: 'Gleichzeitige Nachrichten', overflow: 'Wenn zu viele Nachrichten warten', keepFailed: 'Fehlgeschlagene Nachrichten aufheben', sections: 'Abschnitte', tiles: 'Kacheln', nodes: 'Nodes', connections: 'Verbindungen', groups: 'Gruppen', style: 'Farben', position: 'Position', category: 'Kategorie', color: 'Farbe', icon: 'Symbol', size: 'Größe', point: 'Datenpunkt' },
+    property: { order: 'Reihenfolge', env: 'Umgebungsvariablen', environment: 'Umgebungsvariablen', maxConcurrency: 'Gleichzeitige Nachrichten', overflow: 'Wenn zu viele Nachrichten warten', keepFailed: 'Fehlgeschlagene Nachrichten aufheben', runOnReserve: 'Auch auf der Reserve ausführen', sections: 'Abschnitte', tiles: 'Kacheln', nodes: 'Nodes', connections: 'Verbindungen', groups: 'Gruppen', style: 'Farben', position: 'Position', category: 'Kategorie', color: 'Farbe', icon: 'Symbol', size: 'Größe', point: 'Datenpunkt' },
     errors: {
       unsaved: 'Es gibt Änderungen, die in keiner Version sind.',
       unmerged: 'Der Branch hat Versionen, die es sonst nirgends gibt.',

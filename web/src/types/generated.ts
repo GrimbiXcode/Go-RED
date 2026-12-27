@@ -77,6 +77,7 @@ export interface FlowConfig {
   environment: Record<string, string>;
   overflow?: string;
   keepFailed?: string;
+  runOnReserve?: boolean;
 }
 
 export interface Flow {

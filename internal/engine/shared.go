@@ -159,6 +159,7 @@ type sharedDeploy struct {
 // deployed itself. An error leaves everything as it is.
 func (e *FlowEngine) prepareSharedLocked(next *Flow, renew map[string]bool, except string, cause deployCause) (*sharedDeploy, error) {
 	fr := e.active[SharedFlowID]
+	renew = e.heatSharedLocked(next, renew)
 	g, err := plan(next, nil)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidFlow, err)

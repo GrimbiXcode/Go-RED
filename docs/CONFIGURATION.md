@@ -318,6 +318,11 @@ same flows, one runs them, and if it fails another takes over, by default after
   the takeover then takes longer too.
 - If the hub is gone for good: on **one** server *Fleet…*, *Hub of this server*, *Run the
   flows here anyway*. Make sure that no other one runs them.
+- A flow with *Also run on the reserve* in its settings runs on all servers, so it knows the
+  current values when its server takes over. Put a *Leader gate* node in front of
+  everything that acts, such as commands, database entries and notifications. Such flows receive
+  every message on each server: do not let them take messages from a broker that gives
+  each one only to a single client.
 - Values in the context, queues and data points are not shared. A flow that has
   to know them after a takeover needs a database or broker for it.
 - Both servers need their own passwords, or secrets from files. Give MQTT brokers no fixed

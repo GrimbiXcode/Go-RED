@@ -113,6 +113,8 @@ type RuntimeOptions struct {
 	Queue func() (Queue, error)
 	// Notices shows notices and questions on the dashboards.
 	Notices NoticeSink
+	// Leads implements NodeRuntime.Leads; nil means always.
+	Leads func() bool
 	// Error reports a failed message; nil publishes a NodeErrorEvent on
 	// Events instead.
 	Error func(err error, msg Msg)
@@ -389,4 +391,11 @@ func WithRuntime(ctx context.Context, rt *NodeRuntime) context.Context {
 func RuntimeFromContext(ctx context.Context) (*NodeRuntime, bool) {
 	rt, ok := ctx.Value(runtimeContextKey{}).(*NodeRuntime)
 	return rt, ok && rt != nil
+}
+
+// Leads reports whether this server is the one that acts: the active one of
+// its standby group, or a server without a group. In a flow that also runs on
+// the reserve it is false there.
+func (rt *NodeRuntime) Leads() bool {
+	return rt == nil || rt.opts.Leads == nil || rt.opts.Leads()
 }

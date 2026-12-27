@@ -207,7 +207,9 @@ func main() {
 		queues = queueStore
 	}
 
+	var leader atomic.Pointer[fleet.Agent] // once there is one
 	flowEngine := engine.NewFlowEngine(engine.EngineConfig{
+		Leads:               func() bool { a := leader.Load(); return a == nil || a.Leads() },
 		Queues:              queues,
 		Points:              pointManager,
 		Notices:             noticeManager,
@@ -310,6 +312,7 @@ func main() {
 			Standbys:            standbys,
 			OpenAgent: func(o fleet.AgentOptions) *fleet.Agent {
 				agent = openAgent(config.DataDir, flowStore.Credentials(), o)
+				leader.Store(agent)
 				return agent
 			},
 		}),
