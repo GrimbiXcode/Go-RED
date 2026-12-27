@@ -27,10 +27,13 @@ var (
 	ErrDenied  = errors.New("this server does not allow it")
 )
 
-// Access is what a hub may look at. An administrator of the server decides.
+// Access is what a hub may do beside seeing how a server is. An administrator
+// of the server decides.
 type Access struct {
 	Log   bool `json:"log"`
 	Debug bool `json:"debug"`
+	// Rollout lets it change the flows and what runs (Offer).
+	Rollout bool `json:"rollout"`
 }
 
 // Allows reports whether something can be watched.

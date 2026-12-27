@@ -80,8 +80,8 @@ func TestFleet(t *testing.T) {
 	var agent *fleet.Agent
 	tail := logtail.New(10, "setupCode")
 	edgeLog := slog.New(tail.Handler(slog.NewTextHandler(io.Discard, nil)))
-	edgeEngine, edge := newTestServerWith(t, routerOptions{Log: tail, OpenAgent: func(status func() fleet.Status, source fleet.Source) *fleet.Agent {
-		agent = openAgent(data.Base(), credentials, status, source)
+	edgeEngine, edge := newTestServerWith(t, routerOptions{Log: tail, OpenAgent: func(o fleet.AgentOptions) *fleet.Agent {
+		agent = openAgent(data.Base(), credentials, o)
 		return agent
 	}})
 	t.Cleanup(func() { agent.Close() })

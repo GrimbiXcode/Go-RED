@@ -31,6 +31,7 @@ the file are an error.
 | `-hash-password` | – | – | one-off: read a password from standard input, print its bcrypt hash for `adminAuth` and exit |
 | `-audit-days` | `GORED_AUDIT_DAYS` | `365` | how long to keep the log of who did what; `0` for good (YAML: `audit: {days, log}`). See [Who did what](#who-did-what) |
 | `-audit-log` | `GORED_AUDIT_LOG` | off | write these entries to the server's log too |
+| `-fleet-approval` | `GORED_FLEET_APPROVAL` | off | on a hub: a second administrator has to approve each rollout of flows (YAML: `fleet: {approval}`) |
 | `-instance-name`, `-instance-labels` | `GORED_INSTANCE_NAME`, `GORED_INSTANCE_LABELS` | – | which server this is, e.g. `Press line 1` and `plant=berlin,line=1` (YAML: `instance: {name, labels}`). See [Several servers](#several-servers) |
 | `-web-dir` | `GORED_WEB_DIR` | embedded | serve the editor from a directory (development) |
 | `-log-level` | `GORED_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
@@ -260,7 +261,7 @@ have to accept.
 
 **Fleet**: servers can report to one of them, the hub, how they are: which flows run,
 faults, waiting and failed messages, version, or that they are gone. The hub
-cannot change anything on them.
+can look at more and roll out flows only where a server allows it.
 
 1. The hub needs logins and https (`-tls-cert`, `-tls-self-signed`, or a proxy in
    front that passes WebSockets on). In its editor: *Fleet…*, *Add a server*. That shows a code for
@@ -273,10 +274,32 @@ A self-signed certificate only fits the computer's own name and the addresses it
 the certificate was made; in Docker those are the container's.
 
 To look for the cause of a fault from the hub, the server has to allow it: *Fleet…*,
-*Hub of this server*, *The log of this server* and *The debug output of the flows*. Both are
+*Hub of this server*, *See the log of this server* and *See the debug output of the flows*. Both are
 off at first. Administrators of the hub then find *Show log* and *Show debug
 output* in the details of the server. Debug output has parts of messages, and the
 log can have some in its errors. Both audit logs say who looked.
+
+**Rollouts** bring flows from the hub to the other servers, a few at a time. Each server
+has to allow it once: *Fleet…*, *Hub of this server*, *Roll out flows to this server*.
+Whoever administrates the hub can then run on that server whatever flows may do there. On the
+hub: *Fleet…*, *Rollouts*, *New rollout*. Choose flows, as they are in the editor or in
+a saved version, servers and stages: `1, 10 %` means first one server, then a
+tenth of them, then all.
+
+- Each server installs the flows on trial and watches itself. If a flow does not
+  start or stops, a `health` node reports a new fault or there are more errors than allowed, it
+  puts back what ran before and the rollout stops. It also does so if the
+  server crashes during the trial, or cannot reach the hub for 10 min after it.
+- A `health` node in the flows makes this much better: a flow without one can only tell
+  that it does not run, or that its nodes have errors.
+- Passwords do not go along. A server keeps those it has; for new nodes enter them
+  there, or use parameters and secrets from files, which every server has under
+  the same name.
+- What differs from server to server, such as the address of a machine, belongs in parameters.
+- A server where somebody changed the flows refuses, unless the rollout may replace them.
+- Going back restores flows, not what they did: sent messages stay sent, and
+  values in the context stay as they are.
+- With `-fleet-approval` a second administrator has to approve every rollout.
 
 The servers connect to the hub, so only the hub has to be reachable. If it is
 away, flows run on. A `fleet status` node in a flow of the hub tells when a server is away, has

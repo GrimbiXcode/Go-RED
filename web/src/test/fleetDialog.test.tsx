@@ -4,7 +4,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 const api = vi.hoisted(() => ({ fetchFleet: vi.fn(), fetchHub: vi.fn(), inviteServer: vi.fn(), removeServer: vi.fn(), joinHub: vi.fn(), leaveHub: vi.fn(), changeHubAccess: vi.fn() }));
 vi.mock('../utils/api', async (original) => ({ ...(await original<typeof import('../utils/api')>()), ...api }));
 
-import { FleetDialog, matchesServer } from '../components/FleetDialog';
+import { FleetDialog } from '../components/FleetDialog';
+import { matchesServer } from '../lib/fleet';
 import { useAccessStore } from '../lib/access';
 import { ApiError } from '../utils/api';
 import type { Access, FleetServer, FleetStatus } from '../types/generated';
@@ -22,7 +23,7 @@ const status = (patch: Partial<FleetStatus> = {}): FleetStatus => ({
   faults: [],
   queued: 0,
   failed: 0,
-  allow: { log: false, debug: false },
+  allow: { log: false, debug: false, rollout: false },
   ...patch,
 });
 const server = (patch: Partial<FleetServer> = {}): FleetServer => ({
@@ -43,7 +44,7 @@ const rows = () => screen.findAllByTestId('fleet-server');
 
 beforeEach(() => {
   api.fetchFleet.mockReset().mockResolvedValue({ logins: true, servers: [] });
-  api.fetchHub.mockReset().mockResolvedValue({ url: '', connected: false, allow: { log: false, debug: false } });
+  api.fetchHub.mockReset().mockResolvedValue({ url: '', connected: false, allow: { log: false, debug: false, rollout: false } });
   for (const mock of [api.inviteServer, api.removeServer, api.joinHub, api.leaveHub, api.changeHubAccess]) mock.mockReset();
 });
 afterEach(() => useAccessStore.setState({ access: null }));
@@ -103,7 +104,7 @@ describe('FleetDialog', () => {
   it('offers what the servers allow, to administrators', async () => {
     api.fetchFleet.mockResolvedValue({
       logins: true,
-      servers: [server({ status: status({ allow: { log: true, debug: false } }) }), server({ id: 'id-2', name: 'Line 2' }), server({ id: 'id-3', name: 'Line 3', online: false })],
+      servers: [server({ status: status({ allow: { log: true, debug: false, rollout: false } }) }), server({ id: 'id-2', name: 'Line 2' }), server({ id: 'id-3', name: 'Line 3', online: false })],
     });
     open();
     const all = await rows();
@@ -119,15 +120,15 @@ describe('FleetDialog', () => {
   });
 
   it('decides what the hub may see', async () => {
-    const link = { url: 'https://hub', connected: true, allow: { log: false, debug: false } };
+    const link = { url: 'https://hub', connected: true, allow: { log: false, debug: false, rollout: false } };
     api.fetchHub.mockResolvedValue(link);
     api.changeHubAccess.mockImplementation(async (allow) => ({ ...link, allow }));
     open();
-    const log = await screen.findByLabelText(/The log of this server/);
+    const log = await screen.findByLabelText(/See the log of this server/);
     expect(log).not.toBeChecked();
     fireEvent.click(log);
-    await waitFor(() => expect(screen.getByLabelText(/The log of this server/)).toBeChecked());
-    expect(api.changeHubAccess).toHaveBeenCalledWith({ log: true, debug: false });
+    await waitFor(() => expect(screen.getByLabelText(/See the log of this server/)).toBeChecked());
+    expect(api.changeHubAccess).toHaveBeenCalledWith({ log: true, debug: false, rollout: false });
   });
 
   it('explains a server without logins and hides what is not allowed', async () => {

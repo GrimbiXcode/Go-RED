@@ -66,7 +66,7 @@ func newHub(t *testing.T, path string) *Hub {
 }
 
 func newAgent(t *testing.T, path string, secrets Secrets) *Agent {
-	a, err := OpenAgent(path, secrets, status, nil)
+	a, err := OpenAgent(AgentOptions{Path: path, Secrets: secrets, Status: status})
 	require.NoError(t, err)
 	t.Cleanup(a.Close)
 	return a
@@ -314,7 +314,7 @@ func watchedServer(t *testing.T, source Source) (*Hub, *Agent) {
 	identity()
 	h := newHub(t, "")
 	server := serveHub(t, h)
-	a, err := OpenAgent("", &memory{}, status, source)
+	a, err := OpenAgent(AgentOptions{Secrets: &memory{}, Status: status, Source: source})
 	require.NoError(t, err)
 	t.Cleanup(a.Close)
 	require.NoError(t, a.Join(t.Context(), server.URL, invite(t, h), ""))

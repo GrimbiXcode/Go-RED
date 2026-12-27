@@ -114,9 +114,20 @@ func (g *generator) ensureStruct(t reflect.Type) {
 	}
 	g.emittedStructs[t] = true
 
+	body := fmt.Sprintf("export interface %s {\n%s\n}", t.Name(), strings.Join(g.fields(t), "\n"))
+	g.structOrder = append(g.structOrder, body)
+}
+
+// fields renders the fields of a struct, with those of embedded ones as
+// encoding/json does.
+func (g *generator) fields(t reflect.Type) []string {
 	var fields []string
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
+		if f.Anonymous && f.Type.Kind() == reflect.Struct && f.Tag.Get("json") == "" {
+			fields = append(fields, g.fields(f.Type)...)
+			continue
+		}
 		if f.PkgPath != "" {
 			continue // unexported field
 		}
@@ -141,9 +152,7 @@ func (g *generator) ensureStruct(t reflect.Type) {
 		}
 		fields = append(fields, fmt.Sprintf("  %s%s: %s;", name, suffix, tsType))
 	}
-
-	body := fmt.Sprintf("export interface %s {\n%s\n}", t.Name(), strings.Join(fields, "\n"))
-	g.structOrder = append(g.structOrder, body)
+	return fields
 }
 
 func renderEnum(e enumInfo) string {
@@ -248,6 +257,8 @@ func main() {
 	g.ensureStruct(reflect.TypeOf(dto.Fleet{}))
 	g.ensureStruct(reflect.TypeOf(dto.FleetInvitation{}))
 	g.ensureStruct(reflect.TypeOf(dto.HubLink{}))
+	g.ensureStruct(reflect.TypeOf(dto.RolloutRequest{}))
+	g.ensureStruct(reflect.TypeOf(dto.Rollouts{}))
 	g.ensureStruct(reflect.TypeOf(dto.HubRequest{}))
 	g.ensureStruct(reflect.TypeOf(dto.HubLeft{}))
 	g.ensureStruct(reflect.TypeOf(dto.FleetWatchMessage{}))

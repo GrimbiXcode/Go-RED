@@ -79,7 +79,7 @@ func isPublicPath(p string) bool {
 	switch p {
 	case "/api/health", "/api/ready", "/api/version", "/auth/login", "/auth/setup", "/auth/token", "/auth/revoke", "/auth/device", "/auth/device/token",
 		oidcLoginPath, oidcCallbackPath, oidcTokenPath,
-		fleet.JoinPath, fleet.ConnectPath: // with a code or the secret of a server
+		fleet.JoinPath, fleet.ConnectPath, fleet.ContentPath: // with a code or the secret of a server
 		return true
 	}
 	return false

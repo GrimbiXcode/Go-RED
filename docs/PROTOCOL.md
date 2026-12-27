@@ -866,9 +866,8 @@ Deleting a dashboard takes the rights for it from every device.
 
 Any server with logins can be the hub of others: they connect to it and tell how
 they are. The connection goes from the server to the hub, so nothing has to be
-opened at the server. The hub only looks: it cannot change anything on a server,
-and it sees the log and debug output of one only if an administrator there
-allows it.
+opened at the server. The hub sees the log and debug output of a server, and
+rolls out flows to it, only if an administrator there allows it.
 
 On the hub:
 
@@ -878,8 +877,12 @@ On the hub:
 | `POST /api/fleet/invitations` | – | `201 FleetInvitation`: a code for one server, good for 24 h. Needs `*` |
 | `DELETE /api/fleet/servers/{id}` | – | `204`: the server is out, its connection ends at once. Needs `*` |
 | `GET /api/fleet/servers/{id}/watch` | `what=log`, or `what=debug` and `flow` | a WebSocket with the log of the server or the debug output of a flow, see below. Needs `*` |
+| `GET /api/fleet/rollouts` | – | `Rollouts`, the newest first; `approval` says that each needs a second person |
+| `POST /api/fleet/rollouts` | `RolloutRequest` | `201 Rollout`. Needs `*` |
+| `POST /api/fleet/rollouts/{id}/{action}` | – | `Rollout`: does one of its `actions`. Needs `*` |
 | `POST /api/fleet/join` | `protocol`, `code`, `secret`, `instance` | `204`. Public; for servers, with a code from the hub. At most 60 a minute and address |
-| `GET /api/fleet/connect` | – | the WebSocket of a server, which shows its secret as bearer token; `401` for an unknown one. No other login opens it, and the secret opens nothing else |
+| `GET /api/fleet/connect` | – | the WebSocket of a server, which shows its secret as bearer token; `401` for an unknown one. No other login opens it, and the secret opens nothing else but the next |
+| `GET /api/fleet/content` | `rollout` | what a server was offered, for the same secret; `404` for everything else |
 
 On the server that has a hub:
 
@@ -887,7 +890,7 @@ On the server that has a hub:
 |---|---|---|
 | `GET /api/hub` | – | `HubLink`; `url` is empty without a hub |
 | `PUT /api/hub` | `HubRequest` | `HubLink`: joins with the code. Needs `*` |
-| `PUT /api/hub/access` | `HubAccess` | `HubLink`: whether the hub may look at the `log` and at `debug` output. Neither at first. Needs `*` |
+| `PUT /api/hub/access` | `HubAccess` | `HubLink`: whether the hub may look at the `log` and at `debug` output, and bring flows (`rollout`). Nothing at first. Needs `*` |
 | `DELETE /api/hub` | – | `HubLeft`: leaves. `told` is `false` if the hub could not be told and still lists the server. Needs `*` |
 
 - `url` has to be https; http only works for a hub on the same computer. `ca`
@@ -907,7 +910,7 @@ On the server that has a hub:
   version, system, readiness, flows and their status, faults of its `health`
   nodes, messages waiting in queues and failed ones, and the certificate that ends next.
   No messages, settings or values of flows. A report has at most 1 MB, 1000 flows
-  and 100 faults. `allow` says what the hub may look at.
+  and 100 faults. `allow` says what the hub may do, `rollout` how the last one went.
 - `online` ends when the connection does, or after 45 s of silence. A server that
   was shut down is `stopped`. The hub keeps the last status in memory only.
 - Without its hub a server runs on and tries again, after 1 s at first and
@@ -942,6 +945,48 @@ until `{"type":"end","id":"1","reason":"denied"}`. The reasons are `denied`, `bu
   that joins a hub anew starts with none.
 - The audit log of the hub gets `fleet.watch` for every connection, that of the server
   `fleet.watched` with the user the hub names, once in 10 min for the same user and subject.
+
+### Rollouts
+
+A rollout brings flows to servers of the fleet, with the subflows and
+shared config nodes they use: the drafts of the hub or, with `version`, those of a saved
+version. They are packed when it is made, so later edits change nothing. Secrets are left
+out; `secrets` names the nodes that had some.
+
+- `stages` are numbers of servers (`count`) or percentages (`percent`), growing;
+  all servers follow after the last. The servers get it in the order of the request.
+  A server that is offline or does not allow rollouts gets it when that changes.
+- `minutes` is how long a server watches itself, `maxErrors` how many errors the nodes
+  of the flows may have in that time (`-1`: any number). `pause` waits after each stage,
+  `undoAll` undoes it everywhere if one server fails, `overwrite` replaces what
+  was changed on a server.
+- `state` is `waiting` (for an approval), `running`, `paused`, `stopped` (a server
+  failed, or a user stopped it), `done`, `undoing`, `undone` or `ended`. `actions` are what
+  can be done now: `approve` (not by who made it), `continue` (without the
+  servers that failed), `retry`, `stop`, `undo`, `end`.
+- A server can be in one rollout at a time until it is `done`, `undone` or `ended`.
+- Errors have a `code`: `targets`, `stages`, `empty` (a flow without nodes), `large` (over 16 MB), `busy` (a server is in
+  another rollout), `action`, `same`, `names` (approvals need user names).
+- The hub keeps the open rollouts and the last 30 others in `<dataDir>/.rollouts/`.
+
+The hub sends `{"type":"rollout","rollout":{"id":"….1","by":"ada","hash":"…","seconds":600,"maxErrors":10}}`;
+the server fetches the content, checks the hash and tells in its reports how it goes:
+
+| State | Meaning |
+|---|---|
+| `loading`, `trial` | on its way; installed, and the server watches itself |
+| `done` | the trial went well and the hub was connected after it |
+| `refused` | nothing was changed: `denied`, `content` (could not be loaded), `changed` (somebody changed the flows there), `missing` (node types) |
+| `undone` | everything is as before: `failed` (did not start), `trouble` (a flow does not run, a new fault for 30 s, too many errors), `hub` (no connection for 10 min after the trial), `crash`, `asked` (`{"type":"undo","id":"…"}`) |
+| `stuck` | it could not be put back; `text` says why, somebody has to look there |
+
+Putting back restores the flows that ran and the drafts, as a rollback does, and
+deletes flows and subflows that were new. Shared config nodes that were new stay, unused.
+The server keeps this in `<dataDir>/.rollout.json`, without secrets; the
+states themselves are among the deploys of the flow (`kind` `rollout`).
+
+Both audit logs have it: `fleet.rollout`, `fleet.rolloutAction` and `fleet.rolloutState` on the
+hub, `fleet.receive` on the server.
 
 ### Audit log
 

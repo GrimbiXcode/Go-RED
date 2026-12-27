@@ -243,7 +243,7 @@ func main() {
 	if err := flowEngine.LoadAllSubflows(); err != nil {
 		slog.Warn("failed to load existing subflows", "err", err)
 	}
-	if err := flowEngine.LoadAllFlows(); err != nil {
+	if err := flowEngine.LoadAllFlows(interruptedFlows(config.DataDir)...); err != nil {
 		slog.Warn("failed to load existing flows", "err", err)
 	}
 
@@ -270,6 +270,7 @@ func main() {
 		})
 	}
 	hub := openHub(config.DataDir, auditLog)
+	rollouts := openRollouts(config.DataDir, hub, auditLog)
 	var agent *fleet.Agent
 	server := &http.Server{
 		TLSConfig: tlsConfig,
@@ -299,8 +300,10 @@ func main() {
 			Devices:             devices,
 			Fleet:               hub,
 			Log:                 logTail,
-			OpenAgent: func(status func() fleet.Status, source fleet.Source) *fleet.Agent {
-				agent = openAgent(config.DataDir, flowStore.Credentials(), status, source)
+			Rollouts:            rollouts,
+			RolloutApproval:     config.Fleet.Approval,
+			OpenAgent: func(o fleet.AgentOptions) *fleet.Agent {
+				agent = openAgent(config.DataDir, flowStore.Credentials(), o)
 				return agent
 			},
 		}),
@@ -338,6 +341,9 @@ func main() {
 
 	if agent != nil {
 		agent.Close()
+	}
+	if rollouts != nil {
+		rollouts.Close()
 	}
 	if hub != nil {
 		hub.Close()
@@ -520,8 +526,11 @@ type server struct {
 	parameters *state.ParameterStore
 	// checkLogins ends the WebSocket connections of logins that changed.
 	checkLogins func()
-	fleet       *fleet.Hub   // nil: cannot be a hub
-	agent       *fleet.Agent // nil: cannot have one
+	fleet       *fleet.Hub // nil: cannot be a hub
+	rollouts    *fleet.Rollouts
+	// rolloutApproval says that a second person has to approve rollouts.
+	rolloutApproval bool
+	agent           *fleet.Agent // nil: cannot have one
 	// logTail has the last lines of the log; nil without.
 	logTail *logtail.Tail
 	// watched is when the hub last began to look at what (auditWatched).
@@ -569,9 +578,12 @@ type routerOptions struct {
 	// Devices are the paired devices; nil keeps them in memory.
 	Devices *adminauth.Devices
 	// Fleet are the servers this one is the hub of; OpenAgent connects it to
-	// its own hub, which gets what status returns. Both can be nil.
+	// its own hub. Both can be nil.
 	Fleet     *fleet.Hub
-	OpenAgent func(status func() fleet.Status, source fleet.Source) *fleet.Agent
+	OpenAgent func(fleet.AgentOptions) *fleet.Agent
+	// Rollouts are those of the hub; nil if there is none.
+	Rollouts        *fleet.Rollouts
+	RolloutApproval bool
 	// Log has the last lines of the log; nil without.
 	Log *logtail.Tail
 }
@@ -591,7 +603,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	if ws != nil {
 		notify = ws
 	}
-	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, credentials: opts.Credentials, points: opts.Points, notices: opts.Notices, history: opts.History, dashboards: opts.Dashboards, audit: opts.Audit, deploys: opts.Deploys, parameters: opts.Parameters, fleet: opts.Fleet, logTail: opts.Log, areas: opts.Areas, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
+	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, credentials: opts.Credentials, points: opts.Points, notices: opts.Notices, history: opts.History, dashboards: opts.Dashboards, audit: opts.Audit, deploys: opts.Deploys, parameters: opts.Parameters, fleet: opts.Fleet, rollouts: opts.Rollouts, rolloutApproval: opts.RolloutApproval, logTail: opts.Log, areas: opts.Areas, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
 	s.checkLogins = func() {}
 	if s.areas == nil {
 		s.areas, _ = adminauth.OpenAreas("")
@@ -730,6 +742,10 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	handle("DELETE /api/fleet/servers/{id}", s.handleRemoveServer)
 	handle("POST "+fleet.JoinPath, newRateLimiter(joinRate).limit(s.handleFleetJoin))
 	handle("GET "+fleet.ConnectPath, s.handleFleetConnect)
+	handle("GET "+fleet.ContentPath, s.handleRolloutContent)
+	handle("GET /api/fleet/rollouts", s.handleListRollouts)
+	handle("POST /api/fleet/rollouts", s.handleCreateRollout)
+	handle("POST /api/fleet/rollouts/{id}/{action}", s.handleRolloutAction)
 	handle("GET /api/hub", s.handleGetHub)
 	handle("PUT /api/hub", limiter.limit(s.handlePutHub))
 	handle("DELETE /api/hub", s.handleDeleteHub)
@@ -756,7 +772,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 		handle("GET /ws", ws.ServeWebSocket)
 	}
 	if opts.OpenAgent != nil {
-		s.agent = opts.OpenAgent(s.fleetStatus, s.fleetSource)
+		s.agent = opts.OpenAgent(fleet.AgentOptions{Status: s.fleetStatus, Source: s.fleetSource, Installer: installer{s}, OnRollout: s.auditRollout})
 	}
 	// Not the page of the editor: a client would take it for success.
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { writeError(w, http.StatusNotFound, "not found") })

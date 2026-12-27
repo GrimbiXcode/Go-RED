@@ -28,6 +28,8 @@ import (
 const (
 	hubSchema   = 1
 	joinTimeout = 20 * time.Second
+	// contentTimeout allows for a slow line.
+	contentTimeout = 5 * time.Minute
 
 	// reportInterval is how often a server looks whether it has news.
 	reportInterval = 5 * time.Second
@@ -120,8 +122,9 @@ type Agent struct {
 	secrets Secrets
 	status  func() Status
 	source  Source
-	// allowed gets a value when Allow changed.
-	allowed chan struct{}
+	trials  *trials
+	// news gets a value when Allow changed or a rollout went on.
+	news    chan struct{}
 	writing sync.Mutex
 
 	mu sync.Mutex // guards what follows
@@ -136,13 +139,40 @@ type Agent struct {
 	pending, pendingFor string
 }
 
-// OpenAgent loads the settings at path (empty: in memory only) and connects
-// if there is a hub. status says how this server is, source begins what the
-// hub may watch.
-func OpenAgent(path string, secrets Secrets, status func() Status, source Source) (*Agent, error) {
-	a := &Agent{path: path, secrets: secrets, status: status, source: source, allowed: make(chan struct{}, 1)}
+// AgentOptions are what an Agent does its work with.
+type AgentOptions struct {
+	// Path has its settings, TrialPath the last rollout; empty: in memory.
+	Path, TrialPath string
+	Secrets         Secrets
+	// Status says how this server is.
+	Status func() Status
+	// Source begins what the hub may watch, Installer what it rolls out. The
+	// hub can do neither without them.
+	Source    Source
+	Installer Installer
+	// OnRollout, if set, hears how a rollout goes.
+	OnRollout func(Offer, RolloutState)
+}
+
+// OpenAgent loads the settings and connects if there is a hub.
+func OpenAgent(o AgentOptions) (*Agent, error) {
+	path := o.Path
+	a := &Agent{path: path, secrets: o.Secrets, status: o.Status, source: o.Source, news: make(chan struct{}, 1)}
 	var err error
 	a.file, err = readFile(path, "this server has to join its hub again", hubSchema, func(f hubFile) int { return f.SchemaVersion })
+	if err != nil {
+		return nil, err
+	}
+	a.trials, err = openTrials(o.TrialPath, &trials{
+		installer: o.Installer, fetch: a.fetch,
+		hub: func() (has, connected bool) { l := a.Link(); return l.URL != "", l.Connected },
+		changed: func(offer Offer, s RolloutState) {
+			a.tell()
+			if o.OnRollout != nil {
+				o.OnRollout(offer, s)
+			}
+		},
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -158,6 +188,9 @@ func (a *Agent) Link() Link {
 	defer a.mu.Unlock()
 	return a.link
 }
+
+// Rollout is how the last rollout of the hub went, nil if there was none.
+func (a *Agent) Rollout() *RolloutState { return a.trials.state() }
 
 func isLoopback(host string) bool {
 	ip := net.ParseIP(host)
@@ -235,9 +268,7 @@ func (a *Agent) Join(ctx context.Context, address, code, ca string) error {
 		return ErrURL
 	}
 	request.Header.Set("Content-Type", "application/json")
-	transport := &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: tlsConfig, DisableKeepAlives: true}
-	client := http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	answer, err := client.Do(request)
+	answer, err := hubClient(tlsConfig).Do(request)
 	if err != nil {
 		return connectError(err)
 	}
@@ -295,11 +326,57 @@ func (a *Agent) Allow(access Access) error {
 	a.mu.Lock()
 	a.link.Allow = access
 	a.mu.Unlock()
+	a.tell()
+	return nil
+}
+
+// tell makes the connection look for news at once.
+func (a *Agent) tell() {
 	select {
-	case a.allowed <- struct{}{}:
+	case a.news <- struct{}{}:
 	default:
 	}
-	return nil
+}
+
+// fetch gets the flows of a rollout from the hub.
+func (a *Agent) fetch(ctx context.Context, o Offer) (json.RawMessage, error) {
+	link := a.Link()
+	if link.URL == "" {
+		return nil, ErrNotJoined
+	}
+	tlsConfig, err := trust(link.CA)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, contentTimeout)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, link.URL+ContentPath+"?rollout="+url.QueryEscape(o.ID), nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Authorization", "Bearer "+a.secrets.Load())
+	answer, err := hubClient(tlsConfig).Do(request)
+	if err != nil {
+		return nil, connectError(err)
+	}
+	defer answer.Body.Close()
+	if answer.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("the hub answers %s", answer.Status)
+	}
+	content, err := io.ReadAll(io.LimitReader(answer.Body, MaxContent+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(content) > MaxContent || hash(string(content)) != o.Hash {
+		return nil, errors.New("the flows did not arrive as they were sent")
+	}
+	return content, nil
+}
+
+// hubClient follows no redirects: they would get the secret.
+func hubClient(config *tls.Config) *http.Client {
+	transport := &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: config, DisableKeepAlives: true}
+	return &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 // Leave ends the connection to the hub for good. told is false if the hub
@@ -341,6 +418,7 @@ func (a *Agent) Close() {
 		a.stop()
 		<-a.done
 	}
+	a.trials.close()
 }
 
 // send writes a message. All of them come from the goroutine of run, but for
@@ -463,7 +541,7 @@ func (a *Agent) connect(ctx context.Context, file hubFile) (connected bool, prob
 	var last []byte
 	report := func() error {
 		here, status := instance.Current(), a.status()
-		status.Allow = a.Link().Allow
+		status.Allow, status.Rollout = a.Link().Allow, a.trials.state()
 		status.Flows, status.Faults = status.Flows[:min(len(status.Flows), maxFlows)], status.Faults[:min(len(status.Faults), maxFaults)]
 		m := message{Type: typeReport, Protocol: protocol, Instance: &here, Status: &status}
 		// Only news: the pings show that this server is there.
@@ -491,12 +569,21 @@ func (a *Agent) connect(ctx context.Context, file hubFile) (connected bool, prob
 		select {
 		case <-reports.C:
 			err = report()
-		case <-a.allowed:
+		case <-a.news:
 			if err = views.recheck(); err == nil {
 				err = report()
 			}
 		case m := <-requests:
-			err = views.request(m)
+			switch {
+			case m.Type == typeRollout && m.Rollout != nil:
+				a.trials.offer(*m.Rollout, a.Link().Allow.Rollout)
+			case m.Type == typeUndo:
+				if a.Link().Allow.Rollout {
+					a.trials.takeBack(m.ID)
+				}
+			default:
+				err = views.request(m)
+			}
 		case <-part:
 			err = views.sendParts()
 		case err := <-ended:

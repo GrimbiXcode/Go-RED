@@ -48,6 +48,7 @@ async function openFleet(page: Page) {
 }
 
 test('a server joins a hub, which shows how it is', async ({ page, browser, request }) => {
+  test.slow(); // servers report every few seconds
   const flow = {
     id: 'press',
     name: 'Press',
@@ -92,7 +93,7 @@ test('a server joins a hub, which shows how it is', async ({ page, browser, requ
   // The log and debug output only show where the server allows it.
   await fleet.getByRole('button', { name: 'Details of Line 1' }).click();
   await expect(row).toContainText('does not let its hub see the log or debug output');
-  for (const what of [/The log of this server/, /The debug output of the flows/]) {
+  for (const what of [/See the log of this server/, /See the debug output of the flows/]) {
     await own.getByLabel(what).click();
     await expect(own.getByLabel(what)).toBeChecked();
   }
@@ -103,9 +104,32 @@ test('a server joins a hub, which shows how it is', async ({ page, browser, requ
   await expect(watch).toHaveCount(0);
   await fleet.getByRole('button', { name: 'Show debug output' }).click();
   await expect(watch.getByTestId('debug-message')).toContainText('from the line');
-  await own.getByLabel(/The debug output of the flows/).click();
+  await own.getByLabel(/See the debug output of the flows/).click();
   await expect(watch.getByRole('status')).toContainText('does not allow this');
   await page.keyboard.press('Escape');
+
+  // A flow of the hub goes to the server once that allows it, and back.
+  const token = (await (await request.post(`${hub}/auth/token`, { form: { client_id: 'node-red-editor', grant_type: 'password', username: 'ada', password: PASSWORD } })).json()).access_token;
+  const headers = { Authorization: `Bearer ${token}` };
+  expect((await request.post(`${hub}/api/flows`, { data: { id: 'oven', name: 'Oven' }, headers })).ok()).toBeTruthy();
+  expect((await request.put(`${hub}/api/flows/oven`, { data: { nodes: flow.nodes, connections: flow.connections }, headers })).ok()).toBeTruthy();
+  await fleet.getByRole('tab', { name: 'Rollouts' }).click();
+  await fleet.getByRole('button', { name: 'New rollout' }).click();
+  await fleet.getByLabel('Name', { exact: true }).fill('First');
+  await fleet.getByLabel('Oven').check();
+  await fleet.getByLabel(/^Line 1/).check();
+  await fleet.getByLabel(/^Trial in minutes/).fill('0');
+  await fleet.getByRole('button', { name: 'Start' }).click();
+  const rollout = fleet.getByTestId('rollout');
+  await expect(rollout.getByTestId('rollout-target')).toContainText('Does not allow rollouts');
+  await own.getByLabel(/Roll out flows to this server/).click();
+  await expect(rollout).toHaveAttribute('data-state', 'done', { timeout: 20000 });
+  await expect.poll(async () => ((await (await request.get(`${line}/api/flows`)).json()) as { id: string; status: string }[]).find((f) => f.id === 'oven')?.status).toBe('running');
+  await rollout.getByRole('button', { name: 'Undo on all servers' }).click();
+  await rollout.getByRole('button', { name: 'Really undo?' }).click();
+  await expect(rollout).toHaveAttribute('data-state', 'undone', { timeout: 20000 });
+  expect((await request.get(`${line}/api/flows/oven`)).status()).toBe(404);
+  await fleet.getByRole('tab', { name: 'Servers', exact: true }).click();
 
   await stop(line);
   await expect(row).toHaveAttribute('data-state', 'stopped');

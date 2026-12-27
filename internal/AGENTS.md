@@ -20,7 +20,7 @@ internal/
 ├── nodes/       one package per built-in node type, plus nodes/base helpers
 ├── registry/    the node API (Node, InputNode, Starter, Output), NodeMetadata/schema, NodeRuntime
 ├── instance/    ID, name and labels of this server, and the GR_* variables made of them
-├── fleet/       both sides of a fleet: Hub (servers that joined, their last status), Agent (the connection of this server to its hub), Feed (log or debug entries on their way to who watches; never waits)
+├── fleet/       both sides of a fleet: Hub (servers that joined, their last status), Agent (the connection of this server to its hub), Feed (log or debug entries on their way to who watches; never waits), Rollouts (which server gets flows next; on the hub), trials (flows of the hub on trial; on the server)
 ├── logtail/     last lines of the log in memory, a slog.Handler in front of the real one; leaves out the setup code
 ├── audit/       audit.db: who did what; what a save changed in a flow
 ├── deploys/     deploys.db: what each deploy made run, without secrets; implements engine.DeployLog

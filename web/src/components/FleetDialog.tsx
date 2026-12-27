@@ -4,9 +4,11 @@ import { ChevronDown, ChevronRight, Server } from 'lucide-react';
 import { ApiError, changeHubAccess, fetchFleet, fetchHub, inviteServer, joinHub, leaveHub, removeServer } from '../utils/api';
 import { errorMessage } from '../utils/errors';
 import { isAdministrator, useAccessStore } from '../lib/access';
+import { matchesServer } from '../lib/fleet';
 import type { Fleet, FleetInvitation, FleetServer, HubAccess, HubLink } from '../types/generated';
 import { inputClass } from './config/types';
 import { Dialog } from './Dialog';
+import { FleetRollouts } from './FleetRollouts';
 import { ServerWatch } from './ServerWatch';
 
 const primary = 'px-3 py-1.5 bg-accent text-accent-fg rounded hover:bg-accent-strong text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed';
@@ -36,12 +38,6 @@ function useMoment() {
   return (value: string) => new Date(value).toLocaleString(i18n.language, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
-/** Whether every word is in the name, the ID or a label (key=value) of the server. */
-export function matchesServer(server: FleetServer, query: string): boolean {
-  const text = [server.name, server.id, ...Object.entries(server.labels).map(([key, value]) => `${key}=${value}`)].join('\n').toLowerCase();
-  return query.toLowerCase().split(/\s+/).every((word) => text.includes(word));
-}
-
 function Alert({ children }: { children: ReactNode }) {
   return (
     <p className="text-sm text-danger" role="alert">
@@ -68,7 +64,7 @@ function Invitation({ invitation }: { invitation: FleetInvitation }) {
   );
 }
 
-const NOTHING: HubAccess = { log: false, debug: false };
+const NOTHING: HubAccess = { log: false, debug: false, rollout: false };
 
 function Details({ server }: { server: FleetServer }) {
   const { t } = useTranslation();
@@ -309,7 +305,7 @@ function Hub({ hub, onChange, onDirty }: { hub: HubLink; onChange: (hub: HubLink
         <p className="text-muted">{t('fleet.whatHubSees')}</p>
         <fieldset className="space-y-2" disabled={busy || !administrator}>
           <legend className="mb-1">{t('fleet.access.title')}</legend>
-          {(['log', 'debug'] as const).map((what) => (
+          {(['log', 'debug', 'rollout'] as const).map((what) => (
             <label key={what} className="flex items-start gap-2">
               <input
                 type="checkbox"
@@ -369,7 +365,7 @@ export function FleetDialog({ onClose }: { onClose: () => void }) {
   const describe = useFleetError();
   const [fleet, setFleet] = useState<Fleet | null>(null);
   const [hub, setHub] = useState<HubLink | null>(null);
-  const [tab, setTab] = useState<'servers' | 'hub' | null>(null);
+  const [tab, setTab] = useState<'servers' | 'rollouts' | 'hub' | null>(null);
   const [error, setError] = useState('');
   const [dirty, setDirty] = useState(false);
 
@@ -394,7 +390,7 @@ export function FleetDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog title={t('fleet.title')} onClose={onClose} testId="fleet-dialog" size="wide" dirty={dirty}>
       <div role="tablist" className="flex gap-2 px-4 border-b border-line">
-        {(['servers', 'hub'] as const).map((id) => (
+        {(['servers', 'rollouts', 'hub'] as const).map((id) => (
           <button key={id} type="button" role="tab" aria-selected={open === id} className={tabClass(open === id)} onClick={() => setTab(id)}>
             {t(`fleet.tab.${id}`)}
           </button>
@@ -409,6 +405,8 @@ export function FleetDialog({ onClose }: { onClose: () => void }) {
         !error && <Server className="m-8 mx-auto w-5 h-5 text-faint animate-pulse" aria-label={t('fleet.loading')} />
       ) : open === 'servers' ? (
         <Servers fleet={fleet} onChanged={() => void load()} />
+      ) : open === 'rollouts' ? (
+        fleet.logins ? <FleetRollouts servers={fleet.servers} onDirty={setDirty} /> : <p className="p-4 text-sm text-muted">{t('fleet.noLogins')}</p>
       ) : (
         <Hub hub={hub} onChange={setHub} onDirty={setDirty} />
       )}
