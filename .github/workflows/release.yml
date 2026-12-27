@@ -2,21 +2,31 @@ name: Release
 
 # Tag a commit `vX.Y.Z` and push the tag: GoReleaser builds the editor,
 # embeds it into binaries for Linux, macOS and Windows (amd64, arm64),
-# publishes archives, checksums and a changelog to the GitHub release and
-# pushes multi-arch images to ghcr.io/grimbixcode/go-red.
+# publishes archives, checksums, SBOMs and the notes from CHANGELOG.md to the
+# GitHub release and pushes multi-arch images to ghcr.io/grimbixcode/go-red.
+# All checks of ci.yml run first. A tag like v1.2.3-rc.1 becomes a prerelease
+# with the notes of 1.2.3.
 on:
   push:
     tags:
       - "v*"
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   release:
     name: GoReleaser
+    needs: ci
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+      id-token: write # the two for the attestation
+      attestations: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,6 +42,11 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
+
+      - name: Notes of this version
+        run: make --silent release-notes VERSION="$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+
+      - uses: anchore/sbom-action/download-syft@v0
 
       - uses: docker/setup-qemu-action@v3
 
@@ -49,6 +64,11 @@ jobs:
         with:
           distribution: goreleaser
           version: "~> v2"
-          args: release --clean
+          args: release --clean --release-notes=${{ runner.temp }}/notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Attest where the archives come from
+        uses: actions/attest@v4
+        with:
+          subject-checksums: dist/checksums.txt

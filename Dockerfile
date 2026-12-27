@@ -23,7 +23,7 @@ ARG TAGS=
 RUN go build -trimpath -tags "${TAGS}" -ldflags "-s -w -X main.version=${VERSION}" -o /out/go-red ./cmd/go-red
 
 # --- Runtime ------------------------------------------------------------
-FROM alpine:3.20
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates wget \
     && addgroup -S gored && adduser -S gored -G gored
 WORKDIR /app

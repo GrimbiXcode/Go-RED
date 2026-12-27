@@ -56,7 +56,7 @@ GO_SOURCES=$(shell find cmd internal -type f -name '*.go' 2>/dev/null) go.mod go
 
 .PHONY: help start setup doctor all build build-web build-all run dev run-dev \
 	run-frontend test test-frontend test-all e2e lint check fmt deps \
-	generate-types check-types clean clean-all docker-build docker-run docker-clean
+	generate-types check-types release-notes release-check clean clean-all docker-build docker-run docker-clean
 
 ##@ Getting started
 
@@ -202,6 +202,16 @@ clean: ## Remove build artifacts (binary and built editor)
 
 clean-all: clean ## Also remove the editor's node_modules
 	rm -rf $(WEB_DIR)/node_modules
+
+##@ Release
+
+release-notes: ## Print the section of VERSION in CHANGELOG.md (v1.2.3-rc.1 has the notes of 1.2.3)
+	@awk -v v="$(VERSION)" 'BEGIN { sub(/^v/, "", v); sub(/-.*/, "", v) } \
+		/^## / { on = ($$2 == v); next } on { print; n += NF } \
+		END { if (!n) { print "CHANGELOG.md has no section " v > "/dev/stderr"; exit 1 } }' CHANGELOG.md
+
+release-check: ## Build a whole release into dist/ without publishing it (needs goreleaser, syft and Docker)
+	goreleaser release --snapshot --clean
 
 ##@ Docker (needs neither Go nor Node)
 
