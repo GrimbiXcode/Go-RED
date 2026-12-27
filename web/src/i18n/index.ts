@@ -25,8 +25,6 @@ if (!i18n.isInitialized) {
     fallbackLng: 'en',
     interpolation: { escapeValue: false },
     returnNull: false,
-    // Keep the browser console clean in production.
-    showSupportNotice: false,
   });
 }
 
