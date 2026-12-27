@@ -219,7 +219,7 @@ async function saveToLibrary(kind: LibraryKind, item: LibraryItem, suggestion = 
   const library = useLibraryStore.getState();
   try {
     await library.load(kind);
-    const exists = useLibraryStore.getState().entries[kind]?.some((entry) => entry.path === path);
+    const exists = useLibraryStore.getState().entries[kind]?.some((entry) => entry.path === path && !entry.example);
     if (exists && !window.confirm(t('library.confirmReplace', { name: path }))) return false;
     await library.save(kind, path, item);
     notify('success', t('library.saved', { name: path }));

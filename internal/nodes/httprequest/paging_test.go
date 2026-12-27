@@ -146,6 +146,24 @@ func TestPaging_NeverLooksComplete(t *testing.T) {
 	assert.Equal(t, 500.0, out["statusCode"])
 }
 
+// OData calls the next page "@odata.nextLink", a name with a dot in it.
+func TestPaging_NameWithADot(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.RawQuery == "" {
+			_, _ = w.Write([]byte(`{"value":[1],"@odata.nextLink":"` + srv.URL + `/?p=2"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"value":[2]}`))
+	}))
+	defer srv.Close()
+	n := configured(t, srv.URL, map[string]any{"paging": "url", "pageNext": "@odata.nextLink", "pageItems": "value"})
+	out, err := nodetest.Single(t, context.Background(), n, registry.Msg{})
+	require.NoError(t, err)
+	assert.Equal(t, []any{1.0, 2.0}, out["payload"])
+}
+
 func TestPaging_Config(t *testing.T) {
 	for _, bad := range []map[string]any{{"paging": "url"}, {"paging": "token", "pageNext": "x"}, {"paging": "number"}, {"paging": "x"}, {"paging": "url", "pageNext": "a..b"}} {
 		bad["url"] = "http://x"

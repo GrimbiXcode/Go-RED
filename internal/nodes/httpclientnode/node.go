@@ -44,6 +44,7 @@ func (n *Node) SetConfig(config map[string]any) error {
 		Connection: httpclient.Connection{TLS: c.String("tls", ""), Proxy: c.String("proxy", "")},
 		Parallel:   c.Int("parallel", defaultParallel), Failures: c.Int("failures", defaultFailures),
 		Pause: time.Duration(c.Int64("pauseMs", defaultPause.Milliseconds())) * time.Millisecond,
+		CSRF:  c.Bool("csrf", false), CSRFPath: strings.TrimSpace(c.String("csrfPath", "")),
 	}
 	for name, value := range c.Map("headers") {
 		s.Headers[name] = base.ToString(value)
@@ -55,6 +56,11 @@ func (n *Node) SetConfig(config map[string]any) error {
 		return errors.New("http-client: the failures cannot be negative")
 	case s.Failures > 0 && (s.Pause <= 0 || s.Pause > maxPause):
 		return errors.New("http-client: the pause must be longer than 0 and at most a day")
+	}
+	if s.CSRF {
+		if _, err := s.TokenAddress(); err != nil {
+			return fmt.Errorf("http-client: address for the CSRF token: %w", err)
+		}
 	}
 	n.shared = s
 	return nil
@@ -87,7 +93,7 @@ func (n *Node) Close() error {
 }
 
 func init() {
-	const connection, outage = "Connection", "If the server is down"
+	const connection, outage, writing = "Connection", "If the server is down", "SAP"
 	err := registry.GetGlobalRegistry().RegisterFactory("http-client", func() registry.Node {
 		return &Node{}
 	}, registry.NodeMetadata{
@@ -114,6 +120,10 @@ func init() {
 					Description: "In a row, of all nodes together; 0: never pause"},
 				"pauseMs": {Type: "number", Default: float64(defaultPause.Milliseconds()), Min: base.FloatPtr(1), Label: "Pause", Group: outage, Order: 8, Widget: registry.WidgetDuration, Unit: "ms",
 					Description: "Then one request tries whether the server is back"},
+				"csrf": {Type: "boolean", Default: false, Label: "Fetch a CSRF token before writing", Group: writing, Order: 9, Widget: registry.WidgetBoolean,
+					Description: "SAP servers want one"},
+				"csrfPath": {Type: "string", Default: "", Label: "Fetch it from", Placeholder: "/API_PRODUCTION_ORDER_2_SRV/", Group: writing, Order: 10, Widget: registry.WidgetText,
+					VisibleWhen: &registry.Condition{Property: "csrf", Values: []string{"true"}}, Description: "Empty: the base address"},
 			},
 			Required: []string{"url"},
 		},
@@ -121,6 +131,7 @@ func init() {
 			"**Base address.** No request of these nodes leaves it, not even with an address from a message: `../admin` and other servers are refused.\n\n" +
 			"**Connections** stay open and are used again, which saves the setup of an encrypted connection for each request. If more requests come than may be sent at a time, they wait.\n\n" +
 			"**If the server is down.** Requests that get no answer in time, or 502, 503 or 504, have failed. After enough of them in a row, requests fail at once instead of each waiting for its timeout, and the server is left alone. After the pause a single request is sent; if it is answered, all others follow. With a buffer in the `http request` node, or a `queue` in front, nothing is lost meanwhile.\n\n" +
+			"**CSRF token.** SAP servers (OData) take POST, PUT, PATCH and DELETE only with a token that was fetched before, and with the cookies that came with it. The node fetches it when it is needed, uses it for all requests and gets a new one when the server no longer takes it. Ask the address of a service that exists; the token is good for the others, too.\n\n" +
 			"How long a request may take and how often it is repeated is set in the `http request` node.\n\n" + base.NetworkHelp,
 		Icon: "server",
 		Tags: []string{"config", "http", "client", "server", "base url", "api", "rest", "connection pool", "circuit breaker"},

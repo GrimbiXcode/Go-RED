@@ -243,7 +243,7 @@ bis es jemand ausdrücklich freigibt, und wird im Audit-Log festgehalten.
 | D5 ✔ | **Dateitransfer** | `sftp`, `sftp in`, `s3`, `s3 in`, Config-Nodes `sftp-server`, `s3-bucket` | P2 | S | für ERP-Schnittstellen über Dateien: jede neue Datei genau einmal übernehmen und danach verschieben, vollständig schreiben (erst dann sichtbar), Windows-1252, Downloadlinks aus S3 |
 | D6 ✔ | **Kafka** | `kafka in`, `kafka out`, Config-Node `kafka-cluster` | P2 | M | auf Basis von [franz-go](https://github.com/twmb/franz-go); Gruppen, Bestätigung erst nach der Verarbeitung, Schlüssel, Header, Puffer, TLS, SCRAM und PLAIN; ohne Kerberos, OAuth und Schema-Registry; wenig Nachfrage in dieser Community |
 | D7 | **AMQP, Redis, NATS** | je `in`, `out` | P3 | S | auf Nachfrage |
-| D8 | **ERP** | Vorlagen für SAP OData und Business Central auf Basis von H6/H7 | P2 | S | kein eigener SAP-RFC-Node |
+| D8 ✔ | **ERP** | Vorlagen für SAP OData und Business Central auf Basis von H6/H7 | P2 | S | Vorlagen in der Bibliothek: Fertigungsaufträge und Rückmeldungen (S/4HANA), Verkaufsaufträge lesen und anlegen (Business Central). Dazu holt `http-client` das CSRF-Token von SAP. Mit nachgebauten Servern getestet, nicht an echten Systemen; kein eigener SAP-RFC-Node |
 
 ### 5.4 Industrielle Logik und Alarme (A)
 
@@ -265,7 +265,7 @@ Regelkreise und Sicherheitsfunktionen gehören in die Steuerung, nicht in Go-RED
 | ID | Was | Prio | Größe | Hinweis |
 |---|---|---|---|---|
 | U1 ✔ | **Bedienseiten** | – | – | Dashboards mit Datenpunkten, Bedienung, Verlauf, Tabellen, Formularen, Rechten und gekoppelten Geräten ([`DASHBOARD_PLAN.md`](DASHBOARD_PLAN.md)). Offen ist die Alarmliste, zusammen mit A1 |
-| U2 | **Grafana-Vorlagen** über D1/D2 | P2 | S | für Firmen, die Grafana schon einsetzen |
+| U2 ✔ | **Grafana-Vorlagen** über D1/D2 | P2 | S | [`grafana/`](../grafana/README.md): Dashboards für die Server (Prometheus) und für Messwerte (PostgreSQL, InfluxDB) samt Flows, die sie speichern, und Alarmregeln |
 
 ### 5.6 Beobachtbarkeit (B)
 

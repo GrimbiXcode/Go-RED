@@ -1,0 +1,195 @@
+{
+  "nodes": [
+    {
+      "id": "note",
+      "type": "comment",
+      "name": "Released production orders of a plant from SAP S/4HANA",
+      "position": {
+        "x": 100,
+        "y": 0
+      },
+      "config": {
+        "text": "Released production orders of a plant from SAP S/4HANA\n\n1. Enter the address in \"SAP S/4HANA\" and the user in \"SAP communication user\".\n2. Enter your plant instead of 1010 in \"Released orders\".\n\nSAP is asked every 15 minutes, page by page. An order goes on when it is new or was changed; \"New or changed\" remembers that for 30 days, over a restart only with a context store on disk.\n\nService: API_PRODUCTION_ORDER_2_SRV (OData V2). In S/4HANA Cloud it belongs to a communication arrangement."
+      },
+      "disabled": false
+    },
+    {
+      "id": "login",
+      "type": "http-login",
+      "name": "SAP communication user",
+      "position": {
+        "x": 100,
+        "y": -120
+      },
+      "config": {
+        "method": "basic",
+        "user": "",
+        "password": ""
+      },
+      "disabled": false
+    },
+    {
+      "id": "sap",
+      "type": "http-client",
+      "name": "SAP S/4HANA",
+      "position": {
+        "x": 400,
+        "y": -120
+      },
+      "config": {
+        "url": "https://sap.example.com/sap/opu/odata/sap",
+        "login": "login",
+        "headers": {
+          "Accept": "application/json"
+        },
+        "csrf": true,
+        "csrfPath": "/API_PRODUCTION_ORDER_2_SRV/"
+      },
+      "disabled": false
+    },
+    {
+      "id": "start",
+      "type": "inject",
+      "name": "Every 15 minutes",
+      "position": {
+        "x": 100,
+        "y": 120
+      },
+      "config": {
+        "repeat": "interval",
+        "interval": 900000
+      },
+      "disabled": false
+    },
+    {
+      "id": "orders",
+      "type": "http request",
+      "name": "Released orders",
+      "position": {
+        "x": 350,
+        "y": 120
+      },
+      "config": {
+        "client": "sap",
+        "method": "GET",
+        "url": {
+          "type": "str",
+          "value": "/API_PRODUCTION_ORDER_2_SRV/A_ProductionOrder_2?$format=json&$select=ManufacturingOrder,Material,ProductionPlant,TotalQuantity,ProductionUnit,MfgOrderPlannedStartDate,MfgOrderPlannedEndDate,LastChangeDateTime&$filter=ProductionPlant%20eq%20'1010'%20and%20OrderIsReleased%20eq%20'X'"
+        },
+        "timeoutMs": 60000,
+        "retries": 3,
+        "senderr": true,
+        "paging": "url",
+        "pageNext": "d.__next",
+        "pageItems": "d.results",
+        "pageOutput": "each"
+      },
+      "disabled": false
+    },
+    {
+      "id": "each",
+      "type": "function",
+      "name": "One message per order",
+      "position": {
+        "x": 600,
+        "y": 120
+      },
+      "config": {
+        "code": "// SAP writes quantities as text and dates as /Date(milliseconds)/.\nconst date = (text) => {\n    const found = /\\/Date\\((-?\\d+)/.exec(text || \"\");\n    return found ? new Date(Number(found[1])).toISOString().slice(0, 10) : null;\n};\nreturn [msg.payload.map((order) => ({\n    topic: order.ManufacturingOrder,\n    changed: order.LastChangeDateTime,\n    payload: {\n        order: order.ManufacturingOrder,\n        material: order.Material,\n        plant: order.ProductionPlant,\n        quantity: Number(order.TotalQuantity),\n        unit: order.ProductionUnit,\n        start: date(order.MfgOrderPlannedStartDate),\n        end: date(order.MfgOrderPlannedEndDate),\n    },\n}))];"
+      },
+      "disabled": false
+    },
+    {
+      "id": "new",
+      "type": "deduplicate",
+      "name": "New or changed",
+      "position": {
+        "x": 850,
+        "y": 120
+      },
+      "config": {
+        "key": {
+          "type": "jsonata",
+          "value": "topic & \"/\" & changed"
+        },
+        "windowMs": 2592000000,
+        "limit": 100000
+      },
+      "disabled": false
+    },
+    {
+      "id": "order",
+      "type": "debug",
+      "name": "Order",
+      "position": {
+        "x": 1100,
+        "y": 120
+      },
+      "config": {
+        "output": "payload"
+      },
+      "disabled": false
+    },
+    {
+      "id": "failed",
+      "type": "catch",
+      "name": "If something fails",
+      "position": {
+        "x": 100,
+        "y": 240
+      },
+      "config": {},
+      "disabled": false
+    },
+    {
+      "id": "problem",
+      "type": "debug",
+      "name": "Problem",
+      "position": {
+        "x": 400,
+        "y": 240
+      },
+      "config": {
+        "output": "full"
+      },
+      "disabled": false
+    }
+  ],
+  "connections": [
+    {
+      "id": "w1",
+      "sourceNode": "start",
+      "sourcePort": "output",
+      "targetNode": "orders",
+      "targetPort": "input"
+    },
+    {
+      "id": "w2",
+      "sourceNode": "orders",
+      "sourcePort": "output",
+      "targetNode": "each",
+      "targetPort": "input"
+    },
+    {
+      "id": "w3",
+      "sourceNode": "each",
+      "sourcePort": "0",
+      "targetNode": "new",
+      "targetPort": "input"
+    },
+    {
+      "id": "w4",
+      "sourceNode": "new",
+      "sourcePort": "output",
+      "targetNode": "order",
+      "targetPort": "input"
+    },
+    {
+      "id": "w5",
+      "sourceNode": "failed",
+      "sourcePort": "output",
+      "targetNode": "problem",
+      "targetPort": "input"
+    }
+  ]
+}

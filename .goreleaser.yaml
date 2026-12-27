@@ -48,6 +48,7 @@ archives:
       - LICENSE
       - README.md
       - docs/PROTOCOL.md
+      - grafana/*
   - id: core
     ids: [go-red-core]
     formats: [tar.gz]
@@ -59,6 +60,7 @@ archives:
       - LICENSE
       - README.md
       - docs/PROTOCOL.md
+      - grafana/*
 
 checksum:
   name_template: checksums.txt

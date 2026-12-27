@@ -319,7 +319,8 @@ export interface ScheduleResponse {
 
 export interface LibraryEntry {
   path: string;
-  updatedAt: string;
+  updatedAt?: string;
+  example?: boolean;
 }
 
 export interface LibraryItem {

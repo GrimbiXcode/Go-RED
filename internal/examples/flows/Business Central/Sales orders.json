@@ -1,0 +1,191 @@
+{
+  "nodes": [
+    {
+      "id": "note",
+      "type": "comment",
+      "name": "New and changed sales orders from Business Central",
+      "position": {
+        "x": 100,
+        "y": 0
+      },
+      "config": {
+        "text": "New and changed sales orders from Business Central\n\n1. Register an app in Microsoft Entra ID with the application permission API.ReadWrite.All of Dynamics 365 Business Central, and add it in Business Central under \"Microsoft Entra Applications\".\n2. Enter the tenant, client ID and client secret in \"Business Central app\".\n3. Enter tenant, environment and company in \"Business Central\". GET .../api/v2.0/companies lists the IDs of the companies.\n\nEvery 5 minutes the orders changed since the last run are fetched with their lines, at first those of the last day. The time is kept in the flow context, over a restart only with a context store on disk."
+      },
+      "disabled": false
+    },
+    {
+      "id": "login",
+      "type": "http-login",
+      "name": "Business Central app",
+      "position": {
+        "x": 100,
+        "y": -120
+      },
+      "config": {
+        "method": "oauth2",
+        "tokenUrl": "https://login.microsoftonline.com/TENANT-ID/oauth2/v2.0/token",
+        "clientId": "",
+        "clientSecret": "",
+        "scope": "https://api.businesscentral.dynamics.com/.default",
+        "clientAuth": "body"
+      },
+      "disabled": false
+    },
+    {
+      "id": "bc",
+      "type": "http-client",
+      "name": "Business Central",
+      "position": {
+        "x": 400,
+        "y": -120
+      },
+      "config": {
+        "url": "https://api.businesscentral.dynamics.com/v2.0/TENANT-ID/Production/api/v2.0/companies(COMPANY-ID)",
+        "login": "login",
+        "headers": {
+          "Accept": "application/json"
+        }
+      },
+      "disabled": false
+    },
+    {
+      "id": "start",
+      "type": "inject",
+      "name": "Every 5 minutes",
+      "position": {
+        "x": 100,
+        "y": 120
+      },
+      "config": {
+        "repeat": "interval",
+        "interval": 300000
+      },
+      "disabled": false
+    },
+    {
+      "id": "since",
+      "type": "function",
+      "name": "Since the last run",
+      "position": {
+        "x": 350,
+        "y": 120
+      },
+      "config": {
+        "code": "const since = flow.get(\"salesOrdersSince\") || new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();\nmsg.url = \"/salesOrders?$expand=salesOrderLines&$orderby=lastModifiedDateTime\"\n    + \"&$filter=\" + encodeURIComponent(`lastModifiedDateTime gt ${since}`);\nreturn msg;"
+      },
+      "disabled": false
+    },
+    {
+      "id": "orders",
+      "type": "http request",
+      "name": "Changed orders",
+      "position": {
+        "x": 600,
+        "y": 120
+      },
+      "config": {
+        "client": "bc",
+        "method": "GET",
+        "url": {
+          "type": "msg",
+          "path": "url"
+        },
+        "timeoutMs": 60000,
+        "retries": 3,
+        "senderr": true,
+        "paging": "url",
+        "pageNext": "@odata.nextLink",
+        "pageItems": "value",
+        "pageOutput": "all"
+      },
+      "disabled": false
+    },
+    {
+      "id": "each",
+      "type": "function",
+      "name": "One message per order",
+      "position": {
+        "x": 850,
+        "y": 120
+      },
+      "config": {
+        "code": "const orders = msg.payload;\nif (orders.length === 0) return null;\nflow.set(\"salesOrdersSince\", orders[orders.length - 1].lastModifiedDateTime);\nreturn [orders.map((order) => ({\n    topic: order.number,\n    payload: {\n        order: order.number,\n        customer: order.customerNumber,\n        date: order.orderDate,\n        delivery: order.requestedDeliveryDate,\n        status: order.status,\n        lines: (order.salesOrderLines || []).filter((line) => line.lineType === \"Item\").map((line) => ({\n            item: line.lineObjectNumber,\n            description: line.description,\n            quantity: line.quantity,\n            unit: line.unitOfMeasureCode,\n        })),\n    },\n}))];"
+      },
+      "disabled": false
+    },
+    {
+      "id": "order",
+      "type": "debug",
+      "name": "Order",
+      "position": {
+        "x": 1100,
+        "y": 120
+      },
+      "config": {
+        "output": "payload"
+      },
+      "disabled": false
+    },
+    {
+      "id": "failed",
+      "type": "catch",
+      "name": "If something fails",
+      "position": {
+        "x": 100,
+        "y": 240
+      },
+      "config": {},
+      "disabled": false
+    },
+    {
+      "id": "problem",
+      "type": "debug",
+      "name": "Problem",
+      "position": {
+        "x": 400,
+        "y": 240
+      },
+      "config": {
+        "output": "full"
+      },
+      "disabled": false
+    }
+  ],
+  "connections": [
+    {
+      "id": "w1",
+      "sourceNode": "start",
+      "sourcePort": "output",
+      "targetNode": "since",
+      "targetPort": "input"
+    },
+    {
+      "id": "w2",
+      "sourceNode": "since",
+      "sourcePort": "0",
+      "targetNode": "orders",
+      "targetPort": "input"
+    },
+    {
+      "id": "w3",
+      "sourceNode": "orders",
+      "sourcePort": "output",
+      "targetNode": "each",
+      "targetPort": "input"
+    },
+    {
+      "id": "w4",
+      "sourceNode": "each",
+      "sourcePort": "0",
+      "targetNode": "order",
+      "targetPort": "input"
+    },
+    {
+      "id": "w5",
+      "sourceNode": "failed",
+      "sourcePort": "output",
+      "targetNode": "problem",
+      "targetPort": "input"
+    }
+  ]
+}

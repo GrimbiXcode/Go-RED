@@ -499,7 +499,8 @@ implementation:
   view shows the draft against the deployed snapshot and one saved version
   against another.
 - **Library** (`internal/state/library.go`) keeps flow parts, function code
-  and templates as files in the data directory.
+  and templates as files in the data directory. `internal/examples` adds the
+  flows that come with the program; they are embedded library entries.
 - **Project** (`internal/history`, `internal/flowmerge`,
   `cmd/go-red/project*.go`): versions are commits in `<dataDir>/project`,
   made with go-git. `history` knows Git and nothing of flows; `flowmerge`

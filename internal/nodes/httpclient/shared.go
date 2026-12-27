@@ -34,12 +34,19 @@ type Shared struct {
 	// a single one tries whether the server is back. 0: never pause.
 	Failures int
 	Pause    time.Duration
+	// CSRF fetches a token from CSRFPath, an address as for Address, before a
+	// request that changes something.
+	CSRF     bool
+	CSRFPath string
 	// Changed is called when a pause begins (a *PausedError) and when the
 	// server answers again (nil).
 	Changed func(paused *PausedError)
 
 	rt    *registry.NodeRuntime
 	slots chan struct{}
+
+	fetching chan struct{} // held by who reads or changes session
+	session  *Session
 
 	mu        sync.Mutex
 	transport *http.Transport // nil until it is needed
@@ -75,6 +82,7 @@ func (e *PausedError) Error() string {
 // Open makes the client ready for use.
 func (s *Shared) Open(rt *registry.NodeRuntime) {
 	s.rt = rt
+	s.fetching = make(chan struct{}, 1)
 	if s.Parallel > 0 {
 		s.slots = make(chan struct{}, s.Parallel)
 	}

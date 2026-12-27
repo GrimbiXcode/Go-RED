@@ -186,7 +186,8 @@ func withParameter(u *url.URL, name, value string) *url.URL {
 	return &next
 }
 
-// inAnswer finds path in an answer; an empty path is the answer itself.
+// inAnswer finds path in an answer; an empty path is the answer itself. A
+// property with exactly this name comes first: "@odata.nextLink" is one.
 func inAnswer(body interface{}, path string) (interface{}, bool) {
 	if path == "" {
 		return body, true
@@ -194,6 +195,9 @@ func inAnswer(body interface{}, path string) (interface{}, bool) {
 	object, ok := body.(map[string]interface{})
 	if !ok {
 		return nil, false
+	}
+	if value, ok := object[path]; ok {
+		return value, true
 	}
 	return typedvalue.PropertyRef{Type: typedvalue.TypeMsg, Path: path}.Get(typedvalue.PropertyResolver{Message: object})
 }

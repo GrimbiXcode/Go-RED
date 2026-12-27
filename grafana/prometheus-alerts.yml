@@ -1,0 +1,49 @@
+# Alert rules for Go-RED servers. Add the file to rule_files of Prometheus.
+# {{ $labels.instance }} is the address Prometheus asks for /metrics.
+groups:
+  - name: go-red
+    rules:
+      - alert: GoRedDown
+        expr: up{job="go-red"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.instance }} does not answer"
+      - alert: GoRedNotReady
+        expr: gored_ready == 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.instance }} is not ready"
+          description: "A flow that should run does not, or a critical health node has a fault. /api/ready says which."
+      - alert: GoRedMessagesLost
+        expr: increase(gored_messages_dropped_total[5m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.instance }} lost messages because a flow was full or stopped"
+      - alert: GoRedNodeErrors
+        expr: sum by (instance, flow, node, type) (increase(gored_node_errors_total[10m])) > 10
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.type }} in flow {{ $labels.flow }} fails often"
+          description: "Node {{ $labels.node }} on {{ $labels.instance }}: {{ $value | humanize }} errors in ten minutes."
+      - alert: GoRedMessagesWaitOnDisk
+        expr: time() - gored_queue_oldest_timestamp_seconds > 900
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Messages in flow {{ $labels.flow }} have waited for {{ $value | humanizeDuration }}"
+          description: "Node {{ $labels.node }} on {{ $labels.instance }} cannot get rid of them; perhaps the other side is away."
+      - alert: GoRedFailedMessages
+        expr: gored_failed_messages > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} failed messages in flow {{ $labels.flow }} wait for somebody"
+      - alert: GoRedCertificateEnds
+        expr: gored_certificate_expiry_timestamp_seconds - time() < 14 * 86400
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "A certificate on {{ $labels.instance }} ends in {{ $value | humanizeDuration }}"
+          description: "Flow {{ $labels.flow }}, node {{ $labels.node }}, {{ $labels.kind }}."

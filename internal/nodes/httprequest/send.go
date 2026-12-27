@@ -36,6 +36,7 @@ type call struct {
 	login   *httpclient.Login
 	method  string
 	body    []byte // nil: none
+	json    bool   // body was made JSON here
 	timeout time.Duration
 }
 
@@ -52,6 +53,12 @@ type answer struct {
 type loginError struct{ error }
 
 func (e loginError) Unwrap() error { return e.error }
+
+// unsentError is a failure on the way to a token (httpclient.Session): the
+// request itself never left.
+type unsentError struct{ error }
+
+func (e unsentError) Unwrap() error { return e.error }
 
 // send sends the request to address and, if the node is set to, repeats it
 // when that may help.
@@ -126,17 +133,67 @@ func cause(err error) string {
 	return err.Error()
 }
 
-// once sends the request and reads the answer.
+// once sends the request, with a token if the server wants one, and reads the
+// answer.
 func (c *call) once(ctx context.Context, address *url.URL) (*answer, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	var body io.Reader
-	if c.body != nil {
-		body = bytes.NewReader(c.body)
+	if c.shared == nil || !c.shared.NeedsToken(c.method) {
+		return c.exchange(ctx, c.method, address, c.body, nil)
 	}
-	req, err := http.NewRequestWithContext(ctx, c.method, address.String(), body)
+	var refused *httpclient.Session
+	for {
+		var instead *answer // of a server that gives no token now
+		session, err := c.shared.Session(ctx, refused, func() (session *httpclient.Session, err error) {
+			session, instead, err = c.fetchToken(ctx)
+			return session, err
+		})
+		if err != nil {
+			return nil, err
+		}
+		if instead != nil {
+			return instead, nil
+		}
+		got, err := c.exchange(ctx, c.method, address, c.body, session.Use)
+		if err != nil || refused != nil || !httpclient.TokenRefused(got.status, got.header) {
+			return got, err
+		}
+		refused = session // it is too old; try once with a new one
+	}
+}
+
+// fetchToken asks for a token. An answer that says that the server or the login
+// does not work at the moment is the answer to the whole request.
+func (c *call) fetchToken(ctx context.Context) (*httpclient.Session, *answer, error) {
+	address, err := c.shared.TokenAddress()
+	if err != nil {
+		return nil, nil, loginError{err}
+	}
+	got, err := c.exchange(ctx, http.MethodGet, address, nil, httpclient.AskForToken)
+	if err != nil {
+		return nil, nil, unsentError{err}
+	}
+	if session := httpclient.NewSession(got.header); session != nil {
+		return session, nil, nil
+	}
+	if mayWorkLater(got.status) {
+		return nil, got, nil
+	}
+	return nil, nil, loginError{fmt.Errorf("the server gave no CSRF token at %s (%d %s)", address, got.status, http.StatusText(got.status))}
+}
+
+// exchange sends one request; prepare may add to its headers.
+func (c *call) exchange(ctx context.Context, method string, address *url.URL, content []byte, prepare func(*http.Request)) (*answer, error) {
+	var body io.Reader
+	if content != nil {
+		body = bytes.NewReader(content)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, address.String(), body)
 	if err != nil {
 		return nil, err
+	}
+	if c.json && content != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	if c.shared != nil {
 		for k, v := range c.shared.Headers {
@@ -145,6 +202,9 @@ func (c *call) once(ctx context.Context, address *url.URL) (*answer, error) {
 	}
 	for k, v := range c.node.Headers {
 		req.Header.Set(k, v)
+	}
+	if prepare != nil {
+		prepare(req)
 	}
 	if err := c.login.Authorize(ctx, req); err != nil {
 		return nil, loginError{err}
@@ -210,7 +270,7 @@ func (c *call) again(got *answer, err error) bool {
 	}
 	var login loginError
 	var op *net.OpError
-	unsent := errors.As(err, &login) || errors.As(err, &op) && (op.Op == "dial" || op.Op == "proxyconnect")
+	unsent := errors.As(err, &login) || errors.As(err, new(unsentError)) || errors.As(err, &op) && (op.Op == "dial" || op.Op == "proxyconnect")
 	return harmless || unsent
 }
 

@@ -66,9 +66,11 @@ export function LibraryDialog({ kind, onClose, onPick, disabled }: LibraryDialog
                 <span className="text-faint">{entry.path.slice(0, cut)}</span>
                 {entry.path.slice(cut)}
               </button>
-              <button className="p-1 rounded text-faint hover:text-danger-text" onClick={() => void remove(entry.path)} aria-label={t('library.delete', { name: entry.path })}>
-                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
+              {!entry.example && (
+                <button className="p-1 rounded text-faint hover:text-danger-text" onClick={() => void remove(entry.path)} aria-label={t('library.delete', { name: entry.path })}>
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
             </li>
           );
         })}

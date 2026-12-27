@@ -2,9 +2,12 @@ package httprequest
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -147,4 +150,102 @@ func TestClient_NoAnswerIsAFailureAStoppedFlowIsNone(t *testing.T) {
 	_, err = nodetest.Run(ctx, through(t, map[string]any{"url": map[string]any{"type": "str", "value": "/"}, "timeoutMs": 20.0}), registry.Msg{})
 	require.Error(t, err)
 	assert.Equal(t, []string{"paused: no answer in time"}, *statuses)
+}
+
+// sap is a server that wants a token for changes, as SAP Gateway does.
+type sap struct {
+	*httptest.Server
+	session         atomic.Int32 // the valid one
+	fetches, writes atomic.Int32
+	state           atomic.Int32 // the status of requests for a token, 0: 200
+}
+
+func newSAP(t *testing.T) *sap {
+	s := &sap{}
+	s.session.Store(1)
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "secret", r.Header.Get("X-Api-Key"))
+		now := strconv.Itoa(int(s.session.Load()))
+		if r.Method == http.MethodGet {
+			assert.Equal(t, "/sap/SRV/", r.URL.Path)
+			assert.Equal(t, "Fetch", r.Header.Get("X-Csrf-Token"))
+			s.fetches.Add(1)
+			if status := s.state.Load(); status != 0 {
+				w.WriteHeader(int(status))
+				return
+			}
+			w.Header().Set("X-Csrf-Token", "t"+now)
+			http.SetCookie(w, &http.Cookie{Name: "SAP_SESSIONID", Value: "c" + now, Path: "/", HttpOnly: true})
+			http.SetCookie(w, &http.Cookie{Name: "old", MaxAge: -1})
+			return
+		}
+		cookie, err := r.Cookie("SAP_SESSIONID")
+		if r.Header.Get("X-Csrf-Token") != "t"+now || err != nil || cookie.Value != "c"+now {
+			w.Header().Set("X-Csrf-Token", "Required")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		assert.Len(t, r.Cookies(), 1)
+		body, _ := io.ReadAll(r.Body)
+		s.writes.Add(1)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+func TestClient_TokenForWriting(t *testing.T) {
+	server := newSAP(t)
+	config := map[string]any{"url": server.URL + "/sap", "login": "key", "csrf": true, "csrfPath": "/SRV/", "failures": 1.0}
+	ctx, statuses := shared(t, config)
+	post := func() (registry.Msg, error) {
+		return nodetest.Single(t, ctx, through(t, map[string]any{"method": "POST", "url": map[string]any{"type": "str", "value": "/SRV/Conf"}}), registry.Msg{"payload": "x"})
+	}
+	var all sync.WaitGroup
+	for range 10 {
+		all.Go(func() {
+			msg, err := post()
+			assert.NoError(t, err)
+			assert.Equal(t, "x", msg["payload"])
+		})
+	}
+	all.Wait()
+	assert.EqualValues(t, 1, server.fetches.Load(), "one token for all")
+
+	server.session.Add(1) // the old one is no longer good
+	msg, err := post()
+	require.NoError(t, err)
+	assert.EqualValues(t, 201, msg["statusCode"])
+	assert.EqualValues(t, 2, server.fetches.Load())
+	assert.EqualValues(t, 11, server.writes.Load())
+
+	// The login does not work: that is the answer. A wrong address is an error.
+	server.session.Add(1)
+	server.state.Store(http.StatusUnauthorized)
+	msg, err = post()
+	require.NoError(t, err)
+	assert.EqualValues(t, 401, msg["statusCode"])
+	server.state.Store(http.StatusNotFound)
+	_, err = post()
+	assert.ErrorContains(t, err, "no CSRF token at "+server.URL+"/sap/SRV/ (404 Not Found)")
+	assert.Empty(t, *statuses, "the server is there")
+	server.state.Store(0)
+	_, err = post()
+	assert.NoError(t, err)
+
+	assert.Error(t, (&httpclientnode.Node{}).SetConfig(map[string]any{"url": server.URL + "/sap", "csrf": true, "csrfPath": "../x"}))
+}
+
+// A server that is away while the token is fetched is down, and the request
+// was not sent.
+func TestClient_NoTokenWhileAway(t *testing.T) {
+	server := newSAP(t)
+	ctx, statuses := shared(t, map[string]any{"url": server.URL + "/sap", "login": "key", "csrf": true, "csrfPath": "/SRV/", "failures": 2.0})
+	server.Server.Close()
+	n := through(t, map[string]any{"method": "POST", "url": map[string]any{"type": "str", "value": "/SRV/Conf"}, "retries": 1.0, "retryDelayMs": 1.0})
+	_, err := nodetest.Single(t, ctx, n, registry.Msg{"payload": "x"})
+	assert.Error(t, err)
+	require.Len(t, *statuses, 1, "two tries, then the pause")
+	assert.Contains(t, (*statuses)[0], "paused")
 }
