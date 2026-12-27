@@ -27,6 +27,7 @@ type Pack struct {
 // all are the packs there are, in this build or not. The types are written
 // down because a build without a pack knows nothing else of it.
 var all = []Pack{
+	{Name: "bacnet", Types: map[string][]string{"bacnet discover": nil, "bacnet read": nil, "bacnet subscribe": nil, "bacnet write": nil, "bacnet-device": nil, "bacnet-network": nil}},
 	{Name: "files", Types: map[string][]string{"s3": nil, "s3 in": nil, "s3-bucket": {"secretKey"}, "sftp": nil, "sftp in": nil, "sftp-server": {"passphrase", "password", "privateKey"}}},
 	{Name: "influx", Types: map[string][]string{"influxdb query": nil, "influxdb write": nil, "influxdb-connection": {"password", "token"}}},
 	{Name: "kafka", Types: map[string][]string{"kafka in": nil, "kafka out": nil, "kafka-cluster": {"password"}}},

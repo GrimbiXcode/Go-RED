@@ -280,6 +280,34 @@ func Dial(ctx context.Context, dialer net.Dialer, network, address string) (net.
 	return dialer.DialContext(ctx, network, address)
 }
 
+// Resolve returns an IPv4 address of a host:port that flows may send to, for
+// protocols whose packets do not go through Dial.
+func Resolve(ctx context.Context, address string) (netip.AddrPort, error) {
+	if err := CheckTarget(address); err != nil {
+		return netip.AddrPort{}, fmt.Errorf("%s: %w", address, err)
+	}
+	name, addr, port, err := splitTarget(address)
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	if name == "" {
+		if addr = addr.Unmap(); !addr.Is4() {
+			return netip.AddrPort{}, fmt.Errorf("%s is not an IPv4 address", address)
+		}
+		return netip.AddrPortFrom(addr, port), nil
+	}
+	found, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", name)
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	for _, a := range found {
+		if err = active.Load().checkAddr(name, a, port); err == nil {
+			return netip.AddrPortFrom(a.Unmap(), port), nil
+		}
+	}
+	return netip.AddrPort{}, fmt.Errorf("%s: %w", address, err)
+}
+
 // Dialer returns a dialer that flows may use for this address, for libraries
 // that want one instead of a function. It checks like Dial, always against
 // the name in address: use it for no other.

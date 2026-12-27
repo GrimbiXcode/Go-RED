@@ -16,10 +16,10 @@ cmd/go-red/            server: main.go (wiring), config.go (flags/env/YAML),
 cmd/gentypes/          go generate: Go DTOs -> web/src/types/generated.ts
 internal/engine/       flows, per-flow dispatch, runtime events, benchmarks
 internal/registry/     node types, schema v2, NodeRuntime, context stores
-internal/nodes/*/      125 built-in nodes, one package each; base/ = shared helpers,
+internal/nodes/*/      131 built-in nodes, one package each; base/ = shared helpers,
                        remotelink/ = links between servers over MQTT,
                        httpserver/ = ports and access of HTTP endpoints
-internal/packs/        which nodes are in the build: everything, or with the build tag `core` without SQL, InfluxDB, Kafka, SFTP and S3, Modbus, OPC UA, S7, Logix, serial
+internal/packs/        which nodes are in the build: everything, or with the build tag `core` without SQL, InfluxDB, Kafka, SFTP and S3, Modbus, OPC UA, S7, Logix, BACnet, serial
 internal/extension/    node types from other processes (JSON lines over stdin/stdout)
 extensions/            example extension and the host for Node-RED contrib nodes (JS)
 internal/hostguard/    what flows may use: files, variables, commands and secret files of the host, network targets (setting `flows`)
@@ -45,6 +45,7 @@ internal/modbus/       Modbus client (TCP, RTU) and the types of values; modbust
 internal/opcua/        OPC UA client: connection, trust, values, browsing, methods, subscriptions; opcuatest/ = a server for tests
 internal/s7/           Siemens S7 client: addresses, types, one connection per controller; s7test/ = a controller for tests
 internal/logix/        client for Allen-Bradley Logix controllers (EtherNet/IP): tags by name, packets of requests; logixtest/ = a controller for tests
+internal/bacnet/       BACnet/IP on go-bacnet: a UDP port that nodes share, finding devices, plain values, change notifications; bacnettest/ = a device for tests
 internal/appcert/      certificate this server shows to machines (data directory)
 internal/sqldb/        SQL of PostgreSQL, MySQL, SQL Server and SQLite: parameters, values, inserting rows
 internal/filestore/    files on SFTP servers and in S3 buckets; storetest/ = servers for tests
