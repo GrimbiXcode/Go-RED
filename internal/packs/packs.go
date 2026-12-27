@@ -27,6 +27,7 @@ type Pack struct {
 // all are the packs there are, in this build or not. The types are written
 // down because a build without a pack knows nothing else of it.
 var all = []Pack{
+	{Name: "files", Types: map[string][]string{"s3": nil, "s3 in": nil, "s3-bucket": {"secretKey"}, "sftp": nil, "sftp in": nil, "sftp-server": {"passphrase", "password", "privateKey"}}},
 	{Name: "influx", Types: map[string][]string{"influxdb query": nil, "influxdb write": nil, "influxdb-connection": {"password", "token"}}},
 	{Name: "modbus", Types: map[string][]string{"modbus read": nil, "modbus write": nil, "modbus-device": nil}},
 	{Name: "opcua", Types: map[string][]string{"opcua browse": nil, "opcua method": nil, "opcua read": nil, "opcua subscribe": nil, "opcua write": nil, "opcua-endpoint": {"password"}}},

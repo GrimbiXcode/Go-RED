@@ -16,10 +16,10 @@ cmd/go-red/            server: main.go (wiring), config.go (flags/env/YAML),
 cmd/gentypes/          go generate: Go DTOs -> web/src/types/generated.ts
 internal/engine/       flows, per-flow dispatch, runtime events, benchmarks
 internal/registry/     node types, schema v2, NodeRuntime, context stores
-internal/nodes/*/      113 built-in nodes, one package each; base/ = shared helpers,
+internal/nodes/*/      119 built-in nodes, one package each; base/ = shared helpers,
                        remotelink/ = links between servers over MQTT,
                        httpserver/ = ports and access of HTTP endpoints
-internal/packs/        which nodes are in the build: everything, or with the build tag `core` without SQL, InfluxDB, Modbus, OPC UA, S7, serial
+internal/packs/        which nodes are in the build: everything, or with the build tag `core` without SQL, InfluxDB, SFTP and S3, Modbus, OPC UA, S7, serial
 internal/extension/    node types from other processes (JSON lines over stdin/stdout)
 extensions/            example extension and the host for Node-RED contrib nodes (JS)
 internal/hostguard/    what flows may use: files, variables, commands and secret files of the host, network targets (setting `flows`)
@@ -44,6 +44,7 @@ internal/opcua/        OPC UA client: connection, trust, values, browsing, metho
 internal/s7/           Siemens S7 client: addresses, types, one connection per controller; s7test/ = a controller for tests
 internal/appcert/      certificate this server shows to machines (data directory)
 internal/sqldb/        SQL of PostgreSQL, MySQL, SQL Server and SQLite: parameters, values, inserting rows
+internal/filestore/    files on SFTP servers and in S3 buckets; storetest/ = servers for tests
 internal/influx/       InfluxDB 1, 2 and 3 over HTTP: lines to write, queries and their rows
 internal/notices/      notices and questions of flows, shown by the dashboards (memory only)
 internal/dashboard/    dashboards (sections of tiles), one JSON file each
@@ -65,6 +66,7 @@ docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, pl
 | Go tests | `go test -race ./...`; the variant without packs: `go test -tags core ./cmd/... ./internal/packs ./internal/nodes ./internal/nodered` |
 | SQL nodes on real databases | `GORED_TEST_POSTGRES=host:port GORED_TEST_MYSQL=host:port go test ./internal/nodes/sql...` (user, database `gored`, password `secret`; tables `gored_*` are dropped; CI does it. `GORED_TEST_SQLSERVER` does the same for SQL Server, not in CI) |
 | InfluxDB nodes on real databases | `GORED_TEST_INFLUX1=host:port GORED_TEST_INFLUX2=host:port GORED_TEST_INFLUX2_TOKEN=… go test ./internal/nodes/influxquery` (organization, database and user `gored`, password `secret`; CI does it. `GORED_TEST_INFLUX3` and its token do the same for InfluxDB 3, not in CI) |
+| SFTP and S3 on real servers | `GORED_TEST_SFTP=host:port GORED_TEST_SFTP_USER=… GORED_TEST_SFTP_KEY=file GORED_TEST_S3=http://host:port go test ./internal/filestore` (a user with a key; bucket `plant`, access key `gored`, secret `secret-secret`; not in CI) |
 | Benchmarks | `go test ./internal/engine -run '^$' -bench . -benchtime 20000x` (numbers in `docs/PERFORMANCE.md`) |
 | Editor checks | `cd web && npm run typecheck && npm run lint && npx vitest run` |
 | End-to-end | `cd web && npm run build && npx playwright test` (real server on port 8081) |
