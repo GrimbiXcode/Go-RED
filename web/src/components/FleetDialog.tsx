@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight, Server } from 'lucide-react';
-import { ApiError, fetchFleet, fetchHub, inviteServer, joinHub, leaveHub, removeServer } from '../utils/api';
+import { ApiError, changeHubAccess, fetchFleet, fetchHub, inviteServer, joinHub, leaveHub, removeServer } from '../utils/api';
 import { errorMessage } from '../utils/errors';
 import { isAdministrator, useAccessStore } from '../lib/access';
-import type { Fleet, FleetInvitation, FleetServer, HubLink } from '../types/generated';
+import type { Fleet, FleetInvitation, FleetServer, HubAccess, HubLink } from '../types/generated';
 import { inputClass } from './config/types';
 import { Dialog } from './Dialog';
+import { ServerWatch } from './ServerWatch';
 
 const primary = 'px-3 py-1.5 bg-accent text-accent-fg rounded hover:bg-accent-strong text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed';
 const quiet = 'px-3 py-1.5 border border-line rounded text-xs font-medium text-fg hover:bg-accent-soft disabled:opacity-50 disabled:cursor-not-allowed';
@@ -67,9 +68,14 @@ function Invitation({ invitation }: { invitation: FleetInvitation }) {
   );
 }
 
+const NOTHING: HubAccess = { log: false, debug: false };
+
 function Details({ server }: { server: FleetServer }) {
   const { t } = useTranslation();
   const moment = useMoment();
+  const administrator = useAccessStore(isAdministrator);
+  const [watching, setWatching] = useState<'log' | 'debug' | null>(null);
+  const allow = server.status?.allow ?? NOTHING;
   const status = server.status;
   return (
     <div className="mt-2 space-y-2 text-xs text-fg" data-testid="fleet-details">
@@ -104,6 +110,22 @@ function Details({ server }: { server: FleetServer }) {
           ))}
         </ul>
       )}
+      {administrator && server.online && status && (
+        <div className="flex flex-wrap items-center gap-2">
+          {allow.log && (
+            <button className={quiet} onClick={() => setWatching('log')}>
+              {t('fleet.watch.log')}
+            </button>
+          )}
+          {allow.debug && (
+            <button className={quiet} onClick={() => setWatching('debug')}>
+              {t('fleet.watch.debug')}
+            </button>
+          )}
+          {!(allow.log && allow.debug) && <span className="text-muted">{t(allow.log ? 'fleet.watch.noDebug' : allow.debug ? 'fleet.watch.noLog' : 'fleet.watch.nothing')}</span>}
+        </div>
+      )}
+      {watching && <ServerWatch server={{ id: server.id, name: server.name || server.id }} what={watching} flows={status?.flows ?? []} onClose={() => setWatching(null)} />}
     </div>
   );
 }
@@ -271,11 +293,12 @@ function Hub({ hub, onChange, onDirty }: { hub: HubLink; onChange: (hub: HubLink
     void act(async () => {
       const { told } = await leaveHub();
       setUntold(!told && hub.problem !== 'rejected');
-      onChange({ url: '', connected: false });
+      onChange({ url: '', connected: false, allow: NOTHING });
     });
   };
 
   if (hub.url) {
+    const allow = hub.allow ?? NOTHING;
     const problem = hub.problem && PROBLEMS.includes(hub.problem) ? t(`fleet.problem.${hub.problem}`) : hub.connected ? '' : t('fleet.connecting');
     return (
       <div className="p-4 space-y-4 text-sm text-fg" data-testid="hub-link" data-connected={hub.connected}>
@@ -284,6 +307,26 @@ function Hub({ hub, onChange, onDirty }: { hub: HubLink; onChange: (hub: HubLink
           <div className={hub.connected ? 'text-ok' : 'text-warn'}>{hub.connected ? t('fleet.connected', { time: hub.since ? moment(hub.since) : '' }) : problem}</div>
         </div>
         <p className="text-muted">{t('fleet.whatHubSees')}</p>
+        <fieldset className="space-y-2" disabled={busy || !administrator}>
+          <legend className="mb-1">{t('fleet.access.title')}</legend>
+          {(['log', 'debug'] as const).map((what) => (
+            <label key={what} className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={allow[what]}
+                onChange={(event) => {
+                  const access = { ...allow, [what]: event.target.checked };
+                  void act(async () => onChange(await changeHubAccess(access)));
+                }}
+              />
+              <span>
+                {t(`fleet.access.${what}`)}
+                <span className="block text-xs text-muted">{t(`fleet.access.${what}Hint`)}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
         {error && <Alert>{error}</Alert>}
         {administrator && (
           <button className={`${quiet} ${asked ? 'border-danger text-danger' : ''}`} onClick={leave} onBlur={() => setAsked(false)} disabled={busy}>

@@ -849,8 +849,9 @@ Deleting a dashboard takes the rights for it from every device.
 
 Any server with logins can be the hub of others: they connect to it and tell how
 they are. The connection goes from the server to the hub, so nothing has to be
-opened at the server. The hub only listens: it has no message that would make
-a server do something, and servers ignore any that comes.
+opened at the server. The hub only looks: it cannot change anything on a server,
+and it sees the log and debug output of one only if an administrator there
+allows it.
 
 On the hub:
 
@@ -859,6 +860,7 @@ On the hub:
 | `GET /api/fleet` | – | `Fleet`: the servers with their last `status`, by name. `logins` is `false` on a server without logins, which cannot be a hub |
 | `POST /api/fleet/invitations` | – | `201 FleetInvitation`: a code for one server, good for 24 h. Needs `*` |
 | `DELETE /api/fleet/servers/{id}` | – | `204`: the server is out, its connection ends at once. Needs `*` |
+| `GET /api/fleet/servers/{id}/watch` | `what=log`, or `what=debug` and `flow` | a WebSocket with the log of the server or the debug output of a flow, see below. Needs `*` |
 | `POST /api/fleet/join` | `protocol`, `code`, `secret`, `instance` | `204`. Public; for servers, with a code from the hub. At most 60 a minute and address |
 | `GET /api/fleet/connect` | – | the WebSocket of a server, which shows its secret as bearer token; `401` for an unknown one. No other login opens it, and the secret opens nothing else |
 
@@ -868,6 +870,7 @@ On the server that has a hub:
 |---|---|---|
 | `GET /api/hub` | – | `HubLink`; `url` is empty without a hub |
 | `PUT /api/hub` | `HubRequest` | `HubLink`: joins with the code. Needs `*` |
+| `PUT /api/hub/access` | `HubAccess` | `HubLink`: whether the hub may look at the `log` and at `debug` output. Neither at first. Needs `*` |
 | `DELETE /api/hub` | – | `HubLeft`: leaves. `told` is `false` if the hub could not be told and still lists the server. Needs `*` |
 
 - `url` has to be https; http only works for a hub on the same computer. `ca`
@@ -887,7 +890,7 @@ On the server that has a hub:
   version, system, readiness, flows and their status, faults of its `health`
   nodes, messages waiting in queues and failed ones, and the certificate that ends next.
   No messages, settings or values of flows. A report has at most 1 MB, 1000 flows
-  and 100 faults.
+  and 100 faults. `allow` says what the hub may look at.
 - `online` ends when the connection does, or after 45 s of silence. A server that
   was shut down is `stopped`. The hub keeps the last status in memory only.
 - Without its hub a server runs on and tries again, after 1 s at first and
@@ -897,9 +900,31 @@ On the server that has a hub:
 - Two servers with one identity, as after copying a data directory, take the connection
   from each other. When that happens again within 10 min the hub shows `twice`.
 
-Messages on the socket are JSON: `{"type":"report","protocol":1,"instance":{…},"status":{…}}`
+Messages on the socket of a server are JSON: `{"type":"report","protocol":1,"instance":{…},"status":{…}}`
 and `{"type":"leave"}` from the server. Unknown types are ignored. The hub closes
 with 4001 (another connection took its place) or 4002 (removed).
+
+To look at the log or debug output the hub sends
+`{"type":"watch","id":"1","watch":{"what":"debug","flow":"press","user":"ada"}}` and later
+`{"type":"unwatch","id":"1"}`. The server checks what it allows, whatever the
+hub believes, and answers with `{"type":"feed","id":"1","entries":[…],"missed":0}`
+until `{"type":"end","id":"1","reason":"denied"}`. The reasons are `denied`, `busy`
+(8 look already) and `gone` (no such flow).
+
+- The browser gets `FleetWatchMessage`s: `entries`, `alive` every 10 s, and
+  `end` with a `reason`, also `offline` when the server is not connected (any
+  more). The first entries are those before: up to 500 lines of the log, or the
+  last 200 debug messages of the flow and of the config nodes of all flows.
+- Every server keeps the last 1000 lines of its log in memory for this, in
+  the level it logs (`logLevel`), at most 4 KB of text and 4 KB of attributes each. The setup code is
+  not in them.
+- A flow never waits for who watches. A server sends about 256 KB a second for each
+  watch; what does not fit is only counted (`missed`). A debug payload over 16 KB is
+  cut and sent as text.
+- Taking the permission back ends what is watched at once. It is kept over a restart; a server
+  that joins a hub anew starts with none.
+- The audit log of the hub gets `fleet.watch` for every connection, that of the server
+  `fleet.watched` with the user the hub names, once in 10 min for the same user and subject.
 
 ### Audit log
 

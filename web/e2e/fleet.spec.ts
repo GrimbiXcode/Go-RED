@@ -48,7 +48,18 @@ async function openFleet(page: Page) {
 }
 
 test('a server joins a hub, which shows how it is', async ({ page, browser, request }) => {
+  const flow = {
+    id: 'press',
+    name: 'Press',
+    nodes: {
+      i: { id: 'i', type: 'inject', name: '', position: { x: 0, y: 0 }, config: { injectOnce: true, payload: { payload: 'from the line' } }, disabled: false },
+      d: { id: 'd', type: 'debug', name: 'Out', position: { x: 200, y: 0 }, config: { active: true }, disabled: false },
+    },
+    connections: [{ id: 'c', sourceNode: 'i', sourcePort: 'output', targetNode: 'd', targetPort: 'input' }],
+  };
   expect((await request.post(`${line}/api/flows`, { data: { id: 'press', name: 'Press' } })).ok()).toBeTruthy();
+  expect((await request.put(`${line}/api/flows/press`, { data: flow })).ok()).toBeTruthy();
+  expect((await request.post(`${line}/api/flows/press/deploy`)).ok()).toBeTruthy();
   expect((await request.post(`${hub}/auth/setup`, { data: { username: 'ada', password: PASSWORD } })).ok()).toBeTruthy();
   await page.goto(`${hub}/`);
   await page.getByTestId('login-username').fill('ada');
@@ -76,7 +87,25 @@ test('a server joins a hub, which shows how it is', async ({ page, browser, requ
   await expect(row).toHaveAttribute('data-state', 'online');
   await expect(row).toContainText('Line 1');
   await expect(row).toContainText('plant=north');
-  await expect(row).toContainText('0 of 1 flows running');
+  await expect(row).toContainText('1 of 1 flows running');
+
+  // The log and debug output only show where the server allows it.
+  await fleet.getByRole('button', { name: 'Details of Line 1' }).click();
+  await expect(row).toContainText('does not let its hub see the log or debug output');
+  for (const what of [/The log of this server/, /The debug output of the flows/]) {
+    await own.getByLabel(what).click();
+    await expect(own.getByLabel(what)).toBeChecked();
+  }
+  await fleet.getByRole('button', { name: 'Show log' }).click();
+  const watch = page.getByTestId('server-watch');
+  await expect(watch.getByTestId('watch-state')).toHaveAttribute('data-state', 'live');
+  await page.keyboard.press('Escape');
+  await expect(watch).toHaveCount(0);
+  await fleet.getByRole('button', { name: 'Show debug output' }).click();
+  await expect(watch.getByTestId('debug-message')).toContainText('from the line');
+  await own.getByLabel(/The debug output of the flows/).click();
+  await expect(watch.getByRole('status')).toContainText('does not allow this');
+  await page.keyboard.press('Escape');
 
   await stop(line);
   await expect(row).toHaveAttribute('data-state', 'stopped');

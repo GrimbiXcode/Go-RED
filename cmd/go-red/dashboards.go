@@ -386,9 +386,10 @@ const (
 	liveAlive = 10 * time.Second
 )
 
-// isLivePath reports whether p is the live socket of a dashboard.
+// isLivePath reports whether p is the live socket of a dashboard, or the one
+// that watches a server of the fleet.
 func isLivePath(p string) bool {
-	return strings.HasPrefix(p, "/api/dashboards/") && strings.HasSuffix(p, "/live")
+	return strings.HasPrefix(p, "/api/dashboards/") && strings.HasSuffix(p, "/live") || strings.HasPrefix(p, "/api/fleet/servers/") && strings.HasSuffix(p, "/watch")
 }
 
 // handleLive sends the points of a dashboard as they change. The one

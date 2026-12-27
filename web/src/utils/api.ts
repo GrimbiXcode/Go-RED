@@ -35,6 +35,7 @@ import type {
   ExploreResult,
   Fleet,
   FleetInvitation,
+  HubAccess,
   HubLeft,
   HubLink,
   HubRequest,
@@ -481,6 +482,8 @@ export const removeServer = (id: string): Promise<void> => apiRequest<void>('DEL
 /** The hub of this server. */
 export const fetchHub = (): Promise<HubLink> => apiRequest<HubLink>('GET', '/hub');
 export const joinHub = (request: HubRequest): Promise<HubLink> => apiRequest<HubLink, HubRequest>('PUT', '/hub', request);
+/** Decides what the hub of this server may look at. */
+export const changeHubAccess = (access: HubAccess): Promise<HubLink> => apiRequest<HubLink, HubAccess>('PUT', '/hub/access', access);
 export const leaveHub = (): Promise<HubLeft> => apiRequest<HubLeft>('DELETE', '/hub');
 
 export const fetchUsers = (): Promise<Users> => apiRequest<Users>('GET', '/users');

@@ -66,7 +66,7 @@ func newHub(t *testing.T, path string) *Hub {
 }
 
 func newAgent(t *testing.T, path string, secrets Secrets) *Agent {
-	a, err := OpenAgent(path, secrets, status)
+	a, err := OpenAgent(path, secrets, status, nil)
 	require.NoError(t, err)
 	t.Cleanup(a.Close)
 	return a
@@ -307,4 +307,176 @@ func TestNoRedirects(t *testing.T) {
 	defer first.Close()
 	assert.ErrorIs(t, newAgent(t, "", &memory{}).Join(t.Context(), first.URL, "AAAA", ""), ErrNotAHub)
 	assert.False(t, reached)
+}
+
+// watched is a server whose hub may see everything, and what its source got.
+func watchedServer(t *testing.T, source Source) (*Hub, *Agent) {
+	identity()
+	h := newHub(t, "")
+	server := serveHub(t, h)
+	a, err := OpenAgent("", &memory{}, status, source)
+	require.NoError(t, err)
+	t.Cleanup(a.Close)
+	require.NoError(t, a.Join(t.Context(), server.URL, invite(t, h), ""))
+	eventually(t, func() bool { return h.Servers()[0].Status != nil })
+	return h, a
+}
+
+func take(t *testing.T, f *Feed) (entries []string, missed int) {
+	t.Helper()
+	select {
+	case <-f.C():
+	case <-time.After(10 * time.Second):
+		t.Fatal("nothing came")
+	}
+	list, missed := f.Take(1 << 30)
+	for _, e := range list {
+		entries = append(entries, string(e))
+	}
+	return entries, missed
+}
+
+func TestWatchOnlyWhatIsAllowed(t *testing.T) {
+	var mu sync.Mutex
+	var here *Feed
+	begun, stopped := []Watch{}, 0
+	h, a := watchedServer(t, func(w Watch) (*Feed, func()) {
+		if w.Flow == "none" {
+			return nil, nil
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		begun = append(begun, w)
+		here = NewFeed()
+		here.Add(json.RawMessage(`"before"`))
+		return here, func() { mu.Lock(); stopped++; mu.Unlock() }
+	})
+	counts := func() (int, int) { mu.Lock(); defer mu.Unlock(); return len(begun), stopped }
+	_, _, err := h.Watch(idA, Watch{What: WatchLog})
+	assert.ErrorIs(t, err, ErrDenied)
+	_, _, err = h.Watch("other", Watch{What: WatchLog})
+	assert.ErrorIs(t, err, ErrNoServer)
+
+	// The server decides, whatever the hub believes.
+	h.mu.Lock()
+	h.statuses[idA].Allow.Log = true
+	h.mu.Unlock()
+	f, stop, err := h.Watch(idA, Watch{What: WatchLog})
+	require.NoError(t, err)
+	eventually(t, func() bool { reason, ended := f.Ended(); return ended && reason == EndDenied })
+	stop()
+	n, _ := counts()
+	assert.Zero(t, n)
+
+	require.NoError(t, a.Allow(Access{Log: true, Debug: true}))
+	eventually(t, func() bool { return h.Servers()[0].Status.Allow.Debug })
+	f, stop, err = h.Watch(idA, Watch{What: WatchDebug, Flow: "f", User: "ada"})
+	require.NoError(t, err)
+	entries, _ := take(t, f)
+	assert.Equal(t, []string{`"before"`}, entries)
+	mu.Lock()
+	assert.Equal(t, []Watch{{What: WatchDebug, Flow: "f", User: "ada"}}, begun)
+	here.Add(json.RawMessage(`{"n":1}`))
+	mu.Unlock()
+	entries, _ = take(t, f)
+	assert.Equal(t, []string{`{"n":1}`}, entries)
+	stop()
+	eventually(t, func() bool { _, n := counts(); return n == 1 })
+
+	f, stop, err = h.Watch(idA, Watch{What: WatchDebug, Flow: "none"})
+	require.NoError(t, err)
+	defer stop()
+	eventually(t, func() bool { reason, _ := f.Ended(); return reason == EndGone })
+
+	// Taken back while somebody looks.
+	f, stop, err = h.Watch(idA, Watch{What: WatchLog})
+	require.NoError(t, err)
+	defer stop()
+	take(t, f)
+	require.NoError(t, a.Allow(Access{Debug: true}))
+	eventually(t, func() bool { reason, ended := f.Ended(); return ended && reason == EndDenied })
+	eventually(t, func() bool { _, n := counts(); return n == 2 })
+
+	// The connection ends: both sides clean up.
+	f, stop, err = h.Watch(idA, Watch{What: WatchDebug, Flow: "f"})
+	require.NoError(t, err)
+	defer stop()
+	take(t, f)
+	a.Close()
+	eventually(t, func() bool { reason, ended := f.Ended(); return ended && reason == EndOffline })
+	eventually(t, func() bool { _, n := counts(); return n == 3 })
+	_, _, err = h.Watch(idA, Watch{What: WatchDebug, Flow: "f"})
+	assert.ErrorIs(t, err, ErrOffline)
+}
+
+func TestTooManyWatches(t *testing.T) {
+	h, a := watchedServer(t, func(Watch) (*Feed, func()) { return NewFeed(), func() {} })
+	require.NoError(t, a.Allow(Access{Log: true}))
+	eventually(t, func() bool { return h.Servers()[0].Status.Allow.Log })
+	for range maxWatches {
+		_, stop, err := h.Watch(idA, Watch{What: WatchLog})
+		require.NoError(t, err)
+		defer stop()
+	}
+	f, stop, err := h.Watch(idA, Watch{What: WatchLog})
+	require.NoError(t, err)
+	defer stop()
+	eventually(t, func() bool { reason, _ := f.Ended(); return reason == EndBusy })
+}
+
+// A flood is counted, not kept, and does not end the connection.
+func TestFlood(t *testing.T) {
+	var here *Feed
+	entry := json.RawMessage(`"` + strings.Repeat("x", 1000) + `"`)
+	h, a := watchedServer(t, func(Watch) (*Feed, func()) {
+		here = NewFeed()
+		for range 10 * feedEntries {
+			if here.Room() {
+				here.Add(entry)
+			}
+		}
+		here.Add(json.RawMessage(`"` + strings.Repeat("x", maxEntry) + `"`))
+		return here, func() {}
+	})
+	require.NoError(t, a.Allow(Access{Log: true}))
+	eventually(t, func() bool { return h.Servers()[0].Status.Allow.Log })
+	since := h.Servers()[0].Since
+	f, stop, err := h.Watch(idA, Watch{What: WatchLog})
+	require.NoError(t, err)
+	defer stop()
+	got, lost := 0, 0
+	for got+lost < 10*feedEntries+1 {
+		entries, missed := take(t, f)
+		got, lost = got+len(entries), lost+missed
+	}
+	assert.Equal(t, 10*feedEntries+1, got+lost)
+	assert.LessOrEqual(t, got*len(entry), feedBytes+len(entry))
+	assert.Greater(t, got, 400)
+	assert.Equal(t, since, h.Servers()[0].Since)
+}
+
+func TestAccessIsKept(t *testing.T) {
+	identity()
+	h := newHub(t, "")
+	server := serveHub(t, h)
+	path := filepath.Join(t.TempDir(), "hub.json")
+	secrets := &memory{}
+	a := newAgent(t, path, secrets)
+	assert.ErrorIs(t, a.Allow(Access{Log: true}), ErrNotJoined)
+	require.NoError(t, a.Join(t.Context(), server.URL, invite(t, h), ""))
+	assert.Zero(t, a.Link().Allow)
+	require.NoError(t, a.Allow(Access{Log: true}))
+	a.Close()
+	a = newAgent(t, path, secrets)
+	assert.Equal(t, Access{Log: true}, a.Link().Allow)
+	eventually(t, func() bool {
+		s := h.Servers()[0]
+		return a.Link().Connected && s.Online && s.Status != nil && s.Status.Allow.Log
+	})
+	// A new hub starts from nothing.
+	_, err := a.Leave()
+	require.NoError(t, err)
+	eventually(t, func() bool { return len(h.Servers()) == 0 })
+	require.NoError(t, a.Join(t.Context(), server.URL, invite(t, h), ""))
+	assert.Zero(t, a.Link().Allow)
 }

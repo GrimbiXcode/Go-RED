@@ -329,10 +329,16 @@ the way in and out, so changing a message never changes the context.
 WebSocket, sends a report when `fleetStatus` (`cmd/go-red/fleet.go`) says
 something new, and tries again when the connection ends; no flow waits for it.
 The `Hub` keeps who joined (on disk, secrets as hashes) and the last report
-(in memory). It answers pings and closes connections, nothing else: a server
-does not read messages from it. A later message that lets the hub ask for
-something needs a decision of the server's administrator, not only a new
-type.
+(in memory).
+
+The only thing a hub can ask for is to look: at the log (`internal/logtail`
+keeps the last lines) or the debug output of a flow. The administrator of the
+server allows each of them (`Agent.Allow`), and the server checks it on every request and
+again when it changes. A `Feed` holds what was not sent yet, within limits:
+whoever fills it never waits, and what does not fit is counted. One goroutine of the agent
+reports, answers and sends the parts, so nothing on the connection overlaps. A
+later message that lets the hub change something needs a decision of the
+server's administrator as well, not only a new type.
 
 ## Frontend Architecture (Web UI)
 

@@ -37,6 +37,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/history"
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/instance"
+	"github.com/GrimbiXcode/Go-RED/internal/logtail"
 	"github.com/GrimbiXcode/Go-RED/internal/nodered"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
@@ -53,6 +54,9 @@ import (
 // version is set at build time via -ldflags "-X main.version=...".
 var version = "dev"
 
+// logLines is how many lines of the log stay in memory for the hub.
+const logLines = 1000
+
 // maxBodyBytes caps the size of any REST request body.
 const maxBodyBytes = 10 << 20
 
@@ -66,7 +70,7 @@ func main() {
 		fmt.Printf("go-red %s (%s)\n", version, packs.Variant())
 		os.Exit(0)
 	}
-	setupLogging(config.LogLevel, config.Instance.Name)
+	logTail := setupLogging(config.LogLevel, config.Instance.Name)
 	if config.HashPassword {
 		hash, err := hashPasswordFromStdin(os.Stdin)
 		if err != nil {
@@ -294,8 +298,9 @@ func main() {
 			OIDC:                oidcSignIn,
 			Devices:             devices,
 			Fleet:               hub,
-			OpenAgent: func(status func() fleet.Status) *fleet.Agent {
-				agent = openAgent(config.DataDir, flowStore.Credentials(), status)
+			Log:                 logTail,
+			OpenAgent: func(status func() fleet.Status, source fleet.Source) *fleet.Agent {
+				agent = openAgent(config.DataDir, flowStore.Credentials(), status, source)
 				return agent
 			},
 		}),
@@ -444,8 +449,8 @@ func openFlowStore(config Config, reg *registry.NodeRegistry) (*state.Credential
 // setupLogging installs a leveled slog handler as the process-wide default.
 // The standard log package is routed through it too, so node packages that
 // still use log.Printf end up in the same stream. Every line has the name of
-// the instance, if it has one.
-func setupLogging(level, instanceName string) {
+// the instance, if it has one. The returned Tail keeps the last lines.
+func setupLogging(level, instanceName string) *logtail.Tail {
 	var lvl slog.Level
 	switch strings.ToLower(level) {
 	case "debug":
@@ -457,11 +462,13 @@ func setupLogging(level, instanceName string) {
 	default:
 		lvl = slog.LevelInfo
 	}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl}))
+	tail := logtail.New(logLines, "setupCode") // who has the code owns the server
+	var always []slog.Attr
 	if instanceName != "" {
-		logger = logger.With("instance", instanceName)
+		always = append(always, slog.String("instance", instanceName))
 	}
-	slog.SetDefault(logger)
+	slog.SetDefault(slog.New(tail.Handler(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl}), always...)))
+	return tail
 }
 
 // Notifier is how the REST handlers tell connected WebSocket clients about
@@ -515,6 +522,11 @@ type server struct {
 	checkLogins func()
 	fleet       *fleet.Hub   // nil: cannot be a hub
 	agent       *fleet.Agent // nil: cannot have one
+	// logTail has the last lines of the log; nil without.
+	logTail *logtail.Tail
+	// watched is when the hub last began to look at what (auditWatched).
+	watchedMu sync.Mutex
+	watched   map[string]time.Time
 	// areas says which flows rights for an area are about.
 	areas *adminauth.Areas
 	// allowedOrigins is the origin policy, for the dashboard socket.
@@ -559,7 +571,9 @@ type routerOptions struct {
 	// Fleet are the servers this one is the hub of; OpenAgent connects it to
 	// its own hub, which gets what status returns. Both can be nil.
 	Fleet     *fleet.Hub
-	OpenAgent func(status func() fleet.Status) *fleet.Agent
+	OpenAgent func(status func() fleet.Status, source fleet.Source) *fleet.Agent
+	// Log has the last lines of the log; nil without.
+	Log *logtail.Tail
 }
 
 // newRouter wires every REST route, the WebSocket endpoint (when ws is not
@@ -577,7 +591,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	if ws != nil {
 		notify = ws
 	}
-	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, credentials: opts.Credentials, points: opts.Points, notices: opts.Notices, history: opts.History, dashboards: opts.Dashboards, audit: opts.Audit, deploys: opts.Deploys, parameters: opts.Parameters, fleet: opts.Fleet, areas: opts.Areas, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
+	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, credentials: opts.Credentials, points: opts.Points, notices: opts.Notices, history: opts.History, dashboards: opts.Dashboards, audit: opts.Audit, deploys: opts.Deploys, parameters: opts.Parameters, fleet: opts.Fleet, logTail: opts.Log, areas: opts.Areas, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
 	s.checkLogins = func() {}
 	if s.areas == nil {
 		s.areas, _ = adminauth.OpenAreas("")
@@ -719,6 +733,8 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	handle("GET /api/hub", s.handleGetHub)
 	handle("PUT /api/hub", limiter.limit(s.handlePutHub))
 	handle("DELETE /api/hub", s.handleDeleteHub)
+	handle("PUT /api/hub/access", s.handleHubAccess)
+	handle("GET /api/fleet/servers/{id}/watch", s.handleFleetWatch)
 	handle("GET /api/devices", s.handleListDevices)
 	handle("POST /api/devices", s.handleApproveDevice)
 	handle("PUT /api/devices/{id}", s.handleUpdateDevice)
@@ -740,7 +756,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 		handle("GET /ws", ws.ServeWebSocket)
 	}
 	if opts.OpenAgent != nil {
-		s.agent = opts.OpenAgent(s.fleetStatus)
+		s.agent = opts.OpenAgent(s.fleetStatus, s.fleetSource)
 	}
 	// Not the page of the editor: a client would take it for success.
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { writeError(w, http.StatusNotFound, "not found") })
