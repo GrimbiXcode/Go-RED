@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
@@ -13,63 +12,11 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
-// Values of Confirmation.Confirm.
-const (
-	ConfirmTaken = "taken"
-	ConfirmNext  = "next"
-	ConfirmNodes = "nodes"
-)
+// keyToken is the property that finds a message again for base.Tracker.
+const keyToken = "_mqtt"
 
-// Confirmation is when a message is acknowledged to the broker; Nodes and
-// Timeout belong to ConfirmNodes.
-type Confirmation struct {
-	Confirm string
-	Nodes   []string
-	Timeout time.Duration
-}
-
-// ReadConfirmation reads the settings that AddConfirmation describes.
-func ReadConfirmation(c base.Config) Confirmation {
-	return Confirmation{
-		Confirm: c.String("confirm", ConfirmTaken),
-		Nodes:   c.StringSlice("nodes"),
-		Timeout: time.Duration(c.Int64("timeoutMs", 60000)) * time.Millisecond,
-	}
-}
-
-// Validate checks the settings.
-func (c Confirmation) Validate() error {
-	switch c.Confirm {
-	case "", ConfirmTaken, ConfirmNext:
-	case ConfirmNodes:
-		if len(c.Nodes) == 0 {
-			return errors.New("choose the node that confirms the messages")
-		}
-		if c.Timeout < time.Second {
-			return errors.New("the wait for the confirmation must be a second at least")
-		}
-	default:
-		return fmt.Errorf("unknown value %q for confirm", c.Confirm)
-	}
-	return nil
-}
-
-// AddConfirmation adds the settings to the properties of a node; order is the
-// first free place.
-func AddConfirmation(properties map[string]registry.Property, order int) map[string]registry.Property {
-	nodes := &registry.Condition{Property: "confirm", Values: []string{ConfirmNodes}}
-	properties["confirm"] = registry.Property{Type: "string", Default: ConfirmTaken, Label: "Acknowledge to the broker when", Order: order, Widget: registry.WidgetSelect,
-		Options: []registry.Option{
-			{Value: ConfirmTaken, Label: "The flow has taken the message"},
-			{Value: ConfirmNext, Label: "The next node has finished"},
-			{Value: ConfirmNodes, Label: "A chosen node has finished"},
-		}, Description: "From QoS 1. Until then the broker keeps it"}
-	properties["nodes"] = registry.Property{Type: "array", Default: []any{}, Label: "Nodes that confirm", Order: order + 1, Widget: registry.WidgetNodeSelect, Multiple: true,
-		VisibleWhen: nodes, Description: "One of them is enough"}
-	properties["timeoutMs"] = registry.Property{Type: "number", Default: 60000.0, Min: base.FloatPtr(1000), Label: "Wait at most", Order: order + 2, Widget: registry.WidgetDuration, Unit: "ms",
-		VisibleWhen: nodes, Description: "Then the message is acknowledged with an error"}
-	return properties
-}
+// ConfirmHelp says in the settings what base.Confirmation is about.
+const ConfirmHelp = "From QoS 1. Until then the broker keeps it"
 
 // Source passes messages from a broker to a flow. "mqtt in" is one with its
 // settings; other nodes that receive over a broker use it, too.
@@ -79,19 +26,19 @@ type Source struct {
 	Filters []string
 	QoS     byte
 	Label   string // what the status shows behind "connected"
-	Confirmation
+	base.Confirmation
 	// Decode makes a message for the flow; receipt is told what became of
 	// it, usually msg itself. Without a message Decode has dealt with msg.
 	// With an error the message goes to catch nodes and is acknowledged.
 	Decode func(msg *mqttbroker.Message) (out registry.Msg, receipt base.Receipt, err error)
 
-	tracker *tracker // nil with ConfirmTaken
+	tracker *base.Tracker // nil with base.ConfirmTaken
 }
 
 // Open has to be called in registry.Opener.Open, before other nodes run.
 func (s *Source) Open(rt *registry.NodeRuntime) {
-	if s.Confirm == ConfirmNext || s.Confirm == ConfirmNodes {
-		s.tracker = newTracker(s, rt)
+	if s.Confirm == base.ConfirmNext || s.Confirm == base.ConfirmNodes {
+		s.tracker = base.NewTracker(s.Name, keyToken, s.Confirmation, rt)
 	}
 }
 
@@ -120,7 +67,7 @@ func (s *Source) Run(ctx context.Context, out registry.Output) error {
 			inbox.Run(ctx, out)
 			return
 		}
-		inbox.Each(ctx, func(msg registry.Msg, r base.Receipt) { s.tracker.send(ctx, inbox, msg, r) })
+		inbox.Each(ctx, func(msg registry.Msg, r base.Receipt) { s.tracker.Send(ctx, msg, r) })
 	}()
 
 	var ends []func()
@@ -161,7 +108,7 @@ func (s *Source) Run(ctx context.Context, out registry.Output) error {
 	}
 	<-passed
 	if s.tracker != nil {
-		s.tracker.end()
+		s.tracker.End()
 	}
 	// Whoever put a message after the last look of the inbox is done, too.
 	inbox.Each(ctx, nil)

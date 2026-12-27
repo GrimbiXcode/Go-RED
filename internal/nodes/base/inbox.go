@@ -91,8 +91,10 @@ func (b *Inbox) Each(ctx context.Context, pass func(registry.Msg, Receipt)) {
 
 // Return gives a message back that the flow did not take, and counts it as
 // lost if its sender does not keep it.
-func (b *Inbox) Return(receipt Receipt) {
+func (b *Inbox) Return(receipt Receipt) { giveBack(b.rt, receipt) }
+
+func giveBack(rt *registry.NodeRuntime, receipt Receipt) {
 	if receipt == nil || !receipt.Return() {
-		b.rt.Lost(1)
+		rt.Lost(1)
 	}
 }
