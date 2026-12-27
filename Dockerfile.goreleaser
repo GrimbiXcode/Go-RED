@@ -2,12 +2,13 @@
 # embedded, is built by GoReleaser and placed under $TARGETPLATFORM/ in the
 # build context; see .goreleaser.yaml. The regular Dockerfile builds
 # everything from source instead.
-FROM alpine:3.20
+FROM alpine:3.25
 ARG TARGETPLATFORM
 RUN apk add --no-cache ca-certificates wget \
     && addgroup -S gored && adduser -S gored -G gored
 WORKDIR /app
 COPY $TARGETPLATFORM/go-red ./go-red
+COPY LICENSE build/THIRD_PARTY_LICENSES.txt ./
 RUN mkdir -p /app/data && chown -R gored:gored /app
 USER gored
 

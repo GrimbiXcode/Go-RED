@@ -13,7 +13,9 @@ time.
 
 ## Start
 
-With Docker:
+Download a program for your system from the
+[releases](https://github.com/GrimbiXcode/Go-RED/releases) and start `./go-red`; their notes also say how to
+run the image. Or build it yourself, with Docker:
 
 ```bash
 git clone https://github.com/GrimbiXcode/Go-RED.git && cd Go-RED
@@ -52,5 +54,10 @@ an [extension](docs/EXTENSIONS.md). Dashboards from Node-RED are not converted.
 | [Architecture](docs/ARCHITECTURE.md) | how it works inside |
 | [Performance](docs/PERFORMANCE.md) | measured, and how |
 | [Contributing](AGENTS.md) | layout and rules; `make dev` to work on it, `make check` before a pull request |
+| [Changes](CHANGELOG.md) | what is new, and what to know before you rely on it |
+| [Security](SECURITY.md) | how to report a weakness |
+
+The nodes for Siemens S7, Allen-Bradley, BACnet and KNX were not tested on real
+devices yet; [tell us](https://github.com/GrimbiXcode/Go-RED/issues) how they do on yours.
 
 MIT, see [LICENSE](LICENSE).

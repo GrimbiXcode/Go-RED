@@ -302,8 +302,9 @@ schon genannt:
 | **4 – Firmentauglich** ✔ | F13 ✔, F14 ✔, M1 ✔, M2 ✔, M3 ✔, M10 ✔, M11 ✔, G2 ✔, G3 ✔ | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
 | **5 – Flotte** | M5 ✔, M6 ✔, M7 ✔, M12 ✔, M13 ✔, übrige P2 | 50 Edge-Instanzen gestaffelt aktualisiert, eine absichtlich fehlerhafte Version rollt zurück |
 
-Begleitend ab Etappe 1, nach außen klein, für Kunden wichtig: SBOM je Release, signierte
-Artefakte und eine `SECURITY.md` mit Meldeweg.
+Begleitend, nach außen klein, für Kunden wichtig, ✔: SBOM je Release, bezeugte Herkunft der
+Archive (Attestation, `gh attestation verify`), Lizenztexte aller Teile und eine
+`SECURITY.md` mit Meldeweg. Offen: Signaturen für macOS und Windows.
 
 **Wenn nur drei Dinge gehen:** Etappe 1, dann H1–H3, dann Modbus und SQL mit der Queue aus Z1.
 
@@ -318,7 +319,7 @@ Artefakte und eine `SECURITY.md` mit Meldeweg.
 | Kafka, AMQP | P1 | Kaum genutzt | Herabgestuft auf P2/P3 |
 | Hochverfügbarkeit | Leader-Wahl | Reserve plus Pufferung genügt meist | Nur aktiv/passiv, P2 |
 | E-Mail, Seriell, KNX | Kaum beachtet | Hohe Downloads | E-Mail und Seriell P1, KNX P2 |
-| SBOM, Meldeweg | Fehlte | Cyber Resilience Act | Aufgenommen |
+| SBOM, Meldeweg | Fehlte | Cyber Resilience Act | Aufgenommen ✔ |
 | Dashboard | Spät | Höchste Downloads, aber nur 5 % der Produktivnutzer nennen es als Verbesserungswunsch | Inzwischen in `main` gebaut |
 | KI-Nodes | Als Idee notiert | Nicht untersucht | Nicht aufgenommen, kein Beleg |
 

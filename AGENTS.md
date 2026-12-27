@@ -13,6 +13,7 @@ cmd/go-red/            server: main.go (wiring), config.go (flags/env/YAML),
                        auth.go (token, origin policy, rate limit), setup.go (first user),
                        listen.go (address, TLS), ops.go
                        (/api/version, /metrics), rights.go (what each route needs), websocket/ (hub, handlers)
+cmd/genlicenses/       licenses of all third-party code, for a release
 cmd/gentypes/          go generate: Go DTOs -> web/src/types/generated.ts
 internal/engine/       flows, per-flow dispatch, runtime events, benchmarks
 internal/registry/     node types, schema v2, NodeRuntime, context stores
@@ -78,6 +79,7 @@ docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, pl
 | Editor checks | `cd web && npm run typecheck && npm run lint && npx vitest run` |
 | End-to-end | `cd web && npm run build && npx playwright test` (real server on port 8081) |
 | Regenerate types | `make generate-types` after changing `internal/dto`, `internal/registry` metadata or WebSocket message types; commit the result |
+| Try a release | `make release-check` (GoReleaser, syft and Docker; publishes nothing). A pushed tag `v1.2.3` publishes, after all checks of CI, with the section of the version in `CHANGELOG.md` as notes |
 | Run it | `make start` (checks Go and Node, installs, builds, runs on :8080; `PORT=` and `DATA_DIR=` override) |
 | Run for development | `make dev` (both servers, Ctrl+C stops them), which is `go run ./cmd/go-red` plus `cd web && npm run dev` (Vite proxies /api and /ws to :8080), or `go run ./cmd/go-red -web-dir internal/webui/dist` after `npm run build` |
 | One binary with the editor | `make build-all` (Node 22 builds the editor, Go 1.26 embeds it) |
@@ -125,6 +127,8 @@ docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, pl
   (English default, German), colors only through the design tokens.
 - Commits: conventional commits, one concern per commit, tests with every
   change, docs (`docs/*.md`, the relevant `AGENTS.md`) in the same change.
+- What people who run Go-RED notice (a new node, changed behaviour, what to do
+  after an update) goes into `CHANGELOG.md`, under the version to come.
 - Never commit binaries, `web/node_modules`, `internal/webui/dist` contents
   (only its `.gitkeep`) or `data/`.
 

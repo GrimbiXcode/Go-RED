@@ -14,8 +14,8 @@ By participating in this project, you agree to abide by the Code of Conduct.
 
 ### Prerequisites
 
-- Go 1.21+
-- Node.js 18+
+- Go 1.26+
+- Node.js 22
 - Git
 
 ### Setting Up

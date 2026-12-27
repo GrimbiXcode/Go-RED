@@ -1,8 +1,9 @@
 # GoReleaser configuration (https://goreleaser.com). A tag v* triggers
 # .github/workflows/release.yml, which runs `goreleaser release --clean`:
 # the editor is built first and embedded into every binary (see
-# internal/webui), then archives, checksums, a changelog grouped by
-# conventional-commit type, and multi-arch images on GHCR are published.
+# internal/webui), then archives, checksums, lists of what is inside (SBOM) and
+# multi-arch images on GHCR are published. The notes are the section of the
+# version in CHANGELOG.md. To try it without publishing: make release-check
 version: 2
 
 project_name: go-red
@@ -11,6 +12,7 @@ before:
   hooks:
     - npm ci --prefix web --no-audit --no-fund
     - npm run build --prefix web
+    - go run ./cmd/genlicenses -o build/THIRD_PARTY_LICENSES.txt
 
 builds:
   - id: go-red
@@ -46,7 +48,10 @@ archives:
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     files:
       - LICENSE
+      - src: build/THIRD_PARTY_LICENSES.txt
+        strip_parent: true
       - README.md
+      - CHANGELOG.md
       - docs/PROTOCOL.md
       - grafana/*
   - id: core
@@ -58,35 +63,26 @@ archives:
     name_template: "{{ .ProjectName }}-core_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     files:
       - LICENSE
+      - src: build/THIRD_PARTY_LICENSES.txt
+        strip_parent: true
       - README.md
+      - CHANGELOG.md
       - docs/PROTOCOL.md
       - grafana/*
 
 checksum:
   name_template: checksums.txt
 
-changelog:
-  sort: asc
-  use: github
-  groups:
-    - title: Features
-      regexp: '^feat(\(.+\))?:'
-      order: 0
-    - title: Fixes
-      regexp: '^fix(\(.+\))?:'
-      order: 1
-    - title: Performance
-      regexp: '^perf(\(.+\))?:'
-      order: 2
-    - title: Other
-      order: 999
-  filters:
-    exclude:
-      - '^docs'
-      - '^test'
-      - '^chore'
-      - '^ci'
-      - '^style'
+# What is inside, as SPDX: the Go modules of each archive, and the npm
+# packages of the editor, which cannot be seen in the binary.
+sboms:
+  - id: archives
+    artifacts: archive
+    args: ["$artifact", "--output", "spdx-json=$document"]
+  - id: editor # syft runs in dist/
+    artifacts: any
+    documents: ["{{ .ProjectName }}-editor_{{ .Version }}.sbom.json"]
+    args: ["file:../web/package-lock.json", "--source-name", "{{ .ProjectName }}-editor", "--source-version", "{{ .Version }}", "--output", "spdx-json=$document"]
 
 # Images: one multi-arch manifest per tag on GHCR. GoReleaser builds the
 # context with the binaries under $TARGETPLATFORM/, which
@@ -95,11 +91,13 @@ dockers_v2:
   - id: go-red
     ids: [go-red]
     dockerfile: Dockerfile.goreleaser
+    extra_files: [LICENSE, build/THIRD_PARTY_LICENSES.txt]
     images:
       - ghcr.io/grimbixcode/go-red
     tags:
       - "{{ .Version }}"
-      - latest
+      # Not for v1.2.3-rc.1: an empty tag is left out.
+      - "{{ if not .Prerelease }}latest{{ end }}"
     platforms:
       - linux/amd64
       - linux/arm64
@@ -112,11 +110,12 @@ dockers_v2:
   - id: go-red-core
     ids: [go-red-core]
     dockerfile: Dockerfile.goreleaser
+    extra_files: [LICENSE, build/THIRD_PARTY_LICENSES.txt]
     images:
       - ghcr.io/grimbixcode/go-red
     tags:
       - "{{ .Version }}-core"
-      - core
+      - "{{ if not .Prerelease }}core{{ end }}"
     platforms:
       - linux/amd64
       - linux/arm64
@@ -133,6 +132,9 @@ release:
     name: Go-RED
   prerelease: auto
   footer: |
+    ## Install
+
     Binaries embed the editor; run `./go-red` and open http://localhost:8080.
     Docker: `docker run -p 8080:8080 -v go-red-data:/app/data ghcr.io/grimbixcode/go-red:{{ .Version }}`, then create your user with the setup code from the log.
     `go-red-core` and the image tag `{{ .Version }}-core` lack the nodes for SQL servers, InfluxDB, Kafka, SFTP and S3, Modbus, OPC UA, Siemens S7, Allen-Bradley Logix, BACnet, KNX and serial ports.
+    Check a download: `gh attestation verify <file> -R GrimbiXcode/Go-RED` tells whether it was built from this repository. The programs are not signed for macOS and Windows, which warn about them.
