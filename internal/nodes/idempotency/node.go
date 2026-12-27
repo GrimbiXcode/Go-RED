@@ -340,7 +340,7 @@ func init() {
 		Name:        "Idempotency",
 		Description: "Carries out an HTTP request once, however often it comes",
 		Category:    "network",
-		Icon:        "copy",
+		Icon:        "copy-check",
 		Tags:        []string{"network", "http", "repeat", "once", "duplicate"},
 		Inputs:      []registry.Port{{ID: "input", Name: "Input", Description: "Requests of an http in node; msg.reset = true forgets all answers", Required: true}},
 		Outputs: []registry.Port{

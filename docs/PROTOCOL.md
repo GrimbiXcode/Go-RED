@@ -523,6 +523,34 @@ A `shift` node sets `msg.shift` (`name`, `start`, `end` in ms, `day` of the star
 `msg.calendar` (`day`, `workday`, `holiday`) by `msg.timestamp`, else now. Output 2 is
 for messages outside of shifts.
 
+#### Machines: states, OEE and units
+
+A `state machine` node keeps one state per `msg.topic` (at most 1000). `states` are
+`{name, limit, then}`: the first is the beginning, and after `limit` seconds (0: never)
+comes `then`, with the event `timeout`. `transitions` are `{from, on, event, condition,
+to}`: `on` is `event` (the text of the typed value `event`, default `msg.payload`) or
+`condition` (JSONata); an empty `from` is every state, and the first that fits counts.
+Output 1 is for changes (`msg.payload` is the new state), output 2 for the rest. Both
+have `msg.state`: `name`, `since` (ms), `seconds`, `totals` (seconds by state since
+`from`), `changes`, and after a change `previous` and `event`. `msg.reset: "totals"`
+sends the totals on output 2 and counts anew; `msg.reset: true` goes to the first state.
+
+An `oee` node takes what is new about the machine `msg.topic` (at most 200): `running`,
+`reason`, `good`, `bad` (pieces since the last message) and `cycle` (ideal seconds for a
+piece), by default from `msg.payload`. Output 1 sends the running `per` `shift` or
+`day` every `every` seconds, output 2 each one that ended, `late` seconds after. `msg.payload`
+is the OEE in per cent; `msg.oee` has `availability`, `performance`, `quality`, `oee`
+(per cent, `null` if unknown), `planned`, `running`, `stopped` (seconds), `stops` and
+`plannedStops` (seconds by reason), `good`, `bad`, `name`, `day`, `start`, `end` (ms) and
+`final`. Only time and pieces in shifts of the `calendar` count; stops with a reason
+listed in `planned` are no loss.
+
+Both go by `msg.timestamp`, else now, and keep their state in the context store `store`.
+
+A `unit` node converts the value at `value` from `msg.unit` (else `from`) into the unit in
+the list `to` that measures the same and sets `msg.unit`. For an object the units are in
+`msg.units` by name; what fits no unit of `to` stays. `Nm³` is no `m³`.
+
 #### Meters and aggregates
 
 Both nodes keep one state per `msg.topic` (at most 1000) in the node's
