@@ -22,6 +22,8 @@ import {
   CloudDownload,
   Code,
   CodeXml,
+  CopyCheck,
+  CornerDownRight,
   Cpu,
   Database,
   Eye,
@@ -34,6 +36,7 @@ import {
   GitBranch,
   Globe,
   Hash,
+  KeyRound,
   Layers,
   LifeBuoy,
   ListTree,
@@ -62,6 +65,7 @@ import {
   Reply,
   Route,
   Rss,
+  Ruler,
   Satellite,
   SatelliteDish,
   Save,
@@ -79,6 +83,7 @@ import {
   ToggleRight,
   Waypoints,
   Wifi,
+  Workflow,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -101,6 +106,8 @@ export const ICONS: Record<string, LucideIcon> = {
   'cloud-download': CloudDownload,
   code: Code,
   'code-xml': CodeXml,
+  'copy-check': CopyCheck,
+  'corner-down-right': CornerDownRight,
   database: Database,
   eye: Eye,
   factory: Factory,
@@ -108,6 +115,7 @@ export const ICONS: Record<string, LucideIcon> = {
   'file-input': FileInput,
   'file-text': FileText,
   filter: Filter,
+  key: KeyRound,
   cpu: Cpu,
   gauge: Gauge,
   'git-branch': GitBranch,
@@ -142,6 +150,7 @@ export const ICONS: Record<string, LucideIcon> = {
   route: Route,
   rss: Rss,
   satellite: Satellite,
+  ruler: Ruler,
   'satellite-dish': SatelliteDish,
   save: Save,
   scissors: Scissors,
@@ -158,6 +167,7 @@ export const ICONS: Record<string, LucideIcon> = {
   'toggle-right': ToggleRight,
   waypoints: Waypoints,
   wifi: Wifi,
+  workflow: Workflow,
 };
 
 /** Fallback icon per node category. */

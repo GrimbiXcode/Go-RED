@@ -253,10 +253,10 @@ bis es jemand ausdrücklich freigibt, und wird im Audit-Log festgehalten.
 | A2 ✔ | `notify`, `escalate` | Erledigt: Hinweise und Rückfragen auf den Dashboards, E-Mail; Teams, Slack und Webhook über einen gemeinsamen Kanal (`notify-channel`), mit Puffer; `escalate` gibt Alarme Stufe für Stufe weiter, bis jemand quittiert; `on-call` sagt, wer Bereitschaft hat (im Wechsel oder nach Plan, mit Ausnahmen). Offen: SMS und Anruf als eigener Kanal, Quittieren direkt im Chat | P1 | M | A1 |
 | A3 ✔ | `scheduler`, `shift` | Erledigt: Arbeitskalender (`work-calendar`) mit Zeitzone, Arbeitstagen, Feiertagen (fest, jährlich, nach Ostern), Schichten und Sonderschichten, für alle Flows; `scheduler` sendet nach Uhrzeit, Cron oder wenn Schichten beginnen und enden, nur an Arbeits- oder freien Tagen, und holt nach einem Stillstand Verpasstes nach; `shift` ordnet Nachrichten einer Schicht zu | P2 | S | – |
 | A4 ✔ | `aggregate` | Erledigt: Mittel, Min, Max, Summe, Anzahl, Median, Perzentil, Standardabweichung über Zeitfenster nach der Uhr (mit Messzeit, auch nach einem Ausfall), Zählfenster oder gleitend. Offen: zeitgewichtetes Mittel, Fenster über einen Tag | P1 | S | F4 |
-| A5 | `state machine` | Zustände und Übergänge als Konfiguration, mit Dauer je Zustand | P2 | M | F9 |
-| A6 | `oee` | Verfügbarkeit, Leistung, Qualität mit Stillstandsgründen | P2 | M | A3, A5 |
+| A5 ✔ | `state machine` | Zustände und Übergänge als Konfiguration, mit Dauer je Zustand, Zustände, die nach einer Zeit enden, und Summen je Schicht | P2 | M | F9 |
+| A6 ✔ | `oee` | Verfügbarkeit, Leistung, Qualität je Schicht oder Tag mit Stillstandsgründen | P2 | M | A3, A5 |
 | A7 ✔ | `counter` | Erledigt: Verbrauch aus Zählerständen, Überlauf, Zählertausch und Rücksetzen, einzelne falsche Ablesungen, höchster Verbrauch je Stunde | P1 | S | F9 |
-| A8 | `unit` | Einheiten umrechnen und mitführen | P2 | S | – |
+| A8 ✔ | `unit` | Einheiten umrechnen und mitführen (`msg.unit`, `msg.units`) | P2 | S | – |
 
 Regelkreise und Sicherheitsfunktionen gehören in die Steuerung, nicht in Go-RED.
 
