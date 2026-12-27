@@ -241,7 +241,7 @@ bis es jemand ausdrücklich freigibt, und wird im Audit-Log festgehalten.
 | D3 ✔ | **E-Mail** | `e-mail` ein- und ausgehend | – | – | vorhanden; meistgeladenes Paket nach den Dashboards, zwei unplausibel hohe Werte ausgenommen |
 | D4 ✔ | **MQTT** (erweitern) | Last Will, MQTT 5, TLS über `tls-config`, Bestätigung erst nach Verarbeitung, dauerhafte Sitzung | P0/P1 | M | Erledigt: TLS (H10); Nachrichten beim Verbinden, Trennen und bei Verbindungsverlust; Sitzung, die Stopp, Deploy und Absturz übersteht; Bestätigung nach dem nächsten oder einem gewählten Node; MQTT 5 mit Eigenschaften der Nachrichten. Getestet mit Mosquitto 2. Offen: Abonnieren per Nachricht, eigene Nachrichten ausblenden, Topic-Aliase, Sparkplug (G9) |
 | D5 ✔ | **Dateitransfer** | `sftp`, `sftp in`, `s3`, `s3 in`, Config-Nodes `sftp-server`, `s3-bucket` | P2 | S | für ERP-Schnittstellen über Dateien: jede neue Datei genau einmal übernehmen und danach verschieben, vollständig schreiben (erst dann sichtbar), Windows-1252, Downloadlinks aus S3 |
-| D6 | **Kafka** | `consume`, `produce` | P2 | M | gute Bibliothek ([franz-go](https://github.com/twmb/franz-go)), wenig Nachfrage in dieser Community |
+| D6 ✔ | **Kafka** | `kafka in`, `kafka out`, Config-Node `kafka-cluster` | P2 | M | auf Basis von [franz-go](https://github.com/twmb/franz-go); Gruppen, Bestätigung erst nach der Verarbeitung, Schlüssel, Header, Puffer, TLS, SCRAM und PLAIN; ohne Kerberos, OAuth und Schema-Registry; wenig Nachfrage in dieser Community |
 | D7 | **AMQP, Redis, NATS** | je `in`, `out` | P3 | S | auf Nachfrage |
 | D8 | **ERP** | Vorlagen für SAP OData und Business Central auf Basis von H6/H7 | P2 | S | kein eigener SAP-RFC-Node |
 

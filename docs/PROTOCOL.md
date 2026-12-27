@@ -2340,6 +2340,30 @@ An `influxdb-connection` config node is a database of InfluxDB (`version`: `1`,
   in UTC. With SQL only the column `time` gets its `Z`; InfluxDB does not say
   which others are times. More than `maxRows` rows or 64 MB are an error.
 
+## Kafka
+
+A `kafka-cluster` config node has the `brokers[]` (`host:port`), `tls`, a `login`
+(`none`, `plain`, `scram-sha-256`, `scram-sha-512`) with `user` and `password`,
+`clientId`, `timeoutMs` for writing and `createTopics`. The cluster names the
+addresses of its brokers itself; the limits for the network of flows apply to
+each of them.
+
+- `kafka out` writes `msg.payload` to `topic` or `msg.topic`: text and buffers as
+  they are, `null` as a message without content, everything else as JSON. `key`
+  is a typed value (`msg.key`). `msg.headers` is an object; an array has several
+  values of one name. The message goes on when all in-sync copies have it. All
+  nodes share one client, which keeps the order of what is under way. If one
+  message fails because of the time limit, those behind it for the same partition
+  do, too.
+- `kafka in` reads `topics[]` as a member of `group`. `start` is `new` or `all`
+  for a group Kafka does not know. A message has `payload` (`datatype`), `topic`,
+  `partition`, `offset`, `timestamp` (ms) and, if there are any, `key` and
+  `headers`. `confirm` is as with `mqtt in`, with `next` as the default and
+  `msg._kafka` for `nodes`. Kafka stores one place for a partition, so only what
+  has nothing unfinished before it is stored as done, about every second. When a
+  partition goes to another member, the messages under way get five seconds.
+  Messages of transactions that were given up are left out.
+
 ## Files on other computers
 
 An `sftp-server` config node is a server (`host`, `port`, `user`, `password`,

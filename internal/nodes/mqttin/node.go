@@ -21,7 +21,7 @@ type Node struct {
 	QoS    byte
 	// Datatype is what the payload becomes, see base.DecodeData.
 	Datatype string
-	Confirmation
+	base.Confirmation
 
 	source *Source
 }
@@ -114,7 +114,7 @@ func (n *Node) SetConfig(config map[string]any) error {
 	}
 	c := base.Config(config)
 	n.Datatype = c.String("datatype", base.DataAuto)
-	n.Confirmation = ReadConfirmation(c)
+	n.Confirmation = base.ReadConfirmation(c, base.ConfirmTaken)
 	return n.Validate()
 }
 
@@ -133,7 +133,7 @@ func init() {
 			{ID: "output", Name: "Output", Description: "One message per received publish", Required: true},
 		},
 		ConfigSchema: registry.Schema{
-			Properties: AddConfirmation(map[string]registry.Property{
+			Properties: base.AddConfirmation(map[string]registry.Property{
 				"broker": {
 					Type:      "string",
 					Default:   "",
@@ -160,7 +160,7 @@ func init() {
 					Widget:  "number",
 				},
 				"datatype": base.DataTypeProperty(4),
-			}, 5),
+			}, 5, base.ConfirmTaken, ConfirmHelp),
 			Required: []string{"broker", "topic"},
 		},
 		Help: "**Subscribes to an MQTT topic** on the selected broker. Each received message has `msg.payload` (the message body, as text or as a buffer if it is none; or parsed, see *Payload*) and `msg.topic`. Wildcards `+` and `#` are allowed.\n\n" +

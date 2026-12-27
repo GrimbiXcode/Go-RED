@@ -22,7 +22,7 @@ const nodeType = "remote link in"
 type Node struct {
 	remotelink.Settings
 	Link string
-	mqttin.Confirmation
+	base.Confirmation
 
 	self   remotelink.Server
 	source *mqttin.Source
@@ -83,7 +83,7 @@ func (n *Node) SetConfig(config map[string]any) error {
 	if err := remotelink.CheckLink(n.Link); err != nil {
 		return fmt.Errorf("remote link in: %w", err)
 	}
-	n.Confirmation = mqttin.ReadConfirmation(c)
+	n.Confirmation = base.ReadConfirmation(c, base.ConfirmTaken)
 	if err := n.Confirmation.Validate(); err != nil {
 		return fmt.Errorf("remote link in: %w", err)
 	}
@@ -100,7 +100,7 @@ func init() {
 		Inputs:      []registry.Port{},
 		Outputs:     []registry.Port{{ID: "output", Name: "Output", Description: "One message per message sent", Required: true}},
 		ConfigSchema: registry.Schema{
-			Properties: mqttin.AddConfirmation(remotelink.AddProperties(map[string]registry.Property{"link": remotelink.LinkProperty(2)}, 3), 5),
+			Properties: base.AddConfirmation(remotelink.AddProperties(map[string]registry.Property{"link": remotelink.LinkProperty(2)}, 3), 5, base.ConfirmTaken, mqttin.ConfirmHelp),
 			Required:   []string{"broker", "link"},
 		},
 		Help: "**Receives messages from other servers** as if there was a wire to them. They come from `remote link out` and `remote link call` nodes with the same *Link*, over an MQTT broker that all of these servers reach.\n\n" +
