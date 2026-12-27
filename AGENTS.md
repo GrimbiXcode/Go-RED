@@ -16,7 +16,7 @@ cmd/go-red/            server: main.go (wiring), config.go (flags/env/YAML),
 cmd/gentypes/          go generate: Go DTOs -> web/src/types/generated.ts
 internal/engine/       flows, per-flow dispatch, runtime events, benchmarks
 internal/registry/     node types, schema v2, NodeRuntime, context stores
-internal/nodes/*/      103 built-in nodes, one package each; base/ = shared helpers,
+internal/nodes/*/      106 built-in nodes, one package each; base/ = shared helpers,
                        remotelink/ = links between servers over MQTT,
                        httpserver/ = ports and access of HTTP endpoints
 internal/packs/        which nodes are in the build: everything, or with the build tag `core` without SQL, InfluxDB, Modbus, OPC UA, S7, serial
