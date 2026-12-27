@@ -1,0 +1,475 @@
+package fleet
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"math/rand/v2"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"github.com/GrimbiXcode/Go-RED/internal/instance"
+	"github.com/GrimbiXcode/Go-RED/internal/state"
+)
+
+const (
+	hubSchema   = 1
+	joinTimeout = 20 * time.Second
+
+	// reportInterval is how often a server looks whether it has news.
+	reportInterval = 5 * time.Second
+
+	firstWait = time.Second
+	maxWait   = time.Minute
+	// waitRefused is for what somebody has to put right first.
+	waitRefused = 5 * time.Minute
+)
+
+// Problem is why a server has no connection to its hub.
+type Problem string
+
+// Problems. The editor has a text for each.
+const (
+	NoProblem   Problem = ""
+	Unreachable Problem = "unreachable"
+	// Untrusted: the certificate of the hub is not one this server trusts.
+	Untrusted Problem = "untrusted"
+	// NotAHub: something else answers at the address.
+	NotAHub Problem = "nohub"
+	// Rejected: the hub does not know this server (any more).
+	Rejected Problem = "rejected"
+	// Replaced: another server connected with the same identity.
+	Replaced Problem = "replaced"
+)
+
+// Errors of joining, beside those of the hub.
+var (
+	ErrURL         = errors.New("the address of the hub must look like https://hub.example.com")
+	ErrInsecure    = errors.New("the hub needs https, because the server sends its secret there")
+	ErrCertificate = errors.New("the CA certificate is not in PEM format")
+	ErrJoined      = errors.New("this server has a hub already")
+	ErrNotJoined   = errors.New("this server has no hub")
+	ErrUnreachable = errors.New("the hub cannot be reached")
+	ErrUntrusted   = errors.New("the certificate of the hub is not trusted")
+	ErrNotAHub     = errors.New("there is no Go-RED hub at this address")
+	ErrNoLogins    = errors.New("the hub has no logins; set up access there first")
+)
+
+// codes are how the hub names an error in its answer.
+var codes = map[string]error{"code": ErrCode, "known": ErrKnown, "self": ErrSelf, "request": ErrRequest, "full": ErrFull, "logins": ErrNoLogins}
+
+// Code is the name of an error of joining, empty for others.
+func Code(err error) string {
+	for code, e := range codes {
+		if errors.Is(err, e) {
+			return code
+		}
+	}
+	for code, e := range map[string]error{"url": ErrURL, "insecure": ErrInsecure, "certificate": ErrCertificate, "joined": ErrJoined, "notjoined": ErrNotJoined,
+		"unreachable": ErrUnreachable, "untrusted": ErrUntrusted, "nohub": ErrNotAHub} {
+		if errors.Is(err, e) {
+			return code
+		}
+	}
+	return ""
+}
+
+// Secrets keeps the secret of this server.
+type Secrets interface {
+	Load() string
+	Store(secret string) error // empty: forget it
+}
+
+type hubFile struct {
+	SchemaVersion int    `json:"schemaVersion"`
+	URL           string `json:"url"`
+	// CA are certificates to trust beside those of the system.
+	CA     string    `json:"ca,omitempty"`
+	Joined time.Time `json:"joined"`
+}
+
+// Link is how the connection to the hub is.
+type Link struct {
+	URL       string // empty: no hub
+	CA        string
+	Joined    time.Time
+	Connected bool
+	Since     time.Time // of the connection, or of the problem
+	Problem   Problem
+}
+
+// Agent connects this server to its hub.
+type Agent struct {
+	path    string
+	secrets Secrets
+	status  func() Status
+
+	mu sync.Mutex // guards what follows
+	// joining is held while this server joins or leaves.
+	joining sync.Mutex
+	file    hubFile
+	link    Link
+	ws      *websocket.Conn
+	stop    context.CancelFunc
+	done    chan struct{}
+	// pending is the secret of a request whose answer did not come.
+	pending, pendingFor string
+}
+
+// OpenAgent loads the settings at path (empty: in memory only) and connects
+// if there is a hub. status says how this server is.
+func OpenAgent(path string, secrets Secrets, status func() Status) (*Agent, error) {
+	a := &Agent{path: path, secrets: secrets, status: status}
+	var err error
+	a.file, err = readFile(path, "this server has to join its hub again", hubSchema, func(f hubFile) int { return f.SchemaVersion })
+	if err != nil {
+		return nil, err
+	}
+	if a.file.URL != "" {
+		a.start()
+	}
+	return a, nil
+}
+
+// Link says how the connection is.
+func (a *Agent) Link() Link {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.link
+}
+
+func isLoopback(host string) bool {
+	ip := net.ParseIP(host)
+	return host == "localhost" || ip != nil && ip.IsLoopback()
+}
+
+// hubURL checks an address of a hub.
+func hubURL(address string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(address))
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Scheme != "https" && u.Scheme != "http" {
+		return "", ErrURL
+	}
+	if u.Scheme == "http" && !isLoopback(u.Hostname()) {
+		return "", ErrInsecure
+	}
+	return strings.TrimRight(u.String(), "/"), nil
+}
+
+func trust(ca string) (*tls.Config, error) {
+	config := &tls.Config{MinVersion: tls.VersionTLS12}
+	if strings.TrimSpace(ca) == "" {
+		return config, nil
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil {
+		pool = x509.NewCertPool()
+	}
+	if !pool.AppendCertsFromPEM([]byte(ca)) {
+		return nil, ErrCertificate
+	}
+	config.RootCAs = pool
+	return config, nil
+}
+
+// connectError tells why nobody answered.
+func connectError(err error) error {
+	var verify *tls.CertificateVerificationError
+	if errors.As(err, &verify) {
+		return fmt.Errorf("%w: %w", ErrUntrusted, err)
+	}
+	return fmt.Errorf("%w: %w", ErrUnreachable, err)
+}
+
+// Join makes the server at address the hub of this one, with a code from
+// there.
+func (a *Agent) Join(ctx context.Context, address, code, ca string) error {
+	a.joining.Lock()
+	defer a.joining.Unlock()
+	address, err := hubURL(address)
+	if err != nil {
+		return err
+	}
+	tlsConfig, err := trust(ca)
+	if err != nil {
+		return err
+	}
+	code = normalizeCode(code)
+	if code == "" {
+		return ErrCode
+	}
+	if a.Link().URL != "" {
+		return ErrJoined
+	}
+	if a.pendingFor != address+" "+code {
+		a.pending, a.pendingFor = randomSecret(), address+" "+code
+	}
+	body, err := json.Marshal(joinRequest{Protocol: protocol, Code: code, Secret: a.pending, Instance: instance.Current()})
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, joinTimeout)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, address+JoinPath, bytes.NewReader(body))
+	if err != nil {
+		return ErrURL
+	}
+	request.Header.Set("Content-Type", "application/json")
+	transport := &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: tlsConfig, DisableKeepAlives: true}
+	client := http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	answer, err := client.Do(request)
+	if err != nil {
+		return connectError(err)
+	}
+	defer answer.Body.Close()
+	if answer.StatusCode != http.StatusNoContent {
+		var refusal struct{ Code string }
+		_ = json.NewDecoder(io.LimitReader(answer.Body, 1<<16)).Decode(&refusal)
+		if err, ok := codes[refusal.Code]; ok {
+			return err
+		}
+		if answer.StatusCode >= 500 || answer.StatusCode == http.StatusTooManyRequests {
+			return fmt.Errorf("%w: it answers %s", ErrUnreachable, answer.Status)
+		}
+		return fmt.Errorf("%w: it answers %s", ErrNotAHub, answer.Status)
+	}
+	file := hubFile{SchemaVersion: hubSchema, URL: address, CA: strings.TrimSpace(ca), Joined: time.Now().UTC()}
+	if err := a.secrets.Store(a.pending); err != nil {
+		return err
+	}
+	if err := a.write(file); err != nil {
+		return err
+	}
+	a.pending, a.pendingFor = "", ""
+	a.file = file
+	a.start()
+	slog.Info("this server joined a hub", "hub", address)
+	return nil
+}
+
+func (a *Agent) write(file hubFile) error {
+	if a.path == "" {
+		return nil
+	}
+	data, err := json.MarshalIndent(file, "", "  ")
+	if err != nil {
+		return err
+	}
+	return state.WriteFileAtomic(a.path, data, 0o600)
+}
+
+// Leave ends the connection to the hub for good. told is false if the hub
+// could not be told and still lists this server.
+func (a *Agent) Leave() (told bool, err error) {
+	a.joining.Lock()
+	defer a.joining.Unlock()
+	if a.Link().URL == "" {
+		return false, ErrNotJoined
+	}
+	a.mu.Lock()
+	ws, done := a.ws, a.done
+	a.mu.Unlock()
+	if a.path != "" {
+		if err := os.Remove(a.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+	}
+	if ws != nil && a.send(ws, message{Type: typeLeave}) == nil {
+		// The hub answers by closing the connection.
+		for deadline := time.Now().Add(3 * time.Second); !told && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			told = a.Link().Problem == Rejected
+		}
+	}
+	a.stop()
+	<-done
+	a.mu.Lock()
+	a.file, a.link = hubFile{}, Link{}
+	a.mu.Unlock()
+	slog.Info("this server left its hub", "told", told)
+	return told, a.secrets.Store("")
+}
+
+// Close ends the connection; the hub shows this server as stopped.
+func (a *Agent) Close() {
+	a.joining.Lock()
+	defer a.joining.Unlock()
+	if a.stop != nil {
+		a.stop()
+		<-a.done
+	}
+}
+
+// send writes a message. All of them come from the goroutine of run, but for
+// the one of Leave.
+func (a *Agent) send(ws *websocket.Conn, m message) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_ = ws.SetWriteDeadline(time.Now().Add(writeTimeout))
+	return ws.WriteJSON(m)
+}
+
+func (a *Agent) start() {
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	a.mu.Lock()
+	a.stop, a.done = stop, done
+	a.link = Link{URL: a.file.URL, CA: a.file.CA, Joined: a.file.Joined, Since: time.Now()}
+	file := a.file
+	a.mu.Unlock()
+	go func() {
+		defer close(done)
+		a.run(ctx, file)
+	}()
+}
+
+// run keeps the connection until ctx ends.
+func (a *Agent) run(ctx context.Context, file hubFile) {
+	wait := firstWait
+	for {
+		connected, problem, err := a.connect(ctx, file)
+		if ctx.Err() != nil {
+			return
+		}
+		if connected {
+			wait = firstWait
+		}
+		a.mu.Lock()
+		if a.link.Problem != problem || connected {
+			slog.Warn("no connection to the hub; flows run on", "hub", file.URL, "problem", problem, "err", err)
+			a.link.Since = time.Now()
+		}
+		a.link.Connected, a.link.Problem, a.ws = false, problem, nil
+		a.mu.Unlock()
+		pause := wait
+		switch problem {
+		case Rejected:
+			pause = waitRefused
+		case Replaced:
+			pause = maxWait
+		default:
+			wait = min(2*wait, maxWait)
+		}
+		// Not all servers at once when the hub is back.
+		timer := time.NewTimer(pause/2 + rand.N(pause))
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		}
+	}
+}
+
+// connect connects once and reports until the connection ends.
+func (a *Agent) connect(ctx context.Context, file hubFile) (connected bool, problem Problem, err error) {
+	tlsConfig, err := trust(file.CA)
+	if err != nil {
+		return false, Untrusted, err
+	}
+	dialer := websocket.Dialer{Proxy: http.ProxyFromEnvironment, TLSClientConfig: tlsConfig, HandshakeTimeout: joinTimeout}
+	header := http.Header{"Authorization": {"Bearer " + a.secrets.Load()}}
+	ws, answer, err := dialer.DialContext(ctx, "ws"+strings.TrimPrefix(file.URL, "http")+ConnectPath, header)
+	if err != nil {
+		switch {
+		case answer != nil && answer.StatusCode == http.StatusUnauthorized:
+			return false, Rejected, err
+		case answer != nil && answer.StatusCode < 500:
+			return false, NotAHub, fmt.Errorf("%w: it answers %s", err, answer.Status)
+		case errors.Is(connectError(err), ErrUntrusted):
+			return false, Untrusted, err
+		}
+		return false, Unreachable, err
+	}
+	defer ws.Close()
+	a.mu.Lock()
+	a.ws = ws
+	a.link.Connected, a.link.Problem, a.link.Since = true, NoProblem, time.Now()
+	a.mu.Unlock()
+	slog.Info("connected to the hub", "hub", file.URL)
+
+	ended := make(chan error, 1)
+	go func() {
+		ws.SetReadLimit(maxMessage)
+		alive := func() { _ = ws.SetReadDeadline(time.Now().Add(silence)) }
+		alive()
+		ws.SetPingHandler(func(data string) error {
+			alive()
+			err := ws.WriteControl(websocket.PongMessage, []byte(data), time.Now().Add(writeTimeout))
+			var timeout net.Error
+			if errors.Is(err, websocket.ErrCloseSent) || errors.As(err, &timeout) {
+				return nil
+			}
+			return err
+		})
+		for {
+			// There are no messages for a server yet.
+			if _, _, err := ws.NextReader(); err != nil {
+				ended <- err
+				return
+			}
+		}
+	}()
+
+	ticker := time.NewTicker(reportInterval)
+	defer ticker.Stop()
+	var last []byte
+	for {
+		here, status := instance.Current(), a.status()
+		status.Flows, status.Faults = status.Flows[:min(len(status.Flows), maxFlows)], status.Faults[:min(len(status.Faults), maxFaults)]
+		m := message{Type: typeReport, Protocol: protocol, Instance: &here, Status: &status}
+		// Only news: the pings show that this server is there.
+		if now, err := json.Marshal(m); err != nil {
+			return true, Unreachable, err
+		} else if !bytes.Equal(now, last) {
+			if err := a.send(ws, m); err != nil {
+				return true, ending(ended, err), err
+			}
+			last = now
+		}
+		select {
+		case <-ticker.C:
+		case err := <-ended:
+			return true, closedBy(err), err
+		case <-ctx.Done():
+			_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseGoingAway, ""), time.Now().Add(time.Second))
+			// The hub answers with the end of the connection, at the latest
+			// after a second.
+			select {
+			case <-ended:
+			case <-time.After(time.Second):
+			}
+			return true, NoProblem, ctx.Err()
+		}
+	}
+}
+
+// ending is why a write failed: the hub may have said it.
+func ending(ended <-chan error, err error) Problem {
+	select {
+	case err = <-ended:
+	case <-time.After(time.Second):
+	}
+	return closedBy(err)
+}
+
+func closedBy(err error) Problem {
+	switch {
+	case websocket.IsCloseError(err, closeReplaced):
+		return Replaced
+	case websocket.IsCloseError(err, closeRemoved):
+		return Rejected
+	}
+	return Unreachable
+}

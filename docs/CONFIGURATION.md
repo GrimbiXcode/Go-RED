@@ -258,6 +258,26 @@ to run. The certificate the server shows to machines (OPC UA) belongs to the ID 
 in `<dataDir>/certificate/`; a server with a new ID makes a new one, which the machines
 have to accept.
 
+**Fleet**: servers can report to one of them, the hub, how they are: which flows run,
+faults, waiting and failed messages, version, or that they are gone. The hub
+cannot change anything on them.
+
+1. The hub needs logins and https (`-tls-cert`, `-tls-self-signed`, or a proxy in
+   front that passes WebSockets on). In its editor: *Fleet…*, *Add a server*. That shows a code for
+   one server, good for a day.
+2. On the other server: *Fleet…*, *Hub of this server*. Enter the address and the
+   code. For a certificate of your own CA paste the CA's certificate as well; for a self-signed one
+   the content of the hub's `<dataDir>/.tls-cert.pem`.
+
+A self-signed certificate only fits the computer's own name and the addresses it had when
+the certificate was made; in Docker those are the container's.
+
+The servers connect to the hub, so only the hub has to be reachable. If it is
+away, flows run on. To watch the fleet from outside, alert on
+`gored_fleet_server_online` in the hub's `/metrics`. A self-signed
+certificate is replaced 30 days before it ends; the servers then need the new one
+(leave the hub, remove the server there, join again). For a fleet, a certificate of a CA is less work.
+
 **Parameters** are the values that differ from server to server: *Parameters…* in the main
 menu of the editor. Give the address of the machine a name there, say
 `PLC_HOST`, and choose that name in the node: hover over the field and click `${ }`. The

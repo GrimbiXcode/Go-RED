@@ -363,6 +363,30 @@ func (e *FlowEngine) FlowCounts() map[FlowStatus]int {
 	return counts
 }
 
+// FlowState is what a flow is called and whether it runs.
+type FlowState struct {
+	ID, Name string
+	Status   FlowStatus
+}
+
+// FlowStates lists every flow like GetAllFlows, without its nodes.
+func (e *FlowEngine) FlowStates() []FlowState {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	flows := make([]*Flow, 0, len(e.flows))
+	for id, def := range e.flows {
+		if id != SharedFlowID {
+			flows = append(flows, def)
+		}
+	}
+	sortFlows(flows)
+	states := make([]FlowState, len(flows))
+	for i, def := range flows {
+		states[i] = FlowState{ID: def.ID, Name: def.Name, Status: def.Status}
+	}
+	return states
+}
+
 // EventsDropped returns how many runtime events were dropped because the
 // event queue was full since the engine started.
 func (e *FlowEngine) EventsDropped() uint64 {

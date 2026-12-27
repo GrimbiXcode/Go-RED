@@ -101,6 +101,27 @@ func (s *server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		b.WriteString("} 1\n")
 	}
 
+	if s.agent != nil && s.agent.Link().URL != "" {
+		header("gored_hub_connected", "Whether this server is connected to its hub.", "gauge")
+		connected := 0
+		if s.agent.Link().Connected {
+			connected = 1
+		}
+		fmt.Fprintf(&b, "gored_hub_connected %d\n", connected)
+	}
+	if s.fleet != nil {
+		if servers := s.fleet.Servers(); len(servers) > 0 {
+			header("gored_fleet_server_online", "Whether a server of the fleet is connected to this one.", "gauge")
+			for _, x := range servers {
+				online := 0
+				if x.Online {
+					online = 1
+				}
+				fmt.Fprintf(&b, "gored_fleet_server_online{id=%s,name=%s} %d\n", quoteLabel(x.ID), quoteLabel(x.Name), online)
+			}
+		}
+	}
+
 	header("gored_uptime_seconds", "Seconds since the server started.", "gauge")
 	fmt.Fprintf(&b, "gored_uptime_seconds %d\n", int(time.Since(s.startedAt).Seconds()))
 

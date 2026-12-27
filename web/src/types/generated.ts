@@ -745,6 +745,77 @@ export interface Device {
   dashboards: DashboardRight[];
 }
 
+export interface FleetFlow {
+  id: string;
+  name: string;
+  status: string;
+}
+
+export interface FleetFault {
+  flow: string;
+  node: string;
+  topic?: string;
+  text: string;
+  critical: boolean;
+  since: string;
+}
+
+export interface FleetStatus {
+  variant: string;
+  os: string;
+  arch: string;
+  started: string;
+  ready: boolean;
+  flows: FleetFlow[];
+  faults: FleetFault[];
+  queued: number;
+  failed: number;
+  certificateEnds?: string;
+}
+
+export interface FleetServer {
+  id: string;
+  name: string;
+  labels: Record<string, string>;
+  version: string;
+  joined: string;
+  invitedBy?: string;
+  online: boolean;
+  since?: string;
+  stopped: boolean;
+  twice: boolean;
+  status?: FleetStatus;
+}
+
+export interface Fleet {
+  logins: boolean;
+  servers: FleetServer[];
+}
+
+export interface FleetInvitation {
+  code: string;
+  expires: string;
+}
+
+export interface HubLink {
+  url: string;
+  ca?: string;
+  joined?: string;
+  connected: boolean;
+  since?: string;
+  problem?: string;
+}
+
+export interface HubRequest {
+  url: string;
+  code: string;
+  ca?: string;
+}
+
+export interface HubLeft {
+  told: boolean;
+}
+
 export interface DeviceRequest {
   code?: string;
   name: string;

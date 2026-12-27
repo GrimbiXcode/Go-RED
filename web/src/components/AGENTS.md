@@ -67,6 +67,7 @@ path. Components export only named symbols (no default exports).
 | `LibraryDialog.tsx`, `TextLibrary.tsx` | Library of flow parts, and the load/save buttons for function code and templates in the tray (`libraryStore`). |
 | `AuditDialog.tsx` | Who did what: filters, export; `lib/audit.ts` puts the saves of one sitting into one row. |
 | `DevicesDialog.tsx` | Paired devices: approve one by its code, change name and rights, revoke. |
+| `FleetDialog.tsx` | Several servers (`fleet-dialog`): those that report to this one (search by name and label, code for a new one, remove) and the hub of this one (join, state, leave). Reads again every 5 s; `ERRORS` and `PROBLEMS` are the codes of the server that have a text. |
 | `UsersDialog.tsx`, `DashboardRights.tsx` | Users with their rights, and the areas of the flows (administrators); `lib/users.ts` has the texts. |
 | `PasswordDialog.tsx` | A new password of one's own. |
 | `project/ProjectDialog.tsx` | The project (`projectStore`), opened from the main menu or the status bar: `ProjectToolbar` on top, `VersionList` on the left, on the right the current state (save a version, of everything or of the checked entries) or what a version changed. Restores single flows, subflows and dashboards; that saves the current state as a version first and asks before it publishes a dashboard or drops nodes with secrets. |

@@ -323,6 +323,17 @@ the way in and out, so changing a message never changes the context.
 
 ---
 
+### Fleet
+
+`internal/fleet` has both sides. The `Agent` of a server dials the hub's
+WebSocket, sends a report when `fleetStatus` (`cmd/go-red/fleet.go`) says
+something new, and tries again when the connection ends; no flow waits for it.
+The `Hub` keeps who joined (on disk, secrets as hashes) and the last report
+(in memory). It answers pings and closes connections, nothing else: a server
+does not read messages from it. A later message that lets the hub ask for
+something needs a decision of the server's administrator, not only a new
+type.
+
 ## Frontend Architecture (Web UI)
 
 The editor in `web/` is a React 18 + TypeScript app built with Vite. Its

@@ -19,6 +19,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/audit"
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
+	"github.com/GrimbiXcode/Go-RED/internal/fleet"
 	"github.com/GrimbiXcode/Go-RED/internal/instance"
 )
 
@@ -98,6 +99,11 @@ var auditActions = map[string]string{
 	"DELETE /nodes/{module}":                       notAudited,
 	"DELETE /context/global/{key}":                 "context.delete",
 	"DELETE /context/{scope}/{id}/{key}":           "context.delete",
+	"POST /api/fleet/invitations":                  "fleet.invite",
+	"DELETE /api/fleet/servers/{id}":               "fleet.remove",
+	"POST " + fleet.JoinPath:                       "fleet.join",
+	"PUT /api/hub":                                 "fleet.joinHub",
+	"DELETE /api/hub":                              "fleet.leaveHub",
 	"POST /api/devices":                            "access.approveDevice",
 	"PUT /api/devices/{id}":                        "access.changeDevice",
 	"DELETE /api/devices/{id}":                     "access.revokeDevice",

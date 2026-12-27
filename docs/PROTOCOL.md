@@ -749,7 +749,7 @@ is for administrators until it is there. In short:
 | what changes at once, without a deploy: dashboards, existing data points, switching, creating and merging branches, Node-RED's admin API | `develop` and `deploy` for all flows |
 | save a version | any `develop` or `deploy` |
 | restore a version | `develop` for the flow or, for a subflow, all flows; both rights for all flows for a dashboard |
-| parameters, the Git server, users, areas, devices, the audit log | `*` |
+| parameters, the Git server, users, areas, devices, the fleet and the hub, the audit log | `*` |
 
 `POST /api/flows/{id}/rollback` needs `deploy`; an entry that only fills the
 draft needs `develop`, and bringing back what the flow used (`restore`)
@@ -845,6 +845,62 @@ and the devices have to be paired again. Commands carry the name of the
 device as user, which therefore must not be the name of a user in the config.
 Deleting a dashboard takes the rights for it from every device.
 
+### Fleet
+
+Any server with logins can be the hub of others: they connect to it and tell how
+they are. The connection goes from the server to the hub, so nothing has to be
+opened at the server. The hub only listens: it has no message that would make
+a server do something, and servers ignore any that comes.
+
+On the hub:
+
+| Endpoint | Request | Response |
+|---|---|---|
+| `GET /api/fleet` | – | `Fleet`: the servers with their last `status`, by name. `logins` is `false` on a server without logins, which cannot be a hub |
+| `POST /api/fleet/invitations` | – | `201 FleetInvitation`: a code for one server, good for 24 h. Needs `*` |
+| `DELETE /api/fleet/servers/{id}` | – | `204`: the server is out, its connection ends at once. Needs `*` |
+| `POST /api/fleet/join` | `protocol`, `code`, `secret`, `instance` | `204`. Public; for servers, with a code from the hub. At most 60 a minute and address |
+| `GET /api/fleet/connect` | – | the WebSocket of a server, which shows its secret as bearer token; `401` for an unknown one. No other login opens it, and the secret opens nothing else |
+
+On the server that has a hub:
+
+| Endpoint | Request | Response |
+|---|---|---|
+| `GET /api/hub` | – | `HubLink`; `url` is empty without a hub |
+| `PUT /api/hub` | `HubRequest` | `HubLink`: joins with the code. Needs `*` |
+| `DELETE /api/hub` | – | `HubLeft`: leaves. `told` is `false` if the hub could not be told and still lists the server. Needs `*` |
+
+- `url` has to be https; http only works for a hub on the same computer. `ca`
+  are certificates (PEM) to trust beside those of the system. Redirects are
+  not followed; `HTTPS_PROXY` and `NO_PROXY` count. The rules for flows
+  (`flows.network`) do not, since only an administrator sets the address.
+- Errors have a `code`: `code` (wrong, used or expired), `known` (the ID is in
+  the fleet: remove it first), `self`, `request`, `full` (2000 servers or 500
+  open codes), `logins`, `url`, `insecure`, `certificate`, `joined`, `notjoined`,
+  `unreachable`, `untrusted`, `nohub`.
+- The server makes its secret itself. The hub keeps a SHA-256 hash of it, and of the open
+  codes, in `<dataDir>/.fleet.json`; the server has the address in
+  `<dataDir>/.hub.json` and the secret with its credentials (both files mode
+  0600, `schemaVersion` 1). A damaged file is set aside as `….damaged`, and
+  the servers have to join again. Flows cannot reach the files.
+- A server reports when something changed, looking every 5 s: identity,
+  version, system, readiness, flows and their status, faults of its `health`
+  nodes, messages waiting in queues and failed ones, and the certificate that ends next.
+  No messages, settings or values of flows. A report has at most 1 MB, 1000 flows
+  and 100 faults.
+- `online` ends when the connection does, or after 45 s of silence. A server that
+  was shut down is `stopped`. The hub keeps the last status in memory only.
+- Without its hub a server runs on and tries again, after 1 s at first and
+  then up to a minute (plus chance, so that not all come at once); after a refusal
+  every few minutes. `problem` is `unreachable`, `untrusted`, `nohub`,
+  `rejected` (the hub does not know it any more) or `replaced`.
+- Two servers with one identity, as after copying a data directory, take the connection
+  from each other. When that happens again within 10 min the hub shows `twice`.
+
+Messages on the socket are JSON: `{"type":"report","protocol":1,"instance":{…},"status":{…}}`
+and `{"type":"leave"}` from the server. Unknown types are ignored. The hub closes
+with 4001 (another connection took its place) or 4002 (removed).
+
 ### Audit log
 
 `<dataDir>/audit.db` (SQLite, mode 0600) keeps who did what. Entries are only
@@ -866,7 +922,7 @@ at that time, `result` and `details`.
 
 - `action` is `<kind>.<verb>`. Kinds are `flow`, `subflow`, `message`
   (sending one from the editor, failed messages), `point`, `dashboard`, `project`,
-  `library`, `parameter`, `context`, `access` (logins, users, devices), `server` and
+  `library`, `parameter`, `fleet`, `context`, `access` (logins, users, devices), `server` and
   `audit`. `auditActions` in `cmd/go-red/audit.go` lists what every route is.
 - `result` is `ok`, `failed` (with `details.status` and `details.error`) or
   `denied` for a missing permission. Failed logins and refused requests get at
@@ -913,6 +969,8 @@ over the limit the answer is `429` with `Retry-After: 1`.
 | `gored_ready` | – | what `/api/ready` answers, 1 or 0 |
 | `gored_health_status` | `flow`, `node`, `name`, `critical` | what every running `health` node says, 1 or 0 with a fault |
 | `gored_events_dropped_total` | – | runtime events dropped because the event queue was full |
+| `gored_fleet_server_online` | `id`, `name` | on a hub: whether a server that joined it is connected, 1 or 0 |
+| `gored_hub_connected` | – | on a server with a hub: whether it is connected to it, 1 or 0 |
 | `gored_websocket_clients` | – | connected editor clients |
 | `go_goroutines`, `process_start_time_seconds` | – | process health |
 
