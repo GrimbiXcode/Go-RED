@@ -46,11 +46,13 @@ type FleetStatus struct {
 	Allow HubAccess `json:"allow"`
 }
 
-// FleetFlow is a flow of a server; Status is running, draft or error.
+// FleetFlow is a flow of a server; Status is running, draft or error. Hash
+// identifies what it runs, on servers that may be in a standby group.
 type FleetFlow struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Status string `json:"status"`
+	Hash   string `json:"hash,omitempty"`
 }
 
 // FleetFault is what a health node of a server says. Flow is an ID.
@@ -94,6 +96,67 @@ type HubAccess struct {
 	Debug bool `json:"debug"`
 	// Rollout lets it change flows and what runs.
 	Rollout bool `json:"rollout"`
+	// Standby lets it decide whether the flows run here (Standby).
+	Standby bool `json:"standby"`
+}
+
+// Standby is whether this server runs its flows (GET /api/standby and the
+// WebSocket event "standby").
+type Standby struct {
+	// Held says that the hub decides.
+	Held   bool `json:"held"`
+	Active bool `json:"active"`
+	// Group is the name of the standby group, Holder that of its active
+	// server.
+	Group  string `json:"group,omitempty"`
+	Holder string `json:"holder,omitempty"`
+	// Reason why it is not active: reserve, hub (no answer) or orphan (the
+	// group is gone).
+	Reason string `json:"reason,omitempty"`
+	Since  string `json:"since,omitempty"`
+}
+
+// StandbyGroup are servers of the fleet of which one runs its flows
+// (GET /api/fleet/standby).
+type StandbyGroup struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	By      string   `json:"by,omitempty"`
+	Created string   `json:"created"`
+	Servers []string `json:"servers"` // IDs
+	// Seconds is how long the active server goes on without the hub,
+	// Takeover when at the latest another one takes over.
+	Seconds  int `json:"seconds"`
+	Takeover int `json:"takeover"`
+	// Holder is the active server since Since, or the last one if Lost.
+	Holder string `json:"holder,omitempty"`
+	Since  string `json:"since,omitempty"`
+	Lost   bool   `json:"lost"`
+	// Alone is a server that left the group and runs its flows by itself;
+	// nobody takes over until somebody chooses a server.
+	Alone string `json:"alone,omitempty"`
+	// Wanted was chosen and takes over as soon as the other one stopped.
+	Wanted string `json:"wanted,omitempty"`
+}
+
+// StandbyGroups answers GET /api/fleet/standby.
+type StandbyGroups struct {
+	Groups []StandbyGroup `json:"groups"`
+}
+
+// StandbyRequest makes a group (POST /api/fleet/standby). Active runs its
+// flows first; Seconds is 30 if it is missing.
+type StandbyRequest struct {
+	Name    string   `json:"name"`
+	Servers []string `json:"servers"`
+	Active  string   `json:"active"`
+	Seconds int      `json:"seconds,omitempty"`
+}
+
+// StandbySwitch chooses the next active server
+// (POST /api/fleet/standby/{id}/active).
+type StandbySwitch struct {
+	Server string `json:"server"`
 }
 
 // RolloutState is how a rollout goes on a server. State is loading, trial,

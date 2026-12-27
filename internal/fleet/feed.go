@@ -34,6 +34,9 @@ type Access struct {
 	Debug bool `json:"debug"`
 	// Rollout lets it change the flows and what runs (Offer).
 	Rollout bool `json:"rollout"`
+	// Standby lets it decide whether the flows run here or on another server
+	// (duty.go).
+	Standby bool `json:"standby"`
 }
 
 // Allows reports whether something can be watched.

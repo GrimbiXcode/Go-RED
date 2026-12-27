@@ -139,6 +139,7 @@ type Hub struct {
 	// when that happened again soon after.
 	replaced, twice map[string]time.Time
 	closed          bool
+	standbys        *Standbys // nil without
 }
 
 // OpenHub loads the fleet at path; empty keeps it in memory. A damaged file
@@ -318,8 +319,16 @@ func (h *Hub) Servers() []Server {
 	return out
 }
 
-// Remove takes a server out of the fleet and ends its connection.
+// Remove takes a server out of the fleet and ends its connection. One in a
+// standby group stays: the group would not know any more whether it runs.
 func (h *Hub) Remove(id string) (Server, error) {
+	if s := h.standby(); s != nil && s.has(id) {
+		return Server{}, ErrMember
+	}
+	return h.remove(id)
+}
+
+func (h *Hub) remove(id string) (Server, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	f := h.copyFile()
@@ -452,8 +461,15 @@ func (h *Hub) serve(id string, l *link) {
 		switch m.Type {
 		case typeReport:
 			h.report(id, l, m)
+			if s := h.standby(); s != nil && m.Status != nil && !m.Status.Allow.Standby {
+				s.left(id)
+			}
 		case typeFeed, typeEnd:
 			h.feed(l, m)
+		case typeDuty:
+			if m.Duty != nil {
+				h.askedForLease(id, l, *m.Duty)
+			}
 		case typeLeave:
 			h.left(id, l)
 			return
@@ -605,7 +621,10 @@ func (h *Hub) left(id string, l *link) {
 		_ = l.ws.Close()
 		return
 	}
-	s, err := h.Remove(id)
+	if s := h.standby(); s != nil {
+		s.left(id)
+	}
+	s, err := h.remove(id)
 	if err != nil {
 		slog.Warn("a server could not leave the fleet", "server", id, "err", err)
 		l.close(websocket.CloseInternalServerErr, "")

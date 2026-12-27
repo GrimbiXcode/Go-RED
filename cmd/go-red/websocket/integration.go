@@ -188,6 +188,9 @@ func (h *WebSocketHandler) SubflowsChanged() {
 	h.broadcastFlowList()
 }
 
+// StandbyChanged tells every client whether the flows run here.
+func (h *WebSocketHandler) StandbyChanged(s dto.Standby) { h.hub.Broadcast(MessageTypeStandby, s) }
+
 func (h *WebSocketHandler) allSubflows() []dto.Subflow {
 	subflows := h.flowEngine.GetAllSubflows()
 	out := make([]dto.Subflow, len(subflows))

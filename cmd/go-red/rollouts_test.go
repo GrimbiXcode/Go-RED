@@ -221,7 +221,7 @@ func TestRolloutFromTheHub(t *testing.T) {
 	})
 	t.Cleanup(agent.Close)
 	require.NoError(t, agent.Join(t.Context(), hubServer.URL, invitation.Code, ""))
-	require.NoError(t, agent.Allow(fleet.Access{Rollout: true}))
+	require.NoError(t, agent.Allow(fleet.Access{Rollout: true}, false))
 
 	const body = `{"name":"July","flows":["line"],"servers":["` + edgeID + `"],"stages":[{"count":1}],"maxErrors":0}`
 	assert.Equal(t, http.StatusForbidden, call("read", "POST", "/api/fleet/rollouts", body, nil).Code)

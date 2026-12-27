@@ -180,7 +180,7 @@ flowchart TB
 | M4 ✔ | **Git-Abgleich** | Branches, Zusammenführen mit Konfliktlösung, Holen und Senden zu einem Git-Server | – | – | – |
 | M5 ✔ | **Edge-Agent und Hub** | Erledigt: Jeder Server mit Anmeldung kann Hub sein. Andere melden sich mit einem Einmalcode an und verbinden sich ausgehend über TLS; der Hub zeigt Flows, Störungen, wartende und fehlgeschlagene Nachrichten, Version und wer fehlt („Flotte…“ im Hauptmenü). Statt mTLS weist sich jeder Server mit einem eigenen Geheimnis aus, das der Hub nur als Hash hat. Administratoren des Hubs sehen Log und Debug-Ausgaben eines Servers, wenn er es erlaubt; ändern kann der Hub nichts | P2 | XL | F13, F14, M1–M3 |
 | M6 ✔ | **Gestaffelter Rollout** | Gruppen, erst 1, dann 10 %, dann alle; Abbruch und Rollback bei Fehlern; Freigabe durch zweite Person | P2 | L | M5 |
-| M7 | **Reserve-Instanz** | aktiv/passiv mit Lease bei einem unabhängigen Dritten (Hub oder Datenbank) | P2 | L | F9, M1 |
+| M7 ✔ | **Reserve-Instanz** | Erledigt: Reserve-Gruppen aus zwei bis fünf Servern, von denen einer die Flows ausführt. Der Hub vergibt das Recht dazu auf Zeit; ohne Hub hält der aktive Server an, und erst danach übernimmt ein anderer. Kontext und Warteschlangen werden nicht übertragen. Eine Datenbank als Dritter ist nicht vorgesehen | P2 | L | F9, M1 |
 
 ### 4.2 Nodes
 
@@ -300,7 +300,7 @@ schon genannt:
 | **2 – Absicherbar** ✔ | F8, H1–H3, H5, H6, H10 und D4 (TLS) sind erledigt | Die vier Endpunkte aus 3.2 laufen in einer Instanz; ein Flow kann die Mindestregel nicht umgehen |
 | **3 – Erste Industrieversion** | Erledigt: F2, F5, F10, F11, F15, Z1, Z2, Z3, Z5, Z7, G1, G5, D1, A1, A2, A4, A7, B1, B3, B4, D2, D4, H4, H7, P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
 | **4 – Firmentauglich** ✔ | F13 ✔, F14 ✔, M1 ✔, M2 ✔, M3 ✔, M10 ✔, M11 ✔, G2 ✔, G3 ✔ | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
-| **5 – Flotte** | M5 ✔, M6 ✔, M7, M12 ✔, M13, übrige P2 | 50 Edge-Instanzen gestaffelt aktualisiert, eine absichtlich fehlerhafte Version rollt zurück |
+| **5 – Flotte** | M5 ✔, M6 ✔, M7 ✔, M12 ✔, M13, übrige P2 | 50 Edge-Instanzen gestaffelt aktualisiert, eine absichtlich fehlerhafte Version rollt zurück |
 
 Begleitend ab Etappe 1, nach außen klein, für Kunden wichtig: SBOM je Release, signierte
 Artefakte und eine `SECURITY.md` mit Meldeweg.

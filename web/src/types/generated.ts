@@ -2,7 +2,7 @@
 // cmd/go-red/websocket. DO NOT EDIT — run `go generate ./internal/dto/...`
 // (or `make generate-types`) to regenerate after changing those packages.
 
-export type MessageType = 'flow:list' | 'flow:get' | 'flow:delete' | 'flow:status' | 'subflow:list' | 'subscribe' | 'unsubscribe' | 'flow:snapshot' | 'flow:failed' | 'node:status' | 'debug:message' | 'flow:metrics' | 'message:send' | 'error' | 'info' | 'ping' | 'pong' | 'state:sync' | '*';
+export type MessageType = 'flow:list' | 'flow:get' | 'flow:delete' | 'flow:status' | 'subflow:list' | 'standby' | 'subscribe' | 'unsubscribe' | 'flow:snapshot' | 'flow:failed' | 'node:status' | 'debug:message' | 'flow:metrics' | 'message:send' | 'error' | 'info' | 'ping' | 'pong' | 'state:sync' | '*';
 
 export type FlowStatus = 'draft' | 'running' | 'error';
 
@@ -749,6 +749,7 @@ export interface FleetFlow {
   id: string;
   name: string;
   status: string;
+  hash?: string;
 }
 
 export interface FleetFault {
@@ -764,6 +765,7 @@ export interface HubAccess {
   log: boolean;
   debug: boolean;
   rollout: boolean;
+  standby: boolean;
 }
 
 export interface FleetStatus {
@@ -886,6 +888,45 @@ export interface HubRequest {
   url: string;
   code: string;
   ca?: string;
+}
+
+export interface Standby {
+  held: boolean;
+  active: boolean;
+  group?: string;
+  holder?: string;
+  reason?: string;
+  since?: string;
+}
+
+export interface StandbyGroup {
+  id: string;
+  name: string;
+  by?: string;
+  created: string;
+  servers: string[];
+  seconds: number;
+  takeover: number;
+  holder?: string;
+  since?: string;
+  lost: boolean;
+  alone?: string;
+  wanted?: string;
+}
+
+export interface StandbyGroups {
+  groups: StandbyGroup[];
+}
+
+export interface StandbyRequest {
+  name: string;
+  servers: string[];
+  active: string;
+  seconds?: number;
+}
+
+export interface StandbySwitch {
+  server: string;
 }
 
 export interface HubLeft {

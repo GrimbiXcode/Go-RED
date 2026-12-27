@@ -120,6 +120,9 @@ var rules = map[string]rule{
 	"POST " + fleet.JoinPath:                       anybody, // with a code
 	"POST /api/fleet/rollouts":                     administrator,
 	"POST /api/fleet/rollouts/{id}/{action}":       administrator,
+	"POST /api/fleet/standby":                      administrator,
+	"POST /api/fleet/standby/{id}/active":          administrator,
+	"DELETE /api/fleet/standby/{id}":               administrator,
 	"PUT /api/hub":                                 administrator,
 	"DELETE /api/hub":                              administrator,
 	"PUT /api/hub/access":                          administrator,

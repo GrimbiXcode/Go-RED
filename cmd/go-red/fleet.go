@@ -55,8 +55,9 @@ func (h hubSecret) Store(secret string) error {
 func (s *server) fleetStatus() fleet.Status {
 	reports := health.Reports()
 	out := fleet.Status{Version: version, Variant: packs.Variant(), OS: runtime.GOOS, Arch: runtime.GOARCH, Started: s.startedAt.UTC(), Ready: s.ready(reports)}
+	prints := s.engine.Fingerprints()
 	for _, f := range s.engine.FlowStates() {
-		out.Flows = append(out.Flows, fleet.Flow{ID: f.ID, Name: f.Name, Status: statusLabel(f.Status)})
+		out.Flows = append(out.Flows, fleet.Flow{ID: f.ID, Name: f.Name, Status: statusLabel(f.Status), Hash: prints[f.ID]})
 	}
 	for _, r := range reports {
 		for _, f := range r.Faults {
@@ -140,7 +141,8 @@ func writeFleetError(w http.ResponseWriter, err error) {
 		}
 	case errors.Is(err, fleet.ErrCode):
 		status = http.StatusForbidden
-	case errors.Is(err, fleet.ErrKnown), errors.Is(err, fleet.ErrSelf), errors.Is(err, fleet.ErrFull), errors.Is(err, fleet.ErrNoLogins), errors.Is(err, fleet.ErrJoined), errors.Is(err, fleet.ErrNotJoined):
+	case errors.Is(err, fleet.ErrKnown), errors.Is(err, fleet.ErrSelf), errors.Is(err, fleet.ErrFull), errors.Is(err, fleet.ErrNoLogins), errors.Is(err, fleet.ErrJoined), errors.Is(err, fleet.ErrNotJoined),
+		errors.Is(err, fleet.ErrHeld), errors.Is(err, fleet.ErrMember):
 		status = http.StatusConflict
 	}
 	writeJSON(w, status, dto.ErrorResponse{Error: err.Error(), Code: code})
@@ -256,6 +258,10 @@ func (s *server) handlePutHub(w http.ResponseWriter, r *http.Request) {
 	s.writeHub(w)
 }
 
+// alone says that this server may leave its standby group: it runs its flows
+// from then on, whatever the other servers do.
+func alone(r *http.Request) bool { return r.URL.Query().Get("alone") == "true" }
+
 // handleHubAccess decides what the hub may do here.
 func (s *server) handleHubAccess(w http.ResponseWriter, r *http.Request) {
 	if !s.hasAgent(w) {
@@ -266,13 +272,17 @@ func (s *server) handleHubAccess(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if err := s.agent.Allow(fleet.Access(body)); err != nil {
+	if err := s.agent.Allow(fleet.Access(body), alone(r)); err != nil {
 		writeFleetError(w, err)
 		return
 	}
 	noteOf(r).detail("log", body.Log)
 	noteOf(r).detail("debug", body.Debug)
 	noteOf(r).detail("rollout", body.Rollout)
+	noteOf(r).detail("standby", body.Standby)
+	if alone(r) {
+		noteOf(r).detail("alone", true)
+	}
 	s.writeHub(w)
 }
 
@@ -281,12 +291,15 @@ func (s *server) handleDeleteHub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hub := s.agent.Link().URL
-	told, err := s.agent.Leave()
+	told, err := s.agent.Leave(alone(r))
 	if err != nil {
 		writeFleetError(w, err)
 		return
 	}
 	noteOf(r).detail("hub", hub)
+	if alone(r) {
+		noteOf(r).detail("alone", true)
+	}
 	writeJSON(w, http.StatusOK, dto.HubLeft{Told: told})
 }
 
@@ -304,7 +317,8 @@ func openHub(dir string, log *audit.Log) *fleet.Hub {
 
 // openAgent likewise for the connection to a hub.
 func openAgent(dir string, credentials *state.CredentialStore, opts fleet.AgentOptions) *fleet.Agent {
-	opts.Path, opts.TrialPath, opts.Secrets = filepath.Join(dir, hubFile), filepath.Join(dir, rolloutFile), hubSecret{credentials}
+	opts.Path, opts.TrialPath, opts.DutyPath = filepath.Join(dir, hubFile), filepath.Join(dir, rolloutFile), filepath.Join(dir, dutyFile)
+	opts.Secrets = hubSecret{credentials}
 	agent, err := fleet.OpenAgent(opts)
 	if err != nil {
 		slog.Error("this server cannot connect to its hub", "err", err)

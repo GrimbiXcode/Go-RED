@@ -142,3 +142,59 @@ test('a server joins a hub, which shows how it is', async ({ page, browser, requ
   await expect(own.getByTestId('hub-form')).toBeVisible();
   await expect(row).toHaveCount(0);
 });
+
+test('a server takes over from another', async ({ page, browser, request }) => {
+  test.slow();
+  const twins = [`http://localhost:${port + 2}`, `http://localhost:${port + 3}`];
+  // The first test made the login; run alone, there is none.
+  await request.post(`${hub}/auth/setup`, { data: { username: 'ada', password: PASSWORD } });
+  const token = (await (await request.post(`${hub}/auth/token`, { form: { client_id: 'node-red-editor', grant_type: 'password', username: 'ada', password: PASSWORD } })).json()).access_token;
+  const headers = { Authorization: `Bearer ${token}` };
+  for (const [i, url] of twins.entries()) {
+    await start(url, `Twin ${i + 1}`);
+    expect((await request.post(`${url}/api/flows`, { data: { id: 'press', name: 'Press' } })).ok()).toBeTruthy();
+    const nodes = { d: { id: 'd', type: 'debug', name: 'Out', position: { x: 0, y: 0 }, config: {}, disabled: false } };
+    expect((await request.put(`${url}/api/flows/press`, { data: { nodes, connections: [] } })).ok()).toBeTruthy();
+    expect((await request.post(`${url}/api/flows/press/deploy`)).ok()).toBeTruthy();
+    const { code } = await (await request.post(`${hub}/api/fleet/invitations`, { headers })).json();
+    expect((await request.put(`${url}/api/hub`, { data: { url: hub, code } })).ok()).toBeTruthy();
+    expect((await request.put(`${url}/api/hub/access`, { data: { log: false, debug: false, rollout: false, standby: true } })).ok()).toBeTruthy();
+  }
+
+  await page.goto(`${hub}/`);
+  await page.getByTestId('login-username').fill('ada');
+  await page.getByTestId('login-password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Continue' }).click();
+  const fleet = await openFleet(page);
+  await fleet.getByRole('tab', { name: 'Standby' }).click();
+  await fleet.getByRole('button', { name: 'New standby group' }).click();
+  await fleet.getByLabel('Name', { exact: true }).fill('Hall 1');
+  await expect(fleet.getByRole('checkbox', { name: 'Twin 2' })).toBeEnabled({ timeout: 20000 });
+  await fleet.getByRole('checkbox', { name: 'Twin 1' }).check();
+  await fleet.getByRole('checkbox', { name: 'Twin 2' }).check();
+  await fleet.getByRole('button', { name: 'Create' }).click();
+  const member = (name: string) => fleet.getByTestId('standby-member').filter({ hasText: name });
+  await expect(member('Twin 1')).toHaveAttribute('data-state', 'active');
+  await expect(member('Twin 2')).toHaveAttribute('data-state', 'reserve');
+
+  const second = await (await browser.newContext()).newPage();
+  await second.goto(`${twins[1]}/`);
+  await expect(second.getByTestId('standby')).toHaveText('Reserve: no flows run here');
+  expect((await request.get(`${twins[1]}/api/active`)).status()).toBe(503);
+
+  // A server that is shut down hands over at once, and stays the reserve.
+  await stop(twins[0]);
+  await expect(second.getByTestId('standby')).toHaveText('Active server');
+  await expect(member('Twin 2')).toHaveAttribute('data-state', 'active');
+  await start(twins[0], 'Twin 1');
+  await expect(member('Twin 1')).toHaveAttribute('data-state', 'reserve');
+  await fleet.getByRole('button', { name: 'Make Twin 1 active' }).click();
+  await fleet.getByRole('button', { name: 'Really switch?' }).click();
+  await expect(member('Twin 1')).toHaveAttribute('data-state', 'active');
+  await expect(second.getByTestId('standby')).toHaveText('Reserve: no flows run here');
+  await expect.poll(async () => (await request.get(`${twins[0]}/api/active`)).status()).toBe(200);
+
+  await fleet.getByRole('button', { name: 'Delete' }).click();
+  await fleet.getByRole('button', { name: 'Really delete?' }).click();
+  await expect(second.getByTestId('standby')).toHaveText('No flows run here');
+});

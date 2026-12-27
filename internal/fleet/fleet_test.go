@@ -96,7 +96,7 @@ func TestJoinReportAndLeave(t *testing.T) {
 	secrets := &memory{}
 	a := newAgent(t, filepath.Join(dir, "hub.json"), secrets)
 	assert.Equal(t, Link{}, a.Link())
-	_, err := a.Leave()
+	_, err := a.Leave(false)
 	assert.ErrorIs(t, err, ErrNotJoined)
 
 	assert.ErrorIs(t, a.Join(t.Context(), server.URL, "AAAA-BBBB-CCCC", ""), ErrCode)
@@ -121,7 +121,7 @@ func TestJoinReportAndLeave(t *testing.T) {
 		assert.EqualValues(t, 0o600, info.Mode().Perm())
 	}
 
-	told, err := a.Leave()
+	told, err := a.Leave(false)
 	require.NoError(t, err)
 	assert.True(t, told)
 	assert.Empty(t, h.Servers())
@@ -174,7 +174,7 @@ func TestRemovedServer(t *testing.T) {
 	_, answer, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+ConnectPath, http.Header{"Authorization": {"Bearer " + secrets.Load()}})
 	require.Error(t, err)
 	assert.Equal(t, http.StatusUnauthorized, answer.StatusCode)
-	told, err := a.Leave()
+	told, err := a.Leave(false)
 	require.NoError(t, err)
 	assert.False(t, told)
 }
@@ -368,7 +368,7 @@ func TestWatchOnlyWhatIsAllowed(t *testing.T) {
 	n, _ := counts()
 	assert.Zero(t, n)
 
-	require.NoError(t, a.Allow(Access{Log: true, Debug: true}))
+	require.NoError(t, a.Allow(Access{Log: true, Debug: true}, false))
 	eventually(t, func() bool { return h.Servers()[0].Status.Allow.Debug })
 	f, stop, err = h.Watch(idA, Watch{What: WatchDebug, Flow: "f", User: "ada"})
 	require.NoError(t, err)
@@ -393,7 +393,7 @@ func TestWatchOnlyWhatIsAllowed(t *testing.T) {
 	require.NoError(t, err)
 	defer stop()
 	take(t, f)
-	require.NoError(t, a.Allow(Access{Debug: true}))
+	require.NoError(t, a.Allow(Access{Debug: true}, false))
 	eventually(t, func() bool { reason, ended := f.Ended(); return ended && reason == EndDenied })
 	eventually(t, func() bool { _, n := counts(); return n == 2 })
 
@@ -411,7 +411,7 @@ func TestWatchOnlyWhatIsAllowed(t *testing.T) {
 
 func TestTooManyWatches(t *testing.T) {
 	h, a := watchedServer(t, func(Watch) (*Feed, func()) { return NewFeed(), func() {} })
-	require.NoError(t, a.Allow(Access{Log: true}))
+	require.NoError(t, a.Allow(Access{Log: true}, false))
 	eventually(t, func() bool { return h.Servers()[0].Status.Allow.Log })
 	for range maxWatches {
 		_, stop, err := h.Watch(idA, Watch{What: WatchLog})
@@ -438,7 +438,7 @@ func TestFlood(t *testing.T) {
 		here.Add(json.RawMessage(`"` + strings.Repeat("x", maxEntry) + `"`))
 		return here, func() {}
 	})
-	require.NoError(t, a.Allow(Access{Log: true}))
+	require.NoError(t, a.Allow(Access{Log: true}, false))
 	eventually(t, func() bool { return h.Servers()[0].Status.Allow.Log })
 	since := h.Servers()[0].Since
 	f, stop, err := h.Watch(idA, Watch{What: WatchLog})
@@ -462,10 +462,10 @@ func TestAccessIsKept(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hub.json")
 	secrets := &memory{}
 	a := newAgent(t, path, secrets)
-	assert.ErrorIs(t, a.Allow(Access{Log: true}), ErrNotJoined)
+	assert.ErrorIs(t, a.Allow(Access{Log: true}, false), ErrNotJoined)
 	require.NoError(t, a.Join(t.Context(), server.URL, invite(t, h), ""))
 	assert.Zero(t, a.Link().Allow)
-	require.NoError(t, a.Allow(Access{Log: true}))
+	require.NoError(t, a.Allow(Access{Log: true}, false))
 	a.Close()
 	a = newAgent(t, path, secrets)
 	assert.Equal(t, Access{Log: true}, a.Link().Allow)
@@ -474,7 +474,7 @@ func TestAccessIsKept(t *testing.T) {
 		return a.Link().Connected && s.Online && s.Status != nil && s.Status.Allow.Log
 	})
 	// A new hub starts from nothing.
-	_, err := a.Leave()
+	_, err := a.Leave(false)
 	require.NoError(t, err)
 	eventually(t, func() bool { return len(h.Servers()) == 0 })
 	require.NoError(t, a.Join(t.Context(), server.URL, invite(t, h), ""))

@@ -591,10 +591,13 @@ func (e *FlowEngine) resend(flowID string, f *failedFlow, entry registry.QueueEn
 		return err
 	}
 	e.mu.RLock()
-	fr := e.active[flowID]
+	fr, passive := e.active[flowID], e.passive
 	e.mu.RUnlock()
 	if fr == nil {
 		return fmt.Errorf("%w: %s", ErrFlowNotDeployed, flowID)
+	}
+	if passive {
+		return ErrPassive
 	}
 	target := fr.nodes()[r.Node]
 	if target == nil || target.input == nil {
@@ -643,6 +646,9 @@ func (e *FlowEngine) ResendAllFailed(flowID string) (sent, left int, err error) 
 	if !e.IsDeployed(flowID) {
 		return 0, 0, fmt.Errorf("%w: %s", ErrFlowNotDeployed, flowID)
 	}
+	if e.Passive() {
+		return 0, 0, ErrPassive
+	}
 	if err := f.queue.Sync(); err != nil {
 		return 0, 0, err
 	}
@@ -673,7 +679,7 @@ func (e *FlowEngine) ResendAllFailed(flowID string) (sent, left int, err error) 
 			case errors.Is(err, ErrFailedUnderWay):
 			default:
 				left++
-				full = errors.Is(err, registry.ErrFlowFull) || errors.Is(err, ErrFlowNotDeployed)
+				full = errors.Is(err, registry.ErrFlowFull) || errors.Is(err, ErrFlowNotDeployed) || errors.Is(err, ErrPassive)
 			}
 		}
 	}

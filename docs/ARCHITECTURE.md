@@ -347,6 +347,16 @@ are not started (`interruptedFlows`, before `LoadAllFlows`) and then put back,
 so a flow that brings the server down does so once. What was before are
 kept deploys (`internal/deploys`), and going back is a rollback like that of a user.
 
+In a standby group the hub also decides whether a server runs its flows. `Standbys`
+(`standby.go`) gives a lease to one member; `duty` (`duty.go`) asks for it, and
+stops the flows when it ran out. It has its own goroutines: one watches the
+time, one writes, and one switches the engine, because a deploy can hold the engine's
+lock and a broken line can block a write. Answers are handled where they are read.
+`FlowEngine.Fence` therefore needs no lock: it cancels the context all flows
+run in. `SetPassive` (`internal/engine/passive.go`) then waits for the nodes and
+puts runtimes that are ready but not started in their place, so everything else
+works on a reserve as it does elsewhere.
+
 ## Frontend Architecture (Web UI)
 
 The editor in `web/` is a React 18 + TypeScript app built with Vite. Its

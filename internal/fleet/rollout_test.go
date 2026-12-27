@@ -92,7 +92,7 @@ func newPlant(t *testing.T, dir string, n int) *plant {
 		t.Cleanup(a.Close)
 		require.NoError(t, a.Join(t.Context(), server.URL, invite(t, p.hub), ""))
 		eventually(t, func() bool { return p.server(id).Status != nil })
-		require.NoError(t, a.Allow(Access{Rollout: true}))
+		require.NoError(t, a.Allow(Access{Rollout: true}, false))
 		eventually(t, func() bool { return p.server(id).Status.Allow.Rollout })
 		p.ids, p.machines, p.agents = append(p.ids, id), append(p.machines, m), append(p.agents, a)
 	}
@@ -211,7 +211,7 @@ func TestRolloutNeedsAnApproval(t *testing.T) {
 
 func TestRolloutOnlyWhereItIsAllowed(t *testing.T) {
 	p := newPlant(t, "", 1)
-	require.NoError(t, p.agents[0].Allow(Access{Log: true}))
+	require.NoError(t, p.agents[0].Allow(Access{Log: true}, false))
 	eventually(t, func() bool { return !p.server(p.ids[0]).Status.Allow.Rollout })
 	r, err := p.Create(RolloutPlan{}, []byte("1"), p.ids)
 	require.NoError(t, err)

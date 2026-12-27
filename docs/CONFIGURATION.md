@@ -301,8 +301,32 @@ tenth of them, then all.
   values in the context stay as they are.
 - With `-fleet-approval` a second administrator has to approve every rollout.
 
+**Standby groups** are for flows that must not stop for long: two to five servers have the
+same flows, one runs them, and if it fails another takes over, by default after
+45 s at most.
+
+1. On each server: *Fleet…*, *Hub of this server*, *Decide whether the flows run here or on
+   another server*.
+2. On the hub: *Fleet…*, *Standby*, *New standby group*. On all but the active server the
+   flows stop at once.
+3. Bring the flows to all of them with a rollout. The hub warns if the servers do not run the
+   same. Test a rollout on the active server: on a reserve no flow can go wrong.
+
+- **The group needs the hub.** If the active server hears nothing from it for the chosen
+  time (30 s), it stops its flows, since another one may take over. So run the hub on a
+  computer of its own that is always on, and choose a longer time if it is restarted often:
+  the takeover then takes longer too.
+- If the hub is gone for good: on **one** server *Fleet…*, *Hub of this server*, *Run the
+  flows here anyway*. Make sure that no other one runs them.
+- Values in the context, queues and data points are not shared. A flow that has
+  to know them after a takeover needs a database or broker for it.
+- Both servers need their own passwords, or secrets from files. Give MQTT brokers no fixed
+  client ID that both use, if the broker keeps sessions for it.
+- For HTTP endpoints put a load balancer in front that asks `/api/active`, or a virtual address.
+- It is no safety function: what protects people belongs in the controller of the machine.
+
 The servers connect to the hub, so only the hub has to be reachable. If it is
-away, flows run on. A `fleet status` node in a flow of the hub tells when a server is away, has
+away, flows run on, except in a standby group. A `fleet status` node in a flow of the hub tells when a server is away, has
 a fault or an old version; connect it to `notify` or `escalate`. To watch the fleet from
 outside, alert on `gored_fleet_server_online` in the hub's `/metrics`. A self-signed
 certificate is replaced 30 days before it ends; the servers then need the new one
@@ -447,13 +471,14 @@ the API of their own server, need the entries above.
 ## Other sites and probes
 
 Cross-site browser requests are refused unless their origin is allowed.
-`GET /api/health`, `GET /api/ready` and `GET /api/version` never need the token.
+`GET /api/health`, `GET /api/ready`, `GET /api/active` and `GET /api/version` never need the token.
 The REST and WebSocket API is documented in [`PROTOCOL.md`](PROTOCOL.md).
 
 | Probe | Answers 200 while | For |
 |---|---|---|
 | `/api/health` | the process runs | restarting it (liveness) |
 | `/api/ready` | every flow that should run does, and no `health` node reports a fault that counts | taking it out of service, telling somebody (readiness) |
+| `/api/active` | flows run here, so not on the reserve of a standby group | sending requests to the right server |
 
 Do not restart on `/api/ready`: a meter that is switched off does not get
 better by it.
