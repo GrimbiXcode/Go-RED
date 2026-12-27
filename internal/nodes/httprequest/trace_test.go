@@ -63,6 +63,11 @@ func TestTrace_AcrossRequests(t *testing.T) {
 		"out": {Type: "http response", Config: map[string]any{}},
 	}, [3]string{"in", "output", "ask"}, [3]string{"ask", "output", "out"})
 
+	require.Eventually(t, func() bool {
+		mounted, err := httpserver.Endpoints(nil)
+		return err == nil && len(mounted) == 2
+	}, 5*time.Second, time.Millisecond, "the nodes register their endpoints after the deploy")
+
 	req, err := http.NewRequest(http.MethodGet, base+"/outer", nil)
 	require.NoError(t, err)
 	req.Header.Set("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
@@ -85,7 +90,9 @@ func TestTrace_AcrossRequests(t *testing.T) {
 	assert.Equal(t, "503", ask.Get("http.response.status_code"))
 	assert.Equal(t, "127.0.0.1", ask.Get("server.address"))
 	assert.Equal(t, 2, inner.Status.Code)
-	assert.GreaterOrEqual(t, outer.End, inner.End)
+	// A request ends in the trace after its answer is sent, so either of the two
+	// can end first. But the outer one waits for the work of the inner one.
+	assert.GreaterOrEqual(t, outer.End, work.Start)
 	for _, span := range got {
 		for _, a := range span.Attributes {
 			for _, v := range a.Value {
