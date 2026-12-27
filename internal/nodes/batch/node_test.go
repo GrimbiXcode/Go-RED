@@ -3,6 +3,7 @@ package batch
 import (
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
@@ -124,4 +125,48 @@ func TestNode_Receive_ConcurrentAccessIsSafe(t *testing.T) {
 	n.mu.Lock()
 	assert.Len(t, n.buffer, 50)
 	n.mu.Unlock()
+}
+
+func TestOverlap(t *testing.T) {
+	n := &Node{}
+	require.NoError(t, n.SetConfig(map[string]any{"count": 3.0, "overlap": 2.0}))
+	var got []any
+	for i := range 5 {
+		out, err := nodetest.Single(t, nil, n, registry.Msg{"payload": map[string]any{"i": i}})
+		require.NoError(t, err)
+		if out == nil {
+			continue
+		}
+		var batch []int
+		for _, p := range out["payload"].([]any) {
+			batch = append(batch, p.(map[string]any)["i"].(int))
+			p.(map[string]any)["i"] = -1 // the flow changes what it got
+		}
+		got = append(got, batch)
+	}
+	assert.Equal(t, []any{[]int{0, 1, 2}, []int{1, 2, 3}, []int{2, 3, 4}}, got)
+	assert.ErrorContains(t, n.SetConfig(map[string]any{"count": 3.0, "overlap": 3.0}), "cannot begin with 3")
+	assert.Error(t, n.SetConfig(map[string]any{"mode": "interval", "windowMs": -1.0}))
+	assert.NoError(t, n.SetConfig(map[string]any{"mode": "interval", "count": 1.0, "overlap": 5.0}))
+}
+
+func TestWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := &Node{}
+		require.NoError(t, n.SetConfig(map[string]any{"mode": "interval", "intervalMs": 1000.0, "windowMs": 3000.0}))
+		rec := &nodetest.Recorder{}
+		stop := nodetest.Start(t, n, nil, rec)
+		time.Sleep(500 * time.Millisecond)
+		for i := range 3 {
+			require.NoError(t, n.Receive(t.Context(), registry.Msg{"payload": i}, rec))
+			time.Sleep(time.Second)
+		}
+		time.Sleep(5 * time.Second)
+		var got []any
+		for _, m := range rec.All() {
+			got = append(got, m.Msg["payload"])
+		}
+		assert.Equal(t, []any{[]any{0}, []any{0, 1}, []any{0, 1, 2}, []any{1, 2}, []any{2}}, got)
+		stop()
+	})
 }

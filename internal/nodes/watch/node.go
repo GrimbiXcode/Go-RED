@@ -7,13 +7,12 @@
 // reports fsnotify's own Op string ("create"/"write"/"remove"/"rename"/
 // "chmod", lowercased) instead of node-watch's coarser "update"/"remove".
 //
-// Recursive watching is a one-time directory walk at Start: every
-// subdirectory that exists when the node starts is watched, but a
-// subdirectory created later is not automatically picked up (fsnotify has
-// no native recursive mode, unlike node-watch - adding one would mean
-// watching fsnotify's own Create events for new directories and calling
-// Add on them, which is deferred as a documented scope cut; see
-// docs/NODE_PALETTE_PLAN.md). Device/socket/FIFO file-type detection
+// fsnotify has no recursive mode: with Recursive the node watches every
+// subfolder on its own and adds and drops them as they come and go. What
+// is in a new folder already is reported, too, since it was made before
+// anybody could watch. Links to folders are not followed.
+//
+// Device/socket/FIFO file-type detection
 // (Node-RED reports "blockdevice"/"characterdevice"/"socket"/"fifo") is
 // also not implemented, since os.FileInfo exposes no portable way to tell
 // them apart from a regular file; this node only distinguishes "file" and
@@ -22,10 +21,13 @@ package watch
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
@@ -38,13 +40,11 @@ type Node struct {
 	// Files is the list of file/directory paths to watch.
 	Files []string
 	// Recursive watches every subdirectory found under a directory in
-	// Files at Start time (see package doc for the scope cut on
-	// directories created afterward).
+	// Files, also those that are made later.
 	Recursive bool
 }
 
-// Start watches Files (and, if Recursive, their subdirectories as they
-// exist at call time) until ctx is cancelled, sending one message per
+// Start watches Files (and, if Recursive, their subdirectories) until ctx is cancelled, sending one message per
 // filesystem event on port 0. Watcher errors are reported through the
 // runtime (node.error) without stopping the node.
 func (n *Node) Start(ctx context.Context, out registry.Output) error {
@@ -69,6 +69,7 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 	}
 
 	rt, _ := base.Runtime(ctx)
+	known := reported{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -77,7 +78,26 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 			if !ok {
 				return nil
 			}
+			if known.seen(event) {
+				continue
+			}
 			_ = registry.SendWait(ctx, out, 0, eventMessage(event, topic))
+			if !n.Recursive {
+				continue
+			}
+			if event.Has(fsnotify.Rename) || event.Has(fsnotify.Remove) {
+				dropWatch(watcher, event.Name)
+			}
+			if event.Has(fsnotify.Create) {
+				found, err := addFolder(watcher, event.Name)
+				if err != nil {
+					rt.Error(fmt.Errorf("watch: %s: %w", event.Name, err), nil)
+				}
+				for _, e := range found {
+					known.add(e.Name)
+					_ = registry.SendWait(ctx, out, 0, eventMessage(e, topic))
+				}
+			}
 		case err, ok := <-watcher.Errors:
 			if !ok {
 				return nil
@@ -95,15 +115,78 @@ func addWatch(watcher *fsnotify.Watcher, path string, recursive bool) error {
 	if !info.IsDir() || !recursive {
 		return watcher.Add(path)
 	}
-	return filepath.Walk(path, func(p string, fi os.FileInfo, err error) error {
+	return filepath.WalkDir(path, func(p string, e fs.DirEntry, err error) error {
+		if err == nil && e.IsDir() {
+			err = watcher.Add(p)
+		}
+		if p != path && errors.Is(err, fs.ErrNotExist) {
+			return nil // gone meanwhile
+		}
+		return err
+	})
+}
+
+// addFolder watches a new folder and those in it, and returns what is in
+// them as if it had just been made. Anything else it leaves alone.
+func addFolder(watcher *fsnotify.Watcher, path string) (found []fsnotify.Event, err error) {
+	if info, err := os.Lstat(path); err != nil || !info.IsDir() {
+		return nil, nil // a file, or gone already
+	}
+	err = filepath.WalkDir(path, func(p string, e fs.DirEntry, err error) error {
+		if err == nil && e.IsDir() {
+			err = watcher.Add(p) // before looking into it, so nothing is missed
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
-		if fi.IsDir() {
-			return watcher.Add(p)
+		if p == path {
+			return nil
+		}
+		found = append(found, fsnotify.Event{Name: p, Op: fsnotify.Create})
+		if info, err := e.Info(); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+			found = append(found, fsnotify.Event{Name: p, Op: fsnotify.Write})
 		}
 		return nil
 	})
+	return found, err
+}
+
+// dropWatch stops watching a folder that is gone or has another name now,
+// and those in it. Under its new name it is a new folder.
+func dropWatch(watcher *fsnotify.Watcher, path string) {
+	for _, p := range watcher.WatchList() {
+		if p == path || strings.HasPrefix(p, path+string(filepath.Separator)) {
+			_ = watcher.Remove(p)
+		}
+	}
+}
+
+// reported holds what addFolder found, whose creation can be reported by
+// the system as well.
+type reported map[string]time.Time
+
+const reportedFor = 5 * time.Second
+
+func (r reported) add(path string) {
+	now := time.Now()
+	for p, at := range r {
+		if now.Sub(at) > reportedFor {
+			delete(r, p)
+		}
+	}
+	r[path] = now
+}
+
+func (r reported) seen(event fsnotify.Event) bool {
+	at, ok := r[event.Name]
+	if !ok || event.Op != fsnotify.Create {
+		return false
+	}
+	delete(r, event.Name)
+	return time.Since(at) <= reportedFor
 }
 
 func eventMessage(event fsnotify.Event, topic string) registry.Msg {
@@ -184,17 +267,16 @@ func init() {
 					Widget:      "text",
 				},
 				"recursive": {
-					Type:        "boolean",
-					Default:     false,
-					Label:       "Include subdirectories",
-					Order:       2,
-					Widget:      "boolean",
-					Description: "Folders created later are not watched",
+					Type:    "boolean",
+					Default: false,
+					Label:   "Include subdirectories",
+					Order:   2,
+					Widget:  "boolean",
 				},
 			},
 			Required: []string{"files"},
 		},
-		Help: "**Watches files or directories** and emits a message for every change, with `msg.payload` set to the changed path and `msg.event` to the kind of change.\n\nA new file is reported twice: with the event `create`, when it is still empty, and with `write`. To read it, wait for `write`; a large file can come in several of them.\n\nSeveral paths are separated by commas. Subfolders that are created later are not watched.\n\n" + base.FilesHelp,
+		Help: "**Watches files or directories** and emits a message for every change, with `msg.payload` set to the changed path and `msg.event` to the kind of change.\n\nA new file is reported twice: with the event `create`, when it is still empty, and with `write`. To read it, wait for `write`; a large file can come in several of them.\n\nSeveral paths are separated by commas. With subdirectories, folders that are created later are watched, too, and what is in them already is reported. Links to folders are not followed.\n\n" + base.FilesHelp,
 		Icon: "eye",
 		Tags: []string{"storage", "watch", "file", "inotify"},
 	})

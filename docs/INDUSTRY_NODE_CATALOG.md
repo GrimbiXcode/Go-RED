@@ -289,8 +289,8 @@ schon genannt:
 | `trigger` ✔ | Zurücksetzen, Verlängern, Wiederholen, getrennt je Topic. Offen: Verzögerung aus der Nachricht, zweiter Ausgang | P1 |
 | `rbe` ✔ | Prozentuale Schwelle, `narrowband`, Vergleich mit dem letzten Wert, Zurücksetzen | P1 |
 | `catch` ✔ | Nur unbehandelte Fehler | P1 |
-| `batch` | Überlappende Fenster | P2 |
-| `watch` | Neue Unterordner automatisch mitnehmen | P2 |
+| `batch` ✔ | Überlappende Fenster | P2 |
+| `watch` ✔ | Neue Unterordner automatisch mitnehmen | P2 |
 
 ## 7. Umsetzung in Etappen
 
