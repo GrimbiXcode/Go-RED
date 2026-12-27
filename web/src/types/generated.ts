@@ -760,6 +760,11 @@ export interface FleetFault {
   since: string;
 }
 
+export interface HubAccess {
+  log: boolean;
+  debug: boolean;
+}
+
 export interface FleetStatus {
   variant: string;
   os: string;
@@ -771,6 +776,7 @@ export interface FleetStatus {
   queued: number;
   failed: number;
   certificateEnds?: string;
+  allow: HubAccess;
 }
 
 export interface FleetServer {
@@ -804,6 +810,7 @@ export interface HubLink {
   connected: boolean;
   since?: string;
   problem?: string;
+  allow: HubAccess;
 }
 
 export interface HubRequest {
@@ -814,6 +821,34 @@ export interface HubRequest {
 
 export interface HubLeft {
   told: boolean;
+}
+
+export interface LogEntry {
+  id: number;
+  time: string;
+  level: string;
+  text: string;
+  attributes?: string;
+}
+
+export interface DebugMessage {
+  id: string;
+  flowId: string;
+  nodeId: string;
+  nodeName?: string;
+  nodeType?: string;
+  level: string;
+  topic?: string;
+  payload: any;
+  timestamp: string;
+}
+
+export interface FleetWatchMessage {
+  type: string;
+  log?: LogEntry[];
+  debug?: DebugMessage[];
+  missed?: number;
+  reason?: string;
 }
 
 export interface DeviceRequest {
@@ -915,18 +950,6 @@ export interface NodeStatusEvent {
   flowId: string;
   nodeId: string;
   status: NodeStatus;
-}
-
-export interface DebugMessage {
-  id: string;
-  flowId: string;
-  nodeId: string;
-  nodeName?: string;
-  nodeType?: string;
-  level: string;
-  topic?: string;
-  payload: any;
-  timestamp: string;
 }
 
 export interface BufferView {

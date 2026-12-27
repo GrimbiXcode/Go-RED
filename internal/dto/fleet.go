@@ -42,6 +42,8 @@ type FleetStatus struct {
 	Queued          int    `json:"queued"`
 	Failed          int    `json:"failed"`
 	CertificateEnds string `json:"certificateEnds,omitempty"`
+	// Allow is what an administrator of the hub may look at there.
+	Allow HubAccess `json:"allow"`
 }
 
 // FleetFlow is a flow of a server; Status is running, draft or error.
@@ -77,6 +79,46 @@ type HubLink struct {
 	Since string `json:"since,omitempty"`
 	// Problem is unreachable, untrusted, nohub, rejected or replaced.
 	Problem string `json:"problem,omitempty"`
+	// Allow is what the hub may look at.
+	Allow HubAccess `json:"allow"`
+}
+
+// HubAccess is what a hub may look at beside the state of a server
+// (PUT /api/hub/access). Nothing at first.
+type HubAccess struct {
+	Log bool `json:"log"`
+	// Debug is the output of debug nodes and the errors of flows, which can
+	// have parts of messages.
+	Debug bool `json:"debug"`
+}
+
+// Types of a FleetWatchMessage.
+const (
+	WatchEntries = "entries"
+	WatchAlive   = "alive" // at least every 10 s
+	WatchEnd     = "end"   // the last one, with Reason
+)
+
+// FleetWatchMessage is what GET /api/fleet/servers/{id}/watch sends. The
+// entries of the time before come first.
+type FleetWatchMessage struct {
+	Type  string         `json:"type"`
+	Log   []LogEntry     `json:"log,omitempty"`
+	Debug []DebugMessage `json:"debug,omitempty"`
+	// Missed entries came too fast and are lost.
+	Missed int `json:"missed,omitempty"`
+	// Reason is denied, busy, gone (no such flow) or offline.
+	Reason string `json:"reason,omitempty"`
+}
+
+// LogEntry is a line of the log of a server.
+type LogEntry struct {
+	ID    uint64 `json:"id"`
+	Time  string `json:"time"`
+	Level string `json:"level"` // DEBUG, INFO, WARN or ERROR
+	Text  string `json:"text"`
+	// Attributes are written as key=value.
+	Attributes string `json:"attributes,omitempty"`
 }
 
 // HubRequest makes another server the hub of this one (PUT /api/hub). CA are

@@ -92,7 +92,7 @@ func wireServer(s fleet.Server) dto.FleetServer {
 	}
 	if st := s.Status; st != nil {
 		out.Status = &dto.FleetStatus{Variant: st.Variant, OS: st.OS, Arch: st.Arch, Started: wireTime(st.Started), Ready: st.Ready, Queued: st.Queued, Failed: st.Failed,
-			CertificateEnds: wireTime(st.CertificateEnds), Flows: make([]dto.FleetFlow, len(st.Flows)), Faults: make([]dto.FleetFault, len(st.Faults))}
+			CertificateEnds: wireTime(st.CertificateEnds), Allow: dto.HubAccess(st.Allow), Flows: make([]dto.FleetFlow, len(st.Flows)), Faults: make([]dto.FleetFault, len(st.Faults))}
 		for i, f := range st.Flows {
 			out.Status.Flows[i] = dto.FleetFlow(f)
 		}
@@ -228,7 +228,7 @@ func (s *server) hasAgent(w http.ResponseWriter) bool {
 
 func (s *server) writeHub(w http.ResponseWriter) {
 	l := s.agent.Link()
-	writeJSON(w, http.StatusOK, dto.HubLink{URL: l.URL, CA: l.CA, Joined: wireTime(l.Joined), Connected: l.Connected, Since: wireTime(l.Since), Problem: string(l.Problem)})
+	writeJSON(w, http.StatusOK, dto.HubLink{URL: l.URL, CA: l.CA, Joined: wireTime(l.Joined), Connected: l.Connected, Since: wireTime(l.Since), Problem: string(l.Problem), Allow: dto.HubAccess(l.Allow)})
 }
 
 func (s *server) handleGetHub(w http.ResponseWriter, _ *http.Request) {
@@ -251,6 +251,25 @@ func (s *server) handlePutHub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	noteOf(r).detail("hub", s.agent.Link().URL)
+	s.writeHub(w)
+}
+
+// handleHubAccess decides what the hub may look at.
+func (s *server) handleHubAccess(w http.ResponseWriter, r *http.Request) {
+	if !s.hasAgent(w) {
+		return
+	}
+	var body dto.HubAccess
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if err := s.agent.Allow(fleet.Access(body)); err != nil {
+		writeFleetError(w, err)
+		return
+	}
+	noteOf(r).detail("log", body.Log)
+	noteOf(r).detail("debug", body.Debug)
 	s.writeHub(w)
 }
 
@@ -280,8 +299,8 @@ func openHub(dir string, log *audit.Log) *fleet.Hub {
 }
 
 // openAgent likewise for the connection to a hub.
-func openAgent(dir string, credentials *state.CredentialStore, status func() fleet.Status) *fleet.Agent {
-	agent, err := fleet.OpenAgent(filepath.Join(dir, hubFile), hubSecret{credentials}, status)
+func openAgent(dir string, credentials *state.CredentialStore, status func() fleet.Status, source fleet.Source) *fleet.Agent {
+	agent, err := fleet.OpenAgent(filepath.Join(dir, hubFile), hubSecret{credentials}, status, source)
 	if err != nil {
 		slog.Error("this server cannot connect to its hub", "err", err)
 		return nil

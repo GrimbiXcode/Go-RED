@@ -99,6 +99,8 @@ type hubFile struct {
 	// CA are certificates to trust beside those of the system.
 	CA     string    `json:"ca,omitempty"`
 	Joined time.Time `json:"joined"`
+	// Allow is what the hub may look at. An older file has nothing.
+	Allow Access `json:"allow"`
 }
 
 // Link is how the connection to the hub is.
@@ -106,6 +108,7 @@ type Link struct {
 	URL       string // empty: no hub
 	CA        string
 	Joined    time.Time
+	Allow     Access
 	Connected bool
 	Since     time.Time // of the connection, or of the problem
 	Problem   Problem
@@ -116,6 +119,10 @@ type Agent struct {
 	path    string
 	secrets Secrets
 	status  func() Status
+	source  Source
+	// allowed gets a value when Allow changed.
+	allowed chan struct{}
+	writing sync.Mutex
 
 	mu sync.Mutex // guards what follows
 	// joining is held while this server joins or leaves.
@@ -130,9 +137,10 @@ type Agent struct {
 }
 
 // OpenAgent loads the settings at path (empty: in memory only) and connects
-// if there is a hub. status says how this server is.
-func OpenAgent(path string, secrets Secrets, status func() Status) (*Agent, error) {
-	a := &Agent{path: path, secrets: secrets, status: status}
+// if there is a hub. status says how this server is, source begins what the
+// hub may watch.
+func OpenAgent(path string, secrets Secrets, status func() Status, source Source) (*Agent, error) {
+	a := &Agent{path: path, secrets: secrets, status: status, source: source, allowed: make(chan struct{}, 1)}
 	var err error
 	a.file, err = readFile(path, "this server has to join its hub again", hubSchema, func(f hubFile) int { return f.SchemaVersion })
 	if err != nil {
@@ -270,6 +278,30 @@ func (a *Agent) write(file hubFile) error {
 	return state.WriteFileAtomic(a.path, data, 0o600)
 }
 
+// Allow decides what the hub may look at. What it watches and may not any
+// more ends at once.
+func (a *Agent) Allow(access Access) error {
+	a.joining.Lock()
+	defer a.joining.Unlock()
+	if a.Link().URL == "" {
+		return ErrNotJoined
+	}
+	file := a.file
+	file.Allow = access
+	if err := a.write(file); err != nil {
+		return err
+	}
+	a.file = file
+	a.mu.Lock()
+	a.link.Allow = access
+	a.mu.Unlock()
+	select {
+	case a.allowed <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
 // Leave ends the connection to the hub for good. told is false if the hub
 // could not be told and still lists this server.
 func (a *Agent) Leave() (told bool, err error) {
@@ -314,8 +346,8 @@ func (a *Agent) Close() {
 // send writes a message. All of them come from the goroutine of run, but for
 // the one of Leave.
 func (a *Agent) send(ws *websocket.Conn, m message) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.writing.Lock()
+	defer a.writing.Unlock()
 	_ = ws.SetWriteDeadline(time.Now().Add(writeTimeout))
 	return ws.WriteJSON(m)
 }
@@ -325,7 +357,7 @@ func (a *Agent) start() {
 	done := make(chan struct{})
 	a.mu.Lock()
 	a.stop, a.done = stop, done
-	a.link = Link{URL: a.file.URL, CA: a.file.CA, Joined: a.file.Joined, Since: time.Now()}
+	a.link = Link{URL: a.file.URL, CA: a.file.CA, Joined: a.file.Joined, Allow: a.file.Allow, Since: time.Now()}
 	file := a.file
 	a.mu.Unlock()
 	go func() {
@@ -399,9 +431,10 @@ func (a *Agent) connect(ctx context.Context, file hubFile) (connected bool, prob
 	a.mu.Unlock()
 	slog.Info("connected to the hub", "hub", file.URL)
 
-	ended := make(chan error, 1)
+	ended, requests, left := make(chan error, 1), make(chan message), make(chan struct{})
+	defer close(left)
 	go func() {
-		ws.SetReadLimit(maxMessage)
+		ws.SetReadLimit(maxRequest)
 		alive := func() { _ = ws.SetReadDeadline(time.Now().Add(silence)) }
 		alive()
 		ws.SetPingHandler(func(data string) error {
@@ -414,32 +447,58 @@ func (a *Agent) connect(ctx context.Context, file hubFile) (connected bool, prob
 			return err
 		})
 		for {
-			// There are no messages for a server yet.
-			if _, _, err := ws.NextReader(); err != nil {
+			var m message
+			if err := ws.ReadJSON(&m); err != nil {
 				ended <- err
+				return
+			}
+			select {
+			case requests <- m:
+			case <-left:
 				return
 			}
 		}
 	}()
 
-	ticker := time.NewTicker(reportInterval)
-	defer ticker.Stop()
 	var last []byte
-	for {
+	report := func() error {
 		here, status := instance.Current(), a.status()
+		status.Allow = a.Link().Allow
 		status.Flows, status.Faults = status.Flows[:min(len(status.Flows), maxFlows)], status.Faults[:min(len(status.Faults), maxFaults)]
 		m := message{Type: typeReport, Protocol: protocol, Instance: &here, Status: &status}
 		// Only news: the pings show that this server is there.
-		if now, err := json.Marshal(m); err != nil {
-			return true, Unreachable, err
-		} else if !bytes.Equal(now, last) {
-			if err := a.send(ws, m); err != nil {
-				return true, ending(ended, err), err
-			}
-			last = now
+		now, err := json.Marshal(m)
+		if err != nil || bytes.Equal(now, last) {
+			return err
+		}
+		last = now
+		return a.send(ws, m)
+	}
+	views := &views{agent: a, send: func(m message) error { return a.send(ws, m) }, open: map[string]*view{}}
+	defer views.close()
+	reports, parts := time.NewTicker(reportInterval), time.NewTicker(feedInterval)
+	defer reports.Stop()
+	defer parts.Stop()
+	err = report()
+	for {
+		if err != nil {
+			return true, ending(ended, err), err
+		}
+		var part <-chan time.Time
+		if len(views.open) > 0 {
+			part = parts.C
 		}
 		select {
-		case <-ticker.C:
+		case <-reports.C:
+			err = report()
+		case <-a.allowed:
+			if err = views.recheck(); err == nil {
+				err = report()
+			}
+		case m := <-requests:
+			err = views.request(m)
+		case <-part:
+			err = views.sendParts()
 		case err := <-ended:
 			return true, closedBy(err), err
 		case <-ctx.Done():

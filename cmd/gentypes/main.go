@@ -250,6 +250,7 @@ func main() {
 	g.ensureStruct(reflect.TypeOf(dto.HubLink{}))
 	g.ensureStruct(reflect.TypeOf(dto.HubRequest{}))
 	g.ensureStruct(reflect.TypeOf(dto.HubLeft{}))
+	g.ensureStruct(reflect.TypeOf(dto.FleetWatchMessage{}))
 	g.ensureStruct(reflect.TypeOf(dto.DeviceRequest{}))
 	g.ensureStruct(reflect.TypeOf(dto.PairingStart{}))
 	g.ensureStruct(reflect.TypeOf(dto.AuditPage{}))

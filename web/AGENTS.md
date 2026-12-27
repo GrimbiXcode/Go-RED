@@ -45,7 +45,7 @@ src/
   styles/                tailwind.css (tokens), reactflow-overrides.css
   test/                  Vitest tests and setup.ts
   types/                 generated.ts (from Go) plus hand-written UI types
-  utils/                 api.ts (REST client), errors.ts, id.ts, markdown.ts, nodeCategories.ts
+  utils/                 api.ts (REST client), fleetWatch.ts (socket for the log and debug output of a server in the fleet), errors.ts, id.ts, markdown.ts, nodeCategories.ts
 e2e/                     Playwright suites (editor.spec.ts, subflows.spec.ts, auth.spec.ts, oidc.spec.ts with the provider oidcProvider.ts, setup.spec.ts, users.spec.ts and fleet.spec.ts (start their own servers), dashboard.spec.ts, messages.spec.ts, project.spec.ts; fixtures/)
 ```
 

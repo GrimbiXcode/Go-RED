@@ -12,6 +12,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -103,6 +104,17 @@ type link struct {
 	ws    *websocket.Conn
 	since time.Time
 	seen  time.Time // under Hub.mu
+
+	watches map[string]*Feed // under Hub.mu
+	watched int
+	writing sync.Mutex
+}
+
+func (l *link) send(m message) error {
+	l.writing.Lock()
+	defer l.writing.Unlock()
+	_ = l.ws.SetWriteDeadline(time.Now().Add(writeTimeout))
+	return l.ws.WriteJSON(m)
 }
 
 func (l *link) close(code int, text string) {
@@ -352,12 +364,13 @@ func (h *Hub) Connect(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return // answered
 	}
-	l := &link{ws: ws}
+	l := &link{ws: ws, watches: map[string]*Feed{}}
 	if !h.attach(id, secretHash, l) {
 		l.close(websocket.CloseServiceRestart, "")
 		return
 	}
 	h.serve(id, l)
+	h.endWatches(l)
 }
 
 func (h *Hub) attach(id, secretHash string, l *link) bool {
@@ -422,11 +435,83 @@ func (h *Hub) serve(id string, l *link) {
 		switch m.Type {
 		case typeReport:
 			h.report(id, l, m)
+		case typeFeed, typeEnd:
+			h.feed(l, m)
 		case typeLeave:
 			h.left(id, l)
 			return
 		}
 	}
+}
+
+// Watch looks at the log or debug output of a server. The feed ends when
+// the server says so or its connection ends; stop has to be called anyway.
+func (h *Hub) Watch(id string, w Watch) (feed *Feed, stop func(), err error) {
+	h.mu.Lock()
+	l, status := h.links[id], h.statuses[id]
+	switch {
+	case !slices.ContainsFunc(h.file.Servers, func(m member) bool { return m.ID == id }):
+		err = ErrNoServer
+	case l == nil || status == nil:
+		err = ErrOffline
+	case !status.Allow.Allows(w.What):
+		err = ErrDenied // the server checks it as well
+	}
+	if err != nil {
+		h.mu.Unlock()
+		return nil, nil, err
+	}
+	if user := []rune(w.User); len(user) > maxUser {
+		w.User = string(user[:maxUser])
+	}
+	feed = NewFeed()
+	l.watched++
+	number := strconv.Itoa(l.watched)
+	l.watches[number] = feed
+	h.mu.Unlock()
+	stop = func() {
+		h.mu.Lock()
+		_, open := l.watches[number]
+		delete(l.watches, number)
+		h.mu.Unlock()
+		if open {
+			_ = l.send(message{Type: typeUnwatch, ID: number})
+		}
+	}
+	if l.send(message{Type: typeWatch, ID: number, Watch: &w}) != nil {
+		stop()
+		return nil, nil, ErrOffline
+	}
+	return feed, stop, nil
+}
+
+// feed passes on what a server sent for a watch.
+func (h *Hub) feed(l *link, m message) {
+	h.mu.Lock()
+	feed := l.watches[m.ID]
+	if m.Type == typeEnd {
+		delete(l.watches, m.ID)
+	}
+	h.mu.Unlock()
+	if feed == nil {
+		return // stopped in the meantime
+	}
+	for _, e := range m.Entries {
+		feed.Add(e)
+	}
+	feed.miss(m.Missed)
+	if m.Type == typeEnd {
+		feed.end(m.Reason)
+	}
+}
+
+func (h *Hub) endWatches(l *link) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, feed := range l.watches {
+		feed.end(EndOffline)
+	}
+	clear(l.watches)
 }
 
 func (h *Hub) report(id string, l *link, m message) {

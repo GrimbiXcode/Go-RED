@@ -272,6 +272,12 @@ cannot change anything on them.
 A self-signed certificate only fits the computer's own name and the addresses it had when
 the certificate was made; in Docker those are the container's.
 
+To look for the cause of a fault from the hub, the server has to allow it: *Fleet…*,
+*Hub of this server*, *The log of this server* and *The debug output of the flows*. Both are
+off at first. Administrators of the hub then find *Show log* and *Show debug
+output* in the details of the server. Debug output has parts of messages, and the
+log can have some in its errors. Both audit logs say who looked.
+
 The servers connect to the hub, so only the hub has to be reachable. If it is
 away, flows run on. To watch the fleet from outside, alert on
 `gored_fleet_server_online` in the hub's `/metrics`. A self-signed

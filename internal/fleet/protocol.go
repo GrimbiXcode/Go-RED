@@ -1,7 +1,7 @@
 // Package fleet lets one server (the hub) see how others are. The others
 // connect to it, so that nothing has to be opened where they stand, and they
-// run on without it. For now the hub only listens: it cannot make a server
-// do anything.
+// run on without it. The hub only looks: it cannot change anything on a server,
+// and it sees the log and debug output only where the server allows it.
 package fleet
 
 import (
@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/instance"
@@ -28,6 +29,12 @@ const protocol = 1
 const (
 	typeReport = "report"
 	typeLeave  = "leave"
+	// The hub sends watch and unwatch; the server answers with parts of the
+	// feed and says when it ends.
+	typeWatch   = "watch"
+	typeUnwatch = "unwatch"
+	typeFeed    = "feed"
+	typeEnd     = "end"
 
 	// closeReplaced tells a server that another connection has its secret.
 	closeReplaced = 4001
@@ -35,6 +42,7 @@ const (
 	closeRemoved = 4002
 
 	maxMessage   = 1 << 20
+	maxRequest   = 64 << 10 // from the hub
 	writeTimeout = 10 * time.Second
 	// A connection without a sign of life for silence is dead. The hub asks
 	// for one every pingInterval.
@@ -46,12 +54,19 @@ const (
 	maxFaults = 100
 )
 
-// message is what a server sends.
+// message is what a server and its hub send.
 type message struct {
 	Type     string             `json:"type"`
 	Protocol int                `json:"protocol,omitempty"`
 	Instance *instance.Identity `json:"instance,omitempty"`
 	Status   *Status            `json:"status,omitempty"`
+
+	// ID is the number the hub gave a watch.
+	ID      string            `json:"id,omitempty"`
+	Watch   *Watch            `json:"watch,omitempty"`
+	Entries []json.RawMessage `json:"entries,omitempty"`
+	Missed  int               `json:"missed,omitempty"`
+	Reason  string            `json:"reason,omitempty"`
 }
 
 // joinRequest is the body of a POST to JoinPath. The server chose Secret, so
@@ -79,6 +94,8 @@ type Status struct {
 	Failed int `json:"failed"`
 	// CertificateEnds is when the first of its certificates ends.
 	CertificateEnds time.Time `json:"certificateEnds,omitzero"`
+	// Allow is what the hub may look at.
+	Allow Access `json:"allow"`
 }
 
 // Flow is a flow of a server.
