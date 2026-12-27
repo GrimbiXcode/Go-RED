@@ -31,7 +31,7 @@ the server log).
 | `GET /api/health` | – | `{status, version, flows, deployed, uptimeSeconds}` | liveness; always public |
 | `GET /api/ready` | – | `{status, failedFlows?, health?}` | readiness; always public. `200` `ready`, or `503` `not ready` while a flow whose deploy failed is not running or a critical `health` node has a fault. `failedFlows` (IDs) and `health` (`flow`, `node`, `name`, `healthy`, `critical`, `faults` with `topic`, `text`, `since`) only for logins that may read flows. A single node that could not start does not count |
 | `GET /api/active` | – | `{active}` | for load balancers; always public. `200` where the flows run, `503` on the reserve of a standby group (see *Standby groups*) |
-| `GET /api/version` | – | `{version, goVersion, os, arch, variant, packs}` | always public. `variant` is `industrial` (every node), `core` or `custom`, `packs` what was built in of `bacnet`, `files`, `influx`, `kafka`, `logix`, `modbus`, `opcua`, `s7`, `serial`, `sql` (`docs/CONFIGURATION.md`) |
+| `GET /api/version` | – | `{version, goVersion, os, arch, variant, packs}` | always public. `variant` is `industrial` (every node), `core` or `custom`, `packs` what was built in of `bacnet`, `files`, `influx`, `kafka`, `knx`, `logix`, `modbus`, `opcua`, `s7`, `serial`, `sql` (`docs/CONFIGURATION.md`) |
 | `GET /metrics` | – | Prometheus text format | see *Operations*; guarded by the token like the API |
 | `GET /api/flows` | – | `FlowSummary[]` | every known flow, running or not |
 | `POST /api/flows` | `FlowCreateRequest {id?, name, description?, area?}` | `201 Flow` | `id` is optional; it must be a safe file name. `area` puts the flow into an [area](#areas) |
@@ -2395,6 +2395,48 @@ one request at a time.
   start and with every renewal, too.
 - Every packet is checked against `flows.network`, also those to devices that announced
   themselves. Broadcasts need `255.255.255.255` with the port.
+
+## KNX
+
+A `knx-gateway` config node is the way to a KNX installation with the names of its group
+addresses; `knx in`, `knx out` and `knx read` use it. The client is Go-RED's own
+(`internal/knx`), tested against knxd and xknx, not against real devices. KNX IP Secure is
+not supported: the connection has no login and no encryption.
+
+`way` is `udp` or `tcp` (tunnelling to `host` and `port`; `nat` has the gateway answer to
+where a packet came from) or `routing` (`multicast`, `interface`, and `source`, the
+individual address of this server). Config nodes with equal settings share the connection,
+also across flows, because a gateway has only a few. It is kept up with a heartbeat every
+minute and made again after 1 to 30 s.
+
+`values[]` have a `name` (empty for the address), an `address` (`1/2/3`, `1/515` or
+`2563`), a datapoint `type` (`9.001`) and a `unit` (that of the type if empty). `ets` takes
+the XML export of the group addresses from the ETS; `values` count more, and a name that
+exists more than once gets its address behind it.
+
+| Datapoint type | Value |
+|---|---|
+| 1 | boolean |
+| 2, 3, 18 | `{control, value}`, `{control, step}`, `{scene, learn}` |
+| 5.001, 5.003 | 0 to 100 %, 0 to 360° |
+| 5 to 9, 12 to 14, 20, 29 | number; 7.003, 7.004, 8.003, 8.004 in ms, 8.010 in %; `null` for "no value" of 9 and 14 |
+| 4, 16 | text; 4.001 and 16.000 only ASCII |
+| 10, 11, 19 | `13:45:00`, `2026-12-31`, `2026-12-31T13:45:00`; to write also ms since 1970 or RFC 3339, in the time of the server |
+| 17 | scene, 1 to 64 |
+| 232 | `#rrggbb` |
+| none | a number for up to 6 bits, otherwise a buffer |
+
+- `knx in` sends a message with `topic`, `payload`, `unit`, `address`, `source`, `event`
+  and `timestamp` for every write and response of the chosen values, and asks for them
+  after each connection (`ask`). `what: "all"` sends all telegrams, also reads. What this
+  server writes over the same connection does not come back.
+- `knx out` writes only if `writes` of the gateway is `values`. It checks all values, then
+  writes one after the other and waits until each is on the bus. An object is values by
+  name, except for the types 2, 3 and 18, where it can also be the value itself. A write is
+  never repeated and is logged with its values.
+- `knx read` asks for one value after the other and waits `timeoutMs` for each answer.
+- A gateway is asked to confirm each telegram; with routing, 50 per second go out at most,
+  fewer if a router asks for it. A telegram waits up to 5 s for the connection.
 
 ## SQL databases
 

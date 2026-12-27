@@ -16,7 +16,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
+	"github.com/GrimbiXcode/Go-RED/internal/knx"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/bacnetdevice"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/knxgateway"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/logixplc"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/modbusdevice"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
@@ -139,6 +141,14 @@ func TestNodesConnectOnlyToReleasedTargets(t *testing.T) {
 	require.NoError(t, err)
 	_, err = b.Device().Read(context.Background(), objects)
 	assert.ErrorIs(t, err, hostguard.ErrTargetNotReleased)
+
+	k := &knxgateway.Node{}
+	require.NoError(t, k.SetConfig(map[string]any{"way": "tcp", "host": "127.0.0.1", "port": float64(port)}))
+	require.NoError(t, k.Open(nil))
+	defer k.Close()
+	failed := make(chan error, 100)
+	defer k.Client().Listen(func(knx.Event) {}, func(err error) { failed <- err })()
+	assert.ErrorIs(t, <-failed, hostguard.ErrTargetNotReleased)
 
 	o := &opcuaendpoint.Node{}
 	require.NoError(t, o.SetConfig(map[string]any{"url": "opc.tcp://127.0.0.1:" + p, "security": "none"}))
