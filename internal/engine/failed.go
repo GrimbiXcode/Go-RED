@@ -591,12 +591,13 @@ func (e *FlowEngine) resend(flowID string, f *failedFlow, entry registry.QueueEn
 		return err
 	}
 	e.mu.RLock()
-	fr, passive := e.active[flowID], e.passive
+	fr := e.active[flowID]
+	started := fr != nil && fr.started
 	e.mu.RUnlock()
 	if fr == nil {
 		return fmt.Errorf("%w: %s", ErrFlowNotDeployed, flowID)
 	}
-	if passive {
+	if !started {
 		return ErrPassive
 	}
 	target := fr.nodes()[r.Node]

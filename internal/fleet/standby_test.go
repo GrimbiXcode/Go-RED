@@ -507,3 +507,14 @@ func TestExpiredOnEitherClock(t *testing.T) {
 	slept := now.Round(0).Add(time.Hour) // only the wall clock went on
 	assert.True(t, expired(now.Add(time.Minute), slept))
 }
+
+func TestLeadsLooksAtTheClock(t *testing.T) {
+	d := &duty{is: true, want: true}
+	assert.True(t, d.leads(), "without a group")
+	d.held = true
+	assert.False(t, d.leads(), "it ran out and nobody noticed yet")
+	d.until = time.Now().Add(time.Hour)
+	assert.True(t, d.leads())
+	d.fenced = true
+	assert.False(t, d.leads())
+}

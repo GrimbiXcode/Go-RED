@@ -113,6 +113,9 @@ type EngineConfig struct {
 	Queues registry.QueueStorage
 	// Notices shows what nodes tell and ask on the dashboards.
 	Notices registry.NoticeSink
+	// Leads says whether this server may act for its standby group right now.
+	// It must not block. Nil: whenever the engine is not passive.
+	Leads func() bool
 }
 
 // DefaultEngineConfig returns a default EngineConfig.
@@ -186,7 +189,11 @@ type FlowEngine struct {
 	// running is the context of the flows; passive keeps them from running
 	// and is guarded by mu (passive.go).
 	running running
-	passive bool
+	passive atomic.Bool
+	// hotShared are the shared nodes that hot flows use, loading the hot flows
+	// that are being loaded (passive.go). Guarded by mu.
+	hotShared map[string]bool
+	loading   []*Flow
 
 	// wg tracks the engine-wide goroutines (event dispatcher, metrics loop).
 	wg sync.WaitGroup
@@ -438,9 +445,9 @@ func (e *FlowEngine) runLocked(fr *flowRuntime) {
 	// while the server was down left behind.
 	nodes, flows := e.contextIDs(fr.def, fr.subflows)
 	e.cleanContexts(fr.id, nodes, flows)
-	fr.start()
-
 	e.active[fr.id] = fr
+	e.warmSharedLocked(fr)
+	fr.start()
 	e.publishRoutesLocked()
 	slog.Info("flow deployed", "flow", fr.id, "nodes", len(fr.nodes()), "connections", len(fr.def.Connections))
 }
@@ -523,7 +530,7 @@ func (e *FlowEngine) IsDeployed(flowID string) bool {
 func (e *FlowEngine) InjectMessage(flowID, nodeID string, msg map[string]any) error {
 	e.mu.RLock()
 	fr, exists := e.active[flowID]
-	passive := e.passive
+	started := exists && fr.started
 	var node *Node
 	if exists {
 		node = fr.def.Nodes[nodeID] // fr.def is read under e.mu (partial.go)
@@ -541,7 +548,7 @@ func (e *FlowEngine) InjectMessage(flowID, nodeID string, msg map[string]any) er
 	if inst := fr.nodes()[nodeID]; inst == nil || inst.input == nil {
 		return fmt.Errorf("node %s has no input", nodeID)
 	}
-	if passive {
+	if !started {
 		return ErrPassive
 	}
 	if msg == nil {
@@ -794,6 +801,12 @@ func (e *FlowEngine) LoadAllFlows(held ...string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
+	for _, flow := range flows { // so that shared nodes start as hot ones at once
+		if flow.Config.RunOnReserve && flow.Status != FlowStatusInactive && !slices.Contains(held, flow.ID) {
+			e.loading = append(e.loading, flow)
+		}
+	}
+	defer func() { e.loading = nil }()
 	for i, flow := range flows {
 		if flow.ID == SharedFlowID { // before the flows that use them
 			flow.Status = FlowStatusActive

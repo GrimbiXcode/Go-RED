@@ -183,6 +183,8 @@ const en = {
     about: 'About this node type',
     disabled: 'Disabled',
     outputs: 'Outputs',
+    runOnReserve: 'Also run on the reserve',
+    runOnReserveHint: 'For servers in a standby group. Put a "Leader gate" node in front of everything that acts, otherwise several servers do the same.',
     dropped_one: '{{count}} message lost',
     dropped_other: '{{count}} messages lost',
     overflow: {
@@ -931,11 +933,11 @@ const en = {
       deleteSure: 'Really delete?',
       deleteHint: 'The active server goes on by itself. On the others the flows stay stopped until somebody starts them there.',
       isActive: 'Active server',
-      isReserve: 'Reserve: no flows run here',
-      isStopped: 'No flows run here',
+      isReserve: 'Reserve: the flows wait here',
+      isStopped: 'The flows are stopped here',
       activeHint: 'This server is the active one of the standby group "{{group}}".',
       why: {
-        reserve: 'This server is a reserve of the standby group "{{group}}". The flows run on {{server}}.',
+        reserve: 'This server is a reserve of the standby group "{{group}}". The flows run on {{server}}, and here only those that also run on the reserve.',
         nobody: 'This server is a reserve of the standby group "{{group}}". It takes over if the hub says so.',
         hub: 'The flows do not run here, because the hub does not answer. Another server of the standby group "{{group}}" may be running them.',
         orphan: 'The standby group of this server is gone. The flows do not run here until somebody starts them.',
@@ -1155,7 +1157,7 @@ const en = {
     saveAndGo: 'Save and continue',
     go: 'Continue',
     failed: 'That did not work: {{message}}',
-    property: { order: 'Order', env: 'Environment variables', environment: 'Environment variables', maxConcurrency: 'Messages at a time', overflow: 'When too many messages wait', keepFailed: 'Keep failed messages', sections: 'Sections', tiles: 'Tiles', nodes: 'Nodes', connections: 'Wires', groups: 'Groups', style: 'Colors', position: 'Position', category: 'Category', color: 'Color', icon: 'Icon', size: 'Size', point: 'Data point' },
+    property: { order: 'Order', env: 'Environment variables', environment: 'Environment variables', maxConcurrency: 'Messages at a time', overflow: 'When too many messages wait', keepFailed: 'Keep failed messages', runOnReserve: 'Also run on the reserve', sections: 'Sections', tiles: 'Tiles', nodes: 'Nodes', connections: 'Wires', groups: 'Groups', style: 'Colors', position: 'Position', category: 'Category', color: 'Color', icon: 'Icon', size: 'Size', point: 'Data point' },
     errors: {
       unsaved: 'There are changes that are in no version.',
       unmerged: 'The branch has versions that exist nowhere else.',

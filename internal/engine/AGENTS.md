@@ -16,7 +16,7 @@ only in `_test.go` files).
 | `scheduler.go` | order and limits of a flow's messages: lanes, ready queue, workers, waiting sources; `hold`/`replace`/`release` keep messages for a node a deploy replaces |
 | `failed.go` | failed messages of flows with `FlowConfig.KeepFailed`: `keepFailed` notes them, `failedLoop` stores them in `EngineConfig.Queues`; list, resend, delete, `FailedEvent` |
 | `buffer.go` | the buffer in front of an output node (`NodeMetadata.Buffer`): `plan` adds it as `<node>#buffer`, `entry` leads messages to it, `sharedStatus` and `statusOf` make both one node to the outside (`nodeInstance.shown`) |
-| `passive.go` | the reserve of a standby group: `Fence` (stops all work without a lock), `SetPassive`, prepared runtimes that did not start, `Fingerprints` (does another server run the same?) |
+| `passive.go` | the reserve of a standby group: `Fence` (stops all work without a lock), `SetPassive`, prepared runtimes that did not start, flows that run there as well (`hot`) with their shared nodes, `leads`, `Fingerprints` (does another server run the same?) |
 | `partial.go` | deploy of modified nodes: `changedNodes`, `nodeSwap` (prepare, retire, install), `DeployFlows` |
 | `deploylog.go` | `DeployLog` (what ran is kept there), `startLocked` (a restart runs it again), `RollBack`, `Dependencies` |
 | `shared.go` | config nodes shared by all flows (the flow `SharedFlowID`): their deploy together with their users, `getNode`/`lookups`, `ShareNode`/`UnshareNode`, `SharedUsedBy` |

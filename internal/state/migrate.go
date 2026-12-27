@@ -38,7 +38,9 @@ const schemaVersionKey = "schemaVersion"
 //	   as 7
 //	10 tcp in chooses how to split what it receives; splitLines became
 //	   split "line" (see migrateV9)
-var currentSchemaVersion = 10
+//	11 flows may set config.runOnReserve; the step is empty, for the same
+//	   reason as 7
+var currentSchemaVersion = 11
 
 // migrations maps a schema version v to the function that upgrades a raw
 // flow object (the decoded JSON, mutated in place) from v to v+1. Loading a
@@ -46,15 +48,16 @@ var currentSchemaVersion = 10
 // a v1 file read by a v3 binary passes through migrations[1] then
 // migrations[2].
 var migrations = map[int]func(map[string]any) error{
-	1: migrateV1,
-	2: migrateV2,
-	3: migrateV3,
-	4: migrateV4,
-	5: migrateV5,
-	6: migrateV6,
-	7: migrateV7,
-	8: migrateV8,
-	9: migrateV9,
+	1:  migrateV1,
+	2:  migrateV2,
+	3:  migrateV3,
+	4:  migrateV4,
+	5:  migrateV5,
+	6:  migrateV6,
+	7:  migrateV7,
+	8:  migrateV8,
+	9:  migrateV9,
+	10: migrateV10,
 }
 
 // migrateV1 upgrades a version 1 flow to version 2. Version 1 files carry
@@ -135,6 +138,10 @@ func migrateV6(map[string]any) error { return nil }
 
 // migrateV8 upgrades a version 8 file to version 9, which only adds a setting.
 func migrateV8(map[string]any) error { return nil }
+
+// migrateV10 upgrades a version 10 file to version 11, which only adds a
+// setting.
+func migrateV10(map[string]any) error { return nil }
 
 // migrateV9 upgrades a version 9 flow or subflow to version 10: the tcp in
 // setting splitLines is one of several values of split now.

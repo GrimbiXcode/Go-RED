@@ -23,7 +23,7 @@ flowchart LR
         WebUI["internal/webui<br/>embedded editor build"]
         Engine["internal/engine<br/>flows, dispatch, events"]
         Registry["internal/registry<br/>node types, schemas, NodeRuntime"]
-        Nodes["internal/nodes/*<br/>102 built-in nodes, shared base helpers"]
+        Nodes["internal/nodes/*<br/>103 built-in nodes, shared base helpers"]
         NodeRED["internal/nodered<br/>flows.json import/export"]
         State["internal/state<br/>flow files, backups, quarantine"]
     end
@@ -355,7 +355,11 @@ lock and a broken line can block a write. Answers are handled where they are rea
 `FlowEngine.Fence` therefore needs no lock: it cancels the context all flows
 run in. `SetPassive` (`internal/engine/passive.go`) then waits for the nodes and
 puts runtimes that are ready but not started in their place, so everything else
-works on a reserve as it does elsewhere.
+works on a reserve as it does elsewhere. Flows with `runOnReserve` do not take part: their
+contexts do not descend from the one that `Fence` cancels, nor do those of the
+shared config nodes they use (`hotSharedLocked`), and only the other shared nodes are replaced.
+A `leader gate` in such a flow asks `NodeRuntime.Leads` for every message, which
+looks at the lease and the clock without waiting for a deploy.
 
 ## Frontend Architecture (Web UI)
 

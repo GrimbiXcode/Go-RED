@@ -280,6 +280,16 @@ function FlowDetails({ flow }: { flow: Flow }) {
           </Field>
         )}
 
+        {!isSubflow && (
+          <div>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-0.5" checked={!!flow.config?.runOnReserve} onChange={(event) => updateFlowConfig({ runOnReserve: event.target.checked || undefined })} />
+              {t('sidebar.runOnReserve')}
+            </label>
+            <p className="mt-1 text-2xs text-faint">{t('sidebar.runOnReserveHint')}</p>
+          </div>
+        )}
+
         <Field label={t('sidebar.id')}>
           <Value mono>{flow.id}</Value>
         </Field>

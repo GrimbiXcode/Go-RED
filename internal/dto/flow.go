@@ -81,6 +81,9 @@ type FlowConfig struct {
 	// KeepFailed says which failed messages are stored: "" (none),
 	// "unhandled" (those no Catch node took) or "all".
 	KeepFailed string `json:"keepFailed,omitempty"`
+	// RunOnReserve keeps the flow running while another server of the standby
+	// group is active.
+	RunOnReserve bool `json:"runOnReserve,omitempty"`
 }
 
 // Flow is the canonical wire representation of a flow, used by every

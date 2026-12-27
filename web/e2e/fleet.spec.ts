@@ -179,7 +179,7 @@ test('a server takes over from another', async ({ page, browser, request }) => {
 
   const second = await (await browser.newContext()).newPage();
   await second.goto(`${twins[1]}/`);
-  await expect(second.getByTestId('standby')).toHaveText('Reserve: no flows run here');
+  await expect(second.getByTestId('standby')).toHaveText('Reserve: the flows wait here');
   expect((await request.get(`${twins[1]}/api/active`)).status()).toBe(503);
 
   // A server that is shut down hands over at once, and stays the reserve.
@@ -191,10 +191,10 @@ test('a server takes over from another', async ({ page, browser, request }) => {
   await fleet.getByRole('button', { name: 'Make Twin 1 active' }).click();
   await fleet.getByRole('button', { name: 'Really switch?' }).click();
   await expect(member('Twin 1')).toHaveAttribute('data-state', 'active');
-  await expect(second.getByTestId('standby')).toHaveText('Reserve: no flows run here');
+  await expect(second.getByTestId('standby')).toHaveText('Reserve: the flows wait here');
   await expect.poll(async () => (await request.get(`${twins[0]}/api/active`)).status()).toBe(200);
 
   await fleet.getByRole('button', { name: 'Delete' }).click();
   await fleet.getByRole('button', { name: 'Really delete?' }).click();
-  await expect(second.getByTestId('standby')).toHaveText('No flows run here');
+  await expect(second.getByTestId('standby')).toHaveText('The flows are stopped here');
 });
