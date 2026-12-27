@@ -15,6 +15,7 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
 	"github.com/GrimbiXcode/Go-RED/internal/audit"
+	"github.com/GrimbiXcode/Go-RED/internal/fleet"
 )
 
 // The security baseline (docs/NEXT_LEVEL_PLAN.md, Phase 6):
@@ -72,11 +73,13 @@ func tokenFromRequest(r *http.Request) string {
 }
 
 // isPublicPath lists the endpoints anyone may call: health, ready and version
-// for probes, and the endpoints to log in or pair a device.
+// for probes, the endpoints to log in or pair a device, and those for servers
+// of the fleet.
 func isPublicPath(p string) bool {
 	switch p {
 	case "/api/health", "/api/ready", "/api/version", "/auth/login", "/auth/setup", "/auth/token", "/auth/revoke", "/auth/device", "/auth/device/token",
-		oidcLoginPath, oidcCallbackPath, oidcTokenPath:
+		oidcLoginPath, oidcCallbackPath, oidcTokenPath,
+		fleet.JoinPath, fleet.ConnectPath: // with a code or the secret of a server
 		return true
 	}
 	return false

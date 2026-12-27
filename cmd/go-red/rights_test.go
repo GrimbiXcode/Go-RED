@@ -16,6 +16,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/audit"
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
+	"github.com/GrimbiXcode/Go-RED/internal/fleet"
 )
 
 // TestEveryRouteHasARule compares the rules with what is meant, written down
@@ -60,7 +61,8 @@ func TestEveryRouteHasARule(t *testing.T) {
 		"POST /api/devices": nobody, "PUT /api/devices/{id}": nobody, "DELETE /api/devices/{id}": nobody,
 		"POST /api/users": nobody, "PUT /api/users/{name}": nobody, "DELETE /api/users/{name}": nobody, "PUT /api/areas/{id}": nobody,
 		"POST /api/me/password": all, "POST /auth/device": all, "POST /auth/device/token": all, "POST /auth/setup": all, "POST /auth/token": all, "POST /auth/revoke": all,
-		"POST " + oidcTokenPath: all,
+		"POST " + oidcTokenPath: all, "POST " + fleet.JoinPath: all,
+		"POST /api/fleet/invitations": nobody, "DELETE /api/fleet/servers/{id}": nobody, "PUT /api/hub": nobody, "DELETE /api/hub": nobody,
 	}
 
 	_, patterns, _, _ := accessServer(t)

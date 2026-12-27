@@ -20,6 +20,7 @@ internal/
 ├── nodes/       one package per built-in node type, plus nodes/base helpers
 ├── registry/    the node API (Node, InputNode, Starter, Output), NodeMetadata/schema, NodeRuntime
 ├── instance/    ID, name and labels of this server, and the GR_* variables made of them
+├── fleet/       both sides of a fleet: Hub (servers that joined, their last status), Agent (the connection of this server to its hub)
 ├── audit/       audit.db: who did what; what a save changed in a flow
 ├── deploys/     deploys.db: what each deploy made run, without secrets; implements engine.DeployLog
 ├── parameters/  Set: the parameters of this server, an immutable value; stored by state, used by the engine
@@ -41,6 +42,7 @@ state        -> engine, registry, parameters (implements engine.FlowStore, regis
 timeline     -> state
 instance     imports no other internal package (engine needs it; its ID comes from state)
 audit        -> engine, registry, state
+fleet        -> instance, state (what a status says comes from cmd/go-red)
 deploys      -> engine, state
 points       -> registry, state, timeline
 dashboard    -> points, state
@@ -53,7 +55,7 @@ nodes/<x>    -> registry, nodes/base, typedvalue, hostguard, and at most a sibli
                  serialin, serialout, serialrequest -> serialport; emailin, emailout -> mailutil;
                  point, command -> internal/points for the path check)
 extension    -> registry, hostguard
-cmd/go-red   -> engine, registry, hostguard, instance, audit, deploys, state, dto, points, dashboard, nodered, extension, webui, nodes/* (blank imports)
+cmd/go-red   -> engine, registry, hostguard, instance, fleet, audit, deploys, state, dto, points, dashboard, nodered, extension, webui, nodes/* (blank imports)
 cmd/gentypes -> dto, registry, cmd/go-red/websocket
 ```
 

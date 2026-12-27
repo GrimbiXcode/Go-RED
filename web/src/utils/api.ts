@@ -33,6 +33,11 @@ import type {
   LinkTarget,
   ExploreRequest,
   ExploreResult,
+  Fleet,
+  FleetInvitation,
+  HubLeft,
+  HubLink,
+  HubRequest,
   MoveConfigNodeResponse,
   PointDefinition,
   PointState,
@@ -467,6 +472,16 @@ export const fetchDevices = (): Promise<Device[]> => apiRequest<Device[]>('GET',
 export const approveDevice = (request: DeviceRequest): Promise<Device> => apiRequest<Device, DeviceRequest>('POST', '/devices', request);
 export const updateDevice = (id: string, request: DeviceRequest): Promise<Device> => apiRequest<Device, DeviceRequest>('PUT', `/devices/${encodeURIComponent(id)}`, request);
 export const revokeDevice = (id: string): Promise<void> => apiRequest<void>('DELETE', `/devices/${encodeURIComponent(id)}`);
+
+/** The servers this one is the hub of. */
+export const fetchFleet = (): Promise<Fleet> => apiRequest<Fleet>('GET', '/fleet');
+/** A code with which one server can join this one. */
+export const inviteServer = (): Promise<FleetInvitation> => apiRequest<FleetInvitation>('POST', '/fleet/invitations');
+export const removeServer = (id: string): Promise<void> => apiRequest<void>('DELETE', `/fleet/servers/${encodeURIComponent(id)}`);
+/** The hub of this server. */
+export const fetchHub = (): Promise<HubLink> => apiRequest<HubLink>('GET', '/hub');
+export const joinHub = (request: HubRequest): Promise<HubLink> => apiRequest<HubLink, HubRequest>('PUT', '/hub', request);
+export const leaveHub = (): Promise<HubLeft> => apiRequest<HubLeft>('DELETE', '/hub');
 
 export const fetchUsers = (): Promise<Users> => apiRequest<Users>('GET', '/users');
 export const createUser = (request: UserRequest): Promise<User> => apiRequest<User, UserRequest>('POST', '/users', request);

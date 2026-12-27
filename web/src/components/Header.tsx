@@ -40,6 +40,7 @@ export interface HeaderProps {
   onVersions?: () => void;
   /** Devices, users and who did what are only for administrators. */
   onDevices?: () => void;
+  onFleet?: () => void;
   onUsers?: () => void;
   onPassword?: () => void;
   onAudit?: () => void;
@@ -121,6 +122,7 @@ export function Header({
   onLibrary,
   onVersions,
   onDevices,
+  onFleet,
   onUsers,
   onPassword,
   onAudit,
@@ -321,6 +323,7 @@ export function Header({
               {onSearch && <MenuItem onClick={runAndClose(onSearch)}>{t('header.search')}</MenuItem>}
               {onUsers && administrator && <MenuItem onClick={runAndClose(onUsers)}>{t('header.users')}</MenuItem>}
               {onDevices && administrator && <MenuItem onClick={runAndClose(onDevices)}>{t('header.devices')}</MenuItem>}
+              {onFleet && <MenuItem onClick={runAndClose(onFleet)}>{t('header.fleet')}</MenuItem>}
               {onParameters && <MenuItem onClick={runAndClose(onParameters)}>{t('header.parameters')}</MenuItem>}
               {onAudit && administrator && <MenuItem onClick={runAndClose(onAudit)}>{t('header.audit')}</MenuItem>}
               {onShortcuts && <MenuItem onClick={runAndClose(onShortcuts)}>{t('header.shortcuts')}</MenuItem>}

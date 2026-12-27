@@ -33,6 +33,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
 	"github.com/GrimbiXcode/Go-RED/internal/extension"
+	"github.com/GrimbiXcode/Go-RED/internal/fleet"
 	"github.com/GrimbiXcode/Go-RED/internal/history"
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/instance"
@@ -264,6 +265,8 @@ func main() {
 			return cert.Leaf.NotAfter, nil
 		})
 	}
+	hub := openHub(config.DataDir, auditLog)
+	var agent *fleet.Agent
 	server := &http.Server{
 		TLSConfig: tlsConfig,
 		Handler: newRouter(flowEngine, nodeRegistry, wsHandler, routerOptions{
@@ -290,6 +293,11 @@ func main() {
 			LocalOnly:           access.LocalOnly,
 			OIDC:                oidcSignIn,
 			Devices:             devices,
+			Fleet:               hub,
+			OpenAgent: func(status func() fleet.Status) *fleet.Agent {
+				agent = openAgent(config.DataDir, flowStore.Credentials(), status)
+				return agent
+			},
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -323,6 +331,12 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
+	if agent != nil {
+		agent.Close()
+	}
+	if hub != nil {
+		hub.Close()
+	}
 	if err := server.Shutdown(ctx); err != nil {
 		slog.Warn("http server shutdown", "err", err)
 	}
@@ -499,6 +513,8 @@ type server struct {
 	parameters *state.ParameterStore
 	// checkLogins ends the WebSocket connections of logins that changed.
 	checkLogins func()
+	fleet       *fleet.Hub   // nil: cannot be a hub
+	agent       *fleet.Agent // nil: cannot have one
 	// areas says which flows rights for an area are about.
 	areas *adminauth.Areas
 	// allowedOrigins is the origin policy, for the dashboard socket.
@@ -540,6 +556,10 @@ type routerOptions struct {
 	OIDC *oidcAuth
 	// Devices are the paired devices; nil keeps them in memory.
 	Devices *adminauth.Devices
+	// Fleet are the servers this one is the hub of; OpenAgent connects it to
+	// its own hub, which gets what status returns. Both can be nil.
+	Fleet     *fleet.Hub
+	OpenAgent func(status func() fleet.Status) *fleet.Agent
 }
 
 // newRouter wires every REST route, the WebSocket endpoint (when ws is not
@@ -557,7 +577,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	if ws != nil {
 		notify = ws
 	}
-	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, credentials: opts.Credentials, points: opts.Points, notices: opts.Notices, history: opts.History, dashboards: opts.Dashboards, audit: opts.Audit, deploys: opts.Deploys, parameters: opts.Parameters, areas: opts.Areas, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
+	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, credentials: opts.Credentials, points: opts.Points, notices: opts.Notices, history: opts.History, dashboards: opts.Dashboards, audit: opts.Audit, deploys: opts.Deploys, parameters: opts.Parameters, fleet: opts.Fleet, areas: opts.Areas, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
 	s.checkLogins = func() {}
 	if s.areas == nil {
 		s.areas, _ = adminauth.OpenAreas("")
@@ -691,6 +711,14 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	handle("PUT /api/areas/{id}", s.handleSetArea)
 	handle("GET /api/audit", s.handleAudit)
 	handle("GET /api/audit/export", s.handleAuditExport)
+	handle("GET /api/fleet", s.handleGetFleet)
+	handle("POST /api/fleet/invitations", s.handleInvite)
+	handle("DELETE /api/fleet/servers/{id}", s.handleRemoveServer)
+	handle("POST "+fleet.JoinPath, newRateLimiter(joinRate).limit(s.handleFleetJoin))
+	handle("GET "+fleet.ConnectPath, s.handleFleetConnect)
+	handle("GET /api/hub", s.handleGetHub)
+	handle("PUT /api/hub", limiter.limit(s.handlePutHub))
+	handle("DELETE /api/hub", s.handleDeleteHub)
 	handle("GET /api/devices", s.handleListDevices)
 	handle("POST /api/devices", s.handleApproveDevice)
 	handle("PUT /api/devices/{id}", s.handleUpdateDevice)
@@ -710,6 +738,9 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 		s.checkLogins = ws.GetHub().CheckLogins
 		ws.Inject = s.inject
 		handle("GET /ws", ws.ServeWebSocket)
+	}
+	if opts.OpenAgent != nil {
+		s.agent = opts.OpenAgent(s.fleetStatus)
 	}
 	// Not the page of the editor: a client would take it for success.
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { writeError(w, http.StatusNotFound, "not found") })

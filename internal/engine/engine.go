@@ -582,6 +582,12 @@ func (e *FlowEngine) GetAllFlows() []*Flow {
 			flows = append(flows, e.maskedClone(def))
 		}
 	}
+	sortFlows(flows)
+	return flows
+}
+
+// sortFlows puts flows into the order of their tabs.
+func sortFlows(flows []*Flow) {
 	sort.Slice(flows, func(i, j int) bool {
 		if flows[i].Order != flows[j].Order {
 			return flows[i].Order < flows[j].Order
@@ -591,7 +597,6 @@ func (e *FlowEngine) GetAllFlows() []*Flow {
 		}
 		return flows[i].ID < flows[j].ID
 	})
-	return flows
 }
 
 // nextOrderLocked returns an Order that puts a new flow after every

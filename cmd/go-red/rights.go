@@ -6,6 +6,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/adminauth"
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
+	"github.com/GrimbiXcode/Go-RED/internal/fleet"
 	"github.com/GrimbiXcode/Go-RED/internal/nodered"
 )
 
@@ -114,6 +115,11 @@ var rules = map[string]rule{
 	"DELETE /nodes/{module}":                       administrator,
 	"DELETE /context/global/{key}":                 deployerOfAll,
 	"DELETE /context/{scope}/{id}/{key}":           deployerOfContext,
+	"POST /api/fleet/invitations":                  administrator,
+	"DELETE /api/fleet/servers/{id}":               administrator,
+	"POST " + fleet.JoinPath:                       anybody, // with a code
+	"PUT /api/hub":                                 administrator,
+	"DELETE /api/hub":                              administrator,
 	"POST /api/devices":                            administrator,
 	"PUT /api/devices/{id}":                        administrator,
 	"DELETE /api/devices/{id}":                     administrator,

@@ -22,6 +22,7 @@ import { LibraryDialog } from './LibraryDialog';
 import { AuditDialog } from './AuditDialog';
 import { ParametersDialog } from './ParametersDialog';
 import { DevicesDialog } from './DevicesDialog';
+import { FleetDialog } from './FleetDialog';
 import { UsersDialog } from './UsersDialog';
 import { PasswordDialog } from './PasswordDialog';
 import { ProjectDialog } from './project/ProjectDialog';
@@ -134,6 +135,7 @@ export function FlowEditor() {
   const showLibrary = useEditorStore((state) => state.showLibrary);
   const setShowLibrary = useEditorStore((state) => state.setShowLibrary);
   const [showDevices, setShowDevices] = useState(false);
+  const [showFleet, setShowFleet] = useState(false);
   const [showUsers, setShowUsers] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showAudit, setShowAudit] = useState(false);
@@ -459,6 +461,7 @@ export function FlowEditor() {
         onLibrary={() => setShowLibrary(true)}
         onVersions={() => setShowVersions(true)}
         onDevices={() => setShowDevices(true)}
+        onFleet={() => setShowFleet(true)}
         onUsers={() => setShowUsers(true)}
         onPassword={() => setShowPassword(true)}
         onAudit={() => setShowAudit(true)}
@@ -567,6 +570,7 @@ export function FlowEditor() {
       {showUsers && <UsersDialog onClose={() => setShowUsers(false)} />}
       {showPassword && <PasswordDialog onClose={() => setShowPassword(false)} />}
       {showDevices && <DevicesDialog onClose={() => setShowDevices(false)} />}
+      {showFleet && <FleetDialog onClose={() => setShowFleet(false)} />}
       {showVersions && <ProjectDialog onClose={closeVersions} />}
 
       <ShortcutHelp isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />
