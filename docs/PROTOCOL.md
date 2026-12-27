@@ -31,7 +31,7 @@ the server log).
 | `GET /api/health` | – | `{status, version, flows, deployed, uptimeSeconds}` | liveness; always public |
 | `GET /api/ready` | – | `{status, failedFlows?, health?}` | readiness; always public. `200` `ready`, or `503` `not ready` while a flow whose deploy failed is not running or a critical `health` node has a fault. `failedFlows` (IDs) and `health` (`flow`, `node`, `name`, `healthy`, `critical`, `faults` with `topic`, `text`, `since`) only for logins that may read flows. A single node that could not start does not count |
 | `GET /api/active` | – | `{active}` | for load balancers; always public. `200` where the flows run, `503` on the reserve of a standby group (see *Standby groups*) |
-| `GET /api/version` | – | `{version, goVersion, os, arch, variant, packs}` | always public. `variant` is `industrial` (every node), `core` or `custom`, `packs` what was built in of `influx`, `modbus`, `opcua`, `s7`, `serial`, `sql` (`docs/CONFIGURATION.md`) |
+| `GET /api/version` | – | `{version, goVersion, os, arch, variant, packs}` | always public. `variant` is `industrial` (every node), `core` or `custom`, `packs` what was built in of `files`, `influx`, `kafka`, `logix`, `modbus`, `opcua`, `s7`, `serial`, `sql` (`docs/CONFIGURATION.md`) |
 | `GET /metrics` | – | Prometheus text format | see *Operations*; guarded by the token like the API |
 | `GET /api/flows` | – | `FlowSummary[]` | every known flow, running or not |
 | `POST /api/flows` | `FlowCreateRequest {id?, name, description?, area?}` | `201 Flow` | `id` is optional; it must be a safe file name. `area` puts the flow into an [area](#areas) |
@@ -2318,6 +2318,40 @@ the controller shows them. A REAL that is no number and a date that is none are
   never repeated; without an answer the error says that it may have been carried
   out. A connection with an open answer is given up, so a late one never counts
   for another request.
+
+## Allen-Bradley Logix
+
+A `logix-plc` config node is a controller with its named values; `logix read` and
+`logix write` use it. The protocol is EtherNet/IP (port 44818) with the tag services
+of ControlLogix, CompactLogix and Micro800. It has no login and no encryption.
+Tested against cpppo, gologix and a controller in Go, not against a real one.
+
+`cpu` is `slot` (`slot`, 0 for a CompactLogix), `micro` (Micro800) or `route`
+(`route`, pairs of a port and what is there: `1,3,2,10.0.0.5,1,0`). Nodes with equal
+connection settings share one connection, also across flows, and take turns on it. It
+is made for the first request, again after it was lost, and after 20 s without a
+request, because the controller gives up unused ones without a word.
+
+| Property of a value (`tags[]`) | Meaning |
+|---|---|
+| `name` | unique in the controller; empty for that of the tag |
+| `address` | the tag: `Speed`, `Program:Main.Speed`, `Oven[2].Temperature`, `Matrix[1,2]`, `Local:1:I.Data`, `Word.5` for a bit |
+| `type` | `auto` (the controller says it), `string` (a string type of the project), `raw` (a buffer, for structures) |
+| `count` | elements of an array, a list if more than 1 |
+| `scale`, `offset`, `unit` | as with Modbus |
+
+- A `REAL` that is no number is `null`. Texts are Latin-1. An array of `BOOL` can be
+  read and written by its elements.
+- `logix read` answers messages, reads every `intervalMs`, or both. Tags go into as few
+  requests as fit (4000 bytes, or 500 with controllers that do not have more); the
+  program runs on meanwhile, so values can be from different scans, and those of a long
+  array too. If one value cannot be read there is no message, and the error names it.
+- `logix write` writes only if `writes` of the controller is `tags`. It asks the
+  controller for the types, then checks all values, then writes. A bit is changed with
+  a request of its own that leaves the others alone (Read Modify Write). A value larger
+  than a request is written in parts. Every write is logged with its values.
+- Reads are repeated once if the controller had closed the connection, writes never,
+  as with [S7](#siemens-s7).
 
 ## SQL databases
 
