@@ -197,7 +197,7 @@ func (n *Node) request(ctx context.Context, msg registry.Msg, out registry.Outpu
 		c.method = http.MethodGet
 	}
 	if c.method != http.MethodGet && c.method != http.MethodHead {
-		if c.body, err = requestBodyBytes(msg["payload"]); err != nil {
+		if c.body, c.json, err = requestBodyBytes(msg["payload"]); err != nil {
 			return registry.Permanent(err)
 		}
 	}
@@ -288,22 +288,23 @@ func (n *Node) fault(err error) error {
 	return registry.Permanent(err)
 }
 
-func requestBodyBytes(payload interface{}) ([]byte, error) {
+// requestBodyBytes is payload as the body of a request; encoded means that it
+// was made JSON here.
+func requestBodyBytes(payload interface{}) (body []byte, encoded bool, err error) {
 	switch v := payload.(type) {
 	case nil:
-		return nil, nil
+		return nil, false, nil
 	case string:
-		return []byte(v), nil
+		return []byte(v), false, nil
 	case []byte:
-		return v, nil
+		return v, false, nil
 	case bool, float64:
-		return []byte(fmt.Sprint(v)), nil
+		return []byte(fmt.Sprint(v)), false, nil
 	default:
-		encoded, err := json.Marshal(v)
-		if err != nil {
-			return nil, fmt.Errorf("payload cannot be encoded: %w", err)
+		if body, err = json.Marshal(v); err != nil {
+			return nil, false, fmt.Errorf("payload cannot be encoded: %w", err)
 		}
-		return encoded, nil
+		return body, true, nil
 	}
 }
 
@@ -562,7 +563,7 @@ func init() {
 			},
 			Required: []string{"url"},
 		}, 26, true),
-		Help: "**Sends an HTTP request** and emits the response: `msg.payload` is the body (parsed if it is JSON, a buffer if it is neither that nor text, or as you choose), `msg.statusCode` and `msg.headers` the rest. `msg.payload` of the incoming message is sent as the request body for POST/PUT/PATCH.\n\n**Server.** If several nodes ask the same server, choose an `http-client`: it holds the first part of the address, the login, TLS and proxy for all of them, and the URL here is only the rest, for example `/orders?open=1`. The nodes share its connections, and if the server is down their requests fail at once instead of waiting.\n\n**Authentication.** A *shared login profile* (`http-login`) offers API keys and OAuth 2.0, and is entered once for many nodes. *Digest* answers the challenge of the server, *Bearer token* sends the token. No login follows a redirect to another server.\n\n**Repeat on failure.** Repeated are requests that did not get through or were answered with 408, 429, 502, 503 or 504; if the server says how long to wait (`Retry-After`), that counts. A longer wait than a minute is not made. POST and PATCH are repeated only if the server certainly did not carry them out, unless you allow more. The timeout is for each try.\n\n**Pages.** Follows a list over several pages: `msg.payload` is one list with everything, `msg.pages` how many there were. *One message per page* suits long lists; the messages have `msg.parts`, and a `join` node knows when all are there. If a page is missing, the message ends as an error and never as a list that only looks complete. All pages together may take ten minutes.\n\n" + base.BufferHelp + "With the buffer, answers that may be better later count as not sent, whatever is set above: 401, 403, 407, 408, 421, 423, 425, 429 and all from 500 on. The others go on, or are an error of the message if *An answer other than 2xx is an error* is on. If the addresses come from messages, limit the attempts, so that one bad address does not hold up the rest.\n\nA chosen TLS configuration decides itself whether the certificate is checked; accept any certificate only for tests.\n\n" + base.NetworkHelp,
+		Help: "**Sends an HTTP request** and emits the response: `msg.payload` is the body (parsed if it is JSON, a buffer if it is neither that nor text, or as you choose), `msg.statusCode` and `msg.headers` the rest. `msg.payload` of the incoming message is sent as the request body for POST/PUT/PATCH; an object or array as JSON, with the matching `Content-Type` unless a header says otherwise.\n\n**Server.** If several nodes ask the same server, choose an `http-client`: it holds the first part of the address, the login, TLS and proxy for all of them, and the URL here is only the rest, for example `/orders?open=1`. The nodes share its connections, and if the server is down their requests fail at once instead of waiting.\n\n**Authentication.** A *shared login profile* (`http-login`) offers API keys and OAuth 2.0, and is entered once for many nodes. *Digest* answers the challenge of the server, *Bearer token* sends the token. No login follows a redirect to another server.\n\n**Repeat on failure.** Repeated are requests that did not get through or were answered with 408, 429, 502, 503 or 504; if the server says how long to wait (`Retry-After`), that counts. A longer wait than a minute is not made. POST and PATCH are repeated only if the server certainly did not carry them out, unless you allow more. The timeout is for each try.\n\n**Pages.** Follows a list over several pages: `msg.payload` is one list with everything, `msg.pages` how many there were. *One message per page* suits long lists; the messages have `msg.parts`, and a `join` node knows when all are there. If a page is missing, the message ends as an error and never as a list that only looks complete. All pages together may take ten minutes.\n\n" + base.BufferHelp + "With the buffer, answers that may be better later count as not sent, whatever is set above: 401, 403, 407, 408, 421, 423, 425, 429 and all from 500 on. The others go on, or are an error of the message if *An answer other than 2xx is an error* is on. If the addresses come from messages, limit the attempts, so that one bad address does not hold up the rest.\n\nA chosen TLS configuration decides itself whether the certificate is checked; accept any certificate only for tests.\n\n" + base.NetworkHelp,
 		Icon: "globe",
 		Tags: []string{"network", "http", "request", "client"},
 	})

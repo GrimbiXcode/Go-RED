@@ -1694,7 +1694,15 @@ After `failures` failed requests in a row (5; 0: off), requests fail without bei
 sent for `pauseMs` (30 s); then a single one tries, and its answer ends the pause or
 begins a new one. Failed is what got no answer in time or 502, 503 or 504; each try
 of `retries` counts. A request that was not sent is not repeated by `retries`, but
-by the buffer.
+by the buffer. With `csrf` (for SAP servers) requests other than GET and HEAD carry
+a token and its cookies, fetched with `X-CSRF-Token: Fetch` from `csrfPath` (a path
+below `url`; empty: `url` itself) and used by all nodes until the server refuses it
+with `403` and `X-CSRF-Token: Required`; then the request is sent once more with a
+new one.
+
+A `msg.payload` that is an object or array is sent as JSON with `Content-Type:
+application/json`, unless a header of the node or its client says otherwise. Text
+and buffers get no `Content-Type`.
 
 `retries` (0 to 10) repeats a request that did not get through or was answered
 with 408, 429, 502, 503 or 504. `retryDelayMs` is the first wait; it doubles up
@@ -1705,7 +1713,8 @@ the error if there was none. With `senderr` an answer other than 2xx is an
 error, too, as in Node-RED.
 
 `paging` fetches further pages: `link` (header `Link`, `rel="next"`), `url`
-(address at `pageNext` in the answer), `token` (value at `pageNext`, sent as the
+(address at `pageNext` in the answer; also a property of exactly this name, such as
+`@odata.nextLink`), `token` (value at `pageNext`, sent as the
 query parameter `pageParameter`) or `number` (`pageParameter` counts from
 `pageStart` until a page is empty). `pageItems` is where the list is.
 

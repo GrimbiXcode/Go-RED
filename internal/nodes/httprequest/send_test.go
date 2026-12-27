@@ -288,3 +288,23 @@ func TestBuffer_ABadAddressIsTheFaultOfWhoeverSetIt(t *testing.T) {
 	require.Error(t, err)
 	assert.False(t, registry.IsPermanent(err), "the messages wait until the node is repaired")
 }
+
+func TestSend_ContentTypeOfJSON(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(r.Header.Get("Content-Type") + ";"))
+	}))
+	defer srv.Close()
+	for want, c := range map[string]struct {
+		payload any
+		headers map[string]any
+	}{
+		"application/json;": {payload: map[string]any{"a": 1.0}},
+		"application/scim;": {payload: []any{1.0}, headers: map[string]any{"content-type": "application/scim"}},
+		";":                 {payload: `{"a":1}`}, // text is what the flow says it is
+	} {
+		n := configured(t, srv.URL, map[string]any{"method": "POST", "headers": c.headers})
+		out, err := nodetest.Single(t, context.Background(), n, registry.Msg{"payload": c.payload})
+		require.NoError(t, err)
+		assert.Equal(t, want, out["payload"])
+	}
+}
