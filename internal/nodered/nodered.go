@@ -460,7 +460,7 @@ func convertNode(raw Raw, w *warnings) *engine.Node {
 
 // builtinNames are types of Go-RED's own whose names packages for Node-RED
 // use for something else.
-var builtinNames = map[string]bool{"aggregate": true, "alarm": true, "counter": true, "deduplicate": true, "escalate": true, "health": true, "instance": true, "oee": true, "queue": true, "retry": true, "s3": true, "s3 in": true, "scheduler": true, "sftp": true, "sftp in": true, "shift": true, "state machine": true, "unit": true, "validate": true, "watchdog": true}
+var builtinNames = map[string]bool{"aggregate": true, "alarm": true, "counter": true, "deduplicate": true, "escalate": true, "health": true, "instance": true, "kafka in": true, "kafka out": true, "oee": true, "queue": true, "retry": true, "s3": true, "s3 in": true, "scheduler": true, "sftp": true, "sftp in": true, "shift": true, "state machine": true, "unit": true, "validate": true, "watchdog": true}
 
 // foreign reports whether a node has settings but none that its type has
 // here.

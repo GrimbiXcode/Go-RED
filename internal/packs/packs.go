@@ -29,6 +29,7 @@ type Pack struct {
 var all = []Pack{
 	{Name: "files", Types: map[string][]string{"s3": nil, "s3 in": nil, "s3-bucket": {"secretKey"}, "sftp": nil, "sftp in": nil, "sftp-server": {"passphrase", "password", "privateKey"}}},
 	{Name: "influx", Types: map[string][]string{"influxdb query": nil, "influxdb write": nil, "influxdb-connection": {"password", "token"}}},
+	{Name: "kafka", Types: map[string][]string{"kafka in": nil, "kafka out": nil, "kafka-cluster": {"password"}}},
 	{Name: "modbus", Types: map[string][]string{"modbus read": nil, "modbus write": nil, "modbus-device": nil}},
 	{Name: "opcua", Types: map[string][]string{"opcua browse": nil, "opcua method": nil, "opcua read": nil, "opcua subscribe": nil, "opcua write": nil, "opcua-endpoint": {"password"}}},
 	{Name: "s7", Types: map[string][]string{"s7 read": nil, "s7 write": nil, "s7-plc": nil}},
