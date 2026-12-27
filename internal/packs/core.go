@@ -56,6 +56,7 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/notifychannel"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/oee"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/oncall"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/openapi"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/point"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/queuenode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/rangenode"

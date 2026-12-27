@@ -88,7 +88,7 @@ var referenceProperties = []string{"broker", "server", "tls", "proxy", "mydb", "
 var endpointTypes = map[string]bool{"http in": true, "websocket-listener": true}
 
 // endpointProperties are those properties.
-var endpointProperties = []string{"listener", "auth", "roles", "subjectParam", "schema"}
+var endpointProperties = []string{"listener", "auth", "roles", "subjectParam", "schema", "summary", "details", "answerSchema", "hidden"}
 
 // websocketProperties are those of "websocket in" and "websocket out" that
 // only Go-RED has. Node-RED always answers the sender if there is one.

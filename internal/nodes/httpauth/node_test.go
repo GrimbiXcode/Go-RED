@@ -480,3 +480,14 @@ func TestClientCertificates(t *testing.T) {
 	_, _, err = get(stranger.client(t, ca, "press-07"), "/machines/press-07/state")
 	assert.Error(t, err, "a certificate of another CA")
 }
+
+func TestKeyHeader(t *testing.T) {
+	for want, c := range map[string]config{
+		"X-API-Key": {"method": "apikey", "keys": "a:0123456789abcdef"},
+		"X-Sig":     {"method": "hmac", "secret": "0123456789abcdef0123456789abcdef", "signatureHeader": "X-Sig"},
+	} {
+		n := &httpauth.Node{}
+		require.NoError(t, n.SetConfig(c))
+		assert.Equal(t, want, n.KeyHeader())
+	}
+}

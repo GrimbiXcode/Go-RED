@@ -458,7 +458,7 @@ export interface ImportedSubflow {
 }
 
 export interface ImportResult {
-  format: 'go-red' | 'node-red';
+  format: 'go-red' | 'node-red' | 'openapi';
   /** The first imported flow; empty when the file held only subflows. */
   flowId: string;
   name: string;
@@ -525,7 +525,12 @@ export interface ImportCredentials {
 // optionally with Node-RED's credentials file.
 export const importFlow = async (file: File, credentials?: ImportCredentials): Promise<ImportResult> => {
   const content = await file.text();
-  let data: unknown = JSON.parse(content);
+  let data: unknown;
+  try {
+    data = JSON.parse(content);
+  } catch {
+    data = content; // YAML, which the server reads
+  }
   if (credentials && Array.isArray(data)) {
     const creds: unknown = JSON.parse(await credentials.file.text());
     data = { flows: data, credentials: creds, credentialSecret: credentials.secret || undefined };
@@ -543,6 +548,7 @@ export const importFlow = async (file: File, credentials?: ImportCredentials): P
     subflows: response.subflows || [],
     warnings: response.warnings || [],
     points: response.points,
+    shared: response.shared,
     message: response.message,
   };
 };

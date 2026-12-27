@@ -1292,7 +1292,8 @@ type goREDExport struct {
 func (s *server) handleImportFlow(w http.ResponseWriter, r *http.Request) {
 	// The body is either a canonical wire Flow (the shape produced by
 	// GET /api/flows/{id}/export) or a Node-RED export: a JSON array of
-	// nodes with "wires", which may hold several tabs.
+	// nodes with "wires", which may hold several tabs. An OpenAPI document
+	// (JSON or YAML) becomes a flow with its endpoints.
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -1300,13 +1301,18 @@ func (s *server) handleImportFlow(w http.ResponseWriter, r *http.Request) {
 	}
 	if nodered.IsExport(body) {
 		result, err := nodered.Import(body)
-		s.importNodeRED(w, result, err)
+		s.importFlows(w, "node-red", result, err)
+		return
+	}
+	if doc, ok := openAPIDocument(body); ok {
+		result, err := flowOfOpenAPI(doc)
+		s.importFlows(w, "openapi", result, err)
 		return
 	}
 	if env, ok := nodered.ParseEnvelope(body); ok {
 		// A Node-RED export with its flows_cred.json.
 		result, err := nodered.ImportEnvelope(env)
-		s.importNodeRED(w, result, err)
+		s.importFlows(w, "node-red", result, err)
 		return
 	}
 
@@ -1421,8 +1427,9 @@ func decodeGoREDExport(body []byte, out *goREDExport) error {
 	return json.Unmarshal(upgraded, out)
 }
 
-// importNodeRED adds every tab of a parsed Node-RED export as its own flow.
-func (s *server) importNodeRED(w http.ResponseWriter, result *nodered.ImportResult, err error) {
+// importFlows adds the flows made of a file of another format, such as every
+// tab of a Node-RED export.
+func (s *server) importFlows(w http.ResponseWriter, format string, result *nodered.ImportResult, err error) {
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1481,12 +1488,12 @@ func (s *server) importNodeRED(w http.ResponseWriter, result *nodered.ImportResu
 	}
 	response := map[string]interface{}{
 		"status":   "imported",
-		"format":   "node-red",
+		"format":   format,
 		"flows":    imported,
 		"subflows": importedSubflows,
 		"shared":   shared,
 		"warnings": warnings,
-		"message":  fmt.Sprintf("%d flow(s) and %d subflow(s) imported from Node-RED", len(imported), len(importedSubflows)),
+		"message":  fmt.Sprintf("%d flow(s) and %d subflow(s) imported", len(imported), len(importedSubflows)),
 	}
 	if len(imported) > 0 {
 		response["flowId"], response["originalId"], response["name"] = imported[0]["flowId"], imported[0]["originalId"], imported[0]["name"]

@@ -45,7 +45,8 @@ type Node struct {
 	// SkipBodyParsing makes the body a buffer, as it came.
 	SkipBodyParsing bool
 	schema          *msgschema.Schema // of the body, nil without one
-	timing          timing            // zero: usualTiming
+	doc             httpserver.Doc
+	timing          timing // zero: usualTiming
 }
 
 // Start serves the endpoint until ctx is cancelled; every request still
@@ -81,6 +82,7 @@ func (n *Node) mount(ctx context.Context, rt *registry.NodeRuntime, out registry
 		Profile:      profile,
 		Roles:        n.Roles,
 		SubjectParam: n.SubjectParam,
+		Doc:          n.doc,
 		Handler:      func(w http.ResponseWriter, r *httpserver.Request) { n.handle(ctx, out, w, r) },
 	}
 	if rt != nil {
@@ -210,8 +212,17 @@ func (n *Node) SetConfig(config map[string]interface{}) error {
 		}
 		n.schema = schema
 	}
+	n.doc = httpserver.Doc{Hidden: c.Bool("hidden", false), Summary: strings.TrimSpace(c.String("summary", "")), Details: strings.TrimSpace(c.String("details", "")),
+		Body: strings.TrimSpace(c.String("schema", "")), Answer: strings.TrimSpace(c.String("answerSchema", "")), Upload: n.Upload}
+	if n.doc.Answer != "" {
+		if _, err := msgschema.Compile(n.doc.Answer); err != nil {
+			return fmt.Errorf("http in: JSON schema of the answer: %w", err)
+		}
+	}
 	return n.Validate()
 }
+
+const documentation = "API description"
 
 func init() {
 	reg := registry.GetGlobalRegistry()
@@ -286,6 +297,12 @@ func init() {
 					Widget:  "duration",
 					Unit:    "ms",
 				},
+				"summary": {Type: "string", Default: "", Label: "What it is for", Placeholder: "All open orders", Group: documentation, Order: 11, Widget: registry.WidgetText,
+					Description: "For the \"openapi\" node"},
+				"details": {Type: "string", Default: "", Label: "Details", Group: documentation, Order: 12, Widget: registry.WidgetTextarea},
+				"answerSchema": {Type: "string", Default: "", Label: "JSON schema of the answer", Group: documentation, Order: 13, Widget: registry.WidgetCode, Language: "json",
+					Description: "Only described, not checked"},
+				"hidden": {Type: "boolean", Default: false, Label: "Leave out of the description", Group: documentation, Order: 14, Widget: registry.WidgetBoolean},
 			},
 			Required: []string{"path"},
 		},
