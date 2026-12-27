@@ -1993,7 +1993,7 @@ as lost. `msg.reset = true` empties the queue.
 
 ### Buffer of an output node
 
-`mqtt out`, `remote link out`, `http request`, `sql query`, `sql insert`, `influxdb write` and `notify` (to a channel) can keep their messages
+`mqtt out`, `remote link out`, `http request`, `sql query`, `sql insert`, `influxdb write`, `sftp` and `s3` (writing) and `notify` (to a channel) can keep their messages
 the same way, without a `queue` node, in the same file:
 
 | Property | Default | Meaning |
@@ -2339,6 +2339,38 @@ An `influxdb-connection` config node is a database of InfluxDB (`version`: `1`,
   and for InfluxQL with the measurement as `_measurement`. Times are texts
   in UTC. With SQL only the column `time` gets its `Z`; InfluxDB does not say
   which others are times. More than `maxRows` rows or 64 MB are an error.
+
+## Files on other computers
+
+An `sftp-server` config node is a server (`host`, `port`, `user`, `password`,
+`privateKey` with `passphrase`), an `s3-bucket` a bucket of Amazon S3 or a server
+with its protocol (`url`, `region`, `bucket`, `accessKey`, `secretKey`,
+`bucketInHost`, `tls`, `proxy`). With a `folder` all paths begin there and none
+leaves it; `..` is always refused. `hostKeys[]` of an `sftp-server` are the keys
+the server may have (`SHA256:…` or a line of `known_hosts`). Without the right
+one nothing is sent, and the error names the key the server has.
+
+- `sftp` and `s3` do one `operation` with `filename` (`msg.filename`): `write`,
+  `read`, `list`, `move` (`to`), `remove`, and `link` (only `s3`: a signed address
+  for `validMs`, at most seven days). `format` is `buffer`, `text` (UTF-8, a byte
+  order mark is removed) or `windows-1252`. Missing folders are made. `sftp`
+  writes to `.<name>.<random>.part` and renames the file (`complete`).
+- `list` gives `{filename, file, size, modified, folder}` for each entry, `modified`
+  in milliseconds. `pattern` has several names with `*` and `?`, separated by
+  commas; hidden files must be asked for.
+- `sftp in` and `s3 in` look into `folder` every `everyMs` and send each file that
+  fits as a message with `payload`, `filename`, `file`, `size`, `modified` and
+  `attempt`, one after the other, the oldest first. With `settle` a file must
+  have the same size and time in two looks.
+- A file is done when the nodes wired to the output have completed the message
+  (`confirm`: `next`), or when the first of `nodes[]` has (`nodes`, within
+  `timeoutMs`). Then it is moved to `doneFolder`, removed, or left there and
+  remembered (`then`: `move`, `remove`, `keep`). If another file has come under
+  its name meanwhile, that one stays and is sent, too.
+- After a failure the file comes again with growing pauses, at most
+  `attempts` times (0: no limit), then it goes to `failedFolder`, or stays until it
+  changes. If only moving or removing fails, just that is repeated. The node
+  remembers this in `store`; a crash can still make a file come twice.
 
 ## Deploy modes and revisions
 
