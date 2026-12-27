@@ -24,6 +24,7 @@ internal/extension/    node types from other processes (JSON lines over stdin/st
 extensions/            example extension and the host for Node-RED contrib nodes (JS)
 internal/hostguard/    what flows may use: files, variables, commands and secret files of the host, network targets (setting `flows`)
 internal/nodered/      Node-RED flows.json import and export
+internal/examples/     flows that come with the program, shown in the library (SAP, Business Central, Grafana)
 internal/state/        data directory layout, flow store (schemaVersion, backups, quarantine)
 internal/points/       data points: named values flows write and dashboards show
 internal/timeline/     history of the data points and log of commands (SQLite)
@@ -55,6 +56,7 @@ internal/typedvalue/   msg/flow/global/str/num/json typed values and property re
 internal/jsonata/      JSONata in Go (port of the reference; official test suite)
 internal/webui/        embed of the built editor (Vite writes to webui/dist)
 web/                   React 18 + TypeScript editor (own Go module so `./...` skips it)
+grafana/               dashboards and alert rules for Grafana and Prometheus
 docs/                  PROTOCOL, ARCHITECTURE, NODE_DEVELOPMENT, PERFORMANCE, plans
 ```
 

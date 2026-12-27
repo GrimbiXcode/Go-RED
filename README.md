@@ -37,7 +37,7 @@ only answers on your own computer until you
 - **Node-RED compatible**: imports and exports `flows.json`, runs JavaScript
   functions and JSONata, and offers the same admin API.
 - **Safe to run**: closed to the network until there is a login, HTTPS, encrypted credentials, users and rights, a log of who did what, automatic
-  backups, Prometheus metrics.
+  backups, Prometheus metrics with [Grafana dashboards](grafana/README.md).
 
 Not included: installing npm nodes from the editor. Some of them run through
 an [extension](docs/EXTENSIONS.md). Dashboards from Node-RED are not converted.
