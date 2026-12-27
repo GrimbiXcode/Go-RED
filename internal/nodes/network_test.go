@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/logixplc"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/modbusdevice"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/opcuaendpoint"
@@ -116,6 +117,15 @@ func TestNodesConnectOnlyToReleasedTargets(t *testing.T) {
 	require.NoError(t, plc.Open(nil))
 	defer plc.Close()
 	_, err := plc.ReadRange(context.Background(), s7.Range{Area: s7.Memory, Length: 1})
+	assert.ErrorIs(t, err, hostguard.ErrTargetNotReleased)
+
+	l := &logixplc.Node{}
+	require.NoError(t, l.SetConfig(map[string]any{"host": "127.0.0.1", "port": float64(port), "tags": []any{map[string]any{"address": "A"}}}))
+	require.NoError(t, l.Open(nil))
+	defer l.Close()
+	tags, err := l.Tags(nil)
+	require.NoError(t, err)
+	_, err = l.Read(context.Background(), tags)
 	assert.ErrorIs(t, err, hostguard.ErrTargetNotReleased)
 
 	o := &opcuaendpoint.Node{}
