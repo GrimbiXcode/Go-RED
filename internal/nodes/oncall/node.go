@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -169,7 +168,7 @@ func (n *Node) SetConfig(config map[string]any) error {
 		default:
 			return fmt.Errorf("on-call: unknown length %q of a turn", turn)
 		}
-		change, err := clock(c.String("change", "08:00"))
+		change, err := base.ParseClock(c.String("change", "08:00"))
 		if err != nil {
 			return fmt.Errorf("on-call: the time of the change: %w", err)
 		}
@@ -191,13 +190,13 @@ func (n *Node) SetConfig(config map[string]any) error {
 			if s.person, err = find(where, r); err != nil {
 				return err
 			}
-			if s.days, err = days(r.String("days", "*")); err != nil {
+			if s.days, err = base.ParseWeekdays(r.String("days", "*")); err != nil {
 				return fmt.Errorf("on-call: %s: %w", where, err)
 			}
-			if s.start, err = clock(r.String("from", "00:00")); err != nil {
+			if s.start, err = base.ParseClock(r.String("from", "00:00")); err != nil {
 				return fmt.Errorf("on-call: %s: %w", where, err)
 			}
-			if s.end, err = clock(r.String("to", "00:00")); err != nil {
+			if s.end, err = base.ParseClock(r.String("to", "00:00")); err != nil {
 				return fmt.Errorf("on-call: %s: %w", where, err)
 			}
 			n.plan = append(n.plan, s)
@@ -240,15 +239,6 @@ func row(raw any) base.Config {
 
 func text(c base.Config, key string) string { return strings.TrimSpace(c.String(key, "")) }
 
-// clock parses "08:00" to minutes.
-func clock(s string) (int, error) {
-	t, err := time.Parse("15:04", strings.TrimSpace(s))
-	if err != nil {
-		return 0, fmt.Errorf("%q is not a time like 08:00", s)
-	}
-	return t.Hour()*60 + t.Minute(), nil
-}
-
 // date parses "2027-01-04" or "2027-01-04 17:00"; whole says that it is a day
 // without a time.
 func date(s string) (c civil, whole bool, err error) {
@@ -261,29 +251,6 @@ func date(s string) (c civil, whole bool, err error) {
 		}
 	}
 	return 0, false, fmt.Errorf("%q is not a day like 2027-01-04, with or without a time like 17:00", s)
-}
-
-// days parses the list of the weekdays widget: "*", "1-5" or "0,6".
-func days(list string) (out [7]bool, err error) {
-	list = strings.TrimSpace(list)
-	if list == "" || list == "*" {
-		list = "0-6"
-	}
-	for _, part := range strings.Split(list, ",") {
-		a, b, isRange := strings.Cut(strings.TrimSpace(part), "-")
-		if !isRange {
-			b = a
-		}
-		from, err1 := strconv.Atoi(a)
-		to, err2 := strconv.Atoi(b)
-		if err1 != nil || err2 != nil || from < 0 || to > 7 || to < from {
-			return out, fmt.Errorf("%q are not weekdays like 1-5", list)
-		}
-		for d := from; d <= to; d++ {
-			out[d%7] = true
-		}
-	}
-	return out, nil
 }
 
 func init() {

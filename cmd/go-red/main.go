@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	_ "time/tzdata" // the Docker image and Windows have no time zones
 
 	"github.com/google/uuid"
 

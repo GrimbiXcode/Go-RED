@@ -498,6 +498,31 @@ fits counts; `to` at or before `from` is on the next day). `exceptions` (`{perso
 from, to}`, days or times, a day as `to` is included) win, the last one first. All in
 the server's time zone.
 
+#### Work calendar, plans and shifts
+
+A `work-calendar` config node has a time `zone` (IANA name, empty: the server's),
+`workdays` and
+
+| List | Rows |
+|---|---|
+| `holidays` | `{name, day, until}`; `day` is `2027-12-24`, `12-25` (each year) or `easter+1` (days from Easter Sunday); `until` is included, only with a year |
+| `shifts` | `{name, days, from, to, holidays}`; `to` at or before `from` is on the next day; `days` and holidays go by the day on which the shift begins; with `holidays` it takes place on them, too. The first row that fits counts |
+| `extra` | `{name, from, to}`, single shifts like `2027-01-09 06:00`; they win |
+
+A `scheduler` node sends on the output of a row of its `plan`: `{name, when, on,
+payload}` with `when` `time` (`at`, `days`), `cron` (`crontab`), `shiftStart` or
+`shiftEnd` (`shift`, empty: every; `offset` in minutes, negative: before), and `on`
+`all`, `workdays` or `free`. Shifts and `on` need a `calendar`. `msg.topic` is the
+name, `msg.schedule` has `name`, `time` (planned, ms), `next`, `missed`, and
+`msg.shift` the shift. What is more than two minutes late, after a stop or
+because the clock was set, counts as missed: it is sent once per row if it is not older
+than `missed` seconds (default 0: not at all). For that the node keeps the time in the
+context store `store`.
+
+A `shift` node sets `msg.shift` (`name`, `start`, `end` in ms, `day` of the start) and
+`msg.calendar` (`day`, `workday`, `holiday`) by `msg.timestamp`, else now. Output 2 is
+for messages outside of shifts.
+
 #### Meters and aggregates
 
 Both nodes keep one state per `msg.topic` (at most 1000) in the node's
