@@ -37,6 +37,7 @@ internal/logtail/      last lines of the server's log in memory
 internal/parameters/   values of this server that settings refer to as ${NAME}
 internal/queue/        messages of queue nodes and failed messages on disk (SQLite)
 internal/msgcodec/     messages as JSON and back, with buffers, times and large integers
+internal/tracing/      traces of OpenTelemetry (OTLP over HTTP); tracetest/ = a collector for tests
 internal/openapi/      OpenAPI documents: describing endpoints, reading operations
 internal/msgschema/    checking messages and JSON bodies against a JSON schema
 internal/frame/        named values from the bytes of a telegram and back, checksums; numbers of Modbus

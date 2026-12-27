@@ -174,6 +174,7 @@ func (e *FlowEngine) prepareSharedLocked(next *Flow, renew map[string]bool, exce
 	}
 	if len(affected) == 0 {
 		fr.def = next // a change that running nodes do not see
+		fr.name.Store(&next.Name)
 		if draft := e.flows[SharedFlowID]; draft.UpdatedAt.After(draft.DeployedAt) {
 			e.sharedRunsLocked()
 		}

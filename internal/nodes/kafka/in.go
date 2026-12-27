@@ -320,6 +320,9 @@ func (n *In) message(r *kgo.Record) (registry.Msg, error) {
 			}
 		}
 		msg["headers"] = headers
+		if trace, ok := headers[traceHeader].(string); ok {
+			registry.NoteRemoteTrace(msg, trace)
+		}
 	}
 	if r.Value == nil {
 		return msg, nil

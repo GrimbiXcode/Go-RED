@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
 	"runtime"
 	"sync/atomic"
 	"testing"
@@ -14,6 +16,8 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/split"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/switchnode"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
+	"github.com/GrimbiXcode/Go-RED/internal/tracing"
+	"github.com/GrimbiXcode/Go-RED/internal/tracing/tracetest"
 )
 
 // The benchmarks run real node implementations through a real engine and
@@ -82,7 +86,11 @@ func benchRegistry(b *testing.B, sink *benchSink) *registry.NodeRegistry {
 }
 
 func benchEngine(b *testing.B, reg *registry.NodeRegistry) *FlowEngine {
-	e := NewFlowEngine(EngineConfig{MessageBufferSize: 4096, DefaultTimeout: 30 * time.Second}, reg)
+	return tracedBenchEngine(b, reg, nil)
+}
+
+func tracedBenchEngine(b *testing.B, reg *registry.NodeRegistry, tracer *tracing.Tracer) *FlowEngine {
+	e := NewFlowEngine(EngineConfig{MessageBufferSize: 4096, DefaultTimeout: 30 * time.Second, Tracer: tracer}, reg)
 	if err := e.Start(); err != nil {
 		b.Fatal(err)
 	}
@@ -145,9 +153,28 @@ func node(id, typ string, config map[string]interface{}) *Node {
 }
 
 // BenchmarkFunctionChain: source → function (JavaScript) → sink.
-func BenchmarkFunctionChain(b *testing.B) {
+func BenchmarkFunctionChain(b *testing.B) { benchFunctionChain(b, nil) }
+
+// BenchmarkFunctionChainTraced is the same with a trace of every message, or of
+// one in a hundred. The collector takes everything and looks at nothing.
+func BenchmarkFunctionChainTraced(b *testing.B) {
+	for name, sample := range map[string]float64{"all": 1, "1%": 0.01} {
+		b.Run(name, func(b *testing.B) {
+			c := tracetest.Start(b, func(_ http.ResponseWriter, r *http.Request) bool {
+				_, _ = io.Copy(io.Discard, r.Body)
+				return true
+			})
+			tracer := c.Tracer(b, sample)
+			benchFunctionChain(b, tracer)
+			sent, dropped := tracer.Counts()
+			b.ReportMetric(float64(dropped)/float64(max(sent+dropped, 1)), "dropped/span")
+		})
+	}
+}
+
+func benchFunctionChain(b *testing.B, tracer *tracing.Tracer) {
 	sink := &benchSink{done: make(chan struct{}, 1)}
-	e := benchEngine(b, benchRegistry(b, sink))
+	e := tracedBenchEngine(b, benchRegistry(b, sink), tracer)
 	defer e.Stop()
 
 	flow := NewFlow("bench-function", "bench")

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
+	"github.com/GrimbiXcode/Go-RED/internal/instance"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -274,4 +275,26 @@ func TestFlowLimits(t *testing.T) {
 
 	_, _, err = loadConfig([]string{"-flow-env", "A=b"}, envOf(nil))
 	assert.ErrorContains(t, err, "flows: env")
+}
+
+func TestTracingConfig(t *testing.T) {
+	secret := filepath.Join(t.TempDir(), "headers")
+	require.NoError(t, os.WriteFile(secret, []byte("Authorization=Basic YWJj==,X-Scope=plant\n"), 0o600))
+	cfg, _, err := loadConfig([]string{"-tracing-sample", "0.5"}, envOf(map[string]string{"GORED_TRACING_ENDPOINT": "http://collector:4318", "GORED_TRACING_HEADERS_FILE": secret}))
+	require.NoError(t, err)
+	assert.Equal(t, TracingConfig{Endpoint: "http://collector:4318", Sample: 0.5, Service: "go-red", Headers: map[string]string{"Authorization": "Basic YWJj==", "X-Scope": "plant"}}, cfg.Tracing)
+	assert.Contains(t, cfg.secretFiles(), secret)
+	o := cfg.Tracing.options(instance.Identity{ID: "i1", Name: "Press line 1", Labels: map[string]string{"plant": "berlin"}})
+	assert.Equal(t, map[string]string{"service.name": "go-red", "service.version": version, "service.instance.id": "i1", "gored.instance.name": "Press line 1", "gored.label.plant": "berlin"}, o.Resource)
+
+	for name, env := range map[string]map[string]string{
+		"endpoint": {"GORED_TRACING_ENDPOINT": "collector:4318"},
+		"sample":   {"GORED_TRACING_ENDPOINT": "http://collector:4318", "GORED_TRACING_SAMPLE": "10"},
+		"headers":  {"GORED_TRACING_HEADERS": "secret"},
+	} {
+		_, _, err := loadConfig(nil, envOf(env))
+		if assert.Error(t, err, name) {
+			assert.NotContains(t, err.Error(), "secret")
+		}
+	}
 }

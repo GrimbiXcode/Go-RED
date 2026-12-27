@@ -46,6 +46,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpclient"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
+	"github.com/GrimbiXcode/Go-RED/internal/tracing"
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
 )
 
@@ -176,7 +177,7 @@ func (n *Node) request(ctx context.Context, msg registry.Msg, out registry.Outpu
 		return n.fault(errors.New("url is empty"))
 	}
 	rt, _ := registry.RuntimeFromContext(ctx)
-	c := &call{node: n, method: n.Method, timeout: n.timeout()}
+	c := &call{node: n, method: n.Method, timeout: n.timeout(), trace: registry.Traceparent(msg)}
 	var address *url.URL
 	if n.Client != "" {
 		if c.shared, err = httpclient.FindShared(rt, n.Client); err != nil {
@@ -196,6 +197,10 @@ func (n *Node) request(ctx context.Context, msg registry.Msg, out registry.Outpu
 	if c.method == "" {
 		c.method = http.MethodGet
 	}
+	span := registry.SpanOf(ctx)
+	span.SetKind(tracing.Client)
+	span.Set("http.request.method", c.method)
+	span.Set("server.address", address.Hostname())
 	if c.method != http.MethodGet && c.method != http.MethodHead {
 		if c.body, c.json, err = requestBodyBytes(msg["payload"]); err != nil {
 			return registry.Permanent(err)

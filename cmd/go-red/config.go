@@ -25,6 +25,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/instance"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/GrimbiXcode/Go-RED/internal/state"
+	"github.com/GrimbiXcode/Go-RED/internal/tracing"
 )
 
 // Config holds the server configuration. Values come from, in rising
@@ -99,6 +100,8 @@ type Config struct {
 	Fleet FleetConfig `yaml:"fleet"`
 	// Instance says which server this is.
 	Instance InstanceConfig `yaml:"instance"`
+	// Tracing sends how messages go through the flows to a collector.
+	Tracing TracingConfig `yaml:"tracing"`
 
 	// ImportContext, set only on the command line, makes the server copy a
 	// Node-RED context directory into a context store and exit
@@ -126,6 +129,61 @@ type Config struct {
 type InstanceConfig struct {
 	Name   string            `yaml:"name"`
 	Labels map[string]string `yaml:"labels"`
+}
+
+// TracingConfig sends traces of OpenTelemetry over OTLP/HTTP; without an endpoint
+// there are none:
+//
+//	tracing:
+//	  endpoint: http://collector:4318   # /v1/traces is added
+//	  sample: 0.1                       # share of the traces, default 1
+//	  headers: {Authorization: "Basic ..."}
+//	  ca: /etc/ssl/plant-ca.pem
+//	  service: go-red                   # service.name
+type TracingConfig struct {
+	Endpoint string            `yaml:"endpoint"`
+	Sample   float64           `yaml:"sample"`
+	Headers  map[string]string `yaml:"headers"`
+	CA       string            `yaml:"ca"`
+	Service  string            `yaml:"service"`
+}
+
+// options are those of internal/tracing, for the server here.
+func (c TracingConfig) options(here instance.Identity) tracing.Options {
+	resource := map[string]string{"service.name": c.Service, "service.version": version}
+	if here.ID != "" {
+		resource["service.instance.id"] = here.ID
+	}
+	if here.Name != "" {
+		resource["gored.instance.name"] = here.Name
+	}
+	for key, value := range here.Labels {
+		resource["gored.label."+key] = value
+	}
+	return tracing.Options{Endpoint: c.Endpoint, Headers: c.Headers, CA: c.CA, Sample: c.Sample, Version: version, Resource: resource}
+}
+
+func (c TracingConfig) validate() error {
+	if c.Endpoint == "" {
+		return nil
+	}
+	if err := c.options(instance.Identity{}).Check(); err != nil {
+		return fmt.Errorf("tracing: %w", err)
+	}
+	return nil
+}
+
+// parseHeaders reads name=value,name=value. Errors do not show the values.
+func parseHeaders(s string) (map[string]string, error) {
+	headers := map[string]string{}
+	for i, item := range splitList(s) {
+		name, value, ok := strings.Cut(item, "=")
+		if !ok {
+			return nil, fmt.Errorf("header %d must be name=value", i+1)
+		}
+		headers[strings.TrimSpace(name)] = strings.TrimSpace(value)
+	}
+	return headers, nil
 }
 
 // parseLabels reads plant=berlin,line=1.
@@ -312,6 +370,7 @@ func defaultConfig() Config {
 
 		ContextFlushInterval: 30 * time.Second,
 		Audit:                AuditConfig{Days: 365},
+		Tracing:              TracingConfig{Sample: 1, Service: "go-red"},
 	}
 }
 
@@ -342,7 +401,7 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	// keeps what file and environment said.
 	fs := flag.NewFlagSet("go-red", flag.ContinueOnError)
 	fs.SetOutput(flagOutput)
-	fs.String("config", file, "YAML config file (keys: port, host, noAuth, tls, dataDir, webDir, maxInflight, maxMessages, logLevel, authToken, allowedOrigins, rateLimit, backupKeep, backupInterval, credentialSecret, contextStorage, contextFlushInterval, adminAuth, extensions, flows, httpNodes, audit, instance)")
+	fs.String("config", file, "YAML config file (keys: port, host, noAuth, tls, dataDir, webDir, maxInflight, maxMessages, logLevel, authToken, allowedOrigins, rateLimit, backupKeep, backupInterval, credentialSecret, contextStorage, contextFlushInterval, adminAuth, extensions, flows, httpNodes, audit, instance, tracing)")
 	fs.IntVar(&cfg.Port, "port", cfg.Port, "Port to listen on")
 	fs.StringVar(&cfg.Host, "host", cfg.Host, "Address to listen on, e.g. 0.0.0.0 or localhost (empty: all addresses if a login is needed, otherwise this computer only)")
 	fs.BoolVar(&cfg.NoAuth, "no-auth", cfg.NoAuth, "Let everybody who reaches the server do everything; only behind a proxy that asks for a login")
@@ -375,6 +434,10 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 		cfg.Instance.Labels, err = parseLabels(v)
 		return err
 	})
+	fs.StringVar(&cfg.Tracing.Endpoint, "tracing-endpoint", cfg.Tracing.Endpoint, "Collector that gets traces of the messages over OTLP/HTTP, e.g. http://collector:4318 (empty: no traces)")
+	fs.Float64Var(&cfg.Tracing.Sample, "tracing-sample", cfg.Tracing.Sample, "Share of the traces to record, 0 to 1")
+	fs.StringVar(&cfg.Tracing.CA, "tracing-ca", cfg.Tracing.CA, "PEM file with the authority of the collector's certificate (empty: those of the system)")
+	fs.StringVar(&cfg.Tracing.Service, "tracing-service", cfg.Tracing.Service, "Name of this server's service in traces")
 	secretFlag(fs, &cfg.CredentialSecret, "credential-secret", "Key that encrypts node credentials in credentials.json (prefer GORED_CREDENTIAL_SECRET or the config file; empty: a generated key kept in the data directory)")
 	contextStorage := fs.String("context-storage", formatContextStorage(cfg.ContextStorage), "Context stores as name=module pairs (memory, localfilesystem), e.g. default=memory,file=localfilesystem; default=<name> makes another store the default")
 	fs.DurationVar(&cfg.ContextFlushInterval, "context-flush-interval", cfg.ContextFlushInterval, "How often localfilesystem context stores write changes")
@@ -472,7 +535,7 @@ func loadConfigFile(path string, cfg *Config) error {
 
 // secretVars may also come from a file, named by the variable with _FILE
 // at its end, as Docker and Kubernetes provide secrets.
-var secretVars = []string{"GORED_AUTH_TOKEN", "GORED_CREDENTIAL_SECRET", "GORED_OIDC_CLIENT_SECRET"}
+var secretVars = []string{"GORED_AUTH_TOKEN", "GORED_CREDENTIAL_SECRET", "GORED_OIDC_CLIENT_SECRET", "GORED_TRACING_HEADERS"}
 
 // applyEnv overrides cfg with every GORED_* variable that is set.
 func applyEnv(cfg *Config, getenv func(string) string) error {
@@ -535,6 +598,11 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 		{"GORED_FLEET_APPROVAL", setBool(&cfg.Fleet.Approval)},
 		{"GORED_INSTANCE_NAME", setString(&cfg.Instance.Name)},
 		{"GORED_INSTANCE_LABELS", func(v string) (err error) { cfg.Instance.Labels, err = parseLabels(v); return err }},
+		{"GORED_TRACING_ENDPOINT", setString(&cfg.Tracing.Endpoint)},
+		{"GORED_TRACING_SAMPLE", func(v string) (err error) { cfg.Tracing.Sample, err = strconv.ParseFloat(v, 64); return err }},
+		{"GORED_TRACING_HEADERS", func(v string) (err error) { cfg.Tracing.Headers, err = parseHeaders(v); return err }},
+		{"GORED_TRACING_CA", setString(&cfg.Tracing.CA)},
+		{"GORED_TRACING_SERVICE", setString(&cfg.Tracing.Service)},
 		{"GORED_WEB_DIR", setString(&cfg.WebUIDir)},
 		{"GORED_MAX_INFLIGHT", setInt(&cfg.MaxInflight)},
 		{"GORED_MAX_MESSAGES", setInt(&cfg.MaxMessages)},
@@ -621,6 +689,9 @@ func (c Config) validate() error {
 		return errors.New("audit: days must not be negative")
 	}
 	if err := instance.Check(c.Instance.Name, c.Instance.Labels); err != nil {
+		return err
+	}
+	if err := c.Tracing.validate(); err != nil {
 		return err
 	}
 	if err := c.TLS.validate(); err != nil {

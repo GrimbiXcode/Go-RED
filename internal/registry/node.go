@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strconv"
 	"time"
+
+	"github.com/GrimbiXcode/Go-RED/internal/tracing"
 )
 
 // Msg is a message as a node sees it: the Node-RED msg object, a JSON-like
@@ -200,6 +202,8 @@ type Execution struct {
 	AllowNext func()
 	// Entry is set if the sender keeps the message on disk.
 	Entry *Entry
+	// Span is the message's step in its trace, see SpanOf.
+	Span *tracing.Span
 }
 
 // Entry identifies a message that a queue or a buffer sends to a node. It is

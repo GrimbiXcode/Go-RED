@@ -49,6 +49,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/state"
 	"github.com/GrimbiXcode/Go-RED/internal/timeline"
+	"github.com/GrimbiXcode/Go-RED/internal/tracing"
 	"github.com/GrimbiXcode/Go-RED/internal/webui"
 )
 
@@ -209,7 +210,16 @@ func main() {
 	}
 
 	var leader atomic.Pointer[fleet.Agent] // once there is one
+	var tracer *tracing.Tracer             // nil: no traces
+	if config.Tracing.Endpoint != "" {
+		if tracer, err = tracing.New(config.Tracing.options(here)); err != nil {
+			slog.Error("failed to set up tracing", "err", err)
+			os.Exit(1)
+		}
+		slog.Info("traces of messages go to a collector", "endpoint", config.Tracing.Endpoint, "sample", config.Tracing.Sample)
+	}
 	flowEngine := engine.NewFlowEngine(engine.EngineConfig{
+		Tracer:              tracer,
 		Leads:               func() bool { a := leader.Load(); return a == nil || a.Leads() },
 		Queues:              queues,
 		Points:              pointManager,
@@ -308,6 +318,7 @@ func main() {
 			Devices:             devices,
 			Fleet:               hub,
 			Log:                 logTail,
+			Tracer:              tracer,
 			Rollouts:            rollouts,
 			RolloutApproval:     config.Fleet.Approval,
 			Standbys:            standbys,
@@ -362,6 +373,9 @@ func main() {
 		slog.Warn("http server shutdown", "err", err)
 	}
 	flowEngine.Stop()
+	flushCtx, flushed := context.WithTimeout(context.Background(), 5*time.Second)
+	tracer.Close(flushCtx)
+	flushed()
 	for _, x := range extensions {
 		x.Close()
 	}
@@ -550,6 +564,7 @@ type server struct {
 	dutyMu sync.Mutex
 	// logTail has the last lines of the log; nil without.
 	logTail *logtail.Tail
+	tracer  *tracing.Tracer // nil: no traces
 	// watched is when the hub last began to look at what (auditWatched).
 	watchedMu sync.Mutex
 	watched   map[string]time.Time
@@ -605,6 +620,8 @@ type routerOptions struct {
 	Standbys *fleet.Standbys
 	// Log has the last lines of the log; nil without.
 	Log *logtail.Tail
+	// Tracer is for the metrics; nil without traces.
+	Tracer *tracing.Tracer
 }
 
 // newRouter wires every REST route, the WebSocket endpoint (when ws is not
@@ -622,7 +639,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	if ws != nil {
 		notify = ws
 	}
-	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, credentials: opts.Credentials, points: opts.Points, notices: opts.Notices, history: opts.History, dashboards: opts.Dashboards, audit: opts.Audit, deploys: opts.Deploys, parameters: opts.Parameters, fleet: opts.Fleet, rollouts: opts.Rollouts, rolloutApproval: opts.RolloutApproval, standbys: opts.Standbys, logTail: opts.Log, areas: opts.Areas, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
+	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, credentials: opts.Credentials, points: opts.Points, notices: opts.Notices, history: opts.History, dashboards: opts.Dashboards, audit: opts.Audit, deploys: opts.Deploys, parameters: opts.Parameters, fleet: opts.Fleet, rollouts: opts.Rollouts, rolloutApproval: opts.RolloutApproval, standbys: opts.Standbys, logTail: opts.Log, tracer: opts.Tracer, areas: opts.Areas, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
 	s.checkLogins = func() {}
 	if s.areas == nil {
 		s.areas, _ = adminauth.OpenAreas("")

@@ -8,11 +8,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/mqttbroker"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
+	"github.com/GrimbiXcode/Go-RED/internal/tracing"
 )
 
 // Node holds an MQTT-out node's configuration.
@@ -67,6 +69,10 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 	if p.Properties, err = properties(msg); err != nil {
 		return registry.Permanent(fmt.Errorf("mqtt out: %w", err))
 	}
+	span := registry.SpanOf(ctx)
+	span.SetKind(tracing.Producer)
+	span.Set("messaging.system", "mqtt")
+	span.Set("messaging.destination.name", topic)
 	// Once a message is on its way the next one can follow.
 	if err := broker.Publish(ctx, p, func() { registry.AllowNext(ctx) }); err != nil {
 		return fmt.Errorf("mqtt out: publish to %q: %w", topic, err)
@@ -101,6 +107,11 @@ func properties(msg registry.Msg) (*mqttbroker.Properties, error) {
 	}
 	if v, ok := msg["userProperties"].(map[string]any); ok && len(v) > 0 {
 		p.User, found = mqttbroker.UserProperties(v), true
+	}
+	if trace := registry.Traceparent(msg); trace != "" {
+		// One in msg.userProperties is of a step before.
+		p.User = slices.DeleteFunc(p.User, func(u mqttbroker.UserProperty) bool { return u.Name == "traceparent" })
+		p.User, found = append(p.User, mqttbroker.UserProperty{Name: "traceparent", Value: trace}), true
 	}
 	if !found {
 		return nil, nil

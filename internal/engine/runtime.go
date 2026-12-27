@@ -12,6 +12,7 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/internal/parameters"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
+	"github.com/GrimbiXcode/Go-RED/internal/tracing"
 )
 
 // flowRuntime is a deployed flow: the node instances built from a snapshot
@@ -35,6 +36,8 @@ type flowRuntime struct {
 	// holding that lock reads it.
 	def      *Flow
 	subflows map[string]*Subflow
+	// name is that of def, for code without the lock.
+	name atomic.Pointer[string]
 	// params are the parameters of the server it was started with. The shared
 	// nodes start one by one; there nodeInstance.params counts.
 	params *parameters.Set
@@ -216,6 +219,7 @@ func (e *FlowEngine) newFlowRuntime(def *Flow, subflows map[string]*Subflow) (*f
 		keep:     def.Config.KeepFailed,
 		hot:      def.Config.RunOnReserve,
 	}
+	fr.name.Store(&def.Name)
 	fr.sched = newScheduler(e.config.MessageBufferSize, e.inflightLimit(def), def.Config.Overflow == OverflowDrop, e.config.DefaultTimeout, fr.execute)
 	parent := e.running.context()
 	if fr.hot || fr.id == SharedFlowID {
@@ -399,11 +403,17 @@ func (e *FlowEngine) newNodeRuntime(fr *flowRuntime, inst *nodeInstance, env env
 		Points:  e.config.Points,
 		Notices: e.config.Notices,
 		Leads:   e.leads,
+		StartSpan: func(parent, name string, kind tracing.Kind) (*tracing.Span, string) {
+			if e.config.Tracer == nil {
+				return nil, ""
+			}
+			return inst.startSpan(parent, name, kind)
+		},
 		Error: func(err error, msg registry.Msg) {
 			if msg != nil && (fr.keep != KeepFailedOff || sc.wantsErrors()) {
 				msg = registry.CloneMsg(msg)
 			}
-			fr.fail(inst, msg, err, registry.Unhandled)
+			fr.fail(inst, msg, err, registry.Unhandled, "")
 		},
 	})
 }
@@ -504,6 +514,9 @@ func (inst *nodeInstance) route(targets []*nodeInstance, msg registry.Msg, reser
 	}
 	if _, ok := msg["_msgid"]; !ok {
 		msg["_msgid"] = newMsgID()
+	}
+	if inst.input == nil || inst.fr.engine.config.Tracer != nil {
+		inst.traceSent(msg)
 	}
 	enqueue := func(i int, m registry.Msg) {
 		inst.fr.enqueue(delivery{target: targets[i], msg: m, receipt: r}, reserved && i == 0)
@@ -702,6 +715,12 @@ func (fr *flowRuntime) execute(d delivery, t *turn) (held bool) {
 	}
 	inst.messages.Add(1)
 
+	var span *tracing.Span
+	var out registry.Output = inst.rt
+	if fr.engine.config.Tracer != nil {
+		span, out = inst.receiveSpan(msg)
+	}
+
 	// Completion handlers (Catch, Complete) and the flow's failed messages get
 	// the message as it arrived.
 	// The node owns msg and may change or send it, so they get a copy, made
@@ -714,7 +733,7 @@ func (fr *flowRuntime) execute(d delivery, t *turn) (held bool) {
 	// A strict order lasts until the message is complete; otherwise a node
 	// that waits for something may let the next message start.
 	strict := t != nil && inst.processing != ProcessingAuto
-	c := &completion{fr: fr, inst: inst, msg: snapshot, receipt: d.receipt, start: time.Now()}
+	c := &completion{fr: fr, inst: inst, msg: snapshot, receipt: d.receipt, start: time.Now(), span: span}
 	var allowNext func()
 	if strict {
 		c.turn = t
@@ -724,13 +743,13 @@ func (fr *flowRuntime) execute(d delivery, t *turn) (held bool) {
 	ctx, cancel := context.WithTimeout(fr.ctx, inst.timeout)
 	defer cancel()
 	ctx = registry.WithRuntime(ctx, inst.rt)
-	ex := registry.Execution{Defer: c.deferCompletion, AllowNext: allowNext}
+	ex := registry.Execution{Defer: c.deferCompletion, AllowNext: allowNext, Span: span}
 	if d.receipt != nil {
 		ex.Entry = d.receipt.Entry
 	}
 	ctx = registry.WithExecution(ctx, ex)
 
-	err := inst.input.Receive(ctx, msg, inst.rt)
+	err := inst.input.Receive(ctx, msg, out)
 	if err != nil || !c.deferred.Load() {
 		c.finish(err)
 		return false
@@ -779,6 +798,7 @@ type completion struct {
 	once     sync.Once
 	receipt  *receipt
 	start    time.Time
+	span     *tracing.Span
 }
 
 func (c *completion) deferCompletion() func(error) {
@@ -790,6 +810,7 @@ func (c *completion) finish(err error) {
 	c.once.Do(func() {
 		now := time.Now()
 		c.inst.runtime.add(now.Sub(c.start))
+		c.span.End(err)
 		defer c.fr.sched.endTurn(c.turn)
 		onFailure := registry.Unhandled
 		if c.receipt != nil {
@@ -797,7 +818,7 @@ func (c *completion) finish(err error) {
 			defer c.receipt.Done(err)
 		}
 		if err != nil {
-			c.fr.fail(c.inst, c.msg, err, onFailure)
+			c.fr.fail(c.inst, c.msg, err, onFailure, c.span.TraceID())
 			return
 		}
 		c.inst.sc.events.PublishComplete(registry.NodeCompleteEvent{
@@ -813,10 +834,15 @@ func (c *completion) finish(err error) {
 
 // fail records a failed message: counter, log, debug entry, Catch nodes
 // (of the node's scope, or escalated, see scope.publishError), and the
-// flow's failed messages (failed.go). handling is what the sender does.
-func (fr *flowRuntime) fail(inst *nodeInstance, msg registry.Msg, err error, handling registry.Handling) {
+// flow's failed messages (failed.go). handling is what the sender does, trace the
+// ID of the message's trace, if it is recorded.
+func (fr *flowRuntime) fail(inst *nodeInstance, msg registry.Msg, err error, handling registry.Handling, trace string) {
 	inst.errors.Add(1)
-	slog.Warn("node execution failed", "flow", fr.id, "node", inst.id, "type", inst.typ, "err", err)
+	log := slog.Default()
+	if trace != "" {
+		log = log.With("trace", trace)
+	}
+	log.Warn("node execution failed", "flow", fr.id, "node", inst.id, "type", inst.typ, "err", err)
 	fr.engine.recordDebug(DebugEvent{
 		FlowID:   fr.id,
 		NodeID:   inst.shown,

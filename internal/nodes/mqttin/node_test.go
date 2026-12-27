@@ -196,3 +196,13 @@ func TestNode_PayloadTypes(t *testing.T) {
 
 	assert.Error(t, (&Node{}).SetConfig(map[string]any{"broker": "b", "topic": "t", "datatype": "xml"}))
 }
+
+func TestNode_Trace(t *testing.T) {
+	const trace = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	for value, want := range map[string]any{trace: registry.RemoteTrace(trace), "nonsense": nil} {
+		m := mqttbroker.NewMessage(mqttbroker.Publication{Topic: "t", Properties: &mqttbroker.Properties{User: []mqttbroker.UserProperty{{Name: "traceparent", Value: value}}}}, nil)
+		msg, err := (&Node{}).decode(m)
+		require.NoError(t, err)
+		assert.Equal(t, want, msg[registry.KeyTrace])
+	}
+}

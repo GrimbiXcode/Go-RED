@@ -104,6 +104,11 @@ Which interfaces a node implements follows from its ports, and
 - `Receive` owns the message it gets (the engine copies on fan-out), so it
   may change and send it directly. No defensive copy is needed.
 - The engine adds `_msgid` to a message that has none.
+- On a server that records traces, the engine makes a step of every `Receive` and
+  keeps it in `msg._traceparent`. A node that sends messages to another system
+  passes `registry.Traceparent(msg)` along; one that gets them calls
+  `registry.NoteRemoteTrace`. `registry.SpanOf(ctx)` is the step, for its kind and
+  attributes (never payloads or secrets). `mqttout` and `mqttin` are the reference.
 
 ### Completing a message
 

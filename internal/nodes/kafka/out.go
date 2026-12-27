@@ -13,6 +13,7 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
+	"github.com/GrimbiXcode/Go-RED/internal/tracing"
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
 )
 
@@ -121,8 +122,20 @@ func (n *Out) record(ctx context.Context, msg registry.Msg) (*kgo.Record, error)
 	if r.Headers, err = headers(msg["headers"]); err != nil {
 		return nil, err
 	}
+	if trace := registry.Traceparent(msg); trace != "" {
+		// One in msg.headers is of a step before.
+		r.Headers = slices.DeleteFunc(r.Headers, func(h kgo.RecordHeader) bool { return h.Key == traceHeader })
+		r.Headers = append(r.Headers, kgo.RecordHeader{Key: traceHeader, Value: []byte(trace)})
+	}
+	span := registry.SpanOf(ctx)
+	span.SetKind(tracing.Producer)
+	span.Set("messaging.system", "kafka")
+	span.Set("messaging.destination.name", r.Topic)
 	return r, nil
 }
+
+// traceHeader tells the step of a trace the message comes from.
+const traceHeader = "traceparent"
 
 // encode makes the bytes of a payload, a key or a header. Without a value
 // there are none, which is something else than an empty text for Kafka.

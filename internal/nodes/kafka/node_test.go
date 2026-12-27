@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kfake"
+	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/kmsg"
 
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
@@ -22,6 +23,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
+	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
 )
 
 func fake(t *testing.T, options ...kfake.Opt) *kfake.Cluster {
@@ -429,4 +431,14 @@ func TestRealKafka(t *testing.T) {
 	require.NoError(t, err)
 	soon(t, func() bool { return len(f.payloads()) > 0 }, "last")
 	assert.Equal(t, []string{"last"}, f.payloads())
+}
+
+func TestTrace(t *testing.T) {
+	const trace, old = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", "00-4bf92f3577b34da6a3ce929d0e0e4736-1111111111111111-01"
+	r, err := (&Out{Topic: "t", Key: typedvalue.Value{Type: typedvalue.TypeString}}).record(t.Context(), registry.Msg{"payload": "x", registry.KeyTrace: trace, "headers": map[string]any{"a": "b", "traceparent": old}})
+	require.NoError(t, err)
+	assert.Equal(t, []kgo.RecordHeader{{Key: "a", Value: []byte("b")}, {Key: "traceparent", Value: []byte(trace)}}, r.Headers)
+	msg, err := (&In{}).message(r)
+	require.NoError(t, err)
+	assert.Equal(t, registry.RemoteTrace(trace), msg[registry.KeyTrace])
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
+	"github.com/GrimbiXcode/Go-RED/internal/tracing"
 )
 
 // Status is a node's status indicator in the editor, Node-RED's
@@ -118,6 +119,9 @@ type RuntimeOptions struct {
 	// Error reports a failed message; nil publishes a NodeErrorEvent on
 	// Events instead.
 	Error func(err error, msg Msg)
+	// StartSpan implements NodeRuntime.StartSpan; nil if no traces are
+	// recorded.
+	StartSpan func(parent, name string, kind tracing.Kind) (*tracing.Span, string)
 }
 
 // NodeRuntime is a deployed node's handle on the engine, Node-RED's `node`

@@ -14,6 +14,7 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/internal/parameters"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
+	"github.com/GrimbiXcode/Go-RED/internal/tracing"
 	"github.com/google/uuid"
 )
 
@@ -116,6 +117,8 @@ type EngineConfig struct {
 	// Leads says whether this server may act for its standby group right now.
 	// It must not block. Nil: whenever the engine is not passive.
 	Leads func() bool
+	// Tracer records how messages go through the flows (trace.go); nil: not.
+	Tracer *tracing.Tracer
 }
 
 // DefaultEngineConfig returns a default EngineConfig.

@@ -241,6 +241,7 @@ func (sw *nodeSwap) install() {
 		fr.sched.release(inst)
 	}
 	fr.def = sw.snapshot
+	fr.name.Store(&sw.snapshot.Name)
 	slog.Info("flow nodes redeployed", "flow", fr.id, "restarted", len(sw.fresh), "removed", removed, "kept", len(sw.next)-len(sw.fresh))
 }
 
