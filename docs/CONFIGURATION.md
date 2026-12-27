@@ -215,14 +215,14 @@ the same configuration.
 | Variant | Download, image | Nodes |
 |---|---|---|
 | `industrial` | `go-red_…`, `ghcr.io/grimbixcode/go-red:latest` | all |
-| `core` | `go-red-core_…`, `ghcr.io/grimbixcode/go-red:core` | without SQL servers (SQLite stays), InfluxDB, Modbus, OPC UA and serial ports |
+| `core` | `go-red-core_…`, `ghcr.io/grimbixcode/go-red:core` | without SQL servers (SQLite stays), InfluxDB, Modbus, OPC UA, Siemens S7 and serial ports |
 
 `core` has less third-party code to keep track of and a shorter palette. It is
 only about a tenth smaller. If in doubt, take the full one.
 
 From source you choose the packs yourself: `make build TAGS=core`, or
 `make build TAGS=core,with_modbus` for `core` plus one pack (`with_influx`,
-`with_modbus`, `with_opcua`, `with_serial`, `with_sql`). The same goes for
+`with_modbus`, `with_opcua`, `with_s7`, `with_serial`, `with_sql`). The same goes for
 `docker build --build-arg TAGS=core .`. `go-red -version` and `GET /api/version`
 say what you have.
 
@@ -355,6 +355,7 @@ flows:
   network:
     - 10.20.0.0/16:502          # Modbus in the machine network
     - 10.20.0.0/16:4840         # OPC UA
+    - 10.20.0.10:102            # a Siemens S7 controller
     - broker.plant.example:8883
     - "*.example.com:443"
   denyNetwork:
