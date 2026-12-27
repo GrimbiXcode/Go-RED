@@ -206,6 +206,13 @@ and holds letters, digits, spaces and `. _ - ( )`. Secrets are removed from
 nodes when they are saved. This is Go-RED's own format; Node-RED's
 `/library` endpoints are not served.
 
+Among the `flows` are the examples that come with the program, under `Examples/`
+and marked with `example: true` instead of `updatedAt`: production orders and
+confirmations with SAP S/4HANA, sales orders with Business Central, measurements
+for [Grafana](../grafana/README.md). An example whose nodes are not in the build is
+left out. Examples cannot be deleted (`404`); an entry saved under the same path
+hides one until it is deleted.
+
 ### Project
 
 `<dataDir>/project` is a Git repository with a worktree: one file per flow

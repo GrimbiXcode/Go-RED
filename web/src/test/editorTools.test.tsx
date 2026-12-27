@@ -23,7 +23,7 @@ import { SearchDialog } from '../components/SearchDialog';
 import { ChangesDialog } from '../components/ChangesDialog';
 import { LibraryDialog } from '../components/LibraryDialog';
 import { NodeEditTray } from '../components/NodeEditTray';
-import { insertFromLibrary, saveSelectionToLibrary } from '../store/editorActions';
+import { insertFromLibrary, saveSelectionToLibrary, saveTextToLibrary } from '../store/editorActions';
 import { useContextStore } from '../store/contextStore';
 import { useEditorStore } from '../store/editorStore';
 import { useFlowStore } from '../store/flowStore';
@@ -231,5 +231,20 @@ describe('library', () => {
     fireEvent.click(screen.getByTestId('library-entry'));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(onPick).toHaveBeenCalledWith('x/one');
+  });
+
+  it('uses examples, but does not delete them, and saves over them without asking', async () => {
+    api.fetchLibrary.mockResolvedValue([{ path: 'own', updatedAt: '' }, { path: 'Examples/SAP/Orders', example: true }]);
+    const onPick = vi.fn(async () => {});
+    render(<LibraryDialog kind="flows" onClose={vi.fn()} onPick={onPick} />);
+    const entries = await screen.findAllByTestId('library-entry');
+    expect(screen.getAllByRole('button', { name: /^Delete/ })).toHaveLength(1);
+    fireEvent.click(entries[1]);
+    await waitFor(() => expect(onPick).toHaveBeenCalledWith('Examples/SAP/Orders'));
+
+    vi.spyOn(window, 'prompt').mockReturnValue('Examples/SAP/Orders');
+    const confirm = vi.spyOn(window, 'confirm').mockClear();
+    expect(await saveTextToLibrary('flows', 'x')).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
   });
 });

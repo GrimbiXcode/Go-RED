@@ -159,7 +159,7 @@ test.describe('editor tools', () => {
     await expect(canvasNode(page, 'tb-far')).toHaveCount(1);
     await page.getByRole('button', { name: 'Main menu' }).click();
     await page.getByRole('menuitem', { name: 'Library…' }).click();
-    await page.getByTestId('library-entry').click();
+    await page.getByTestId('library-entry').filter({ hasText: 'e2e/counter' }).click();
     await expect(page.locator('.react-flow__node').filter({ hasText: 'Counter' })).toBeInViewport();
   });
 

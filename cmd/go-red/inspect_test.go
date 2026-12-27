@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
+	"github.com/GrimbiXcode/Go-RED/internal/engine"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/state"
 	"github.com/stretchr/testify/assert"
@@ -128,7 +129,7 @@ func TestLibraryREST(t *testing.T) {
 	require.NoError(t, err)
 	_, h := newTestServerWith(t, routerOptions{Library: state.NewLibrary(data)})
 
-	assert.JSONEq(t, "[]", do(t, h, http.MethodGet, "/api/library/flows", nil).Body.String())
+	assert.JSONEq(t, "[]", do(t, h, http.MethodGet, "/api/library/functions", nil).Body.String())
 	item := map[string]any{
 		"nodes": []any{
 			map[string]any{"id": "a", "type": "http request", "position": map[string]any{"x": 1, "y": 2}, "config": map[string]any{"url": "http://x.test", "password": "hunter2"}},
@@ -164,4 +165,44 @@ func TestLibraryREST(t *testing.T) {
 
 	_, none := newTestServer(t)
 	assert.Equal(t, http.StatusNotFound, do(t, none, http.MethodGet, "/api/library/flows", nil).Code)
+}
+
+// The library of flows has the examples, too, except those with nodes that are
+// not in this build.
+func TestLibraryExamples(t *testing.T) {
+	data, err := state.OpenDataDir(t.TempDir())
+	require.NoError(t, err)
+	reg := registry.NewNodeRegistry()
+	for _, id := range []string{"comment", "http-login", "http-client", "inject", "http request", "function", "deduplicate", "debug", "catch"} {
+		meta, err := registry.GetGlobalRegistry().GetMetadata(id)
+		require.NoError(t, err)
+		require.NoError(t, reg.RegisterFactory(id, func() registry.Node { return nil }, meta))
+	}
+	h := newRouter(engine.NewFlowEngine(engine.EngineConfig{}, reg), reg, nil, routerOptions{Library: state.NewLibrary(data), WebDir: t.TempDir()})
+	list := func() map[string]dto.LibraryEntry {
+		var entries []dto.LibraryEntry
+		decodeBody(t, do(t, h, http.MethodGet, "/api/library/flows", nil), &entries)
+		byPath := map[string]dto.LibraryEntry{}
+		for _, e := range entries {
+			byPath[e.Path] = e
+		}
+		assert.Len(t, byPath, len(entries))
+		return byPath
+	}
+	const path, address = "Examples/SAP/Production orders", "/api/library/flows/Examples/SAP/Production%20orders"
+	assert.Equal(t, dto.LibraryEntry{Path: path, Example: true}, list()[path])
+	assert.NotContains(t, list(), "Examples/Grafana/Measurements into PostgreSQL")
+	var item dto.LibraryItem
+	decodeBody(t, do(t, h, http.MethodGet, address, nil), &item)
+	assert.NotEmpty(t, item.Connections)
+
+	assert.Equal(t, http.StatusNotFound, do(t, h, http.MethodDelete, address, nil).Code, "part of the program")
+	own := map[string]any{"nodes": []any{map[string]any{"id": "a", "type": "inject"}}}
+	require.Equal(t, http.StatusNoContent, do(t, h, http.MethodPut, address, own).Code)
+	assert.False(t, list()[path].Example)
+	item = dto.LibraryItem{}
+	decodeBody(t, do(t, h, http.MethodGet, address, nil), &item)
+	assert.Len(t, item.Nodes, 1)
+	require.Equal(t, http.StatusNoContent, do(t, h, http.MethodDelete, address, nil).Code)
+	assert.True(t, list()[path].Example)
 }

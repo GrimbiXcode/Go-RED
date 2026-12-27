@@ -5,10 +5,12 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
 	"github.com/GrimbiXcode/Go-RED/internal/engine"
+	"github.com/GrimbiXcode/Go-RED/internal/examples"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
 	"github.com/GrimbiXcode/Go-RED/internal/state"
 )
@@ -49,8 +51,17 @@ func (s *server) handleListLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]dto.LibraryEntry, len(entries))
+	saved := make(map[string]bool, len(entries))
 	for i, e := range entries {
 		out[i] = dto.LibraryEntry{Path: e.Path, UpdatedAt: e.UpdatedAt.Format(time.RFC3339)}
+		saved[e.Path] = true
+	}
+	if r.PathValue("kind") == libraryFlows {
+		for _, e := range examples.All() {
+			if !saved[e.Path] && s.hasTypes(e.Item) {
+				out = append(out, dto.LibraryEntry{Path: e.Path, Example: true})
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -60,6 +71,12 @@ func (s *server) handleGetLibraryItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data, err := s.library.Get(r.PathValue("kind"), r.PathValue("path"))
+	if errors.Is(err, state.ErrLibraryNotFound) && r.PathValue("kind") == libraryFlows {
+		if example, ok := examples.Get(r.PathValue("path")); ok {
+			writeJSON(w, http.StatusOK, example.Item)
+			return
+		}
+	}
 	if err != nil {
 		writeLibraryError(w, err)
 		return
@@ -71,6 +88,13 @@ func (s *server) handleGetLibraryItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, item)
+}
+
+// hasTypes reports whether every node of item is in this build.
+func (s *server) hasTypes(item dto.LibraryItem) bool {
+	return !slices.ContainsFunc(item.Nodes, func(n dto.Node) bool {
+		return !s.registry.IsRegistered(n.Type)
+	})
 }
 
 // handlePutLibraryItem saves an entry. Nodes lose their secrets: the

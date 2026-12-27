@@ -1,0 +1,175 @@
+{
+  "nodes": [
+    {
+      "id": "note",
+      "type": "comment",
+      "name": "Confirms finished pieces to a production order in SAP S/4HANA",
+      "position": {
+        "x": 100,
+        "y": 0
+      },
+      "config": {
+        "text": "Confirms finished pieces to a production order in SAP S/4HANA\n\n1. Enter the address in \"SAP S/4HANA\" and the user in \"SAP communication user\".\n2. Replace \"Example\" by what counts at the machine. It needs msg.payload with order, operation, yield and unit; scrap and final are optional.\n\n\"Confirm\" keeps the confirmations on disk until SAP has taken them. What SAP refuses goes to \"Problem\".\n\nIf the connection breaks after SAP stored a confirmation but before it answered, it is sent again. Every confirmation carries its own number in ExternalSystemConfirmation, by which a repetition can be found.\n\nService: API_PROD_ORDER_CONFIRMATION_2_SRV (OData V2)."
+      },
+      "disabled": false
+    },
+    {
+      "id": "login",
+      "type": "http-login",
+      "name": "SAP communication user",
+      "position": {
+        "x": 100,
+        "y": -120
+      },
+      "config": {
+        "method": "basic",
+        "user": "",
+        "password": ""
+      },
+      "disabled": false
+    },
+    {
+      "id": "sap",
+      "type": "http-client",
+      "name": "SAP S/4HANA",
+      "position": {
+        "x": 400,
+        "y": -120
+      },
+      "config": {
+        "url": "https://sap.example.com/sap/opu/odata/sap",
+        "login": "login",
+        "headers": {
+          "Accept": "application/json"
+        },
+        "csrf": true,
+        "csrfPath": "/API_PROD_ORDER_CONFIRMATION_2_SRV/"
+      },
+      "disabled": false
+    },
+    {
+      "id": "example",
+      "type": "inject",
+      "name": "Example",
+      "position": {
+        "x": 100,
+        "y": 120
+      },
+      "config": {
+        "repeat": "none",
+        "payload": {
+          "payload": {
+            "order": "1000020",
+            "operation": "0010",
+            "yield": 5,
+            "scrap": 0,
+            "unit": "PC",
+            "final": false
+          }
+        }
+      },
+      "disabled": false
+    },
+    {
+      "id": "build",
+      "type": "function",
+      "name": "Build the confirmation",
+      "position": {
+        "x": 350,
+        "y": 120
+      },
+      "config": {
+        "code": "const done = msg.payload;\nif (!done.order || !done.operation || !done.unit || !(done.yield >= 0)) {\n    throw new Error(\"order, operation, unit and yield are needed\");\n}\nconst hex = (length) => Array.from({ length }, () => Math.floor(Math.random() * 16).toString(16)).join(\"\");\nmsg.payload = {\n    OrderID: String(done.order),\n    Sequence: \"0\",\n    OrderOperation: String(done.operation).padStart(4, \"0\"),\n    ConfirmationYieldQuantity: String(done.yield),\n    ConfirmationScrapQuantity: String(done.scrap || 0),\n    ConfirmationUnit: done.unit,\n    IsFinalConfirmation: done.final === true,\n    ExternalSystemConfirmation: `${hex(8)}-${hex(4)}-4${hex(3)}-a${hex(3)}-${hex(12)}`,\n};\nreturn msg;"
+      },
+      "disabled": false
+    },
+    {
+      "id": "confirm",
+      "type": "http request",
+      "name": "Confirm",
+      "position": {
+        "x": 600,
+        "y": 120
+      },
+      "config": {
+        "client": "sap",
+        "method": "POST",
+        "url": {
+          "type": "str",
+          "value": "/API_PROD_ORDER_CONFIRMATION_2_SRV/ProdnOrdConf2"
+        },
+        "timeoutMs": 60000,
+        "senderr": true,
+        "buffer": true
+      },
+      "disabled": false
+    },
+    {
+      "id": "stored",
+      "type": "debug",
+      "name": "Stored in SAP",
+      "position": {
+        "x": 850,
+        "y": 120
+      },
+      "config": {
+        "output": "payload"
+      },
+      "disabled": false
+    },
+    {
+      "id": "failed",
+      "type": "catch",
+      "name": "If something fails",
+      "position": {
+        "x": 100,
+        "y": 240
+      },
+      "config": {},
+      "disabled": false
+    },
+    {
+      "id": "problem",
+      "type": "debug",
+      "name": "Problem",
+      "position": {
+        "x": 400,
+        "y": 240
+      },
+      "config": {
+        "output": "full"
+      },
+      "disabled": false
+    }
+  ],
+  "connections": [
+    {
+      "id": "w1",
+      "sourceNode": "example",
+      "sourcePort": "output",
+      "targetNode": "build",
+      "targetPort": "input"
+    },
+    {
+      "id": "w2",
+      "sourceNode": "build",
+      "sourcePort": "0",
+      "targetNode": "confirm",
+      "targetPort": "input"
+    },
+    {
+      "id": "w3",
+      "sourceNode": "confirm",
+      "sourcePort": "output",
+      "targetNode": "stored",
+      "targetPort": "input"
+    },
+    {
+      "id": "w4",
+      "sourceNode": "failed",
+      "sourcePort": "output",
+      "targetNode": "problem",
+      "targetPort": "input"
+    }
+  ]
+}

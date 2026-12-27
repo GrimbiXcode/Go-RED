@@ -1,0 +1,181 @@
+{
+  "nodes": [
+    {
+      "id": "note",
+      "type": "comment",
+      "name": "Stores measurements for the Grafana dashboard \"Go-RED measurements (PostgreSQL)\"",
+      "position": {
+        "x": 100,
+        "y": 0
+      },
+      "config": {
+        "text": "Stores measurements for the Grafana dashboard \"Go-RED measurements (PostgreSQL)\"\n\n1. Enter the database in \"Measurements\". PostgreSQL is enough; with TimescaleDB make the table a hypertable.\n2. Replace \"Every second\" and \"Example values\" by your own source.\n3. Import the dashboard into Grafana: grafana/measurements-postgres.json, see grafana/README.md in the repository.\n\n\"Create the table\" runs when the flow starts and does nothing if the table exists. \"Store\" keeps the values on disk while the database is away."
+      },
+      "disabled": false
+    },
+    {
+      "id": "db",
+      "type": "sql-connection",
+      "name": "Measurements",
+      "position": {
+        "x": 100,
+        "y": -120
+      },
+      "config": {
+        "kind": "postgres",
+        "host": "",
+        "database": "plant",
+        "user": "",
+        "password": ""
+      },
+      "disabled": false
+    },
+    {
+      "id": "start",
+      "type": "inject",
+      "name": "Every second",
+      "position": {
+        "x": 100,
+        "y": 120
+      },
+      "config": {
+        "repeat": "interval",
+        "interval": 1000
+      },
+      "disabled": false
+    },
+    {
+      "id": "example",
+      "type": "function",
+      "name": "Example values",
+      "position": {
+        "x": 350,
+        "y": 120
+      },
+      "config": {
+        "code": "// Replace this and the inject node by your own source, for example \"mqtt in\".\nconst t = Date.now() / 60000;\nconst values = {\n    \"hall-1/press-1/temperature\": 60 + 5 * Math.sin(t) + Math.random(),\n    \"hall-1/press-1/pressure\": 180 + 20 * Math.sin(t / 3) + 2 * Math.random(),\n    \"hall-1/press-2/temperature\": 55 + 4 * Math.cos(t) + Math.random(),\n};\nreturn [Object.entries(values).map(([topic, payload]) => ({ topic, payload }))];"
+      },
+      "disabled": false
+    },
+    {
+      "id": "split",
+      "type": "function",
+      "name": "Machine and value",
+      "position": {
+        "x": 600,
+        "y": 120
+      },
+      "config": {
+        "code": "// hall-1/press-1/temperature is the value temperature of the machine hall-1/press-1.\nconst at = msg.topic.lastIndexOf(\"/\");\nconst value = Number(msg.payload);\nif (at < 1 || msg.payload === \"\" || msg.payload === null || !Number.isFinite(value)) {\n    throw new Error(\"a number with a topic like hall-1/press-1/temperature is needed\");\n}\nmsg.payload = { time: new Date(), source: msg.topic.slice(0, at), name: msg.topic.slice(at + 1), value };\nreturn msg;"
+      },
+      "disabled": false
+    },
+    {
+      "id": "store",
+      "type": "sql insert",
+      "name": "Store",
+      "position": {
+        "x": 850,
+        "y": 120
+      },
+      "config": {
+        "database": "db",
+        "table": "measurements",
+        "others": true,
+        "batch": 100,
+        "waitMs": 1000,
+        "buffer": true
+      },
+      "disabled": false
+    },
+    {
+      "id": "once",
+      "type": "inject",
+      "name": "At the start",
+      "position": {
+        "x": 100,
+        "y": 360
+      },
+      "config": {
+        "repeat": "none",
+        "injectOnce": true
+      },
+      "disabled": false
+    },
+    {
+      "id": "table",
+      "type": "sql query",
+      "name": "Create the table",
+      "position": {
+        "x": 350,
+        "y": 360
+      },
+      "config": {
+        "database": "db",
+        "sql": "CREATE TABLE IF NOT EXISTS measurements (\n  time   timestamptz      NOT NULL,\n  source text             NOT NULL,\n  name   text             NOT NULL,\n  value  double precision NOT NULL\n);\nCREATE INDEX IF NOT EXISTS measurements_series ON measurements (source, name, time DESC);"
+      },
+      "disabled": false
+    },
+    {
+      "id": "failed",
+      "type": "catch",
+      "name": "If something fails",
+      "position": {
+        "x": 100,
+        "y": 240
+      },
+      "config": {},
+      "disabled": false
+    },
+    {
+      "id": "problem",
+      "type": "debug",
+      "name": "Problem",
+      "position": {
+        "x": 400,
+        "y": 240
+      },
+      "config": {
+        "output": "full"
+      },
+      "disabled": false
+    }
+  ],
+  "connections": [
+    {
+      "id": "w1",
+      "sourceNode": "start",
+      "sourcePort": "output",
+      "targetNode": "example",
+      "targetPort": "input"
+    },
+    {
+      "id": "w2",
+      "sourceNode": "example",
+      "sourcePort": "0",
+      "targetNode": "split",
+      "targetPort": "input"
+    },
+    {
+      "id": "w3",
+      "sourceNode": "split",
+      "sourcePort": "0",
+      "targetNode": "store",
+      "targetPort": "input"
+    },
+    {
+      "id": "w4",
+      "sourceNode": "once",
+      "sourcePort": "output",
+      "targetNode": "table",
+      "targetPort": "input"
+    },
+    {
+      "id": "w5",
+      "sourceNode": "failed",
+      "sourcePort": "output",
+      "targetNode": "problem",
+      "targetPort": "input"
+    }
+  ]
+}

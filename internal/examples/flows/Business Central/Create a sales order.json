@@ -1,0 +1,224 @@
+{
+  "nodes": [
+    {
+      "id": "note",
+      "type": "comment",
+      "name": "Creates a sales order with its lines in Business Central",
+      "position": {
+        "x": 100,
+        "y": 0
+      },
+      "config": {
+        "text": "Creates a sales order with its lines in Business Central\n\n1. Register an app in Microsoft Entra ID with the application permission API.ReadWrite.All of Dynamics 365 Business Central, and add it in Business Central under \"Microsoft Entra Applications\".\n2. Enter the tenant, client ID and client secret in \"Business Central app\".\n3. Enter tenant, environment and company in \"Business Central\". GET .../api/v2.0/companies lists the IDs of the companies.\n4. Replace \"Example\" by your own source, for example an \"http in\" node of a shop. It needs msg.payload with customer and lines; reference is the number of the order there.\n\nThe order is created first, then one line after the other. If a line fails, the order stays without it, and the message goes to \"Problem\"."
+      },
+      "disabled": false
+    },
+    {
+      "id": "login",
+      "type": "http-login",
+      "name": "Business Central app",
+      "position": {
+        "x": 100,
+        "y": -120
+      },
+      "config": {
+        "method": "oauth2",
+        "tokenUrl": "https://login.microsoftonline.com/TENANT-ID/oauth2/v2.0/token",
+        "clientId": "",
+        "clientSecret": "",
+        "scope": "https://api.businesscentral.dynamics.com/.default",
+        "clientAuth": "body"
+      },
+      "disabled": false
+    },
+    {
+      "id": "bc",
+      "type": "http-client",
+      "name": "Business Central",
+      "position": {
+        "x": 400,
+        "y": -120
+      },
+      "config": {
+        "url": "https://api.businesscentral.dynamics.com/v2.0/TENANT-ID/Production/api/v2.0/companies(COMPANY-ID)",
+        "login": "login",
+        "headers": {
+          "Accept": "application/json"
+        }
+      },
+      "disabled": false
+    },
+    {
+      "id": "example",
+      "type": "inject",
+      "name": "Example",
+      "position": {
+        "x": 100,
+        "y": 120
+      },
+      "config": {
+        "repeat": "none",
+        "payload": {
+          "payload": {
+            "customer": "10000",
+            "reference": "WEB-1",
+            "lines": [
+              {
+                "item": "1996-S",
+                "quantity": 2
+              }
+            ]
+          }
+        }
+      },
+      "disabled": false
+    },
+    {
+      "id": "head",
+      "type": "function",
+      "name": "Head of the order",
+      "position": {
+        "x": 350,
+        "y": 120
+      },
+      "config": {
+        "code": "const order = msg.payload;\nif (!order.customer || !Array.isArray(order.lines) || order.lines.length === 0) {\n    throw new Error(\"customer and lines are needed\");\n}\nmsg.lines = order.lines;\nmsg.payload = { customerNumber: String(order.customer), externalDocumentNumber: String(order.reference || \"\") };\nreturn msg;"
+      },
+      "disabled": false
+    },
+    {
+      "id": "create",
+      "type": "http request",
+      "name": "Create the order",
+      "position": {
+        "x": 600,
+        "y": 120
+      },
+      "config": {
+        "client": "bc",
+        "method": "POST",
+        "url": {
+          "type": "str",
+          "value": "/salesOrders"
+        },
+        "timeoutMs": 60000,
+        "senderr": true
+      },
+      "disabled": false
+    },
+    {
+      "id": "lines",
+      "type": "function",
+      "name": "One message per line",
+      "position": {
+        "x": 850,
+        "y": 120
+      },
+      "config": {
+        "code": "return [msg.lines.map((line) => ({\n    topic: msg.payload.number,\n    url: `/salesOrders(${msg.payload.id})/salesOrderLines`,\n    payload: { lineType: \"Item\", lineObjectNumber: String(line.item), quantity: Number(line.quantity) },\n}))];"
+      },
+      "disabled": false
+    },
+    {
+      "id": "add",
+      "type": "http request",
+      "name": "Add the line",
+      "position": {
+        "x": 1100,
+        "y": 120
+      },
+      "config": {
+        "client": "bc",
+        "method": "POST",
+        "url": {
+          "type": "msg",
+          "path": "url"
+        },
+        "timeoutMs": 60000,
+        "senderr": true
+      },
+      "disabled": false
+    },
+    {
+      "id": "line",
+      "type": "debug",
+      "name": "Line",
+      "position": {
+        "x": 1350,
+        "y": 120
+      },
+      "config": {
+        "output": "payload"
+      },
+      "disabled": false
+    },
+    {
+      "id": "failed",
+      "type": "catch",
+      "name": "If something fails",
+      "position": {
+        "x": 100,
+        "y": 240
+      },
+      "config": {},
+      "disabled": false
+    },
+    {
+      "id": "problem",
+      "type": "debug",
+      "name": "Problem",
+      "position": {
+        "x": 400,
+        "y": 240
+      },
+      "config": {
+        "output": "full"
+      },
+      "disabled": false
+    }
+  ],
+  "connections": [
+    {
+      "id": "w1",
+      "sourceNode": "example",
+      "sourcePort": "output",
+      "targetNode": "head",
+      "targetPort": "input"
+    },
+    {
+      "id": "w2",
+      "sourceNode": "head",
+      "sourcePort": "0",
+      "targetNode": "create",
+      "targetPort": "input"
+    },
+    {
+      "id": "w3",
+      "sourceNode": "create",
+      "sourcePort": "output",
+      "targetNode": "lines",
+      "targetPort": "input"
+    },
+    {
+      "id": "w4",
+      "sourceNode": "lines",
+      "sourcePort": "0",
+      "targetNode": "add",
+      "targetPort": "input"
+    },
+    {
+      "id": "w5",
+      "sourceNode": "add",
+      "sourcePort": "output",
+      "targetNode": "line",
+      "targetPort": "input"
+    },
+    {
+      "id": "w6",
+      "sourceNode": "failed",
+      "sourcePort": "output",
+      "targetNode": "problem",
+      "targetPort": "input"
+    }
+  ]
+}
