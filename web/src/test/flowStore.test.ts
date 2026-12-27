@@ -367,7 +367,7 @@ describe('flowStore flow list', () => {
     store().setDeployMode('nodes');
     expect(localStorage.getItem('go-red.deployMode')).toBe('nodes');
     await store().deploy();
-    expect(api.deployFlow).toHaveBeenCalledWith('f1', 'nodes');
+    expect(api.deployFlow).toHaveBeenCalledWith('f1', 'nodes', undefined);
 
     store().applyFlowList([running('f2', '2026-01-01T00:00:10Z', '2026-01-01T00:00:05Z')]);
     await store().deployAll();

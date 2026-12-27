@@ -111,6 +111,7 @@ export interface FlowCreateRequest {
   id?: string;
   name: string;
   description?: string;
+  area?: string;
 }
 
 export interface FlowUpdateRequest {
@@ -656,6 +657,11 @@ export interface LoggedCommand {
   status: CommandStatus;
 }
 
+export interface FlowRight {
+  all: boolean;
+  areas?: string[];
+}
+
 export interface DashboardRight {
   id: string;
   name?: string;
@@ -674,8 +680,49 @@ export interface Access {
   anonymous?: boolean;
   editor: boolean;
   edit: boolean;
+  develop: FlowRight;
+  deploy: FlowRight;
+  minPassword?: number;
   dashboards: DashboardRight[];
   instance?: Instance;
+}
+
+export interface Rights {
+  admin: boolean;
+  read: boolean;
+  develop: FlowRight;
+  deploy: FlowRight;
+  dashboards: DashboardRight[];
+}
+
+export interface User {
+  username: string;
+  rights: Rights;
+}
+
+export interface Users {
+  editable: boolean;
+  users: User[];
+  minPassword: number;
+}
+
+export interface UserRequest {
+  username?: string;
+  password?: string;
+  rights?: Rights;
+}
+
+export interface PasswordRequest {
+  current: string;
+  password: string;
+}
+
+export interface Areas {
+  flows: Record<string, string>;
+}
+
+export interface AreaRequest {
+  area: string;
 }
 
 export interface SetupInfo {

@@ -33,14 +33,14 @@ the server log).
 | `GET /api/version` | – | `{version, goVersion, os, arch, variant, packs}` | always public. `variant` is `industrial` (every node), `core` or `custom`, `packs` what was built in of `influx`, `modbus`, `opcua`, `serial`, `sql` (`docs/CONFIGURATION.md`) |
 | `GET /metrics` | – | Prometheus text format | see *Operations*; guarded by the token like the API |
 | `GET /api/flows` | – | `FlowSummary[]` | every known flow, running or not |
-| `POST /api/flows` | `FlowCreateRequest {id?, name, description?}` | `201 Flow` | `id` is optional; it must be a safe file name |
+| `POST /api/flows` | `FlowCreateRequest {id?, name, description?, area?}` | `201 Flow` | `id` is optional; it must be a safe file name. `area` puts the flow into an [area](#areas) |
 | `POST /api/flows/import` | `Flow` (a Go-RED export) **or** a Node-RED `flows.json` array **or** `{flows: <flows.json array>, credentials?: <flows_cred.json>, credentialSecret?: string}` | `201 {status: "imported", format, flowId?, originalId?, name?, flows: [{flowId, originalId, name}], subflows: [{subflowId, originalId, name}], points?: {created, kept}, warnings: string[], message}` | `format` is `go-red` or `node-red`; every imported flow gets a fresh id, `originalId` echoes the file's; a Node-RED array yields one flow per tab (`flows`, first one in `flowId`) and `warnings` lists what could not be mapped (see *Node-RED import and export*). Data points in a Go-RED export are defined if they are missing (`points.created`); one that exists with another definition stays as it is (`points.kept`). Rate limited (`429`, see *Authentication and origins*) |
 | `GET /api/flows/{id}` | – | `Flow` | the **draft definition**, including `deployedAt` |
 | `PUT /api/flows/{id}` | `FlowUpdateRequest {name?, description?, nodes?, connections?, groups?, config?, order?, baseRevision?}` | `Flow` | saves the draft only; a running instance is untouched until the next deploy. A body with only `order` moves the tab and does not count as an edit (`updatedAt` and `revision` stay). With `baseRevision` (the `revision` of the `Flow` the change was made on) an update of a flow changed since is refused with `409`; without it there is no check |
 | `POST /api/flows/{id}/merge` | `FlowMergeRequest {base, ours, resolutions?}` | `FlowMergeResult {merged, current, conflicts}` | merges an overtaken draft with the current one and saves nothing, see *Deploy modes and revisions*; `422` when the versions or resolutions do not fit |
 | `DELETE /api/flows/{id}` | – | `{status: "deleted", flowId}` | stops the flow first |
-| `POST /api/flows/{id}/deploy[?mode=nodes]` | – | `DeployResponse {flowId, status, updatedAt?, deployedAt?, message?}` | runs a snapshot of the draft; `422` with the reason when it cannot run (or for an unknown `mode`); rate limited (`429`). `mode=nodes` restarts only the modified nodes of a running flow, see *Deploy modes* |
-| `POST /api/deploy` | `DeployRequest {mode}` | `DeployAllResponse {mode, results: DeployResponse[]}` | across flows, for the flows meant to run (status `running` or `error`): `full` restarts all of them, `flows` only those changed since their last deploy (and failed ones), `nodes` those with only their modified nodes. One result per flow; a failed one carries `message` and the flow's status; `400` for another mode; rate limited |
+| `POST /api/flows/{id}/deploy[?mode=nodes][&revision=]` | – | `DeployResponse {flowId, status, updatedAt?, deployedAt?, message?}` | runs a snapshot of the draft; `422` with the reason when it cannot run (or for an unknown `mode`); rate limited (`429`). `mode=nodes` restarts only the modified nodes of a running flow, see *Deploy modes*. With `revision` only the draft of that revision is deployed: `409` if somebody changed it since |
+| `POST /api/deploy` | `DeployRequest {mode}` | `DeployAllResponse {mode, results: DeployResponse[]}` | across flows that the login may deploy, for the flows meant to run (status `running` or `error`): `full` restarts all of them, `flows` only those changed since their last deploy (and failed ones), `nodes` those with only their modified nodes. One result per flow; a failed one carries `message` and the flow's status; `400` for another mode; rate limited |
 | `POST /api/flows/{id}/undeploy` | – | `DeployResponse` | the definition stays, status becomes `draft` |
 | `GET /api/flows/{id}/export` | – | `Flow` plus `schemaVersion` `subflows` (every subflow it uses), `sharedNodes` (the shared config nodes it uses, without secrets) and `points` (the definitions of the data points its nodes use) as a download | the import runs the flow-file migrations on it (an export without `schemaVersion` counts as version 1, a newer one is refused with `400`); `?format=node-red` returns the flow as a Node-RED `flows.json` array instead |
 | `GET /api/subflows` | – | `Subflow[]` | every subflow definition, sorted by name |
@@ -626,8 +626,8 @@ it once, and sends it on every request and handshake.
 ### Users
 
 `adminAuth` in the config file (YAML only) adds users, as Node-RED's
-setting of the same name does. It replaces the users created with
-`POST /auth/setup` or `-set-admin` (`<dataDir>/.users.json`):
+setting of the same name does. It replaces the users created in the editor,
+with `POST /auth/setup` or `-set-admin` (`<dataDir>/.users.json`):
 
 ```yaml
 adminAuth:
@@ -640,6 +640,9 @@ adminAuth:
     - username: viewer
       password: "$2a$08$..."
       permissions: read      # GET requests and watching over the WebSocket
+    - username: engineer
+      password: "$2a$08$..."
+      permissions: [develop, "deploy:press"]  # edits everything, deploys one area
     - username: family
       password: "$2a$08$..."
       permissions: [dashboard:home:operate, dashboard:garden]
@@ -648,8 +651,8 @@ adminAuth:
 ```
 
 Hashes from Node-RED's settings (`node-red admin hash-pw`, `$2a$`/`$2b$`)
-work unchanged. Permissions are `"*"`, `read` or [rights for
-dashboards](#rights-for-dashboards), or a list of them;
+work unchanged. Permissions are `"*"`, `read`, [rights for
+flows](#rights-for-flows) or [for dashboards](#rights-for-dashboards), or a list of them;
 Node-RED's finer scopes such as `flows.read` are refused at startup.
 
 | Endpoint | Request | Response |
@@ -660,8 +663,8 @@ Node-RED's finer scopes such as `flows.read` are refused at startup.
 
 These three are public. The token is presented like the static one
 (header, WebSocket subprotocol, `access_token`). Its permission is the
-user's, narrowed to the requested scope. A request with `read` permission
-that is not `GET`, `HEAD` or `OPTIONS` is `403 permission denied`; a
+user's, narrowed to the requested scope. A request that the permission does
+not cover is `403 permission denied`; a
 request without a token gets the `default` permission if one is set (a
 wrong or expired token is still `401`). `-auth-token` keeps working beside
 users, with full permission (Node-RED's `tokens` setting). Tokens are
@@ -724,6 +727,70 @@ provider that does not answer gets an hour. Without a refresh token a session
 lasts an hour, else `sessionExpiryTime`. These sessions are only in memory:
 after a restart users sign in again.
 
+### Rights for flows
+
+| Permission | Allows |
+|---|---|
+| `*` | everything (administrator) |
+| `read` | seeing everything in the editor except the audit log, users and devices |
+| `develop`, `develop:<area>` | changing drafts, of all flows or those of one [area](#areas); includes `read` |
+| `deploy`, `deploy:<area>` | deciding what runs: deploy, stop, go back, trigger a message, send failed messages again or delete them, delete context values; includes `read` |
+
+Several add up. `rules` in `cmd/go-red/rights.go` has every route; a new one
+is for administrators until it is there. In short:
+
+| What | Needs |
+|---|---|
+| save a flow, delete one that does not run | `develop` for the flow |
+| delete a running flow, find values with a config node (`explore`) | `develop` and `deploy` for the flow |
+| create a flow, a data point, a library entry; order the tabs | any `develop` |
+| subflows, shared config nodes, imports; push, fetch, delete a branch | `develop` for all flows |
+| restart after changed parameters (`/api/parameters/apply`), delete global context | `deploy` for all flows |
+| what changes at once, without a deploy: dashboards, existing data points, switching, creating and merging branches, Node-RED's admin API | `develop` and `deploy` for all flows |
+| save a version | any `develop` or `deploy` |
+| restore a version | `develop` for the flow or, for a subflow, all flows; both rights for all flows for a dashboard |
+| parameters, the Git server, users, areas, devices, the audit log | `*` |
+
+`POST /api/flows/{id}/rollback` needs `deploy`; an entry that only fills the
+draft needs `develop`, and bringing back what the flow used (`restore`)
+`deploy` for all flows. Operating dashboards is a right of its own.
+
+These rights divide work among people who trust each other; they do not
+separate tenants. Everybody who gets into the editor sees every flow. Whoever
+may edit *and* deploy a flow runs code on the server, with all the server
+releases to flows. Deploying a flow also runs the current drafts of the
+subflows and shared config nodes it uses.
+
+#### Areas
+
+An area is a name for flows that belong together, such as a line or a team:
+1 to 64 letters, digits, `-` and `_`. A flow is in one or none. Flows in none
+need the right for all flows. `<dataDir>/.areas.json` (`schemaVersion` 1)
+keeps them: they are part of who may do what on this server, so they are
+neither in versions nor in exports, and stay when the branch changes. A new
+flow of somebody with rights for areas only goes into the `area` of the
+request, which has to be one of theirs, or their first.
+
+| Endpoint | Request | Response |
+|---|---|---|
+| `GET /api/areas` | – | `Areas {flows: {<flowId>: <area>}}`, only flows that are in one |
+| `PUT /api/areas/{id}` | `AreaRequest {area}`, empty for none | `Areas`. Needs `*`; `404` for an unknown flow, `400` for a wrong name |
+
+#### Managing users
+
+| Endpoint | Request | Response |
+|---|---|---|
+| `GET /api/users` | – | `Users {editable, users, minPassword}`. `editable` is `false` when the config file names the users: it is the place to change them then |
+| `POST /api/users` | `UserRequest {username, password, rights}` | `201 User` |
+| `PUT /api/users/{name}` | `UserRequest` with `rights`, `password` or both | `User`; ends the sessions of that user |
+| `DELETE /api/users/{name}` | – | `204`; ends the sessions |
+| `POST /api/me/password` | `PasswordRequest {current, password}` | `204`; a new password of one's own. Ends the other sessions of the user, not this one. Rate limited like a login |
+
+All but the last need `*`. Errors have a `code`: `unknown` (`404`), `taken`,
+`lastAdmin` (one administrator has to stay) and `fixed` (users of the config
+file) (`409`), `oldPassword`, `noRights`, `username` and `password` (`422`).
+A user who signs in through a provider has no password here.
+
 ### Rights for dashboards
 
 `dashboard:<id>` allows looking at a dashboard, `dashboard:<id>:operate` also
@@ -732,7 +799,7 @@ operating it. `read` includes looking at every dashboard but not operating;
 else is open: no flows, no editor, no context, no debug, no `/metrics`. A
 user without it reaches exactly
 
-- `GET /api/me`, and `GET /api/dashboards` with only the own dashboards;
+- `GET /api/me`, `POST /api/me/password`, and `GET /api/dashboards` with only the own dashboards;
 - `GET /api/dashboards/{id}`, `/live`, `/history`, `/image` and `/commands` of these;
 - `POST /api/dashboards/{id}/commands` and `/answers` where operating is allowed.
 
@@ -747,11 +814,14 @@ ID of a deleted one is open to the same users.
 
 `GET /api/me` (`Access`) says who the request comes from (`user`, `device`,
 `anonymous`), whether the editor is open (`editor`) and changes are allowed
-(`edit`), and lists the dashboards with `operate`. Whoever may open the
+(`edit`: everything; `develop` and `deploy`: `{all, areas?}`), and lists the
+dashboards with `operate`. `minPassword` is there if the login can change its
+password. Whoever may open the
 editor also gets `instance` (`id`, `name`, `labels`). Pages use it to hide what
 would be refused. The editor sends a user without `read` to the first own
-dashboard. A live socket checks its login every 10 s, the editor's WebSocket
-every 30 s, and closes when that ended or its rights changed.
+dashboard. A live socket checks its login every 10 s and closes when that ended
+or its rights changed. The editor's WebSocket closes at once when a user or
+device is changed or deleted, else within 30 s.
 
 ### Devices
 
@@ -1066,7 +1136,7 @@ message, never silently dropped.
 | `flow:get` | `{flowId}` | `flow:get` with a `Flow`, or `error` |
 | `state:sync` | – | `state:sync {flows: Flow[], subflows: Subflow[], nodeTypes: NodeMetadata[]}` |
 | `subflow:list` | – | `subflow:list {subflows: Subflow[]}` |
-| `message:send` | `{flowId, nodeId, payload}` | hands `payload` (a message object) to the input of the node of a running flow, like a wire would; an inject node answers by sending its message. Needs the permission `*`, otherwise the answer is `error` with `permission denied`. Answers `message:send {status: "sent", flowId, nodeId}` or `error` |
+| `message:send` | `{flowId, nodeId, payload}` | hands `payload` (a message object) to the input of the node of a running flow, like a wire would; an inject node answers by sending its message. Needs the right to deploy the flow, otherwise the answer is `error` with `permission denied`. Answers `message:send {status: "sent", flowId, nodeId}` or `error` |
 | `ping` | – | `pong {message: "pong"}` |
 
 The editor subscribes to the flow it has open, unsubscribes from the previous

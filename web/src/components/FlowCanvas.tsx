@@ -52,7 +52,8 @@ import {
 import type { Flow, FlowNode, NodeConnection, NodeRegistry } from '../types/flow';
 import type { NodeMetadata } from '../types/node';
 import type { Group } from '../types/generated';
-import { useFlowStore } from '../store/flowStore';
+import { useEditable, useFlowStore } from '../store/flowStore';
+import { mayPublish, useAccessStore } from '../lib/access';
 import { useNodeTypesStore } from '../store/nodeTypesStore';
 import { useEditorStore } from '../store/editorStore';
 import { useRuntimeStore } from '../store/runtimeStore';
@@ -204,6 +205,9 @@ export function mergeCanvasNodes<N extends Node>(current: N[], incoming: N[]): N
 /** Whether a node is measured but xyflow has no positions of its ports, so it cannot draw its wires. */
 export const lostPorts = (node: Node, internal: InternalNode | undefined): boolean => !!node.measured?.width && !!internal && !internal.internals.handleBounds;
 
+/** What the context menus offer on a flow one may only look at. */
+const VIEW_ITEMS = ['select-all', 'fit', 'configure', 'edit-subflow', 'copy'];
+
 /** The wire under a screen point, if any (edges carry their id as data-id). */
 export function edgeIdAt(clientX: number, clientY: number): string | null {
   if (typeof document === 'undefined' || typeof document.elementsFromPoint !== 'function') return null;
@@ -242,6 +246,7 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
   const nodeTypes = useNodeTypesStore((state) => state.nodeTypes);
   const typesLoaded = useNodeTypesStore((state) => state.serverTypes.length > 0);
   const addNode = useFlowStore((state) => state.addNode);
+  const editable = useEditable();
   const moveNodes = useFlowStore((state) => state.moveNodes);
   const nudgeNodes = useFlowStore((state) => state.nudgeNodes);
   const removeNodes = useFlowStore((state) => state.removeNodes);
@@ -387,7 +392,7 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
       if (!mod && !event.altKey && (event.key === 'Delete' || event.key === 'Backspace')) {
         const selectedNodes = getNodes().filter((node) => node.selected);
         const selectedEdges = getEdges().filter((edge) => edge.selected);
-        if (selectedNodes.length === 0 && selectedEdges.length === 0) return;
+        if (!editable || (selectedNodes.length === 0 && selectedEdges.length === 0)) return;
         event.preventDefault();
         void deleteElements({ nodes: selectedNodes, edges: selectedEdges });
         return;
@@ -411,14 +416,14 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
       const step = event.shiftKey ? GRID : 1;
       const delta: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
       const move = delta[event.key];
-      if (move && selectedNodeIds.length > 0) {
+      if (move && editable && selectedNodeIds.length > 0) {
         event.preventDefault();
         nudgeNodes(selectedNodeIds, move[0], move[1]);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [flow, selectedNodeIds, nudgeNodes, selectAll, zoomIn, zoomOut, deleteElements, getNodes, getEdges]);
+  }, [flow, editable, selectedNodeIds, nudgeNodes, selectAll, zoomIn, zoomOut, deleteElements, getNodes, getEdges]);
 
   const onSelectionChange = useCallback(
     ({ nodes: selected }: OnSelectionChangeParams) => {
@@ -587,10 +592,11 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
   );
 
   const onWrapperDoubleClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    if (!editable) return;
     const target = event.target as HTMLElement;
     if (!target.closest('.react-flow__pane') || target.closest('.react-flow__node, .react-flow__edge, .react-flow__controls, .react-flow__minimap')) return;
     setQuickAdd({ x: event.clientX, y: event.clientY });
-  }, []);
+  }, [editable]);
 
   const openSubflowId = useFlowStore((state) => state.subflow?.id ?? null);
   const inSubflow = openSubflowId !== null;
@@ -673,6 +679,8 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
     items.push({ id: 'sep-delete', label: '', separator: true }, { id: 'delete', label: t('context.delete'), icon: <Trash2 />, shortcut: t('keys.del'), danger: true, onSelect: deleteSelection });
     return items;
   }, [menu, flow, selectedNodeIds, t, removeConnections, selectAll, nodeTypes, fitView, openConfig, openGroup, ungroup, onEditSubflow, inSubflow]);
+  const publisher = useAccessStore(mayPublish);
+  const allowedItems = menuItems.filter(({ id }) => (editable || VIEW_ITEMS.includes(id)) && (publisher || id !== 'show-on-dashboard'));
 
   if (!flow) {
     return (
@@ -693,7 +701,7 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
       onDoubleClick={onWrapperDoubleClick}
       data-testid="flow-canvas"
     >
-      {isEmpty && (
+      {isEmpty && editable && (
         <div className="pointer-events-none absolute inset-0 z-[4] flex items-center justify-center" data-testid="canvas-empty">
           <button
             className="pointer-events-auto flex items-center gap-2 rounded-lg border border-dashed border-line-strong bg-panel/70 px-6 py-4 text-sm text-muted hover:text-fg hover:bg-panel backdrop-blur-sm"
@@ -726,6 +734,8 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
         onPaneContextMenu={onPaneContextMenu}
         onDelete={onDelete}
         deleteKeyCode={null}
+        nodesDraggable={editable}
+        nodesConnectable={editable}
         nodeTypes={nodeTypeComponents}
         fitView
         fitViewOptions={{ padding: 0.5, maxZoom: 1 }}
@@ -759,7 +769,7 @@ export function FlowCanvas({ flow, onEditSubflow }: FlowCanvasProps) {
         />
       </ReactFlow>
 
-      {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />}
+      {menu && allowedItems.length > 0 && <ContextMenu x={menu.x} y={menu.y} items={allowedItems} onClose={() => setMenu(null)} />}
       {quickAdd && (
         <QuickAdd
           x={quickAdd.x}

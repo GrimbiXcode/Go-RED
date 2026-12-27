@@ -2,36 +2,26 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MonitorSmartphone } from 'lucide-react';
 import { ApiError, approveDevice, fetchDashboards, fetchDevices, revokeDevice, updateDevice } from '../utils/api';
-import { HOME_DASHBOARD } from '../lib/points';
 import { errorMessage } from '../utils/errors';
-import type { DashboardRight, DashboardSummary, Device } from '../types/generated';
+import type { DashboardSummary, Device } from '../types/generated';
 import { inputClass } from './config/types';
+import { choiceOf, DashboardRights, rightsOf, useDashboardName, type DashboardChoice } from './DashboardRights';
 import { Dialog } from './Dialog';
-
-type Right = 'none' | 'view' | 'operate';
 
 const primary = 'px-3 py-1.5 bg-accent text-accent-fg rounded hover:bg-accent-strong text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed';
 const quiet = 'px-3 py-1.5 border border-line rounded text-xs font-medium text-fg hover:bg-accent-soft';
 
-const rightsOf = (list: DashboardRight[]): Record<string, Right> => Object.fromEntries(list.map((d) => [d.id, d.operate ? 'operate' : 'view']));
-
-function useDashboardName() {
-  const { t } = useTranslation();
-  return (d: { id: string; name?: string }) => d.name || (d.id === HOME_DASHBOARD ? t('pointsPanel.home') : d.id);
-}
-
 /** Name and rights of a device; a new one also needs the code it shows. */
 function DeviceForm({ device, dashboards, onDirty, onSaved, onCancel }: { device: Device | null; dashboards: DashboardSummary[]; onDirty: (dirty: boolean) => void; onSaved: () => void; onCancel: () => void }) {
   const { t } = useTranslation();
-  const dashboardName = useDashboardName();
-  const [initialRights] = useState<Record<string, Right>>(() => (device ? rightsOf(device.dashboards) : dashboards.length > 0 ? { [dashboards[0].id]: 'view' } : {}));
+  const [initialRights] = useState<DashboardChoice>(() => (device ? choiceOf(device.dashboards) : dashboards.length > 0 ? { [dashboards[0].id]: 'view' } : {}));
   const [code, setCode] = useState('');
   const [name, setName] = useState(device?.name ?? '');
-  const [rights, setRights] = useState<Record<string, Right>>(() => initialRights);
+  const [rights, setRights] = useState<DashboardChoice>(() => initialRights);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const chosen = dashboards.filter((d) => (rights[d.id] ?? 'none') !== 'none').map((d) => ({ id: d.id, operate: rights[d.id] === 'operate' }));
+  const chosen = rightsOf(rights, dashboards);
   const complete = !!name.trim() && chosen.length > 0 && (!!device || !!code.trim());
 
   const dirty = !!code || name !== (device?.name ?? '') || dashboards.some((d) => (rights[d.id] ?? 'none') !== (initialRights[d.id] ?? 'none'));
@@ -69,19 +59,7 @@ function DeviceForm({ device, dashboards, onDirty, onSaved, onCancel }: { device
         {t('devices.name')}
         <input className={`${inputClass} mt-1`} value={name} onChange={(event) => setName(event.target.value)} placeholder={t('devices.namePlaceholder')} maxLength={64} />
       </label>
-      <fieldset className="space-y-1.5">
-        <legend className="text-sm text-fg mb-1">{t('devices.rights')}</legend>
-        {dashboards.map((d) => (
-          <label key={d.id} className="flex items-center justify-between gap-3 text-sm text-fg">
-            <span className="min-w-0 truncate">{dashboardName(d)}</span>
-            <select className={`${inputClass} !w-44 shrink-0`} value={rights[d.id] ?? 'none'} onChange={(event) => setRights({ ...rights, [d.id]: event.target.value as Right })}>
-              <option value="none">{t('devices.right.none')}</option>
-              <option value="view">{t('devices.right.view')}</option>
-              <option value="operate">{t('devices.right.operate')}</option>
-            </select>
-          </label>
-        ))}
-      </fieldset>
+      <DashboardRights dashboards={dashboards} choice={rights} onChange={setRights} />
       {error && (
         <p className="text-sm text-danger" role="alert">
           {error}

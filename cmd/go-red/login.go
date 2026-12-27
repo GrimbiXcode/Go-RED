@@ -138,6 +138,12 @@ func (a *authenticator) startSession(w http.ResponseWriter, user adminauth.User,
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
+	// A password or rights that changed while this was going on.
+	if now, ok := a.users.Load().Lookup(user.Username); !ok || now != user {
+		_ = a.sessions.Revoke(token)
+		writeError(w, http.StatusForbidden, "invalid user name or password")
+		return
+	}
 	slog.Info("login", "user", user.Username)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"access_token": token,

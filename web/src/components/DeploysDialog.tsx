@@ -4,7 +4,7 @@ import { RotateCcw } from 'lucide-react';
 import { ApiError, fetchDeployed, fetchDeployState, fetchDeploys } from '../utils/api';
 import { errorMessage } from '../utils/errors';
 import { diffFlows, isEmptyDiff } from '../lib/flowDiff';
-import { useAccessStore } from '../lib/access';
+import { mayDeploy, mayDevelop, useAccessStore } from '../lib/access';
 import type { VersionItem } from '../lib/versionDiff';
 import type { Flow } from '../types/flow';
 import type { FlowDeploy, FlowDeployState } from '../types/generated';
@@ -36,7 +36,9 @@ export function DeploysDialog({ flow, onClose }: DeploysDialogProps) {
   const flushSave = useFlowStore((s) => s.flushSave);
   const rollback = useFlowStore((s) => s.rollback);
   const hasEdits = useFlowStore(selectCanDeploy) && flow.status === 'running';
-  const mayEdit = useAccessStore((s) => s.access?.edit !== false);
+  const deployer = useAccessStore((s) => mayDeploy(s, flow.id));
+  const developer = useAccessStore((s) => mayDevelop(s, flow.id));
+  const deployerOfAll = useAccessStore((s) => mayDeploy(s));
   const flowId = flow.id;
 
   const load = useCallback(async () => {
@@ -115,8 +117,8 @@ export function DeploysDialog({ flow, onClose }: DeploysDialogProps) {
       size="full"
       testId="deploys-dialog"
       footer={
-        mayEdit &&
-        entry && (
+        entry &&
+        (entry.kind === 'draft' ? developer : deployer) && (
           <>
             {hasEdits && <span className="mr-auto text-xs text-warn-text">{t('deploys.editsKept')}</span>}
             <button
@@ -167,7 +169,7 @@ export function DeploysDialog({ flow, onClose }: DeploysDialogProps) {
                     type="checkbox"
                     className="accent-accent"
                     checked={restore.includes(d.key)}
-                    disabled={d.missing || !mayEdit}
+                    disabled={d.missing || !deployerOfAll}
                     onChange={(event) => setRestore((keys) => (event.target.checked ? [...keys, d.key] : keys.filter((key) => key !== d.key)))}
                   />
                   <span>

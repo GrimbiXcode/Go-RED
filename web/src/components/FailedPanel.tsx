@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight, Repeat, Trash2 } from 'lucide-react';
 import { useFailedStore } from '../store/failedStore';
-import { useFlowStore } from '../store/flowStore';
+import { useEditable, useFlowStore } from '../store/flowStore';
+import { mayDeploy, useAccessStore } from '../lib/access';
 import { notify } from '../store/notificationStore';
 import { useRuntimeStore } from '../store/runtimeStore';
 import { ApiError } from '../utils/api';
@@ -22,11 +23,13 @@ interface EntryProps {
   flowId: string;
   message: FailedMessage;
   onOpenNode: () => void;
+  /** The login may send it again or delete it. */
+  allowed: boolean;
   onResend: () => void;
   onDelete: () => void;
 }
 
-function Entry({ flowId, message, onOpenNode, onResend, onDelete }: EntryProps) {
+function Entry({ flowId, message, onOpenNode, allowed, onResend, onDelete }: EntryProps) {
   const { t, i18n } = useTranslation();
   const [open, setOpen] = useState(false);
   const [content, setContent] = useState<Record<string, unknown> | null>(null);
@@ -55,10 +58,10 @@ function Entry({ flowId, message, onOpenNode, onResend, onDelete }: EntryProps) 
           {message.topic && <span className="px-1 rounded bg-sunken text-muted break-all">{message.topic}</span>}
           {message.underWay && <span className="px-1 rounded bg-accent-soft text-accent-text">{t('failed.underWay')}</span>}
         </div>
-        <button className={iconButton} onClick={onResend} disabled={message.underWay} aria-label={t('failed.resend')} title={t('failed.resend')}>
+        <button className={iconButton} onClick={onResend} disabled={message.underWay || !allowed} aria-label={t('failed.resend')} title={t('failed.resend')}>
           <Repeat className="w-3.5 h-3.5" aria-hidden="true" />
         </button>
-        <button className={iconButton} onClick={onDelete} disabled={message.underWay} aria-label={t('failed.delete')} title={t('failed.delete')}>
+        <button className={iconButton} onClick={onDelete} disabled={message.underWay || !allowed} aria-label={t('failed.delete')} title={t('failed.delete')}>
           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
         </button>
       </div>
@@ -93,6 +96,9 @@ export function FailedPanel({ onOpen }: FailedPanelProps) {
   const keep = useFlowStore((state) => state.flow?.config?.keepFailed);
   const updateFlowConfig = useFlowStore((state) => state.updateFlowConfig);
   const change = useRuntimeStore((state) => (flowId ? state.failed[flowId] : undefined));
+
+  const allowed = useAccessStore((state) => mayDeploy(state, flowId));
+  const editable = useEditable();
 
   const [messages, setMessages] = useState<FailedMessage[] | null>(null);
   const [total, setTotal] = useState(0);
@@ -156,6 +162,7 @@ export function FailedPanel({ onOpen }: FailedPanelProps) {
           <p>{t('failed.off')}</p>
           <button
             className={textButton}
+            disabled={!editable}
             onClick={() => {
               updateFlowConfig({ keepFailed: 'unhandled' });
               setSwitchedOn(true);
@@ -172,10 +179,10 @@ export function FailedPanel({ onOpen }: FailedPanelProps) {
           <span className="flex-1 text-xs text-muted" data-testid="failed-count">
             {t('failed.count', { count: total })}
           </span>
-          <button className={textButton} onClick={() => void resend()}>
+          <button className={textButton} disabled={!allowed} onClick={() => void resend()}>
             {t('failed.resendAll')}
           </button>
-          <button className={textButton} onClick={() => remove()}>
+          <button className={textButton} disabled={!allowed} onClick={() => remove()}>
             {t('failed.deleteAll')}
           </button>
         </div>
@@ -188,6 +195,7 @@ export function FailedPanel({ onOpen }: FailedPanelProps) {
             flowId={flowId}
             message={message}
             onOpenNode={() => onOpen({ kind: 'flow', id: flowId, name: flowName || '' }, message.nodeId.split('/')[0])}
+            allowed={allowed}
             onResend={() => void resend(message.id)}
             onDelete={() => remove(message.id)}
           />

@@ -142,6 +142,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	areas, err := adminauth.OpenAreas(filepath.Join(config.DataDir, areasFile))
+	if err != nil {
+		slog.Error("failed to open the areas of the flows", "err", err)
+		os.Exit(1)
+	}
+
 	contextStores, defaultContextStore, err := openContextStores(config)
 	if err != nil {
 		slog.Error("failed to open the context stores", "err", err)
@@ -278,6 +284,8 @@ func main() {
 			Users:               access.Users,
 			Sessions:            access.Sessions,
 			AnonymousPermission: access.Anonymous,
+			UsersFile:           access.UsersFile,
+			Areas:               areas,
 			Setup:               access.Setup,
 			LocalOnly:           access.LocalOnly,
 			OIDC:                oidcSignIn,
@@ -489,6 +497,10 @@ type server struct {
 	audit      *audit.Log     // nil: no log
 	deploys    *deploys.Store // nil: deployed states are not kept
 	parameters *state.ParameterStore
+	// checkLogins ends the WebSocket connections of logins that changed.
+	checkLogins func()
+	// areas says which flows rights for an area are about.
+	areas *adminauth.Areas
 	// allowedOrigins is the origin policy, for the dashboard socket.
 	allowedOrigins []string
 }
@@ -514,6 +526,11 @@ type routerOptions struct {
 	Users               *adminauth.Users
 	Sessions            *adminauth.Sessions
 	AnonymousPermission adminauth.Permission
+	// UsersFile is where changed users are written; empty if they cannot be
+	// changed here.
+	UsersFile string
+	// Areas are the areas of the flows; nil keeps them in memory.
+	Areas *adminauth.Areas
 	// Setup lets the first user be created; nil when there is protection, or
 	// none is wanted.
 	Setup *setup
@@ -540,7 +557,11 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	if ws != nil {
 		notify = ws
 	}
-	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, credentials: opts.Credentials, points: opts.Points, notices: opts.Notices, history: opts.History, dashboards: opts.Dashboards, audit: opts.Audit, deploys: opts.Deploys, parameters: opts.Parameters, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
+	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, credentials: opts.Credentials, points: opts.Points, notices: opts.Notices, history: opts.History, dashboards: opts.Dashboards, audit: opts.Audit, deploys: opts.Deploys, parameters: opts.Parameters, areas: opts.Areas, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
+	s.checkLogins = func() {}
+	if s.areas == nil {
+		s.areas, _ = adminauth.OpenAreas("")
+	}
 	limiter := newRateLimiter(opts.RateLimitPerMinute)
 	auth := newAuthenticator(opts)
 	logins := newRateLimiter(opts.RateLimitPerMinute)
@@ -553,7 +574,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	var patterns []string
 	handle := func(pattern string, h http.HandlerFunc) {
 		patterns = append(patterns, pattern)
-		mux.HandleFunc(pattern, s.audited(pattern, h))
+		mux.HandleFunc(pattern, s.audited(pattern, s.permitted(pattern, h)))
 	}
 	handle("GET /api/health", s.handleHealth)
 	handle("GET /api/ready", s.handleReady)
@@ -661,6 +682,13 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	handle("GET /context/{scope}/{id}/{key}", s.handleAdminGetContext)
 	handle("DELETE /context/{scope}/{id}/{key}", s.handleAdminDeleteContext)
 	handle("GET /api/me", s.handleMe)
+	handle("POST /api/me/password", logins.limit(s.handleChangePassword))
+	handle("GET /api/users", s.handleListUsers)
+	handle("POST /api/users", s.handleCreateUser)
+	handle("PUT /api/users/{name}", s.handleUpdateUser)
+	handle("DELETE /api/users/{name}", s.handleDeleteUser)
+	handle("GET /api/areas", s.handleListAreas)
+	handle("PUT /api/areas/{id}", s.handleSetArea)
 	handle("GET /api/audit", s.handleAudit)
 	handle("GET /api/audit/export", s.handleAuditExport)
 	handle("GET /api/devices", s.handleListDevices)
@@ -679,6 +707,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	handle("POST "+oidcTokenPath, auth.viaOIDC((*oidcAuth).handleToken))
 	if ws != nil {
 		ws.GetHub().StillAllowed = s.sameLogin
+		s.checkLogins = ws.GetHub().CheckLogins
 		ws.Inject = s.inject
 		handle("GET /ws", ws.ServeWebSocket)
 	}
@@ -892,10 +921,35 @@ func (s *server) handleCreateFlow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if request.ID == "" {
+		request.ID = "flow-" + uuid.New().String()
+	}
+	develop := permissionOf(r).Develop()
+	area := s.areas.Of(request.ID)
+	if area == "" {
+		if area = request.Area; area == "" && !develop.All {
+			area = develop.Areas[0]
+		}
+	}
+	if area != "" && !adminauth.ValidArea(area) {
+		writeError(w, http.StatusBadRequest, "an area has 1 to 64 letters, digits, dashes and underscores")
+		return
+	}
+	if !develop.Covers(area) {
+		s.deny(w, r)
+		return
+	}
 	flow, err := s.engine.CreateFlow(request.ID, request.Name, request.Description)
 	if err != nil {
 		writeEngineError(w, err)
 		return
+	}
+	if err := s.areas.Set(flow.ID, area); err != nil {
+		writeEngineError(w, errors.Join(err, s.engine.DeleteFlow(flow.ID)))
+		return
+	}
+	if area != "" {
+		noteOf(r).detail("area", area)
 	}
 	noteOf(r).about(flow.ID, flow.Name)
 	s.notify.FlowChanged(flow.ID)
@@ -937,6 +991,10 @@ func (s *server) handleUpdateFlow(w http.ResponseWriter, r *http.Request) {
 	}
 
 	flowID := r.PathValue("id")
+	if !request.OnlyOrder() && !s.mayDevelop(permissionOf(r), flowID) {
+		s.deny(w, r)
+		return
+	}
 	if request.OnlyOrder() {
 		// Moving a tab is no edit: no new revision, no undeployed change.
 		noteOf(r).nothing = true
@@ -972,9 +1030,16 @@ func (s *server) handleUpdateFlow(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleDeleteFlow(w http.ResponseWriter, r *http.Request) {
 	flowID := r.PathValue("id")
+	if flow, err := s.engine.GetFlow(flowID); err == nil && flow.Status != engine.FlowStatusInactive && !s.mayDeploy(permissionOf(r), flowID) {
+		s.deny(w, r) // it would stop
+		return
+	}
 	if err := s.engine.DeleteFlow(flowID); err != nil {
 		writeEngineError(w, err)
 		return
+	}
+	if err := s.areas.Set(flowID, ""); err != nil {
+		slog.Error("the area of a deleted flow is still there", "flow", flowID, "err", err)
 	}
 	s.notify.FlowDeleted(flowID)
 	writeJSON(w, http.StatusOK, map[string]interface{}{"status": "deleted", "flowId": flowID})
@@ -990,7 +1055,7 @@ func (s *server) handleDeployFlow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	noteOf(r).detail("mode", string(mode))
-	if err := s.engine.DeployFlowMode(flowID, mode, deployedBy(r)); err != nil {
+	if err := s.engine.DeployFlowMode(flowID, mode, deployedBy(r), engine.AtRevision(r.URL.Query().Get("revision"))); err != nil {
 		writeEngineError(w, err)
 		return
 	}
@@ -1006,13 +1071,15 @@ func (s *server) handleDeployAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var results []engine.DeployResult
+	p := permissionOf(r)
+	theirs := engine.OnlyFlows(func(flowID string) bool { return s.mayDeploy(p, flowID) })
 	switch request.Mode {
 	case "full":
-		results = s.engine.DeployFlows(false, engine.DeployFull, deployedBy(r))
+		results = s.engine.DeployFlows(false, engine.DeployFull, deployedBy(r), theirs)
 	case "flows":
-		results = s.engine.DeployFlows(true, engine.DeployFull, deployedBy(r))
+		results = s.engine.DeployFlows(true, engine.DeployFull, deployedBy(r), theirs)
 	case "nodes":
-		results = s.engine.DeployFlows(true, engine.DeployNodes, deployedBy(r))
+		results = s.engine.DeployFlows(true, engine.DeployNodes, deployedBy(r), theirs)
 	default:
 		writeError(w, http.StatusBadRequest, "mode must be full, flows or nodes")
 		return

@@ -22,6 +22,8 @@ import { LibraryDialog } from './LibraryDialog';
 import { AuditDialog } from './AuditDialog';
 import { ParametersDialog } from './ParametersDialog';
 import { DevicesDialog } from './DevicesDialog';
+import { UsersDialog } from './UsersDialog';
+import { PasswordDialog } from './PasswordDialog';
 import { ProjectDialog } from './project/ProjectDialog';
 import { SidebarTabs, InfoTabIcon, DebugTabIcon, ContextTabIcon, ConfigTabIcon, FailedTabIcon, PointsTabIcon } from './SidebarTabs';
 import { StatusBar } from './StatusBar';
@@ -40,8 +42,10 @@ import {
   selectCanUndeploy,
   selectCanUndo,
   selectModifiedOtherFlows,
+  useEditable,
   hasUndeployedChanges,
 } from '../store/flowStore';
+import { mayDeploy, mayDevelop, useAccessStore } from '../lib/access';
 import { useNodeTypesStore } from '../store/nodeTypesStore';
 import type { NodePatch } from '../lib/flowDocument';
 import { connectionsOnMissingPorts, outputPortIds } from '../schema/ports';
@@ -76,10 +80,13 @@ export function FlowEditor() {
   const saveState = useFlowStore((state) => state.saveState);
   const saveError = useFlowStore((state) => state.saveError);
   const conflict = useFlowStore((state) => state.conflict);
-  const canDeploy = useFlowStore(selectCanDeploy);
-  const canUndeploy = useFlowStore(selectCanUndeploy);
-  const canUndo = useFlowStore(selectCanUndo);
-  const canRedo = useFlowStore(selectCanRedo);
+  const access = useAccessStore();
+  const editable = useEditable();
+  const deployer = mayDeploy(access, flow?.id);
+  const canDeploy = useFlowStore(selectCanDeploy) && deployer;
+  const canUndeploy = useFlowStore(selectCanUndeploy) && deployer;
+  const canUndo = useFlowStore(selectCanUndo) && editable;
+  const canRedo = useFlowStore(selectCanRedo) && editable;
   const hasChanges = useFlowStore(hasUndeployedChanges);
 
   const loadFlows = useFlowStore((state) => state.loadFlows);
@@ -127,6 +134,8 @@ export function FlowEditor() {
   const showLibrary = useEditorStore((state) => state.showLibrary);
   const setShowLibrary = useEditorStore((state) => state.setShowLibrary);
   const [showDevices, setShowDevices] = useState(false);
+  const [showUsers, setShowUsers] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [showAudit, setShowAudit] = useState(false);
   const [showParameters, setShowParameters] = useState(false);
   const showVersions = useEditorStore((state) => state.showVersions);
@@ -305,9 +314,9 @@ export function FlowEditor() {
     [flows, flowId, deleteFlow, navigate, t]
   );
 
-  const otherModified = useMemo(() => selectModifiedOtherFlows({ flows, selectedFlowId }).length, [flows, selectedFlowId]);
+  const otherModified = useMemo(() => selectModifiedOtherFlows({ flows, selectedFlowId }).filter(({ id }) => mayDeploy(access, id)).length, [flows, selectedFlowId, access]);
   /** What "deploy all" takes besides the open flow. */
-  const modifiedFlows = otherModified + (sharedModified ? 1 : 0);
+  const modifiedFlows = otherModified + (sharedModified && mayDeploy(access) ? 1 : 0);
 
   const handleDeployAll = useCallback(async () => {
     try {
@@ -336,7 +345,7 @@ export function FlowEditor() {
     search: shortcutSearch,
   });
 
-  const runningFlows = useMemo(() => flows.filter((f) => f.status === 'running').length, [flows]);
+  const runningFlows = useMemo(() => flows.filter((f) => f.status === 'running' && mayDeploy(access, f.id)).length, [flows, access]);
 
   const handleRestartAll = useCallback(async () => {
     try {
@@ -443,12 +452,15 @@ export function FlowEditor() {
         onUndeploy={handleUndeploy}
         onUndo={undo}
         onRedo={redo}
+        deployDenied={!!flow && !subflow && !deployer}
         onExport={() => setShowExport(true)}
         onImport={() => setShowImport(true)}
         onSearch={() => openSearch()}
         onLibrary={() => setShowLibrary(true)}
         onVersions={() => setShowVersions(true)}
         onDevices={() => setShowDevices(true)}
+        onUsers={() => setShowUsers(true)}
+        onPassword={() => setShowPassword(true)}
         onAudit={() => setShowAudit(true)}
         onParameters={() => setShowParameters(true)}
         onShortcuts={() => setShowShortcuts(true)}
@@ -507,6 +519,8 @@ export function FlowEditor() {
           key={configNode.id}
           node={configNode}
           scope={subflow ? undefined : 'flow'}
+          canMove={mayDevelop(access)}
+          readOnly={!editable}
           onEditSubflow={configSubflowId ? () => editSubflow(configSubflowId) : undefined}
           onClose={closeConfig}
           onSave={handleSaveNodeConfig}
@@ -550,6 +564,8 @@ export function FlowEditor() {
 
       {showParameters && <ParametersDialog onClose={() => setShowParameters(false)} />}
       {showAudit && <AuditDialog onClose={() => setShowAudit(false)} />}
+      {showUsers && <UsersDialog onClose={() => setShowUsers(false)} />}
+      {showPassword && <PasswordDialog onClose={() => setShowPassword(false)} />}
       {showDevices && <DevicesDialog onClose={() => setShowDevices(false)} />}
       {showVersions && <ProjectDialog onClose={closeVersions} />}
 

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { CopyPlus, Pencil, Plus, Trash2, X } from 'lucide-react';
 import type { FlowSummary } from '../types/api';
 import { isSummaryModified } from '../store/flowStore';
+import { mayDevelop, mayDevelopSome, useAccessStore } from '../lib/access';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 
 export interface FlowTabsProps {
@@ -32,6 +33,8 @@ function statusDot(status: string) {
  */
 export function FlowTabs({ flows, selectedFlowId, onSelectFlow, onCreateFlow, onDeleteFlow, onRenameFlow, onDuplicateFlow, onReorderFlows }: FlowTabsProps) {
   const { t } = useTranslation();
+  const access = useAccessStore();
+  const developer = mayDevelopSome(access);
   const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
@@ -67,13 +70,14 @@ export function FlowTabs({ flows, selectedFlowId, onSelectFlow, onCreateFlow, on
     onReorderFlows?.(ids);
   };
 
+  const mayChange = !!menu && mayDevelop(access, menu.id);
   const menuFlow = menu ? flows.find((f) => f.id === menu.id) : undefined;
   const menuItems: ContextMenuItem[] = menuFlow
     ? [
-        { id: 'rename', label: t('tabs.rename'), icon: <Pencil />, onSelect: () => setRenaming({ id: menuFlow.id, value: menuFlow.name }) },
-        { id: 'duplicate', label: t('tabs.duplicate'), icon: <CopyPlus />, disabled: !onDuplicateFlow, onSelect: () => onDuplicateFlow?.(menuFlow.id) },
+        { id: 'rename', label: t('tabs.rename'), icon: <Pencil />, disabled: !mayChange, onSelect: () => setRenaming({ id: menuFlow.id, value: menuFlow.name }) },
+        { id: 'duplicate', label: t('tabs.duplicate'), icon: <CopyPlus />, disabled: !onDuplicateFlow || !developer, onSelect: () => onDuplicateFlow?.(menuFlow.id) },
         { id: 'sep', label: '', separator: true },
-        { id: 'delete', label: t('tabs.deleteFlow'), icon: <Trash2 />, danger: true, onSelect: () => onDeleteFlow(menuFlow.id) },
+        { id: 'delete', label: t('tabs.deleteFlow'), icon: <Trash2 />, danger: true, disabled: !mayChange, onSelect: () => onDeleteFlow(menuFlow.id) },
       ]
     : [];
 
@@ -83,13 +87,14 @@ export function FlowTabs({ flows, selectedFlowId, onSelectFlow, onCreateFlow, on
         {flows.map((flow) => {
           const isActive = flow.id === selectedFlowId;
           const isRenaming = renaming?.id === flow.id;
+          const editable = mayDevelop(access, flow.id);
           return (
             <div
               key={flow.id}
               role="tab"
               tabIndex={0}
               aria-selected={isActive}
-              draggable={!isRenaming}
+              draggable={!isRenaming && developer}
               className={`group flex items-center gap-2 px-3 h-8 text-xs font-medium border-r border-line whitespace-nowrap cursor-pointer select-none ${
                 isActive ? 'bg-panel text-fg shadow-[inset_0_2px_0_var(--accent)]' : 'text-muted hover:bg-surface hover:text-fg'
               } ${dropTarget === flow.id && dragId !== flow.id ? 'shadow-[inset_2px_0_0_var(--accent)]' : ''}`}
@@ -97,7 +102,7 @@ export function FlowTabs({ flows, selectedFlowId, onSelectFlow, onCreateFlow, on
               onKeyDown={(event) => {
                 if (event.key === 'Enter' || event.key === ' ') onSelectFlow(flow.id);
               }}
-              onDoubleClick={() => onRenameFlow && setRenaming({ id: flow.id, value: flow.name })}
+              onDoubleClick={() => onRenameFlow && editable && setRenaming({ id: flow.id, value: flow.name })}
               onContextMenu={(event) => {
                 event.preventDefault();
                 setMenu({ x: event.clientX, y: event.clientY, id: flow.id });
@@ -123,7 +128,7 @@ export function FlowTabs({ flows, selectedFlowId, onSelectFlow, onCreateFlow, on
                 setDragId(null);
                 setDropTarget(null);
               }}
-              title={flow.description || flow.name}
+              title={[flow.description || flow.name, access.areas[flow.id] && t('access.inArea', { area: access.areas[flow.id] })].filter(Boolean).join('\n')}
               data-testid={`flow-tab-${flow.id}`}
             >
               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusDot(flow.status)}`} title={t(`flowStatus.${flow.status}`)} />
@@ -144,7 +149,7 @@ export function FlowTabs({ flows, selectedFlowId, onSelectFlow, onCreateFlow, on
                 <span className="max-w-[10rem] truncate">{flow.name}</span>
               )}
               {isSummaryModified(flow) && <span className="w-1.5 h-1.5 rounded-full bg-accent shrink-0" title={t('tabs.modified')} data-testid="tab-dirty" />}
-              {isActive && !isRenaming && (
+              {isActive && !isRenaming && editable && (
                 <span
                   role="button"
                   aria-label={t('tabs.deleteFlow')}
@@ -161,14 +166,16 @@ export function FlowTabs({ flows, selectedFlowId, onSelectFlow, onCreateFlow, on
           );
         })}
       </div>
-      <button
-        className="w-8 h-8 flex items-center justify-center text-muted hover:bg-surface hover:text-fg shrink-0"
-        onClick={onCreateFlow}
-        title={t('tabs.newFlow')}
-        aria-label={t('tabs.newFlow')}
-      >
-        <Plus className="w-4 h-4" aria-hidden="true" />
-      </button>
+      {developer && (
+        <button
+          className="w-8 h-8 flex items-center justify-center text-muted hover:bg-surface hover:text-fg shrink-0"
+          onClick={onCreateFlow}
+          title={t('tabs.newFlow')}
+          aria-label={t('tabs.newFlow')}
+        >
+          <Plus className="w-4 h-4" aria-hidden="true" />
+        </button>
+      )}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />}
     </div>
   );

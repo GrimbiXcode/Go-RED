@@ -11,5 +11,6 @@ export class OfflineError extends Error {
 /** The message of an error of any shape, for toasts and store error fields. */
 export function errorMessage(error: unknown): string {
   if (error instanceof OfflineError) return i18n.t('toast.offline');
+  if ((error as { status?: unknown } | null)?.status === 403) return i18n.t('access.denied'); // ApiError
   return error instanceof Error ? error.message : String(error);
 }

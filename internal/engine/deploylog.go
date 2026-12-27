@@ -79,6 +79,10 @@ type deployCause struct {
 	by   string
 	kind DeployKind
 	from int64
+	// only limits a deploy of several flows; nil means all of them.
+	only func(flowID string) bool
+	// revision is what the flow has to be at, if set.
+	revision string
 }
 
 // DeployOption adds to a deploy.
@@ -86,6 +90,18 @@ type DeployOption func(*deployCause)
 
 // DeployedBy names who deploys.
 func DeployedBy(name string) DeployOption { return func(c *deployCause) { c.by = name } }
+
+// OnlyFlows leaves out flows that a deploy of several ones would reach; the
+// shared config nodes are asked for as SharedFlowID.
+func OnlyFlows(may func(flowID string) bool) DeployOption {
+	return func(c *deployCause) { c.only = may }
+}
+
+// AtRevision refuses to deploy a flow (ErrConflict) that is not what whoever
+// deploys has seen. An empty revision refuses nothing.
+func AtRevision(revision string) DeployOption {
+	return func(c *deployCause) { c.revision = revision }
+}
 
 func causeOf(opts []DeployOption) deployCause {
 	c := deployCause{kind: KindDeploy}

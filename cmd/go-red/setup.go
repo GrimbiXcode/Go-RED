@@ -29,6 +29,9 @@ import (
 // usersFile holds the users created through Go-RED, in the data directory.
 const usersFile = ".users.json"
 
+// areasFile says which area each flow is in, in the data directory.
+const areasFile = ".areas.json"
+
 // setupRate is how many attempts to create the first user a client has per
 // minute, whatever -rate-limit says.
 const setupRate = 12
@@ -38,6 +41,9 @@ type logins struct {
 	Users     *adminauth.Users
 	Sessions  *adminauth.Sessions
 	Anonymous adminauth.Permission
+	// UsersFile is where changed users are written; empty for those of the
+	// configuration.
+	UsersFile string
 	// Setup is set while there is no access protection.
 	Setup *setup
 	// Host is the address to listen on, empty for all.
@@ -52,6 +58,9 @@ func openLogins(config Config) (logins, error) {
 	var err error
 	if out.Users, out.Sessions, out.Anonymous, err = openAdminAuth(config); err != nil {
 		return out, err
+	}
+	if config.AdminAuth == nil && !config.NoAuth {
+		out.UsersFile = filepath.Join(config.DataDir, usersFile)
 	}
 	if out.Users != nil || config.AuthToken != "" || config.NoAuth {
 		return out, nil

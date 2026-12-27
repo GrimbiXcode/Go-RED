@@ -8,6 +8,7 @@ import { wsClient } from '../lib/wsClient';
 import { useRuntimeStore, selectNodeStatus } from '../store/runtimeStore';
 import { notify } from '../store/notificationStore';
 import { useFlowStore } from '../store/flowStore';
+import { mayDeploy, useAccessStore } from '../lib/access';
 import { deployLink } from '../store/editorActions';
 import { errorMessage } from '../utils/errors';
 import type { CanvasNode } from './canvasTypes';
@@ -22,6 +23,7 @@ export function InjectNode({ id, data, selected }: NodeProps<CanvasNode>) {
   const category = metadata?.category || 'input';
   // A subflow runs inside the flows that place it, not where it is edited.
   const inSubflow = useFlowStore((state) => !!state.subflow);
+  const allowed = useAccessStore((state) => mayDeploy(state, flowId));
   const status = useRuntimeStore(selectNodeStatus(flowId, id));
 
   const handleInject = useCallback(
@@ -53,7 +55,7 @@ export function InjectNode({ id, data, selected }: NodeProps<CanvasNode>) {
     [isInjecting, node.config, id, flowId, t]
   );
 
-  const title = inSubflow ? t('contextPanel.subflow') : lastInjectionTime ? t('canvas.lastInject', { time: lastInjectionTime }) : t('canvas.inject');
+  const title = !allowed ? t('access.noDeploy') : inSubflow ? t('contextPanel.subflow') : lastInjectionTime ? t('canvas.lastInject', { time: lastInjectionTime }) : t('canvas.inject');
 
   return (
     <NodeShell
@@ -65,7 +67,7 @@ export function InjectNode({ id, data, selected }: NodeProps<CanvasNode>) {
       status={status}
       color={metadata?.color}
       title={metadata?.description || `Inject Node: ${metadata?.name || node.type}`}
-      wellAction={{ onClick: (event) => void handleInject(event), label: t('canvas.inject'), title, disabled: isInjecting || node.disabled || inSubflow }}
+      wellAction={{ onClick: (event) => void handleInject(event), label: t('canvas.inject'), title, disabled: isInjecting || node.disabled || inSubflow || !allowed }}
     >
       <NodeHandles inputPorts={metadata?.inputs || []} outputPorts={outputs} />
     </NodeShell>

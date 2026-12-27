@@ -9,12 +9,15 @@ import type {
 } from '../types/api';
 import type {
   AddTileRequest,
+  AreaRequest,
+  Areas,
   AuditPage,
   ConfigNode,
   Dashboard,
   DashboardSummary,
   DeployAllResponse,
   ParametersRequest,
+  PasswordRequest,
   ParametersResponse,
   DeployedFlow,
   Device,
@@ -50,6 +53,9 @@ import type {
   Subflow,
   SubflowMergeRequest,
   SubflowMergeResult,
+  User,
+  UserRequest,
+  Users,
 } from '../types/generated';
 
 import { authHeaders, authRequired } from '../lib/auth';
@@ -168,9 +174,10 @@ export const deleteFlow = async (flowId: string): Promise<void> => {
 /** How a deploy restarts a running flow: every node, or only the modified ones. */
 export type DeployMode = 'full' | 'nodes';
 
-export const deployFlow = async (flowId: string, mode: DeployMode = 'full'): Promise<DeployResponse> => {
-  const query = mode === 'nodes' ? '?mode=nodes' : '';
-  const response = await apiRequest<DeployResponse>('POST', `/flows/${flowId}/deploy${query}`);
+/** Deploys a flow; with a revision only while its draft is still that one (409). */
+export const deployFlow = async (flowId: string, mode: DeployMode = 'full', revision?: string): Promise<DeployResponse> => {
+  const query = new URLSearchParams({ ...(mode === 'nodes' && { mode }), ...(revision && { revision }) }).toString();
+  const response = await apiRequest<DeployResponse>('POST', `/flows/${flowId}/deploy${query && `?${query}`}`);
   if (!response) {
     throw new Error('No data in response');
   }
@@ -460,6 +467,15 @@ export const fetchDevices = (): Promise<Device[]> => apiRequest<Device[]>('GET',
 export const approveDevice = (request: DeviceRequest): Promise<Device> => apiRequest<Device, DeviceRequest>('POST', '/devices', request);
 export const updateDevice = (id: string, request: DeviceRequest): Promise<Device> => apiRequest<Device, DeviceRequest>('PUT', `/devices/${encodeURIComponent(id)}`, request);
 export const revokeDevice = (id: string): Promise<void> => apiRequest<void>('DELETE', `/devices/${encodeURIComponent(id)}`);
+
+export const fetchUsers = (): Promise<Users> => apiRequest<Users>('GET', '/users');
+export const createUser = (request: UserRequest): Promise<User> => apiRequest<User, UserRequest>('POST', '/users', request);
+export const updateUser = (name: string, request: UserRequest): Promise<User> => apiRequest<User, UserRequest>('PUT', `/users/${encodeURIComponent(name)}`, request);
+export const deleteUser = (name: string): Promise<void> => apiRequest<void>('DELETE', `/users/${encodeURIComponent(name)}`);
+/** Changes the password of the login itself. */
+export const changePassword = (request: PasswordRequest): Promise<void> => apiRequest<void, PasswordRequest>('POST', '/me/password', request);
+/** Moves a flow to another area, "" for none. */
+export const setFlowArea = (flowId: string, area: string): Promise<Areas> => apiRequest<Areas, AreaRequest>('PUT', `/areas/${encodeURIComponent(flowId)}`, { area });
 
 export interface ImportCredentials {
   file: File;

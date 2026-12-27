@@ -215,7 +215,8 @@ func (c HTTPNodesConfig) policy() httpserver.Policy {
 //	  users:
 //	    - username: admin
 //	      password: "$2a$08$..."  # bcrypt, see -hash-password
-//	      permissions: "*"        # or read, dashboard:<id>, dashboard:<id>:operate, or a list
+//	      permissions: "*"        # or read, develop[:<area>], deploy[:<area>],
+//	                              # dashboard:<id>[:operate], or a list
 //	  default:
 //	    permissions: read         # what requests without a login may do
 //	  oidc: {...}                 # sign-in through a provider, see OIDCConfig
@@ -410,7 +411,7 @@ func (c Config) secretFiles() []string {
 	}
 	files = append(files, filepath.Join(c.DataDir, "instance.json"), filepath.Join(c.DataDir, "parameters.json"))
 	files = append(files, filepath.Join(c.DataDir, sessionsFile), filepath.Join(c.DataDir, devicesFile))
-	files = append(files, filepath.Join(c.DataDir, usersFile), filepath.Join(c.DataDir, selfSignedKeyFile))
+	files = append(files, filepath.Join(c.DataDir, usersFile), filepath.Join(c.DataDir, areasFile), filepath.Join(c.DataDir, selfSignedKeyFile))
 	certificate := filepath.Join(c.DataDir, "certificate")
 	for _, name := range []string{appcert.File, appcert.KeyFile} {
 		files = append(files, filepath.Join(certificate, name), filepath.Join(certificate, name+".tmp"))

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Trash2 } from 'lucide-react';
 import { fetchConfigNodes } from '../utils/api';
+import { mayDeploy, useAccessStore } from '../lib/access';
 import { errorMessage } from '../utils/errors';
 import { useEditorStore } from '../store/editorStore';
 import { useFlowStore } from '../store/flowStore';
@@ -32,6 +33,7 @@ export function ConfigNodesPanel({ onOpen }: ConfigNodesPanelProps) {
   const [error, setError] = useState<string | null>(null);
   const [unusedOnly, setUnusedOnly] = useState(false);
   const nodeTypes = useNodeTypesStore((state) => state.nodeTypes);
+  const deployerOfAll = useAccessStore((state) => mayDeploy(state));
   const removeNodes = useFlowStore((state) => state.removeNodes);
   const openId = useFlowStore((state) => state.flow?.id);
   // The list is the server's: reload it after every save.
@@ -104,7 +106,7 @@ export function ConfigNodesPanel({ onOpen }: ConfigNodesPanelProps) {
         <section key={`${container.kind}:${container.id}`} className="border-b border-line py-1">
           <div className="flex items-center gap-2 px-3 py-1">
             <span className="flex-1 min-w-0 text-2xs uppercase tracking-wide text-faint truncate">{containerName(container)}</span>
-            {container.kind === 'shared' && sharedModified && (
+            {container.kind === 'shared' && sharedModified && deployerOfAll && (
               <button className="text-2xs text-accent-text hover:underline shrink-0" onClick={() => void deploySharedNodes()} data-testid="deploy-shared">
                 {t('header.deploy')}
               </button>

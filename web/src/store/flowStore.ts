@@ -22,11 +22,13 @@ import {
   replaceWithInstance,
   subflowToFlow,
 } from '../lib/subflows';
+import { areaForNew, loadAreas, mayDeploy, mayDevelop, useAccessStore } from '../lib/access';
 import { rebaseDocument } from '../lib/rebase';
 import { same } from '../lib/flowDiff';
 import { useSubflowStore } from './subflowStore';
 import { selectSharedModified, SHARED_FLOW_ID, useSharedStore } from './sharedStore';
 import { selectTrayOpen, useEditorStore } from './editorStore';
+import { notify } from './notificationStore';
 import { createAutosave } from './autosave';
 import { type History, canRedo, canUndo, emptyHistory, pushHistory, redoHistory, undoHistory } from './history';
 
@@ -279,13 +281,20 @@ const autosave = createAutosave(() => {
 });
 
 export const useFlowStore = create<FlowState>((set, get) => {
+  /** Whether the login may change the open document; says so if not. */
+  const editable = (): boolean => {
+    if (selectEditable(get())) return true;
+    notify('info', i18n.t('access.readOnlyHint'));
+    return false;
+  };
+
   /** Applies an undoable document change and schedules an autosave. */
   const commit = (mutate: (current: FlowDocument) => FlowDocument | null): boolean => {
     const { flow, history } = get();
     if (!flow) return false;
     const current = documentOf(flow);
     const next = mutate(current);
-    if (!next) return false;
+    if (!next || !editable()) return false;
     set((state) => ({
       flow: state.flow ? withDocument(state.flow, next) : state.flow,
       history: pushHistory(history, current),
@@ -298,6 +307,7 @@ export const useFlowStore = create<FlowState>((set, get) => {
 
   /** Applies a document from the undo/redo stack (not itself recorded). */
   const restore = (document: FlowDocument, history: History) => {
+    if (!editable()) return;
     set((state) => ({
       flow: state.flow ? withDocument(state.flow, document) : state.flow,
       history,
@@ -519,7 +529,7 @@ export const useFlowStore = create<FlowState>((set, get) => {
       if (!subflow || !flow) return;
       const next = { ...subflow, ...patch };
       if (patch.name !== undefined) next.name = patch.name.trim() || subflow.name;
-      if (JSON.stringify(next) === JSON.stringify(subflow)) return;
+      if (JSON.stringify(next) === JSON.stringify(subflow) || !editable()) return;
       set((state) => ({
         subflow: next,
         flow: state.flow ? { ...state.flow, name: next.name, description: next.description || '' } : state.flow,
@@ -603,7 +613,9 @@ export const useFlowStore = create<FlowState>((set, get) => {
     },
 
     createFlow: async (name, description) => {
-      const flow = await api.createFlow({ name, description });
+      const area = areaForNew(get().selectedFlowId);
+      const flow = await api.createFlow({ name, description, ...(area && { area }) });
+      if (area) await loadAreas();
       set((state) => ({ flows: replaceSummary(state.flows, summaryFromFlow(flow)) }));
       return flow;
     },
@@ -629,7 +641,7 @@ export const useFlowStore = create<FlowState>((set, get) => {
       if (!flow) return;
       const nextName = name.trim() || flow.name;
       const nextDescription = description ?? flow.description;
-      if (nextName === flow.name && nextDescription === flow.description) return;
+      if ((nextName === flow.name && nextDescription === flow.description) || !editable()) return;
       set((state) => ({
         flow: state.flow ? { ...state.flow, name: nextName, description: nextDescription } : state.flow,
         flows: state.flows.map((f) => (f.id === flow.id ? { ...f, name: nextName, description: nextDescription } : f)),
@@ -643,7 +655,7 @@ export const useFlowStore = create<FlowState>((set, get) => {
       const { flow } = get();
       if (!flow || get().subflow) return;
       const config = { ...flow.config, ...patch };
-      if (JSON.stringify(config) === JSON.stringify(flow.config)) return;
+      if (JSON.stringify(config) === JSON.stringify(flow.config) || !editable()) return;
       set((state) => ({
         flow: state.flow ? { ...state.flow, config } : state.flow,
         editVersion: state.editVersion + 1,
@@ -666,7 +678,9 @@ export const useFlowStore = create<FlowState>((set, get) => {
     duplicateFlow: async (flowId) => {
       if (get().flow?.id === flowId) await get().flushSave();
       const source = await api.fetchFlow(flowId);
-      const created = await api.createFlow({ name: i18n.t('tabs.copyName', { name: source.name }), description: source.description });
+      const area = areaForNew(flowId);
+      const created = await api.createFlow({ name: i18n.t('tabs.copyName', { name: source.name }), description: source.description, ...(area && { area }) });
+      if (area) await loadAreas();
       const copy = await api.updateFlow(created.id, { nodes: source.nodes, connections: source.connections, groups: source.groups || {}, config: source.config });
       set((state) => ({ flows: replaceSummary(state.flows, summaryFromFlow(copy)) }));
       return copy;
@@ -710,7 +724,13 @@ export const useFlowStore = create<FlowState>((set, get) => {
       const flowId = get().selectedFlowId;
       if (!flowId || get().subflow) throw new Error('No flow selected');
       await saveAll('Saving the flow failed');
-      const response = await api.deployFlow(flowId, mode ?? get().deployMode);
+      const revision = get().flow?.revision;
+      // What runs afterwards is what is on the screen, not what somebody else saved just now.
+      const response = await api.deployFlow(flowId, mode ?? get().deployMode, revision).catch(async (error) => {
+        if ((error as { status?: unknown } | null)?.status !== 409) throw error;
+        await get().syncDocument();
+        throw get().flow?.revision === revision ? error : new Error(i18n.t('access.changedBeforeDeploy'));
+      });
       set((state) => {
         const flow =
           state.flow && state.flow.id === flowId
@@ -740,14 +760,15 @@ export const useFlowStore = create<FlowState>((set, get) => {
     deployAll: async () => {
       let count = 0;
       const inSubflow = !!get().subflow;
-      if (selectCanDeploy(get())) {
+      const access = useAccessStore.getState();
+      if (selectCanDeploy(get()) && mayDeploy(access, get().flow?.id)) {
         await get().deploy();
         count++;
       } else if (inSubflow) {
         await saveAll('Saving the subflow failed');
       }
       // The save of a subflow just now may have changed flows the list does not show as changed yet.
-      if (inSubflow || selectModifiedOtherFlows(get()).length > 0 || selectSharedModified(useSharedStore.getState())) {
+      if (inSubflow || selectModifiedOtherFlows(get()).some(({ id }) => mayDeploy(access, id)) || (mayDeploy(access) && selectSharedModified(useSharedStore.getState()))) {
         const response = await api.deployAllFlows(get().deployMode === 'nodes' ? 'nodes' : 'flows');
         count += applyDeployResults(response.results.filter((result) => result.flowId !== get().selectedFlowId));
       }
@@ -958,6 +979,16 @@ export function hasUndeployedChanges(state: Pick<FlowState, 'flow' | 'editVersio
   if (state.saveState === 'error') return true;
   if (!flow.deployedAt) return true;
   return updatedSinceDeploy(flow);
+}
+
+/** Whether the login may change the open document. */
+export const selectEditable = ({ flow, subflow }: Pick<FlowState, 'flow' | 'subflow'>, access = useAccessStore.getState()): boolean =>
+  !flow || mayDevelop(access, subflow ? undefined : flow.id);
+
+/** selectEditable, followed. */
+export function useEditable(): boolean {
+  const id = useFlowStore((state) => (state.subflow ? '' : state.flow?.id));
+  return useAccessStore((state) => id === undefined || mayDevelop(state, id));
 }
 
 export const selectCanDeploy = (state: FlowState) =>

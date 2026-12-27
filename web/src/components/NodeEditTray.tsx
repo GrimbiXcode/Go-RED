@@ -38,6 +38,8 @@ export interface NodeEditTrayProps {
   scope?: NodeScope;
   /** Whether the other scope can be chosen (default). */
   canMove?: boolean;
+  /** Only to look at: nothing can be taken over. */
+  readOnly?: boolean;
 }
 
 /** In which order a node handles its messages (engine.Processing). */
@@ -53,7 +55,7 @@ const tabClass = (active: boolean) =>
  * only enabled while the form is valid. Escape closes it while nothing was
  * changed.
  */
-export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow, scope, canMove = true }: NodeEditTrayProps) {
+export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow, scope, canMove = true, readOnly = false }: NodeEditTrayProps) {
   const { t } = useTranslation();
   const nodeTypes = useNodeTypesStore((state) => state.nodeTypes);
   const typesLoaded = useNodeTypesStore((state) => state.serverTypes.length > 0);
@@ -77,7 +79,7 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow, s
   const translate = useCallback((key: string, options?: Record<string, unknown>) => t(key, options), [t]);
   const errors = useMemo(() => (hasSchema ? validateConfig(schema, config, translate) : {}), [hasSchema, schema, config, translate]);
   const problemCount = Object.keys(errors).length + Object.keys(invalid).length;
-  const canSave = problemCount === 0;
+  const canSave = problemCount === 0 && !readOnly;
 
   const setInvalid = useCallback((key: string, message: string | null) => {
     setInvalidState((prev) => {
@@ -309,7 +311,7 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow, s
       </form>
 
       <div className="flex items-center justify-between gap-2 p-3 border-t border-line">
-        {onDelete ? (
+        {onDelete && !readOnly ? (
           <button type="button" className="px-3 py-1.5 text-xs text-danger-text hover:bg-danger-soft rounded" onClick={onDelete}>
             {t('config.delete')}
           </button>
@@ -317,7 +319,8 @@ export function NodeEditTray({ node, onClose, onSave, onDelete, onEditSubflow, s
           <span />
         )}
         <div className="flex items-center gap-2">
-          {problemCount > 0 && (
+          {readOnly && <span className="text-2xs text-muted">{t('access.readOnly')}</span>}
+          {problemCount > 0 && !readOnly && (
             <span className="text-2xs text-danger-text" data-testid="config-problems">
               {t('config.problems', { count: problemCount })}
             </span>

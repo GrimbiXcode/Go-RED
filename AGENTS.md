@@ -12,7 +12,7 @@ code disagree, the code wins, and the file gets fixed.
 cmd/go-red/            server: main.go (wiring), config.go (flags/env/YAML),
                        auth.go (token, origin policy, rate limit), setup.go (first user),
                        listen.go (address, TLS), ops.go
-                       (/api/version, /metrics), websocket/ (hub, handlers)
+                       (/api/version, /metrics), rights.go (what each route needs), websocket/ (hub, handlers)
 cmd/gentypes/          go generate: Go DTOs -> web/src/types/generated.ts
 internal/engine/       flows, per-flow dispatch, runtime events, benchmarks
 internal/registry/     node types, schema v2, NodeRuntime, context stores
@@ -27,7 +27,7 @@ internal/nodered/      Node-RED flows.json import and export
 internal/state/        data directory layout, flow store (schemaVersion, backups, quarantine)
 internal/points/       data points: named values flows write and dashboards show
 internal/timeline/     history of the data points and log of commands (SQLite)
-internal/adminauth/    permissions, users, sessions, paired devices
+internal/adminauth/    permissions, users, sessions, paired devices, areas of flows
 internal/audit/        log of who did what (SQLite), what a save changed
 internal/deploys/      what each deploy made run (SQLite), for rollback and restart
 internal/instance/     ID, name and labels of this server

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SignIn } from '../components/SignIn';
-import { fetchAccess } from '../lib/access';
+import { fetchAccess, mayPublish } from '../lib/access';
 import { signOut, offerLogin } from '../lib/auth';
 import { DASHBOARD_URL, HOME_DASHBOARD } from '../lib/points';
 import type { Access, DashboardTile, PointState } from '../types/generated';
@@ -161,7 +161,7 @@ function useSmall(page: RefObject<HTMLElement>): boolean {
   return small;
 }
 
-const EVERYTHING: Access = { editor: true, edit: true, dashboards: [] };
+const EVERYTHING: Access = { editor: true, edit: true, develop: { all: true }, deploy: { all: true }, dashboards: [] };
 
 /**
  * What the login may do, null until it is known; asked again with every
@@ -202,7 +202,7 @@ export function DashboardApp({ id }: { id: string }) {
     return [...all.filter((d) => d.id === HOME_DASHBOARD), ...all.filter((d) => d.id !== HOME_DASHBOARD)];
   }, [access]);
   const locked = !!access && !access.edit && !access.dashboards.find((d) => d.id === id)?.operate;
-  const canEdit = !!access?.edit;
+  const canEdit = !!access && mayPublish({ access, areas: {} });
   // The start address leads to what the login may see.
   const elsewhere = status === 'forbidden' && id === HOME_DASHBOARD ? dashboards[0]?.id : undefined;
   useEffect(() => {

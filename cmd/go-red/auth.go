@@ -139,6 +139,10 @@ type authenticator struct {
 	oidc      *oidcAuth
 	devices   *adminauth.Devices
 	anonymous adminauth.Permission
+	// usersFile is where changed users are written, under usersMu; empty if
+	// they come from the configuration.
+	usersFile string
+	usersMu   sync.Mutex
 	audit     *audit.Log // nil: no log
 	// refusals limits the entries about what was refused.
 	refusals *rateLimiter
@@ -150,7 +154,7 @@ func newAuthenticator(opts routerOptions) *authenticator {
 	if opts.AuthToken == "" && opts.Users == nil && opts.Setup == nil {
 		return nil
 	}
-	a := &authenticator{setup: opts.Setup, sessions: opts.Sessions, oidc: opts.OIDC, devices: opts.Devices, anonymous: opts.AnonymousPermission,
+	a := &authenticator{setup: opts.Setup, sessions: opts.Sessions, oidc: opts.OIDC, devices: opts.Devices, anonymous: opts.AnonymousPermission, usersFile: opts.UsersFile,
 		audit: opts.Audit, refusals: newRateLimiter(refusedPerMinute)}
 	a.users.Store(opts.Users)
 	if opts.AuthToken != "" {
@@ -218,14 +222,21 @@ func readOnlyMethod(method string) bool {
 
 // allowed reports whether p allows r. Rights for single dashboards open only
 // what is listed here, so a new endpoint is closed to them until somebody
-// decides otherwise.
+// decides otherwise. What rights to develop and to deploy open depends on the
+// route (rules in rights.go).
 func allowed(p adminauth.Permission, r *http.Request) bool {
 	reading := readOnlyMethod(r.Method)
-	if r.URL.Path == "/api/audit" || r.URL.Path == "/api/audit/export" {
+	if r.URL.Path == "/api/audit" || r.URL.Path == "/api/audit/export" || r.URL.Path == "/api/users" && reading {
 		return reading && p.CanWrite() // names people
 	}
 	if p.CanWrite() || reading && p.CanRead() {
 		return true
+	}
+	if !p.Develop().None() || !p.Deploy().None() {
+		return true // the route decides (rights.go)
+	}
+	if r.URL.Path == "/api/me/password" {
+		return r.Method == http.MethodPost
 	}
 	// IDs of dashboards need no escaping; without this check the path here
 	// and the one the router matches could differ.

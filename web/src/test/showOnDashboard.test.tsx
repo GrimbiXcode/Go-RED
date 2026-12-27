@@ -65,7 +65,7 @@ describe('show on dashboard', () => {
     expect(pointNode()?.config.path).toBe('my-house/temp-2');
     expect(useFlowStore.getState().flow!.connections).toContainEqual(expect.objectContaining({ sourceNode: 'temp', sourcePort: 'output', targetNode: pointNode()!.id }));
     expect(api.addTile).toHaveBeenCalledWith('home', { point: 'my-house/temp-2', section: 'My House' });
-    expect(api.deployFlow).toHaveBeenCalledWith('f1', 'nodes');
+    expect(api.deployFlow).toHaveBeenCalledWith('f1', 'nodes', undefined);
     expect(toast()).toMatchObject({ type: 'success', links: [{ href: '/d/home' }] });
   });
 

@@ -8,7 +8,7 @@ The root `AGENTS.md` still applies.
 
 ```
 internal/
-├── adminauth/   permissions (*, read, dashboard:<id>[:operate]), users, sessions, paired devices
+├── adminauth/   permissions (*, read, develop[:<area>], deploy[:<area>], dashboard:<id>[:operate]), users, sessions, paired devices, areas of flows
 ├── dto/         wire types for REST/WebSocket; source of web/src/types/generated.ts
 ├── engine/      flow definitions, per-flow runtime, routing, runtime events
 ├── extension/   node types from other processes (JSON lines over stdin/stdout)

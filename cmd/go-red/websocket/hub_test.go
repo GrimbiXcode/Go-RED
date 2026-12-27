@@ -2,6 +2,7 @@ package websocket
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -231,10 +232,41 @@ func TestConnectionEndsWithItsLogin(t *testing.T) {
 		t.Fatal("closed while the login holds")
 	case <-time.After(100 * time.Millisecond):
 	}
+	hub.CheckLogins()
+	assert.Len(t, hub.GetClients(), 1)
 	allowed.Store(false)
 	select {
 	case <-closed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("still open")
 	}
+}
+
+func TestCheckLoginsEndsConnectionsAtOnce(t *testing.T) {
+	hub := NewHub()
+	var gone atomic.Value
+	gone.Store("")
+	hub.StillAllowed = func(r *http.Request) bool { return r.Header.Get("X-Test") != gone.Load() }
+	go hub.Run()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hub.ServeWebSocket(w, r, nil) }))
+	defer srv.Close()
+	conns := map[string]*websocket.Conn{}
+	for _, name := range []string{"anna", "ben"} {
+		conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), http.Header{"X-Test": {name}})
+		require.NoError(t, err)
+		defer conn.Close()
+		conns[name] = conn
+	}
+	require.Eventually(t, func() bool { return len(hub.GetClients()) == 2 }, 5*time.Second, 5*time.Millisecond)
+	gone.Store("ben")
+	hub.CheckLogins()
+	assert.Len(t, hub.GetClients(), 1)
+	_ = conns["ben"].SetReadDeadline(time.Now().Add(5 * time.Second))
+	var err error
+	for err == nil {
+		_, _, err = conns["ben"].ReadMessage()
+	}
+	var timeout interface{ Timeout() bool }
+	require.Error(t, err)
+	assert.False(t, errors.As(err, &timeout) && timeout.Timeout(), "still open")
 }
