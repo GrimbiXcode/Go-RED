@@ -148,12 +148,15 @@ type duty struct {
 	// closed is guarded by the lock of the agent.
 	closed bool
 
-	mu    sync.Mutex
-	file  dutyFile
-	held  bool
-	want  bool // whether the flows should run
-	is    bool // whether they do
-	until time.Time
+	mu   sync.Mutex
+	file dutyFile
+	held bool
+	want bool // whether the flows should run
+	is   bool // whether they do
+	// fenced says that they have to stop before they can go on, even if they
+	// are wanted again by now.
+	fenced bool
+	until  time.Time
 	// owes says that the hub waits for the lease, released that it knows.
 	owes, released bool
 	// freed is the last question that gave it back.
@@ -191,7 +194,7 @@ func openDuty(path string, sw Switch, allowed func() bool, changed func(Duty)) *
 }
 
 func (d *duty) stateLocked() Duty {
-	s := Duty{Held: d.held, Active: d.is && d.want, Group: d.file.Name, Since: d.since}
+	s := Duty{Held: d.held, Active: d.is && d.want && !d.fenced, Group: d.file.Name, Since: d.since}
 	if d.held {
 		s.Holder = d.holder
 	}
@@ -273,7 +276,7 @@ func (d *duty) wantLocked(active bool, reason string) {
 	}
 	d.want = active
 	if !active {
-		d.until = time.Time{}
+		d.until, d.fenced = time.Time{}, true
 		d.sw.Fence()
 	}
 	select {
@@ -351,7 +354,7 @@ func (d *duty) askLocked(now time.Time) func() {
 	d.ref++
 	d.asked[d.ref] = now
 	delete(d.asked, d.ref-20)
-	ask := &dutyAsk{Ref: d.ref, Run: d.run, Active: d.is, Released: d.owes && !d.is && !d.want}
+	ask := &dutyAsk{Ref: d.ref, Run: d.run, Active: d.is, Released: d.owes && !d.is && !d.want && !d.fenced}
 	if ask.Released {
 		d.freed = d.ref
 	}
@@ -463,21 +466,22 @@ func (d *duty) work() {
 func (d *duty) wanted() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.want
+	return d.want && !d.fenced
 }
 
 // settle brings the flows to where they should be.
 func (d *duty) settle() {
 	for {
 		d.mu.Lock()
-		want := d.want
-		if want == d.is {
+		want := d.want && !d.fenced
+		if d.want == d.is && !d.fenced {
 			d.mu.Unlock()
 			return
 		}
 		if want {
 			d.is = true // from here on something may run
 		}
+		d.fenced = false
 		d.mu.Unlock()
 		d.sw.SetActive(want, d.wanted)
 		d.mu.Lock()

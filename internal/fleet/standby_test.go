@@ -435,6 +435,64 @@ func TestStandbyCreate(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInGroup)
 }
 
+// slowFlows needs a while to start and is of no use after a Fence until it
+// was stopped, like the engine.
+type slowFlows struct {
+	mu       sync.Mutex
+	started  chan struct{}
+	proceed  chan struct{}
+	runs, ok bool
+}
+
+func (f *slowFlows) SetActive(active bool, _ func() bool) {
+	f.mu.Lock()
+	f.runs = active
+	if !active {
+		f.ok = true
+	}
+	f.mu.Unlock()
+	if active {
+		f.started <- struct{}{}
+		<-f.proceed
+	}
+}
+
+func (f *slowFlows) Fence() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ok = false
+}
+
+func TestStandbyLostAndBackDuringTheStart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "duty.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"schemaVersion":1,"group":"g","name":"x","seconds":30}`), 0o600))
+	f := &slowFlows{ok: true, started: make(chan struct{}), proceed: make(chan struct{})}
+	d := openDuty(path, f, func() bool { return true }, nil)
+	give := func(active bool) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.until = time.Now().Add(time.Hour)
+		d.wantLocked(active, DutyReserve)
+		if active {
+			d.until = time.Now().Add(time.Hour)
+		}
+	}
+	give(true)
+	<-f.started
+	give(false)
+	give(true)
+	assert.False(t, d.state().Active, "what started is of no use")
+	f.proceed <- struct{}{}
+	<-f.started // once more
+	f.proceed <- struct{}{}
+	eventually(t, func() bool { return d.state().Active })
+	f.mu.Lock()
+	assert.True(t, f.runs && f.ok)
+	f.mu.Unlock()
+	give(false)
+	d.close()
+}
+
 func TestHeld(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "duty.json")
 	assert.False(t, Held(path))
