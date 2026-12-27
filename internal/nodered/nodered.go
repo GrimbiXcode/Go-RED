@@ -61,7 +61,7 @@ const (
 var configTypes = map[string]bool{
 	"mqtt-broker": true, "tls-config": true, "websocket-listener": true, "websocket-client": true, "http proxy": true,
 	"sqlitedb": true, "serial-port": true, "http-listener": true, "http-auth": true, "http-login": true, "http-client": true,
-	"notify-channel": true, "on-call": true,
+	"notify-channel": true, "on-call": true, "work-calendar": true,
 }
 
 // unknownConfigKey marks, in the config of a node of an unknown type, that
@@ -460,7 +460,7 @@ func convertNode(raw Raw, w *warnings) *engine.Node {
 
 // builtinNames are types of Go-RED's own whose names packages for Node-RED
 // use for something else.
-var builtinNames = map[string]bool{"aggregate": true, "alarm": true, "counter": true, "deduplicate": true, "escalate": true, "health": true, "instance": true, "queue": true, "retry": true, "validate": true, "watchdog": true}
+var builtinNames = map[string]bool{"aggregate": true, "alarm": true, "counter": true, "deduplicate": true, "escalate": true, "health": true, "instance": true, "queue": true, "retry": true, "scheduler": true, "shift": true, "validate": true, "watchdog": true}
 
 // foreign reports whether a node has settings but none that its type has
 // here.

@@ -63,6 +63,8 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/remotelinkin"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/remotelinkout"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/retry"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/scheduler"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/shift"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/sortnode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/split"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/sqlitedb"
@@ -84,6 +86,7 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/websocketin"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/websocketlistener"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/websocketout"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/workcalendar"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/xmlnode"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/yamlnode"
 )
