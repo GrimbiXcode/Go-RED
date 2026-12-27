@@ -197,3 +197,17 @@ func TestDialerChecksLikeDial(t *testing.T) {
 	_, err = Dialer("127.0.0.1:4840")
 	assert.ErrorIs(t, err, ErrTargetNotReleased)
 }
+
+func TestResolve(t *testing.T) {
+	release(t, []string{"10.0.0.0/8:47808", "localhost:1"}, nil)
+	at, err := Resolve(context.Background(), "10.1.2.3:47808")
+	require.NoError(t, err)
+	assert.Equal(t, "10.1.2.3:47808", at.String())
+	at, err = Resolve(context.Background(), "localhost:1")
+	require.NoError(t, err)
+	assert.Equal(t, "127.0.0.1:1", at.String())
+	for _, address := range []string{"10.1.2.3:47809", "11.1.2.3:47808", "localhost:47808", "x"} {
+		_, err = Resolve(context.Background(), address)
+		assert.Error(t, err, address)
+	}
+}

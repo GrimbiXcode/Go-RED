@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/bacnetdevice"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/logixplc"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/modbusdevice"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
@@ -126,6 +127,17 @@ func TestNodesConnectOnlyToReleasedTargets(t *testing.T) {
 	tags, err := l.Tags(nil)
 	require.NoError(t, err)
 	_, err = l.Read(context.Background(), tags)
+	assert.ErrorIs(t, err, hostguard.ErrTargetNotReleased)
+
+	b := &bacnetdevice.Node{}
+	require.NoError(t, b.SetConfig(map[string]any{"by": "address", "host": "127.0.0.1", "port": float64(port), "values": []any{map[string]any{"object": "AI 1"}}}))
+	require.NoError(t, b.Open(nil))
+	defer b.Close()
+	_, _, err = bacnetdevice.Find(nodetest.Context(nodetest.Nodes(map[string]registry.Node{"b": b})), "b")
+	require.NoError(t, err)
+	objects, err := b.Tags(nil)
+	require.NoError(t, err)
+	_, err = b.Device().Read(context.Background(), objects)
 	assert.ErrorIs(t, err, hostguard.ErrTargetNotReleased)
 
 	o := &opcuaendpoint.Node{}

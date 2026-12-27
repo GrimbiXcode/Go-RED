@@ -217,13 +217,13 @@ the same configuration.
 | Variant | Download, image | Nodes |
 |---|---|---|
 | `industrial` | `go-red_…`, `ghcr.io/grimbixcode/go-red:latest` | all |
-| `core` | `go-red-core_…`, `ghcr.io/grimbixcode/go-red:core` | without SQL servers (SQLite stays), InfluxDB, Kafka, SFTP and S3, Modbus, OPC UA, Siemens S7, Allen-Bradley Logix and serial ports |
+| `core` | `go-red-core_…`, `ghcr.io/grimbixcode/go-red:core` | without SQL servers (SQLite stays), InfluxDB, Kafka, SFTP and S3, Modbus, OPC UA, Siemens S7, Allen-Bradley Logix, BACnet and serial ports |
 
 `core` has less third-party code to keep track of and a shorter palette. It is
 only about a tenth smaller. If in doubt, take the full one.
 
 From source you choose the packs yourself: `make build TAGS=core`, or
-`make build TAGS=core,with_modbus` for `core` plus one pack (`with_files`, `with_influx`, `with_kafka`,
+`make build TAGS=core,with_modbus` for `core` plus one pack (`with_bacnet`, `with_files`, `with_influx`, `with_kafka`,
 `with_logix`, `with_modbus`, `with_opcua`, `with_s7`, `with_serial`, `with_sql`). The same goes for
 `docker build --build-arg TAGS=core .`. `go-red -version` and `GET /api/version`
 say what you have.
@@ -437,6 +437,8 @@ flows:
     - 10.20.0.0/16:4840         # OPC UA
     - 10.20.0.10:102            # a Siemens S7 controller
     - 10.20.0.11:44818          # an Allen-Bradley Logix controller
+    - 10.30.0.0/16:47808        # BACnet devices
+    - 255.255.255.255:47808     # finding BACnet devices by broadcast
     - broker.plant.example:8883
     - "*.example.com:443"
   denyNetwork:

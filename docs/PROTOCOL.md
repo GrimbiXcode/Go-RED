@@ -31,7 +31,7 @@ the server log).
 | `GET /api/health` | – | `{status, version, flows, deployed, uptimeSeconds}` | liveness; always public |
 | `GET /api/ready` | – | `{status, failedFlows?, health?}` | readiness; always public. `200` `ready`, or `503` `not ready` while a flow whose deploy failed is not running or a critical `health` node has a fault. `failedFlows` (IDs) and `health` (`flow`, `node`, `name`, `healthy`, `critical`, `faults` with `topic`, `text`, `since`) only for logins that may read flows. A single node that could not start does not count |
 | `GET /api/active` | – | `{active}` | for load balancers; always public. `200` where the flows run, `503` on the reserve of a standby group (see *Standby groups*) |
-| `GET /api/version` | – | `{version, goVersion, os, arch, variant, packs}` | always public. `variant` is `industrial` (every node), `core` or `custom`, `packs` what was built in of `files`, `influx`, `kafka`, `logix`, `modbus`, `opcua`, `s7`, `serial`, `sql` (`docs/CONFIGURATION.md`) |
+| `GET /api/version` | – | `{version, goVersion, os, arch, variant, packs}` | always public. `variant` is `industrial` (every node), `core` or `custom`, `packs` what was built in of `bacnet`, `files`, `influx`, `kafka`, `logix`, `modbus`, `opcua`, `s7`, `serial`, `sql` (`docs/CONFIGURATION.md`) |
 | `GET /metrics` | – | Prometheus text format | see *Operations*; guarded by the token like the API |
 | `GET /api/flows` | – | `FlowSummary[]` | every known flow, running or not |
 | `POST /api/flows` | `FlowCreateRequest {id?, name, description?, area?}` | `201 Flow` | `id` is optional; it must be a safe file name. `area` puts the flow into an [area](#areas) |
@@ -2352,6 +2352,49 @@ request, because the controller gives up unused ones without a word.
   than a request is written in parts. Every write is logged with its values.
 - Reads are repeated once if the controller had closed the connection, writes never,
   as with [S7](#siemens-s7).
+
+## BACnet/IP
+
+A `bacnet-device` config node is a device with its named values; `bacnet read`,
+`bacnet write` and `bacnet subscribe` use it. `bacnet discover` lists the devices of a
+network and the objects of a device. The protocol is that of
+[go-bacnet](https://github.com/otfabric/go-bacnet); it has no login and no encryption.
+Tested against BACpypes3 and go-bacnet's own server, not against real devices.
+
+A `bacnet-network` config node says how the server takes part: UDP `port` (47808; 0 for
+any free one), `interface` for broadcasts, a `bbmd` to register with as a foreign device,
+`timeoutMs` and `retries` of reads. Without one, these are the defaults. Nodes with equal
+settings share the port, also across flows, because only one can have it.
+
+`by` of a device is `id` (`deviceId`, found with Who-Is), `address` (`host`, `port`) or
+`router` (the address of the router with `networkNumber` and `mac`, a number for MS/TP or
+host:port). The place is looked up again after a request without an answer. A device gets
+one request at a time.
+
+| Property of a value (`values[]`) | Meaning |
+|---|---|
+| `name` | unique in the device; empty for the object |
+| `object` | `AI 3`, `analog-input,3` or `0:3` |
+| `property` | name or number, with an index if wanted: `present-value` (default), `priority-array[8]` |
+| `unit` | for `msg.unit` and `msg.units` |
+
+- Numbers are numbers, the present value of a binary object is a boolean, that of a
+  multi-state object the number of its state. `status-flags` are
+  `{inAlarm, fault, overridden, outOfService}`, other bit strings and arrays lists, dates
+  `2026-12-31` and times `13:45:00` with `*` for what is not specified, objects texts as
+  in `object`. Properties with a structure of their own cannot be read.
+- `bacnet read` asks for many values at once, and one by one if the device cannot do
+  that. If one value cannot be read there is no message, and the error names it.
+- `bacnet write` writes only if `writes` of the device is `values`, with a `priority` of
+  3 to 16 but not 6. `null` takes back what was written with the same priority. It asks
+  the device for the types, then checks all values, then writes one after the other. A
+  write is never repeated. Every write is logged with its values.
+- `bacnet subscribe` subscribes to changes (COV) of each object, renews at half of
+  `lifetimeMs` and tries again every 10 s after a failure. Each message has `topic`,
+  `payload`, `unit`, `timestamp` and the status `flags`. Devices send the value at the
+  start and with every renewal, too.
+- Every packet is checked against `flows.network`, also those to devices that announced
+  themselves. Broadcasts need `255.255.255.255` with the port.
 
 ## SQL databases
 
