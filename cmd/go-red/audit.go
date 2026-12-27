@@ -102,6 +102,8 @@ var auditActions = map[string]string{
 	"POST /api/fleet/invitations":                  "fleet.invite",
 	"DELETE /api/fleet/servers/{id}":               "fleet.remove",
 	"POST " + fleet.JoinPath:                       "fleet.join",
+	"POST /api/fleet/rollouts":                     "fleet.rollout",
+	"POST /api/fleet/rollouts/{id}/{action}":       "fleet.rolloutAction",
 	"PUT /api/hub":                                 "fleet.joinHub",
 	"DELETE /api/hub":                              "fleet.leaveHub",
 	"PUT /api/hub/access":                          "fleet.changeAccess",

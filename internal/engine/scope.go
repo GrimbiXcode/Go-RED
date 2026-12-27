@@ -389,6 +389,10 @@ func (p *planner) resolve(id string, visited map[string]bool, out []string) []st
 // directly or through other subflows. Unknown IDs are left out; plan
 // reports them. Must be called with e.mu held.
 func (e *FlowEngine) collectSubflowsLocked(nodes map[string]*Node) map[string]*Subflow {
+	return collectSubflows(nodes, e.subflows)
+}
+
+func collectSubflows(nodes map[string]*Node, all map[string]*Subflow) map[string]*Subflow {
 	out := map[string]*Subflow{}
 	queue := usedSubflows(nodes)
 	for len(queue) > 0 {
@@ -397,7 +401,7 @@ func (e *FlowEngine) collectSubflowsLocked(nodes map[string]*Node) map[string]*S
 		if _, done := out[id]; done {
 			continue
 		}
-		sf, ok := e.subflows[id]
+		sf, ok := all[id]
 		if !ok {
 			continue
 		}

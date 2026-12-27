@@ -343,18 +343,35 @@ func (h *Hub) Remove(id string) (Server, error) {
 	return s, nil
 }
 
+// member is the ID of the server with this secret, empty if there is none.
+func (h *Hub) member(secret string) string {
+	secretHash := hash(secret)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, m := range h.file.Servers {
+		if m.SecretHash == secretHash {
+			return m.ID
+		}
+	}
+	return ""
+}
+
+// tell sends something to a server, if it is connected.
+func (h *Hub) tell(id string, m message) {
+	h.mu.Lock()
+	l := h.links[id]
+	h.mu.Unlock()
+	if l != nil {
+		_ = l.send(m) // a broken connection ends by itself
+	}
+}
+
 // Connect answers a GET of ConnectPath: it keeps the connection of a server
 // with this secret until it ends.
 func (h *Hub) Connect(w http.ResponseWriter, r *http.Request) {
 	secret, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	secretHash := hash(secret)
-	h.mu.Lock()
-	i := slices.IndexFunc(h.file.Servers, func(m member) bool { return m.SecretHash == secretHash })
-	id := ""
-	if i >= 0 {
-		id = h.file.Servers[i].ID
-	}
-	h.mu.Unlock()
+	id := h.member(secret)
 	if id == "" {
 		http.Error(w, "this server is not in the fleet", http.StatusUnauthorized)
 		return

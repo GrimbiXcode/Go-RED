@@ -31,7 +31,7 @@ internal/adminauth/    permissions, users, sessions, paired devices, areas of fl
 internal/audit/        log of who did what (SQLite), what a save changed
 internal/deploys/      what each deploy made run (SQLite), for rollback and restart
 internal/instance/     ID, name and labels of this server
-internal/fleet/        servers that report to a hub: the hub, the connection to it, codes to join, looking at log and debug output
+internal/fleet/        servers that report to a hub: the hub, the connection to it, codes to join, looking at log and debug output, rolling out flows
 internal/logtail/      last lines of the server's log in memory
 internal/parameters/   values of this server that settings refer to as ${NAME}
 internal/queue/        messages of queue nodes and failed messages on disk (SQLite)

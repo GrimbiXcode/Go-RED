@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -27,6 +28,8 @@ const (
 	// the data directory.
 	fleetFile = ".fleet.json"
 	hubFile   = ".hub.json"
+	// rolloutsDir has the rollouts of a hub.
+	rolloutsDir = ".rollouts"
 
 	hubCredentials = "fleet:hub" // no flow ID has a colon
 	// joinRate is how many codes a minute a client address can try.
@@ -56,12 +59,8 @@ func (s *server) fleetStatus() fleet.Status {
 		out.Flows = append(out.Flows, fleet.Flow{ID: f.ID, Name: f.Name, Status: statusLabel(f.Status)})
 	}
 	for _, r := range reports {
-		node := r.Name
-		if node == "" {
-			node = r.NodeID
-		}
 		for _, f := range r.Faults {
-			out.Faults = append(out.Faults, fleet.Fault{Flow: r.FlowID, Node: node, Topic: f.Topic, Text: f.Text, Critical: r.Critical, Since: f.Since.UTC()})
+			out.Faults = append(out.Faults, fleet.Fault{Flow: r.FlowID, Node: healthName(r), Topic: f.Topic, Text: f.Text, Critical: r.Critical, Since: f.Since.UTC()})
 		}
 	}
 	for _, q := range queuenode.Backlogs() {
@@ -77,6 +76,8 @@ func (s *server) fleetStatus() fleet.Status {
 	}
 	return out
 }
+
+func healthName(r health.Report) string { return cmp.Or(r.Name, r.NodeID) }
 
 func wireTime(t time.Time) string {
 	if t.IsZero() {
@@ -229,7 +230,7 @@ func (s *server) hasAgent(w http.ResponseWriter) bool {
 
 func (s *server) writeHub(w http.ResponseWriter) {
 	l := s.agent.Link()
-	writeJSON(w, http.StatusOK, dto.HubLink{URL: l.URL, CA: l.CA, Joined: wireTime(l.Joined), Connected: l.Connected, Since: wireTime(l.Since), Problem: string(l.Problem), Allow: dto.HubAccess(l.Allow)})
+	writeJSON(w, http.StatusOK, dto.HubLink{URL: l.URL, CA: l.CA, Joined: wireTime(l.Joined), Connected: l.Connected, Since: wireTime(l.Since), Problem: string(l.Problem), Allow: dto.HubAccess(l.Allow), Rollout: wireRolloutState(s.agent.Rollout())})
 }
 
 func (s *server) handleGetHub(w http.ResponseWriter, _ *http.Request) {
@@ -255,7 +256,7 @@ func (s *server) handlePutHub(w http.ResponseWriter, r *http.Request) {
 	s.writeHub(w)
 }
 
-// handleHubAccess decides what the hub may look at.
+// handleHubAccess decides what the hub may do here.
 func (s *server) handleHubAccess(w http.ResponseWriter, r *http.Request) {
 	if !s.hasAgent(w) {
 		return
@@ -271,6 +272,7 @@ func (s *server) handleHubAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	noteOf(r).detail("log", body.Log)
 	noteOf(r).detail("debug", body.Debug)
+	noteOf(r).detail("rollout", body.Rollout)
 	s.writeHub(w)
 }
 
@@ -301,8 +303,9 @@ func openHub(dir string, log *audit.Log) *fleet.Hub {
 }
 
 // openAgent likewise for the connection to a hub.
-func openAgent(dir string, credentials *state.CredentialStore, status func() fleet.Status, source fleet.Source) *fleet.Agent {
-	agent, err := fleet.OpenAgent(filepath.Join(dir, hubFile), hubSecret{credentials}, status, source)
+func openAgent(dir string, credentials *state.CredentialStore, opts fleet.AgentOptions) *fleet.Agent {
+	opts.Path, opts.TrialPath, opts.Secrets = filepath.Join(dir, hubFile), filepath.Join(dir, rolloutFile), hubSecret{credentials}
+	agent, err := fleet.OpenAgent(opts)
 	if err != nil {
 		slog.Error("this server cannot connect to its hub", "err", err)
 		return nil

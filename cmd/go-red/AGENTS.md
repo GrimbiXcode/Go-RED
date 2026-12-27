@@ -22,7 +22,10 @@ route, payload and WebSocket message) is in `docs/PROTOCOL.md`.
 | `rights.go` | `rules`: what a login needs for every route that is not a GET (a test wants a line for each; without one it is for administrators), `mayDevelop`/`mayDeploy`/`mayPublish`, `deny`, `/api/areas`. Handlers check themselves what depends on the body or the state (deleting a running flow, rollback, restore) |
 | `users.go` | `/api/users`, `/api/me/password`: changes `.users.json` under `usersMu`, on disk first; users of the config file are only shown. Whoever changes a login calls `checkLogins` (ends its WebSocket) |
 | `devices.go` | `GET /api/me`, `/api/devices`, pairing (`/auth/device…`), `permissionOf`, `sameLogin` (a live socket ends with its login) |
-| `fleet.go` | the servers this one is the hub of (`/api/fleet…`) and its own hub (`/api/hub`); `fleetStatus` is what it reports. `fleet.JoinPath` and `fleet.ConnectPath` are public and check a code or secret themselves |
+| `fleet.go` | the servers this one is the hub of (`/api/fleet…`) and its own hub (`/api/hub`); `fleetStatus` is what it reports. `fleet.JoinPath`, `fleet.ConnectPath` and `fleet.ContentPath` are public and check a code or secret themselves |
+| `rollouts.go` | `/api/fleet/rollouts…` on the hub |
+| `rolloutcontent.go` | what a rollout has: flows with all they use, each rendered the same way on every server (`rolloutItems.file`), so hashes tell what somebody changed |
+| `rolloutedge.go` | `installer`: what a rollout does on this server, and undoing it. Its record has no secrets; `keepSecrets` puts in those of this server before anything is installed or put back |
 | `fleetwatch.go` | looking at another server: `handleFleetWatch` (the hub's socket to the browser) and `fleetSource` (what the hub of this server gets, only if `/api/hub/access` allows it). What a server sends is parsed before it goes on |
 | `audit.go` | `AuditConfig`, `auditActions` (what every writing route is called in the audit log; a test wants a line for each), `audited` (makes the entry), `noteOf(r)` (how a handler adds to it), `inject` (messages from the editor), `GET /api/audit` and `/export` |
 | `deploys.go` | earlier deploys of a flow and the rollback; `versionsOf` finds the saved version that is the same |
@@ -87,6 +90,7 @@ GET    /api/areas                 dto.Areas                         (rights.go)
 PUT    /api/areas/{id}            dto.AreaRequest → dto.Areas; only with `*`
 GET    /api/fleet                 dto.Fleet; POST /invitations, DELETE /servers/{id} only with `*` (fleet.go)
 GET    /api/fleet/servers/{id}/watch  WebSocket, dto.FleetWatchMessage; only with `*` (fleetwatch.go)
+GET    /api/fleet/rollouts        dto.Rollouts; POST and POST /{id}/{action} only with `*` (rollouts.go)
 GET    /api/hub                   dto.HubLink; PUT, DELETE and PUT /access only with `*` (fleet.go)
 GET    /api/audit                 dto.AuditPage; only with `*`      (audit.go)
 GET    /api/audit/export          CSV or JSON lines

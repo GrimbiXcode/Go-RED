@@ -79,17 +79,110 @@ type HubLink struct {
 	Since string `json:"since,omitempty"`
 	// Problem is unreachable, untrusted, nohub, rejected or replaced.
 	Problem string `json:"problem,omitempty"`
-	// Allow is what the hub may look at.
+	// Allow is what the hub may do.
 	Allow HubAccess `json:"allow"`
+	// Rollout is the last one of the hub, if there was one.
+	Rollout *RolloutState `json:"rollout,omitempty"`
 }
 
-// HubAccess is what a hub may look at beside the state of a server
+// HubAccess is what a hub may do beside seeing the state of a server
 // (PUT /api/hub/access). Nothing at first.
 type HubAccess struct {
 	Log bool `json:"log"`
 	// Debug is the output of debug nodes and the errors of flows, which can
 	// have parts of messages.
 	Debug bool `json:"debug"`
+	// Rollout lets it change flows and what runs.
+	Rollout bool `json:"rollout"`
+}
+
+// RolloutState is how a rollout goes on a server. State is loading, trial,
+// done, refused, undone or stuck; the hub also has waiting, sent, skipped and
+// gone. Reason is denied, content, changed, missing, failed, trouble, hub,
+// crash, asked or later.
+type RolloutState struct {
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+	Text   string `json:"text,omitempty"`
+	Since  string `json:"since,omitempty"`
+}
+
+// RolloutStage is a number of servers or a percentage of all.
+type RolloutStage struct {
+	Count   int `json:"count,omitempty"`
+	Percent int `json:"percent,omitempty"`
+}
+
+// RolloutOptions are what a user chooses for a rollout.
+type RolloutOptions struct {
+	Name string `json:"name"`
+	// Stages come one after the other, then all servers.
+	Stages []RolloutStage `json:"stages"`
+	// Minutes is how long each server watches itself before it keeps the
+	// flows.
+	Minutes int `json:"minutes"`
+	// MaxErrors is how many errors the nodes of the flows may have in that
+	// time, -1 any number.
+	MaxErrors int `json:"maxErrors"`
+	// Pause waits for a user after each stage, UndoAll undoes it on every
+	// server if one fails, Overwrite replaces what was changed on a server.
+	Pause     bool `json:"pause"`
+	UndoAll   bool `json:"undoAll"`
+	Overwrite bool `json:"overwrite"`
+}
+
+// RolloutRequest begins a rollout (POST /api/fleet/rollouts) of these flows
+// to these servers: the drafts, or as they are in a version of the project.
+type RolloutRequest struct {
+	RolloutOptions
+	Flows   []string `json:"flows"`
+	Servers []string `json:"servers"`
+	Version string   `json:"version,omitempty"`
+}
+
+// Rollout is one of GET /api/fleet/rollouts.
+type Rollout struct {
+	RolloutOptions
+	ID         string        `json:"id"`
+	By         string        `json:"by,omitempty"`
+	ApprovedBy string        `json:"approvedBy,omitempty"`
+	Created    string        `json:"created"`
+	Flows      []RolloutFlow `json:"flows"`
+	Version    string        `json:"version,omitempty"`
+	// Secrets names nodes whose secrets do not travel.
+	Secrets []string `json:"secrets"`
+	// State is waiting (for an approval), running, paused, stopped, done,
+	// undoing, undone or ended.
+	State string `json:"state"`
+	Since string `json:"since"`
+	// Stage is the current one, from 0; Goal how many servers have the flows
+	// at its end.
+	Stage   int             `json:"stage"`
+	Goal    int             `json:"goal"`
+	Targets []RolloutTarget `json:"targets"`
+	// Actions are what can be done now: approve, continue, retry, stop, undo
+	// and end.
+	Actions []string `json:"actions"`
+}
+
+// RolloutFlow is a flow of a rollout.
+type RolloutFlow struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// RolloutTarget is a server of a rollout.
+type RolloutTarget struct {
+	RolloutState
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// Rollouts answers GET /api/fleet/rollouts, newest first.
+type Rollouts struct {
+	// Approval says that a second person has to approve each.
+	Approval bool      `json:"approval"`
+	Rollouts []Rollout `json:"rollouts"`
 }
 
 // Types of a FleetWatchMessage.

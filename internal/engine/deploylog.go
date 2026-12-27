@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +27,8 @@ const (
 	KindRollback DeployKind = "rollback"
 	// KindStart is what a flow ran with when the server began to keep this.
 	KindStart DeployKind = "start"
+	// KindRollout came from the hub of this server.
+	KindRollout DeployKind = "rollout"
 	// KindDraft never ran: edits that a rollback replaced.
 	KindDraft DeployKind = "draft"
 )
@@ -121,6 +124,29 @@ func (e *FlowEngine) stateLocked(def *Flow, subflows map[string]*Subflow, shared
 	if def.ID != SharedFlowID {
 		state.Shared = usedShared(def, state.Subflows, shared)
 	}
+	return state
+}
+
+// DraftState is a copy of the draft of a flow with what it uses, with secrets.
+func (e *FlowEngine) DraftState(flowID string) (DeployState, error) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	def, ok := e.flows[flowID]
+	if !ok {
+		return DeployState{}, fmt.Errorf("%w: %s", ErrFlowNotFound, flowID)
+	}
+	return e.stateLocked(def, e.collectSubflowsLocked(def.Nodes), e.flows[SharedFlowID].Nodes), nil
+}
+
+// NewDeployState puts a flow together with those of subflows and shared
+// config nodes that it uses, for one that does not come from this server.
+func NewDeployState(flow *Flow, subflows map[string]*Subflow, shared map[string]*Node) DeployState {
+	state := DeployState{Flow: flow}
+	used := collectSubflows(flow.Nodes, subflows)
+	for _, id := range slices.Sorted(maps.Keys(used)) {
+		state.Subflows = append(state.Subflows, used[id])
+	}
+	state.Shared = usedShared(flow, state.Subflows, shared)
 	return state
 }
 
@@ -360,6 +386,8 @@ type RollbackOptions struct {
 	Restore []string
 	// DraftOnly replaces the draft and deploys nothing.
 	DraftOnly bool
+	// Kind is KindRollback if it is empty.
+	Kind DeployKind
 }
 
 // RollBack makes the draft of a flow what it was in a kept state and deploys
@@ -407,7 +435,7 @@ func (e *FlowEngine) RollBack(flowID string, state DeployState, opts RollbackOpt
 		return nil
 	}
 	was, shared := e.active[flowID], e.active[SharedFlowID].def
-	err := e.deployModeLocked(next, opts.Mode, deployCause{by: opts.By, kind: KindRollback, from: opts.From})
+	err := e.deployModeLocked(next, opts.Mode, deployCause{by: opts.By, kind: cmp.Or(opts.Kind, KindRollback), from: opts.From})
 	if err == nil {
 		return nil
 	}

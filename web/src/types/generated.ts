@@ -763,6 +763,7 @@ export interface FleetFault {
 export interface HubAccess {
   log: boolean;
   debug: boolean;
+  rollout: boolean;
 }
 
 export interface FleetStatus {
@@ -803,6 +804,13 @@ export interface FleetInvitation {
   expires: string;
 }
 
+export interface RolloutState {
+  state: string;
+  reason?: string;
+  text?: string;
+  since?: string;
+}
+
 export interface HubLink {
   url: string;
   ca?: string;
@@ -811,6 +819,67 @@ export interface HubLink {
   since?: string;
   problem?: string;
   allow: HubAccess;
+  rollout?: RolloutState;
+}
+
+export interface RolloutStage {
+  count?: number;
+  percent?: number;
+}
+
+export interface RolloutRequest {
+  name: string;
+  stages: RolloutStage[];
+  minutes: number;
+  maxErrors: number;
+  pause: boolean;
+  undoAll: boolean;
+  overwrite: boolean;
+  flows: string[];
+  servers: string[];
+  version?: string;
+}
+
+export interface RolloutFlow {
+  id: string;
+  name: string;
+}
+
+export interface RolloutTarget {
+  state: string;
+  reason?: string;
+  text?: string;
+  since?: string;
+  id: string;
+  name: string;
+}
+
+export interface Rollout {
+  name: string;
+  stages: RolloutStage[];
+  minutes: number;
+  maxErrors: number;
+  pause: boolean;
+  undoAll: boolean;
+  overwrite: boolean;
+  id: string;
+  by?: string;
+  approvedBy?: string;
+  created: string;
+  flows: RolloutFlow[];
+  version?: string;
+  secrets: string[];
+  state: string;
+  since: string;
+  stage: number;
+  goal: number;
+  targets: RolloutTarget[];
+  actions: string[];
+}
+
+export interface Rollouts {
+  approval: boolean;
+  rollouts: Rollout[];
 }
 
 export interface HubRequest {

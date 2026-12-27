@@ -1,7 +1,7 @@
 // Package fleet lets one server (the hub) see how others are. The others
 // connect to it, so that nothing has to be opened where they stand, and they
-// run on without it. The hub only looks: it cannot change anything on a server,
-// and it sees the log and debug output only where the server allows it.
+// run on without it. The hub looks; it sees the log and debug output, and rolls
+// out flows, only where the server allows it.
 package fleet
 
 import (
@@ -20,6 +20,8 @@ import (
 const (
 	JoinPath    = "/api/fleet/join"
 	ConnectPath = "/api/fleet/connect"
+	// ContentPath has the flows of ?rollout=, for servers they are meant for.
+	ContentPath = "/api/fleet/content"
 )
 
 // protocol is the version of the messages. Fields and types of messages are
@@ -35,6 +37,9 @@ const (
 	typeUnwatch = "unwatch"
 	typeFeed    = "feed"
 	typeEnd     = "end"
+	// The hub sends rollout and undo; the server reports how it goes.
+	typeRollout = "rollout"
+	typeUndo    = "undo"
 
 	// closeReplaced tells a server that another connection has its secret.
 	closeReplaced = 4001
@@ -61,8 +66,9 @@ type message struct {
 	Instance *instance.Identity `json:"instance,omitempty"`
 	Status   *Status            `json:"status,omitempty"`
 
-	// ID is the number the hub gave a watch.
+	// ID is the number the hub gave a watch, or the rollout to undo.
 	ID      string            `json:"id,omitempty"`
+	Rollout *Offer            `json:"rollout,omitempty"`
 	Watch   *Watch            `json:"watch,omitempty"`
 	Entries []json.RawMessage `json:"entries,omitempty"`
 	Missed  int               `json:"missed,omitempty"`
@@ -94,8 +100,10 @@ type Status struct {
 	Failed int `json:"failed"`
 	// CertificateEnds is when the first of its certificates ends.
 	CertificateEnds time.Time `json:"certificateEnds,omitzero"`
-	// Allow is what the hub may look at.
+	// Allow is what the hub may do beside that.
 	Allow Access `json:"allow"`
+	// Rollout is the last one of the hub, nil without.
+	Rollout *RolloutState `json:"rollout,omitempty"`
 }
 
 // Flow is a flow of a server.

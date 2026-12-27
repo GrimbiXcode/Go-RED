@@ -771,8 +771,8 @@ func (e *FlowEngine) DeleteFlow(flowID string) error {
 // deploys those that were running when they were last saved, or should have
 // been: one whose deploy failed is tried again, since the reason may be gone.
 // A flow that fails to deploy is kept as a known flow with status
-// FlowStatusError.
-func (e *FlowEngine) LoadAllFlows() error {
+// FlowStatusError. Flows in held are loaded, but not deployed.
+func (e *FlowEngine) LoadAllFlows(held ...string) error {
 	if e.store == nil {
 		return errors.New("no flow store configured")
 	}
@@ -805,7 +805,7 @@ func (e *FlowEngine) LoadAllFlows() error {
 		flow.Status = FlowStatusInactive
 		e.flows[flow.ID] = flow
 
-		if !shouldRun {
+		if !shouldRun || slices.Contains(held, flow.ID) {
 			continue
 		}
 		start := e.startLocked

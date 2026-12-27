@@ -124,14 +124,21 @@ func open(file string, opts Options) (*Store, error) {
 func (s *Store) Close() error { return s.db.Close() }
 
 // Save implements engine.DeployLog.
-func (s *Store) Save(entry engine.DeployEntry, st engine.DeployState) (err error) {
+func (s *Store) Save(entry engine.DeployEntry, st engine.DeployState) error {
+	_, err := s.Keep(entry, st)
+	return err
+}
+
+// Keep is Save that returns the ID of the entry with this state, which can be
+// an older one.
+func (s *Store) Keep(entry engine.DeployEntry, st engine.DeployState) (id int64, err error) {
 	content, secrets, err := state.EncodeDeploy(st, s.opts.SecretFields)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	names, err := json.Marshal(secrets.Names())
 	if err != nil {
-		return err
+		return 0, err
 	}
 	// A secret that came or went makes another state, another value does not.
 	sum := sha256.New()
@@ -141,14 +148,13 @@ func (s *Store) Save(entry engine.DeployEntry, st engine.DeployState) (err error
 
 	tx, err := s.db.Begin()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer tx.Rollback() //nolint:errcheck // after Commit it does nothing
 
 	// The same content again is the same state: a restart of every node must
 	// not push out what one may want to go back to.
 	draft := entry.Kind == engine.KindDraft
-	var id int64
 	if draft {
 		err = tx.QueryRow("SELECT id FROM deploys WHERE flow = ? AND hash = ? LIMIT 1", entry.FlowID, hash).Scan(&id)
 	} else {
@@ -159,15 +165,15 @@ func (s *Store) Save(entry engine.DeployEntry, st engine.DeployState) (err error
 		}
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
+		return 0, err
 	}
 	if draft && id != 0 {
-		return nil
+		return id, nil
 	}
 	if id == 0 {
 		var packed []byte
 		if packed, err = pack(content); err != nil {
-			return err
+			return 0, err
 		}
 		var res sql.Result
 		res, err = tx.Exec("INSERT INTO deploys (flow, t, user, kind, source, version, hash, secrets, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -177,22 +183,22 @@ func (s *Store) Save(entry engine.DeployEntry, st engine.DeployState) (err error
 		}
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if !draft {
 		if _, err = tx.Exec("INSERT INTO running (flow, deploy, t) VALUES (?, ?, ?) ON CONFLICT (flow) DO UPDATE SET deploy = excluded.deploy, t = excluded.t",
 			entry.FlowID, id, entry.At.UnixNano()); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	if _, err = tx.Exec(`DELETE FROM deploys WHERE flow = ?1 AND id NOT IN (SELECT id FROM deploys WHERE flow = ?1 ORDER BY id DESC LIMIT ?2)
 		AND id NOT IN (SELECT deploy FROM running WHERE flow = ?1)`, entry.FlowID, Keep); err != nil {
-		return err
+		return 0, err
 	}
 	if err = s.saveSecrets(tx, entry.FlowID, secrets, draft); err != nil {
-		return err
+		return 0, err
 	}
-	return tx.Commit()
+	return id, tx.Commit()
 }
 
 // saveSecrets adds the secrets of a new state to those known and drops those

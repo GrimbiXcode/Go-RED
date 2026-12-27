@@ -331,14 +331,21 @@ something new, and tries again when the connection ends; no flow waits for it.
 The `Hub` keeps who joined (on disk, secrets as hashes) and the last report
 (in memory).
 
-The only thing a hub can ask for is to look: at the log (`internal/logtail`
+A hub can ask to look: at the log (`internal/logtail`
 keeps the last lines) or the debug output of a flow. The administrator of the
 server allows each of them (`Agent.Allow`), and the server checks it on every request and
 again when it changes. A `Feed` holds what was not sent yet, within limits:
 whoever fills it never waits, and what does not fit is counted. One goroutine of the agent
-reports, answers and sends the parts, so nothing on the connection overlaps. A
-later message that lets the hub change something needs a decision of the
-server's administrator as well, not only a new type.
+reports, answers and sends the parts, so nothing on the connection overlaps.
+
+A hub can also offer flows (`Rollouts`, `rollout.go`), if the administrator allows
+that too. The hub decides which server is next, the server everything else: `trials`
+(`trial.go`) fetches the content, and an `Installer` (`cmd/go-red/rolloutedge.go`)
+checks it, notes what runs now, installs it and says what is wrong during the
+trial. The state is on disk before anything changes. After a crash during the trial those flows
+are not started (`interruptedFlows`, before `LoadAllFlows`) and then put back,
+so a flow that brings the server down does so once. What was before are
+kept deploys (`internal/deploys`), and going back is a rollback like that of a user.
 
 ## Frontend Architecture (Web UI)
 

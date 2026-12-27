@@ -95,6 +95,8 @@ type Config struct {
 
 	// Audit is the log of who did what.
 	Audit AuditConfig `yaml:"audit"`
+	// Fleet is for a server that is the hub of others.
+	Fleet FleetConfig `yaml:"fleet"`
 	// Instance says which server this is.
 	Instance InstanceConfig `yaml:"instance"`
 
@@ -366,6 +368,7 @@ func loadConfig(args []string, getenv func(string) string) (Config, bool, error)
 	listFlag(fs, &cfg.Flows.DenyNetwork, "deny-network", "Comma-separated addresses flows may not connect to, written like -flow-network")
 	fs.StringVar(&cfg.Flows.Secrets, "flow-secrets", cfg.Flows.Secrets, "Directory with one file per secret, e.g. /run/secrets, that credential fields of nodes may name (default: none)")
 	fs.IntVar(&cfg.Audit.Days, "audit-days", cfg.Audit.Days, "Days to keep the log of who did what (0: for good)")
+	fs.BoolVar(&cfg.Fleet.Approval, "fleet-approval", cfg.Fleet.Approval, "A second administrator has to approve each rollout to the fleet")
 	fs.BoolVar(&cfg.Audit.Log, "audit-log", cfg.Audit.Log, "Write who did what to the server's log too")
 	fs.StringVar(&cfg.Instance.Name, "instance-name", cfg.Instance.Name, "Name of this server in the editor, metrics and log, e.g. \"Press line 1\"")
 	fs.Func("instance-labels", "Comma-separated labels of this server for metrics and flows, e.g. plant=berlin,line=1", func(v string) (err error) {
@@ -529,6 +532,7 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 		{"GORED_DATA_DIR", setString(&cfg.DataDir)},
 		{"GORED_AUDIT_DAYS", setInt(&cfg.Audit.Days)},
 		{"GORED_AUDIT_LOG", setBool(&cfg.Audit.Log)},
+		{"GORED_FLEET_APPROVAL", setBool(&cfg.Fleet.Approval)},
 		{"GORED_INSTANCE_NAME", setString(&cfg.Instance.Name)},
 		{"GORED_INSTANCE_LABELS", func(v string) (err error) { cfg.Instance.Labels, err = parseLabels(v); return err }},
 		{"GORED_WEB_DIR", setString(&cfg.WebUIDir)},
@@ -676,4 +680,11 @@ func (c Config) validate() error {
 		}
 	}
 	return nil
+}
+
+// FleetConfig are the settings of a hub.
+type FleetConfig struct {
+	// Approval means that a rollout waits until a second administrator
+	// approves it.
+	Approval bool `yaml:"approval"`
 }

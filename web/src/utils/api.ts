@@ -53,6 +53,9 @@ import type {
   ResendResult,
   RestoreRequest,
   RollbackRequest,
+  Rollout,
+  RolloutRequest,
+  Rollouts,
   SaveVersionRequest,
   ScheduleResponse,
   SearchResponse,
@@ -479,10 +482,15 @@ export const fetchFleet = (): Promise<Fleet> => apiRequest<Fleet>('GET', '/fleet
 /** A code with which one server can join this one. */
 export const inviteServer = (): Promise<FleetInvitation> => apiRequest<FleetInvitation>('POST', '/fleet/invitations');
 export const removeServer = (id: string): Promise<void> => apiRequest<void>('DELETE', `/fleet/servers/${encodeURIComponent(id)}`);
+/** Flows on their way to the servers of the fleet, newest first. */
+export const fetchRollouts = (): Promise<Rollouts> => apiRequest<Rollouts>('GET', '/fleet/rollouts');
+export const createRollout = (request: RolloutRequest): Promise<Rollout> => apiRequest<Rollout, RolloutRequest>('POST', '/fleet/rollouts', request);
+/** Does one of the actions of the rollout. */
+export const rolloutAction = (id: string, action: string): Promise<Rollout> => apiRequest<Rollout>('POST', `/fleet/rollouts/${encodeURIComponent(id)}/${action}`);
 /** The hub of this server. */
 export const fetchHub = (): Promise<HubLink> => apiRequest<HubLink>('GET', '/hub');
 export const joinHub = (request: HubRequest): Promise<HubLink> => apiRequest<HubLink, HubRequest>('PUT', '/hub', request);
-/** Decides what the hub of this server may look at. */
+/** Decides what the hub of this server may do here. */
 export const changeHubAccess = (access: HubAccess): Promise<HubLink> => apiRequest<HubLink, HubAccess>('PUT', '/hub/access', access);
 export const leaveHub = (): Promise<HubLeft> => apiRequest<HubLeft>('DELETE', '/hub');
 
