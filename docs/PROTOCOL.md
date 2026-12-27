@@ -567,6 +567,23 @@ nodes and of the server (`own`), and at those that `hosts` show.
 `state` (`ok`, `expiring`, `expired`), `days`, `ends` and, where they apply,
 `flow`, `node` and `host`.
 
+A `fleet status` node on a hub looks at its servers (*Fleet*) every 5 s; `servers`
+has words that must be in the name, ID or labels, as in the search of the editor.
+
+| Output | Sends |
+|---|---|
+| 1 | a problem that begins, once: `offline` for `offline` seconds (120; `shutDown: false` leaves out servers that were shut down), a `fault` (`faults`; each fault of a `health` node, a flow that could not start, two servers with one identity) or `outdated` (older than `version`, or than the hub if that is empty) |
+| 2 | a problem that is over, or whose server is not watched any more |
+| 3 | for each message that comes in: `msg.payload` is the list of servers, `msg.fleet` has `servers`, `online` and `offline` |
+
+`msg.topic` is the same when a problem begins and ends, `msg.payload` a text.
+`msg.fleet` has `event` (`problem`, `solved`, `removed`), `problem`, `reason`,
+`problemSince`, `id`, `name`, `labels`, `version`, `online`, `stopped`, `since`, and
+while the server is online `ready`, `flows`, `running`, `faults`, `queued` and
+`failed`. What was reported is kept in the node's context. While a server is away its faults and version stay as they were;
+after a start of the hub the time for `offline` begins anew. A version that is not
+a number (`dev`) is never outdated.
+
 #### Live values
 
 `GET /api/dashboards/{id}/live` is a WebSocket of its own (same

@@ -25,6 +25,7 @@ import (
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/feedparse"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/file"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/filein"
+	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/fleetstatus"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/function"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/health"
 	_ "github.com/GrimbiXcode/Go-RED/internal/nodes/htmlnode"

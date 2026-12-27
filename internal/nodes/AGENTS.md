@@ -26,7 +26,7 @@ Registered type, package and interfaces (`I` = `InputNode`, `S` = `Starter`,
 
 | Category | Type → package (interfaces) |
 |---|---|
-| `input` | `inject` (I S C), `certificate check` → `certcheck` (I S O) |
+| `input` | `inject` (I S C), `certificate check` → `certcheck` (I S O), `fleet status` → `fleetstatus` (I S O) |
 | `output` | `debug` (I) |
 | `function` | `function` (I S C, goja), `change` (I), `range` → `rangenode` (I), `rbe` (I), `template` (I), `delay` (I S C), `trigger` (I C), `alarm` (I S O), `escalate` (I S O), `counter` (I O), `aggregate` (I S O C), `watchdog` (I S O), `validate` (I), `instance` (I), `health` (I S O C), `exec` → `execnode` (I S) |
 | `parser` | `json` → `jsonnode`, `yaml` → `yamlnode`, `csv` → `csvnode`, `xml` → `xmlnode`, `html` → `htmlnode`, `buffer parser` → `bufferparser`, `buffer builder` → `bufferbuilder` (all I) |
