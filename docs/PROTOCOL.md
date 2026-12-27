@@ -1246,7 +1246,7 @@ the file and the secret for a Node-RED export.
 | node `x`, `y` (center) | `position` (top-left, `x - 70`, `y - 15`); the export adds the offset back |
 | `wires[i][j]` | a connection from output port `i` to the target's `input`; port `0` is `output`, a switch's and a function's ports are `"0"`, `"1"`, … |
 | `d: true` | `disabled: true` |
-| a node of a package whose type is also one of Go-RED's own (`counter`, `aggregate`, `alarm`, `escalate`, `queue`, `watchdog`, `health`, `retry`, `validate`) | becomes Go-RED's node; with a warning if it has none of its settings |
+| a node of a package whose type is also one of Go-RED's own (`counter`, `aggregate`, `alarm`, `deduplicate`, `escalate`, `queue`, `watchdog`, `health`, `retry`, `validate`) | becomes Go-RED's node; with a warning if it has none of its settings |
 | config nodes (`mqtt-broker`, `tls-config`, `websocket-listener`, `websocket-client`, `http proxy`, anything without `wires`) | without `z` a [shared config node](#shared-config-nodes); with the `z` of a tab or subflow a node of that flow or subflow, copied into others that reference it (`broker`, `server`, `tls`, `proxy`). The export writes `z` accordingly, and leaves it out for one that several tabs have a copy of. `global-config` (global environment variables) is not imported. `listener`, `auth`, `roles`, `subjectParam` and `schema` of `http in` and `websocket-listener` and the nodes they name are kept in both directions, as are the login profile, repeating and paging of `http request`, which has no login in Node-RED if it used a profile and no address if it used an `http-client`, what only Go-RED's `http response` can answer with, and what only Go-RED's [TCP nodes](#tcp-connections-and-telegrams), `join`, `trigger`, `file` and `file in` can do, including `clientCerts` of `tcp in`. **Node-RED ignores them: an endpoint exported to Node-RED is open there, and a `tcp in` accepts clients without a certificate** |
 | `subflow` | a `Subflow` with a fresh id `sf-<uuid>` (`name`, `info` → description, `category`, `color`, `icon`, `env`, `outputLabels` → output labels); its nodes (`z` = the subflow id) become the subflow's nodes; `in[0].wires` become connections from `$in`, `out[k].wires` connections to `$out` port `k` (a wire from the subflow's own id is `$in` → `$out`). A second input and the status output are dropped with a warning |
 | `subflow:<id>` | an instance node of type `subflow:<new id>`; `env` → `config.env`; output ports `"0"`, `"1"`, … |
@@ -2017,6 +2017,56 @@ The node completes a message when it got through or was given up. A `queue`
 before it waits for that, and with `processing` `ordered` the next message
 does, too. The messages are in memory, 10000 at most; those that wait when the
 flow stops fail. `msg.reset = true` forgets them.
+
+## Sparing a target: `circuit breaker`
+
+A `circuit breaker` hands messages on and learns what became of them, as `retry`
+does (`confirm`, `nodes`, `timeoutMs`; the message is found by `msg._breaker`).
+After `failures` (5) in a row it is open for `pauseMs` (30000): messages do not
+get through. Then one is a trial; if it works the breaker closes, otherwise the
+pause starts again. Results of messages from before a change do not count.
+
+What failed and what was held back leaves at output `refused` with
+`msg.breaker.error`; without a wire there the node itself fails, so that a
+`queue` before it keeps the message. Output `state` sends `open` or `closed` as
+the payload when that changes, `msg.breaker.error` with the last failure.
+`msg.reset = true` closes it; so does a deploy.
+
+## Dropping repetitions: `deduplicate`
+
+| Property | Default | Meaning |
+|---|---|---|
+| `key` | `msg.payload` | `msg` or `jsonata`; messages with an equal key are the same. None is an error |
+| `windowMs`, `extend` | 60000, off | how long a key is known, from its first message or, with `extend`, from its last |
+| `limit` | 10000 | keys at most, the oldest goes first |
+| `store` | default | context store for the keys (as fingerprints); a crash loses what a store on disk has not written yet (`-context-flush-interval`) |
+
+Repetitions leave at output `repeated` with `msg.duplicate` (`first` in ms,
+`count`). If the next node fails on a message, its key is forgotten. A message
+that a `queue` or `retry` before sends again passes. `msg.reset = true` forgets
+all keys.
+
+## Repeated HTTP requests: `idempotency`
+
+Stands between `http in` and the work. The first request with a key in the
+header `header` (`Idempotency-Key`) goes on; the answer that `http response`
+gives is kept for `windowMs` (a day), also if the client did not wait for it.
+A key counts for one method, path and caller (`msg.auth`).
+
+| Request | Answer |
+|---|---|
+| with the key and content of an earlier one | the same as then, with `Idempotent-Replayed: true` |
+| while the earlier one is under way (up to `workMs`, 60000) | waits for its answer |
+| with the key, but another query, body or files | 422 |
+| repeated, whose answer was over 256 KB, a file or a stream | 409: carried out already |
+| without a key | goes on each time; 400 with `required` |
+
+After an answer from 500 on the key is forgotten. At most `limit` (1000)
+answers with 64 MB together are kept in the context store `store`. A crash loses
+what a store on disk has not written yet (`-context-flush-interval`), and what
+was under way passes again.
+Repetitions leave at output `repeated` for information. A message with
+`msg.reset = true` that is no request forgets all answers.
 
 ## Modbus
 

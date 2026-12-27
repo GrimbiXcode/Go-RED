@@ -78,8 +78,11 @@ type ResponseHandle struct {
 	begun  bool // something was put
 	ended  bool // no further piece is taken
 	onDone []func()
-	ready  chan struct{} // there is something in queue
-	done   chan struct{}
+	// onReply hears of the first piece of the answer.
+	onReply  []func(Reply)
+	answered bool
+	ready    chan struct{} // there is something in queue
+	done     chan struct{}
 }
 
 func newResponseHandle(w http.ResponseWriter, r *httpserver.Request) *ResponseHandle {
@@ -101,6 +104,28 @@ func (h *ResponseHandle) Started() bool {
 // answered already or the client is gone. written is nil if there is no need
 // to wait, else it closes when the client has got the reply, or never will.
 func (h *ResponseHandle) Put(r Reply) (written <-chan struct{}, ok bool) {
+	h.mu.Lock()
+	var tell []func(Reply)
+	if !h.answered {
+		h.answered = true
+		tell = h.onReply
+	}
+	h.mu.Unlock()
+	for _, f := range tell {
+		f(r)
+	}
+	return h.put(r)
+}
+
+// OnReply calls f with the first piece of the answer before it is sent, also
+// if the client did not wait for it. f must not change it, nor read its File.
+func (h *ResponseHandle) OnReply(f func(Reply)) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.onReply = append(h.onReply, f)
+}
+
+func (h *ResponseHandle) put(r Reply) (written <-chan struct{}, ok bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.ended {

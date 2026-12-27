@@ -141,7 +141,7 @@ Beim Bauen anders entschieden als geplant:
 | H6 ✔ | `http request` | erweitert | Erledigt: Basic, Digest, Bearer; wiederverwendbares Anmeldeprofil `http-login` mit API-Key und OAuth 2.0 (Client Credentials), instanzweit nutzbar; Wiederholung mit wachsendem Abstand und `Retry-After`; seitenweises Abrufen (Link-Header, Adresse oder Token in der Antwort, Seitenzahl); Zielregeln der Instanz gegen SSRF, für alle Nodes, die Verbindungen aufbauen (`flows.network`) | P0 | M | F5, F6 |
 | H7 ✔ | `http-client` | neu, Config | Basisadresse, die kein Request verlässt, Anmeldung, Header, TLS und Proxy, gemeinsame Verbindungen mit Obergrenze, Pause nach mehreren Fehlern in Folge (Circuit Breaker), für alle `http request`-Nodes zusammen; instanzweit nutzbar | P1 | S | F8, H6 |
 | H8 | `openapi` | neu | Endpunkte aus einer Spezifikation erzeugen, bestehende als OpenAPI ausgeben | P2 | M | H3 |
-| H9 | `idempotency` | neu | Doppelte Anfragen anhand eines Schlüssels erkennen und die alte Antwort liefern | P2 | S | F9 |
+| H9 ✔ | `idempotency` | neu | Erledigt: erkennt doppelte Anfragen am Schlüssel im Header und gibt die Antwort der ersten, auch wenn deren Client nicht mehr gewartet hat; Wiederholungen während der Arbeit warten mit; je Aufrufer getrennt; übersteht einen Neustart mit einem Speicher auf der Platte | P2 | S | F9 |
 | H10 ✔ | `tls-config` | erweitern | Gebaut: Passphrase, privater Schlüssel im Secrets-Speicher, PKCS#12-Datei, eigene CA und Client-Zertifikat für HTTP, MQTT, WebSocket und TCP (auch `tcp in` als Server mit Pflicht zum Client-Zertifikat). Der Node zeigt, wie lange die Zertifikate gelten, gelb ab 30 Tagen vor Ablauf, dazu `/metrics`. Erneuerte Dateien wirken ohne Deploy | P0 | M | F5, F8 |
 
 ## 4. Mehr-Instanz-Betrieb (M)
@@ -206,9 +206,9 @@ gleichzeitig aktive Instanzen nicht sicher ausschließen; das gehört in die Dok
 | Z1 ✔ | `queue` | Erledigt: Pufferung auf Platte (SQLite), übersteht Neustart, Absturz und Stromausfall; bestätigt durch den nächsten oder einen gewählten Node, sonst Wiederholung mit wachsender Pause; Grenzen für Anzahl, Größe, Alter und Versuche mit eigenem Ausgang; Füllstand in `/metrics`. Zustellung mindestens einmal | P1 | M | F3, F4 |
 | Z2 ✔ | Puffer an Ausgängen | Erledigt: dieselbe Queue als Schalter in `mqtt out`, `http request`, `sql query`, `sql insert`, `influxdb write` und `notify` (an einen Kanal); hält die Reihenfolge, gibt fehlerhafte Nachrichten sofort auf und wartet bei allen anderen Fehlern | P1 | M | Z1 |
 | Z3 ✔ | `retry` | Erledigt: Wiederholung mit wachsender Pause und Obergrenze, jede Nachricht für sich, bestätigt durch den nächsten oder einen gewählten Node; danach Fehlerausgang, `catch` oder Fehlerablage | P1 | S | F10 |
-| Z4 | `circuit breaker` | Defektes Ziel schonen und nach Pause testen | P2 | S | – |
+| Z4 ✔ | `circuit breaker` | Erledigt: hält nach mehreren Fehlern in Folge Nachrichten von einem defekten Ziel fern und testet nach einer Pause mit einer einzelnen; Ausgang für einen Ersatzweg und einer, der den Zustand meldet | P2 | S | – |
 | Z5 ✔ | `watchdog` | Erledigt: meldet je Topic, wenn Nachrichten ausbleiben oder ein Wert sich nicht mehr ändert, und wenn sie wieder kommen; Liste erwarteter Topics, Wiederholung | P1 | S | – |
-| Z6 | `deduplicate` | Wiederholte Nachrichten anhand eines Schlüssels im Zeitfenster verwerfen | P2 | S | F9 |
+| Z6 ✔ | `deduplicate` | Erledigt: verwirft wiederholte Nachrichten anhand eines Schlüssels im Zeitfenster, auf Wunsch ab der letzten Wiederholung gerechnet; was fehlschlug, darf noch einmal kommen; übersteht einen Neustart mit einem Speicher auf der Platte | P2 | S | F9 |
 | Z7 ✔ | `validate` | Erledigt: prüft einen Wert der Nachricht gegen ein JSON-Schema, zweiter Ausgang für ungültige mit den Gründen, sonst Fehler; liest auf Wunsch JSON-Text | P1 | S | – |
 
 ### 5.2 Maschinen und Geräte (G)
