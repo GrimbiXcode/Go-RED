@@ -11,6 +11,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/audit"
 	"github.com/GrimbiXcode/Go-RED/internal/dto"
 	"github.com/GrimbiXcode/Go-RED/internal/fleet"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/fleetstatus"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/health"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/queuenode"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/tlsconfig"
@@ -295,6 +296,7 @@ func openHub(dir string, log *audit.Log) *fleet.Hub {
 		return nil
 	}
 	hub.OnLeave = serverLeft(log)
+	fleetstatus.SetSource(fleetstatus.Source{Servers: hub.Servers, Version: version})
 	return hub
 }
 

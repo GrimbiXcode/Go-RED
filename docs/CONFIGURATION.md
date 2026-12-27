@@ -279,8 +279,9 @@ output* in the details of the server. Debug output has parts of messages, and th
 log can have some in its errors. Both audit logs say who looked.
 
 The servers connect to the hub, so only the hub has to be reachable. If it is
-away, flows run on. To watch the fleet from outside, alert on
-`gored_fleet_server_online` in the hub's `/metrics`. A self-signed
+away, flows run on. A `fleet status` node in a flow of the hub tells when a server is away, has
+a fault or an old version; connect it to `notify` or `escalate`. To watch the fleet from
+outside, alert on `gored_fleet_server_online` in the hub's `/metrics`. A self-signed
 certificate is replaced 30 days before it ends; the servers then need the new one
 (leave the hub, remove the server there, join again). For a fleet, a certificate of a CA is less work.
 

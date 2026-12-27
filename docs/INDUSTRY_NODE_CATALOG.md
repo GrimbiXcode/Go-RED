@@ -188,7 +188,7 @@ flowchart TB
 |---|---|---|---|---|---|
 | M10 ✔ | `instance` | Schreibt eigene ID, Name, Labels und Rechnername in die Nachricht | P1 | S | M1 |
 | M11 ✔ | `remote link in` / `out` / `call` | Erledigt: Nachrichten zwischen Instanzen wie über einen Draht, an einen Server, an alle anderen oder als Aufruf mit Antwort; Puffer auf der Platte, Wiederholtes kommt nur einmal an. Transport ist der vorhandene MQTT-Broker; über den Hub geht es später | – | – | – |
-| M12 | `fleet status` | Löst aus, wenn eine Instanz offline geht, veraltet ist oder Fehler meldet | P2 | S | M5 |
+| M12 ✔ | `fleet status` | Erledigt: meldet auf dem Hub, wenn ein Server offline ist, Störungen hat oder eine alte Version, und wenn es vorbei ist; auf Anfrage die Liste aller Server | P2 | S | M5 |
 | M13 | `leader gate` | Lässt Nachrichten nur auf der aktiven Instanz durch, verhindert doppelte Stellbefehle | P2 | S | M7 |
 | M14 | `lock` | Verteilte Sperre um einen Abschnitt, mit Ablaufzeit | P3 | M | M7 |
 | M15 | `shared context` | Kontext über Redis oder PostgreSQL teilen | P3 | M | F9 |
@@ -300,7 +300,7 @@ schon genannt:
 | **2 – Absicherbar** ✔ | F8, H1–H3, H5, H6, H10 und D4 (TLS) sind erledigt | Die vier Endpunkte aus 3.2 laufen in einer Instanz; ein Flow kann die Mindestregel nicht umgehen |
 | **3 – Erste Industrieversion** | Erledigt: F2, F5, F10, F11, F15, Z1, Z2, Z3, Z5, Z7, G1, G5, D1, A1, A2, A4, A7, B1, B3, B4, D2, D4, H4, H7, P1 aus Abschnitt 6 | Energiedaten per Modbus nach SQL, mit Alarm und E-Mail; 24 h Netzausfall ohne Datenverlust |
 | **4 – Firmentauglich** ✔ | F13 ✔, F14 ✔, M1 ✔, M2 ✔, M3 ✔, M10 ✔, M11 ✔, G2 ✔, G3 ✔ | Flow wandert mit Prüfung und Rollback von Test nach Produktion; jede Änderung ist einer Person zugeordnet |
-| **5 – Flotte** | M5–M7, M12, M13, übrige P2 | 50 Edge-Instanzen gestaffelt aktualisiert, eine absichtlich fehlerhafte Version rollt zurück |
+| **5 – Flotte** | M5 ✔, M6, M7, M12 ✔, M13, übrige P2 | 50 Edge-Instanzen gestaffelt aktualisiert, eine absichtlich fehlerhafte Version rollt zurück |
 
 Begleitend ab Etappe 1, nach außen klein, für Kunden wichtig: SBOM je Release, signierte
 Artefakte und eine `SECURITY.md` mit Meldeweg.
