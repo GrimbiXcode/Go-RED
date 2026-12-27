@@ -275,6 +275,11 @@ func TestRolloutFromTheHub(t *testing.T) {
 		}
 		return out
 	}
-	assert.Subset(t, actions(log), []string{"fleet.rollout", "fleet.rolloutState done", "fleet.rolloutAction", "fleet.rolloutState undone"})
-	assert.Subset(t, actions(edgeLog), []string{"fleet.receive trial", "fleet.receive done", "fleet.receive undone"})
+	// The entries come a moment after the state.
+	for l, want := range map[*audit.Log][]string{
+		log:     {"fleet.rollout", "fleet.rolloutState done", "fleet.rolloutAction", "fleet.rolloutState undone"},
+		edgeLog: {"fleet.receive trial", "fleet.receive done", "fleet.receive undone"},
+	} {
+		assert.EventuallyWithT(t, func(c *assert.CollectT) { assert.Subset(c, actions(l), want) }, 5*time.Second, 20*time.Millisecond)
+	}
 }
