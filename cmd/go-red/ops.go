@@ -207,6 +207,12 @@ func (s *server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	header("gored_events_dropped_total", "Runtime events dropped because the event queue was full.", "counter")
 	fmt.Fprintf(&b, "gored_events_dropped_total %d\n", s.engine.EventsDropped())
 
+	if s.tracer != nil {
+		sent, dropped := s.tracer.Counts()
+		header("gored_trace_spans_total", "Steps of traces the collector took (sent) or that were given up (dropped).", "counter")
+		fmt.Fprintf(&b, "gored_trace_spans_total{result=\"sent\"} %d\ngored_trace_spans_total{result=\"dropped\"} %d\n", sent, dropped)
+	}
+
 	backlogs := queuenode.Backlogs()
 	header("gored_queue_messages", "Messages on disk per running queue node.", "gauge")
 	for _, q := range backlogs {

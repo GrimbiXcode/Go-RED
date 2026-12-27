@@ -161,6 +161,12 @@ flow is full. Every loss goes through `lose` (node counter,
 `MessagesDropped`, log); `reportLosses` (metrics loop) and `discardQueuedFor`
 (stop, replaced node) write the debug entries.
 
+Traces (`trace.go`, only with `EngineConfig.Tracer`): `execute` makes a span of
+every `Receive`, ended by its `completion`, and marks the message
+(`registry.KeyTrace`) before the node and the snapshot for Catch nodes get it;
+`route` gives messages of sources one. `Receive` gets a `tracedOutput`, which marks
+messages the node makes anew.
+
 Scheduling (`scheduler.go`): a message waits in its target's lane (one per
 topic with `ProcessingTopic`, none with `ProcessingParallel`); a lane with a
 message whose turn it is stands in the ready queue; workers, at most

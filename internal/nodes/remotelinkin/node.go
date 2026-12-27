@@ -69,6 +69,9 @@ func (n *Node) decode(m *mqttbroker.Message) (registry.Msg, base.Receipt, error)
 		return msg, nil, err
 	}
 	e.Note(msg)
+	trace := registry.Traceparent(msg)
+	delete(msg, registry.KeyTrace)
+	registry.NoteRemoteTrace(msg, trace)
 	return msg, receipt, nil
 }
 

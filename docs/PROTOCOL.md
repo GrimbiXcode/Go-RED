@@ -1184,14 +1184,52 @@ over the limit the answer is `429` with `Retry-After: 1`.
 | `gored_active` | – | what `/api/active` answers, 0 on the reserve of a standby group |
 | `gored_standby_active` | `group`, `server` | on a hub: 1 for the active server of a standby group, 0 for the others |
 | `gored_hub_connected` | – | on a server with a hub: whether it is connected to it, 1 or 0 |
+| `gored_trace_spans_total` | `result` (`sent`, `dropped`) | steps of [traces](#traces) the collector took, or that were given up; only with tracing |
 | `gored_websocket_clients` | – | connected editor clients |
 | `go_goroutines`, `process_start_time_seconds` | – | process health |
+
+### Traces
+
+With `tracing.endpoint` (`docs/CONFIGURATION.md`) the server sends traces of
+OpenTelemetry to a collector: OTLP over HTTP, JSON with gzip, `POST
+<endpoint>/v1/traces`. A step (span) is one node handling one message, until it is
+through with it; a source gives its message a step without length, an `http in`
+node one that lasts until the request is answered. A node with a buffer has two:
+storing the message, and handling it.
+
+| Attribute | Where |
+|---|---|
+| `gored.flow.id`, `gored.flow.name`, `gored.node.id`, `gored.node.type` | every step; its name is that of the node, or its type |
+| `http.request.method`, `http.route`, `http.response.status_code` | `http in`, whose steps are called `GET /orders/:id` |
+| `http.request.method`, `server.address`, `http.response.status_code` | `http request` |
+| `messaging.system`, `messaging.destination.name` | `mqtt out`, `kafka out` |
+| `service.name`, `service.version`, `service.instance.id`, `gored.instance.name`, `gored.label.*` | the server (resource) |
+
+A failed step has the text of the error. Payloads, headers and full addresses are
+not in a trace.
+
+`msg._traceparent` says which step a message comes from, in the
+[form of the W3C](https://www.w3.org/TR/trace-context/). It goes along to other
+servers, and a trace goes on where it came from:
+
+| Node | Sends and reads |
+|---|---|
+| `http request`, `http in` | header `traceparent`; one set in the node or its `http-client` counts |
+| `mqtt out`, `mqtt in` | user property `traceparent`, with MQTT 5 only |
+| `kafka out`, `kafka in` | header `traceparent` |
+| `remote link` nodes | in the message |
+
+Whether a trace is recorded is decided where it begins and counts for all of it.
+A message a node makes of several, such as `join`, goes on with the trace of one of
+them. A message kept on disk goes on with its trace when it is sent later. Without
+`tracing.endpoint`, messages have no `_traceparent`, and what other servers send is
+ignored.
 
 Server configuration comes from, in rising precedence, the defaults, a YAML
 file (`-config go-red.yaml` or `GORED_CONFIG`; keys `port`, `host`, `noAuth`, `tls`, `dataDir`,
 `webDir`, `maxInflight`, `maxMessages`, `logLevel`,
 `authToken`, `allowedOrigins`, `rateLimit`, `backupKeep`, `backupInterval`,
-`credentialSecret`, `contextStorage`, `contextFlushInterval`, `adminAuth`, `extensions` (`docs/EXTENSIONS.md`), `flows` (`docs/CONFIGURATION.md`); unknown keys are an error), `GORED_*` environment variables
+`credentialSecret`, `contextStorage`, `contextFlushInterval`, `adminAuth`, `extensions` (`docs/EXTENSIONS.md`), `flows`, `tracing` (`docs/CONFIGURATION.md`); unknown keys are an error), `GORED_*` environment variables
 (`GORED_PORT`, `GORED_HOST`, `GORED_NO_AUTH`, `GORED_TLS_CERT`,
 `GORED_TLS_KEY`, `GORED_TLS_SELF_SIGNED`, `GORED_DATA_DIR`, `GORED_WEB_DIR`, `GORED_MAX_INFLIGHT`,
 `GORED_MAX_MESSAGES`, `GORED_LOG_LEVEL`,
@@ -2526,7 +2564,7 @@ The payload is JSON:
 
 - `msg` has buffers, times and large integers as a `queue` stores them. `msg.req`,
   `msg.res`, `msg.remote`, what a queue noted in `msg.queue`, and properties that begin
-  with `_` (except `_msgid`) are neither sent nor accepted.
+  with `_` (except `_msgid` and `_traceparent`) are neither sent nor accepted.
 - `at` is when the message came to the sending node, or into its buffer. The receiver
   gets `msg.remote = {id, name, link, at}`.
 - `id` is the same when a buffer sends a message again. A `remote link in` passes an ID on

@@ -272,7 +272,7 @@ Regelkreise und Sicherheitsfunktionen gehören in die Steuerung, nicht in Go-RED
 | ID | Was | Prio | Größe |
 |---|---|---|---|
 | B1 ✔ | Erledigt: Laufzeit je Node als Histogramm, Füllstand je Flow und Verluste je Node in `/metrics` | P1 | S |
-| B2 | OpenTelemetry: Spur einer Nachricht durch den Flow, Übergabe an HTTP und MQTT | P2 | M |
+| B2 ✔ | Erledigt: OpenTelemetry (OTLP über HTTP): Spur einer Nachricht durch die Flows und über HTTP, MQTT 5, Kafka und Remote Links hinweg, mit Anteil und Kennung im Log. Getestet mit Jaeger 1.62 und Tempo 3.1 | P2 | M |
 | B3 ✔ | Erledigt: `health`-Node, `/api/ready` und Metriken; ein Flow meldet sich selbst als gesund oder gestört | P1 | S |
 | B4 ✔ | Erledigt: `certificate check` meldet Zertifikate der `tls-config`-Nodes, des Servers und fremder Hosts, bevor sie ablaufen; dazu die Metrik | P1 | S |
 

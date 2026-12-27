@@ -35,6 +35,12 @@ first version that serialized runs through a channel instead of
 `x/sync/semaphore` measured 62 000 – 81 000 under the benchmark's 1 024
 concurrent executions.
 
+Traces (2026-12-27, 4 vCPU, `-benchtime 40000x`, three runs back to back):
+`BenchmarkFunctionChain` without a collector 78 000 – 83 000 msg/s, the same as
+before there were traces (77 000 – 83 000); `BenchmarkFunctionChainTraced` with one
+trace in a hundred 69 000 – 71 000, with all 53 000 – 58 000. In the last case the
+exporter gave up a fifth to a quarter of the 160 000 steps a second.
+
 Phase 0 (2026-12-07, 4 vCPU Xeon @ 2.30 GHz, message-passing node API and
 precomputed wiring) measured 114 000 – 121 000, 111 000 – 123 000, 101 000 – 104 000 and
 24 000 – 28 700. The run before it (2026-09-20, 4 vCPU Xeon @ 2.80 GHz,

@@ -428,3 +428,20 @@ func TestSettings(t *testing.T) {
 	s := remotelink.Topics{Prefix: "plant"}
 	assert.Equal(t, "plant/answer/a%25%2B%23/f/n%2Fm", s.Answer("a%+#", "f", "n/m"))
 }
+
+func TestLink_Trace(t *testing.T) {
+	const trace = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	b := &broker{}
+	be(t, "id-b", "Line 2")
+	rec, _ := receive(t, b, map[string]any{"link": "orders"})
+	be(t, "id-a", "Center")
+	_, err := send(t.Context(), b, outNode(t, map[string]any{"link": "orders", "server": to("id-b")}), registry.Msg{"payload": 1.0, registry.KeyTrace: trace})
+	require.NoError(t, err)
+	assert.Equal(t, registry.RemoteTrace(trace), rec.WaitFor(t, 1, time.Second)[0].Msg[registry.KeyTrace])
+
+	answer := registry.Msg{registry.KeyTrace: "of the other server"}
+	remotelink.Restore(answer, registry.Msg{registry.KeyTrace: trace}, nil)
+	assert.Equal(t, trace, answer[registry.KeyTrace])
+	remotelink.Restore(answer, registry.Msg{}, nil)
+	assert.NotContains(t, answer, registry.KeyTrace)
+}

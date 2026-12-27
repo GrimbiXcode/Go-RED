@@ -17,6 +17,7 @@ import (
 
 	"github.com/GrimbiXcode/Go-RED/internal/hostguard"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpclient"
+	"github.com/GrimbiXcode/Go-RED/internal/registry"
 )
 
 const (
@@ -38,6 +39,7 @@ type call struct {
 	body    []byte // nil: none
 	json    bool   // body was made JSON here
 	timeout time.Duration
+	trace   string // traceparent for the server, if any
 }
 
 // answer is a response that was read.
@@ -195,6 +197,9 @@ func (c *call) exchange(ctx context.Context, method string, address *url.URL, co
 	if c.json && content != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if c.trace != "" {
+		req.Header.Set("traceparent", c.trace)
+	}
 	if c.shared != nil {
 		for k, v := range c.shared.Headers {
 			req.Header.Set(k, v)
@@ -233,6 +238,7 @@ func (c *call) exchange(ctx context.Context, method string, address *url.URL, co
 	if got.body, err = io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1)); err != nil {
 		return nil, fmt.Errorf("reading response: %w", err)
 	}
+	registry.SpanOf(ctx).Set("http.response.status_code", got.status)
 	if len(got.body) > maxResponseBytes {
 		got.body, got.cut = got.body[:maxResponseBytes], true
 	}

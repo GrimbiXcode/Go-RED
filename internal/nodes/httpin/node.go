@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/base"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/httpserver"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
+	"github.com/GrimbiXcode/Go-RED/internal/tracing"
 )
 
 const defaultResponseTimeout = 30 * time.Second
@@ -118,6 +120,12 @@ func (n *Node) handle(flowCtx context.Context, out registry.Output, w http.Respo
 	if id := r.Identity; id != nil {
 		msg["auth"] = id.Msg()
 	}
+	rt, _ := registry.RuntimeFromContext(flowCtx)
+	span, next := rt.StartSpan(r.Header.Get("traceparent"), n.Method+" "+n.Path, tracing.Server)
+	if next != "" {
+		msg[registry.KeyTrace] = next
+	}
+	defer watch(span, r, handle, n.Path)()
 	timeout := time.Duration(n.ResponseTimeoutMs) * time.Millisecond
 	if timeout <= 0 {
 		timeout = defaultResponseTimeout
@@ -132,6 +140,32 @@ func (n *Node) handle(flowCtx context.Context, out registry.Output, w http.Respo
 		handle.Put(Reply{Status: http.StatusServiceUnavailable, Body: []byte("http in: the flow is busy")})
 	}
 	handle.serve(flowCtx, timeout)
+}
+
+// watch notes in the step of a trace that stands for the request how it is
+// answered. The function returned ends the step.
+func watch(span *tracing.Span, r *httpserver.Request, handle *ResponseHandle, path string) (end func()) {
+	if span == nil {
+		return func() {}
+	}
+	span.Set("http.request.method", r.Method)
+	span.Set("http.route", path)
+	var status atomic.Int64
+	handle.OnReply(func(reply Reply) { status.Store(int64(max(reply.Status, http.StatusOK))) })
+	return func() {
+		switch code := int(status.Load()); {
+		case code == 0 && r.Context().Err() != nil:
+			span.Fail("the client left before there was an answer")
+		case code == 0:
+			span.Fail("the flow gave no answer")
+		default:
+			span.Set("http.response.status_code", code)
+			if code >= 500 {
+				span.Fail(http.StatusText(code))
+			}
+		}
+		span.End(nil)
+	}
 }
 
 func headerToMap(h http.Header) map[string]interface{} {

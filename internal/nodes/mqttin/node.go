@@ -53,6 +53,10 @@ func (n *Node) Start(ctx context.Context, out registry.Output) error {
 	return n.source.Run(ctx, out)
 }
 
+// traceProperty is the user property that tells the step of a trace the message
+// comes from.
+const traceProperty = "traceparent"
+
 // decode makes a message for the flow. On an error it has the payload as it
 // came.
 func (n *Node) decode(msg *mqttbroker.Message) (registry.Msg, error) {
@@ -72,6 +76,11 @@ func (n *Node) decode(msg *mqttbroker.Message) (registry.Msg, error) {
 		}
 		if len(p.User) > 0 {
 			out["userProperties"] = mqttbroker.UserObject(p.User)
+			for _, u := range p.User {
+				if u.Name == traceProperty {
+					registry.NoteRemoteTrace(out, u.Value)
+				}
+			}
 		}
 	}
 	var err error

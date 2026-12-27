@@ -14,6 +14,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/mqttbroker"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/remotelink"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
+	"github.com/GrimbiXcode/Go-RED/internal/tracing"
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
 )
 
@@ -81,6 +82,7 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, _ registry.Output)
 		return registry.Permanent(fmt.Errorf("remote link out: %w", err))
 	}
 	p := mqttbroker.Publication{Topic: topic, Payload: payload, QoS: n.QoS, AtOnce: n.buffered}
+	registry.SpanOf(ctx).SetKind(tracing.Producer)
 	if err := broker.Publish(ctx, p, func() { registry.AllowNext(ctx) }); err != nil {
 		return fmt.Errorf("remote link out: %w", err)
 	}

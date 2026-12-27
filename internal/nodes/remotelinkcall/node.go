@@ -19,6 +19,7 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/mqttin"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/remotelink"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
+	"github.com/GrimbiXcode/Go-RED/internal/tracing"
 	"github.com/GrimbiXcode/Go-RED/internal/typedvalue"
 )
 
@@ -171,6 +172,7 @@ func (n *Node) Receive(ctx context.Context, msg registry.Msg, out registry.Outpu
 	// With MQTT 5 the broker drops a call that nobody waits for any more.
 	expiry := uint32(math.Ceil(n.Timeout.Seconds()))
 	p := mqttbroker.Publication{Topic: n.To(server, n.Link), Payload: payload, QoS: n.QoS, Properties: &mqttbroker.Properties{Expiry: &expiry}}
+	registry.SpanOf(ctx).SetKind(tracing.Client)
 	if err := broker.Publish(ctx, p, func() { registry.AllowNext(ctx) }); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			err = mqttbroker.ErrNotConnected

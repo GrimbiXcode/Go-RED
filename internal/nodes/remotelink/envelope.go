@@ -74,7 +74,7 @@ func (e *Envelope) Renew() { e.ID, e.At = uuid.NewString(), time.Now().UnixMilli
 // headers.
 func staysHere(key string, value any) bool {
 	switch key {
-	case "_msgid":
+	case "_msgid", registry.KeyTrace:
 		return false
 	case "req", "res", KeyInfo:
 		return true
@@ -88,8 +88,9 @@ func staysHere(key string, value any) bool {
 // Restore gives the answer to a call what stayed here of the message that
 // called, and what could not be sent.
 func Restore(answer, called registry.Msg, left []string) {
+	delete(answer, registry.KeyTrace) // the trace goes on behind the call
 	for key, value := range called {
-		if key != KeyInfo && staysHere(key, value) {
+		if key != KeyInfo && staysHere(key, value) || key == registry.KeyTrace {
 			answer[key] = value
 		}
 	}

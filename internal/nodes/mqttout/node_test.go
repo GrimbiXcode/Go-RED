@@ -130,3 +130,11 @@ func TestNode_Buffer(t *testing.T) {
 		assert.False(t, registry.IsPermanent(err), err)
 	}
 }
+
+func TestNode_Receive_Trace(t *testing.T) {
+	const trace, old = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", "00-4bf92f3577b34da6a3ce929d0e0e4736-1111111111111111-01"
+	got, _ := publish(t, &Node{Broker: "b1", Topic: "t"}, registry.Msg{"payload": "x", registry.KeyTrace: trace, "userProperties": map[string]any{"a": "b", "traceparent": old}})
+	assert.Equal(t, []mqttbroker.UserProperty{{Name: "a", Value: "b"}, {Name: "traceparent", Value: trace}}, got.Properties.User)
+	got, _ = publish(t, &Node{Broker: "b1", Topic: "t"}, registry.Msg{"payload": "x", registry.KeyTrace: "nonsense"})
+	assert.Nil(t, got.Properties)
+}

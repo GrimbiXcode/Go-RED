@@ -33,6 +33,7 @@ the file are an error.
 | `-audit-log` | `GORED_AUDIT_LOG` | off | write these entries to the server's log too |
 | `-fleet-approval` | `GORED_FLEET_APPROVAL` | off | on a hub: a second administrator has to approve each rollout of flows (YAML: `fleet: {approval}`) |
 | `-instance-name`, `-instance-labels` | `GORED_INSTANCE_NAME`, `GORED_INSTANCE_LABELS` | – | which server this is, e.g. `Press line 1` and `plant=berlin,line=1` (YAML: `instance: {name, labels}`). See [Several servers](#several-servers) |
+| `-tracing-endpoint`, `-tracing-sample`, `-tracing-ca`, `-tracing-service` | `GORED_TRACING_ENDPOINT`, `GORED_TRACING_SAMPLE`, `GORED_TRACING_CA`, `GORED_TRACING_SERVICE`, `GORED_TRACING_HEADERS` | –, `1`, –, `go-red`, – | traces of messages for OpenTelemetry (YAML: `tracing`). See [Traces of messages](#traces-of-messages) |
 | `-web-dir` | `GORED_WEB_DIR` | embedded | serve the editor from a directory (development) |
 | `-log-level` | `GORED_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 
@@ -380,8 +381,8 @@ Docker and Kubernetes hand secrets to a container as files. Both the server
 and the nodes can take them from there, so that no password is in a flow, a
 variable or an image.
 
-**The server's own**: `GORED_AUTH_TOKEN_FILE`, `GORED_CREDENTIAL_SECRET_FILE` and
-`GORED_OIDC_CLIENT_SECRET_FILE` name a file with the value. Setting a variable
+**The server's own**: `GORED_AUTH_TOKEN_FILE`, `GORED_CREDENTIAL_SECRET_FILE`,
+`GORED_OIDC_CLIENT_SECRET_FILE` and `GORED_TRACING_HEADERS_FILE` name a file with the value. Setting a variable
 with and without `_FILE` is an error.
 
 **Those of nodes**: with `flows.secrets` (`-flow-secrets`, `GORED_FLOW_SECRETS`) set
@@ -472,6 +473,41 @@ flows:
 
 **Coming from an older version**: flows that read cloud metadata, or that call
 the API of their own server, need the entries above.
+
+## Traces of messages
+
+A trace shows the way of one message through the flows: every node it went
+through, how long each took, and where it failed. It goes on through HTTP, MQTT 5,
+Kafka and remote links, so an order can be followed over several servers. Go-RED
+sends traces to anything that takes OpenTelemetry (OTLP over HTTP), such as the
+OpenTelemetry Collector, Jaeger or Grafana Tempo:
+
+```yaml
+tracing:
+  endpoint: http://collector:4318    # /v1/traces is added
+  sample: 0.1                        # one trace in ten; default 1, all
+  headers: {Authorization: "Basic ..."}   # if it wants a login
+  ca: /etc/ssl/plant-ca.pem          # if its certificate is from your own authority
+  service: press-line-1              # default go-red
+```
+
+`GORED_TRACING_HEADERS` is `name=value`, comma-separated;
+`GORED_TRACING_HEADERS_FILE` names a file with it.
+
+- Without an endpoint nothing is recorded, and nothing changes in the messages.
+- What a trace contains, and how other systems take part, is in
+  [`PROTOCOL.md`](PROTOCOL.md#traces). Names of flows and nodes, routes, topics, host
+  names and texts of errors are in it, payloads are not. A text a flow puts into an
+  error is.
+- `http request` sends the ID of the trace to every server it calls. It is random and
+  says nothing else.
+- A caller decides whether its request is recorded, also one without a login.
+- With all traces, a flow can handle clearly fewer messages (numbers in
+  [`PERFORMANCE.md`](PERFORMANCE.md)). Use a smaller `sample` for flows with thousands
+  of messages a second.
+- The flows never wait for the collector. While it is away, up to 8192 steps wait in
+  memory; further ones are given up (`gored_trace_spans_total{result="dropped"}`).
+- The log line of a failed message has the ID of its trace (`trace=`).
 
 ## Other sites and probes
 
