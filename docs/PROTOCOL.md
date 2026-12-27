@@ -30,7 +30,7 @@ the server log).
 |---|---|---|---|
 | `GET /api/health` | – | `{status, version, flows, deployed, uptimeSeconds}` | liveness; always public |
 | `GET /api/ready` | – | `{status, failedFlows?, health?}` | readiness; always public. `200` `ready`, or `503` `not ready` while a flow whose deploy failed is not running or a critical `health` node has a fault. `failedFlows` (IDs) and `health` (`flow`, `node`, `name`, `healthy`, `critical`, `faults` with `topic`, `text`, `since`) only for logins that may read flows. A single node that could not start does not count |
-| `GET /api/version` | – | `{version, goVersion, os, arch, variant, packs}` | always public. `variant` is `industrial` (every node), `core` or `custom`, `packs` what was built in of `influx`, `modbus`, `opcua`, `serial`, `sql` (`docs/CONFIGURATION.md`) |
+| `GET /api/version` | – | `{version, goVersion, os, arch, variant, packs}` | always public. `variant` is `industrial` (every node), `core` or `custom`, `packs` what was built in of `influx`, `modbus`, `opcua`, `s7`, `serial`, `sql` (`docs/CONFIGURATION.md`) |
 | `GET /metrics` | – | Prometheus text format | see *Operations*; guarded by the token like the API |
 | `GET /api/flows` | – | `FlowSummary[]` | every known flow, running or not |
 | `POST /api/flows` | `FlowCreateRequest {id?, name, description?, area?}` | `201 Flow` | `id` is optional; it must be a safe file name. `area` puts the flow into an [area](#areas) |
@@ -1888,6 +1888,46 @@ a controller, its URI does not.
   sends them. Otherwise it subscribes again, and each value arrives once as it
   is. If values change faster than the server may keep, the node warns.
 - `opcua browse` gives `[{nodeId, name, path, class, type?, writable?}]`.
+
+## Siemens S7
+
+An `s7-plc` config node is a controller with its named values; `s7 read` and
+`s7 write` use it. The protocol is that of the S7-300 and S7-400 (ISO on TCP,
+port 102), which the S7-1200, S7-1500 and LOGO! still answer. It has no login and no
+encryption; an S7-1200 or S7-1500 has to permit PUT/GET, and data blocks must not
+have optimized access. Prefer OPC UA where the controller has it. Tested against
+Snap7 and a controller in Go, not against a real one.
+
+`cpu` is `rack` (`rack`, `slot`, `connectAs` `basic`, `op` or `pg`) or `tsap`
+(`localTSAP`, `remoteTSAP`, such as `02.00`). Nodes with equal connection settings
+share one connection, also across flows, and take turns on it. It is made for
+the first request and again after it was lost.
+
+| Property of a value (`tags[]`) | Meaning |
+|---|---|
+| `name` | unique in the controller |
+| `address` | `DB1.DBD4`, `DB1.DBX0.3`, `DB1.4` (offset only), `M10.1`, `IW2`, `QB0`, with German letters too, or `DB1,REAL4` |
+| `type` | `auto` (from the address: `bool`, `byte`, `word`, `dword`), `bool`, `byte`, `word`, `dword`, `sint`, `usint`, `int`, `uint`, `dint`, `udint`, `lint`, `ulint`, `real`, `lreal`, `string`, `wstring`, `char` (`length` characters as declared), `dt` (DATE_AND_TIME), `dtl` |
+| `scale`, `offset`, `unit` | as with Modbus |
+
+Times are text without a time zone (`2026-01-31T12:00:00.5`), as the clock of
+the controller shows them. A REAL that is no number and a date that is none are
+`null`. `STRING` and `CHAR` are Latin-1.
+
+- `s7 read` answers messages, reads every `intervalMs`, or both. Neighbouring values
+  are read as one item and up to 20 items with one request, as many as the
+  controller's PDU holds; each request can meet another cycle of the controller.
+  If one value cannot be read there is no message, and the error names it. With
+  `what` `range`, `msg.payload` is a buffer of `count` bytes from `address`;
+  `msg.s7` replaces both.
+- `s7 write` writes only what `writes` of the controller allows (`off`, `tags`,
+  `all`). It checks all values first. Before it writes a text it reads the head of
+  the STRING, and refuses if the controller has none of that length there.
+  Every write is logged with its values (`s7 write`).
+- A read is repeated once if the controller had closed the connection. A write is
+  never repeated; without an answer the error says that it may have been carried
+  out. A connection with an open answer is given up, so a late one never counts
+  for another request.
 
 ## SQL databases
 

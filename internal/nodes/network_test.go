@@ -19,9 +19,11 @@ import (
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/modbusdevice"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/nodetest"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/opcuaendpoint"
+	"github.com/GrimbiXcode/Go-RED/internal/nodes/s7plc"
 	"github.com/GrimbiXcode/Go-RED/internal/nodes/websocketclient"
 	"github.com/GrimbiXcode/Go-RED/internal/opcua"
 	"github.com/GrimbiXcode/Go-RED/internal/registry"
+	"github.com/GrimbiXcode/Go-RED/internal/s7"
 )
 
 // Every node that connects to others goes through hostguard; mqtt-broker has
@@ -109,11 +111,18 @@ func TestNodesConnectOnlyToReleasedTargets(t *testing.T) {
 		require.NoError(t, m.Close())
 	}
 
+	plc := &s7plc.Node{}
+	require.NoError(t, plc.SetConfig(map[string]any{"host": "127.0.0.1", "port": float64(port)}))
+	require.NoError(t, plc.Open(nil))
+	defer plc.Close()
+	_, err := plc.ReadRange(context.Background(), s7.Range{Area: s7.Memory, Length: 1})
+	assert.ErrorIs(t, err, hostguard.ErrTargetNotReleased)
+
 	o := &opcuaendpoint.Node{}
 	require.NoError(t, o.SetConfig(map[string]any{"url": "opc.tcp://127.0.0.1:" + p, "security": "none"}))
 	require.NoError(t, o.Open(registry.NewNodeRuntime(registry.RuntimeOptions{})))
 	defer o.Close()
-	_, _, err := o.Client().Browse(context.Background(), opcua.RootAddress)
+	_, _, err = o.Client().Browse(context.Background(), opcua.RootAddress)
 	assert.ErrorIs(t, err, hostguard.ErrTargetNotReleased)
 
 	select {
