@@ -35,7 +35,7 @@ the server log).
 | `GET /metrics` | – | Prometheus text format | see *Operations*; guarded by the token like the API |
 | `GET /api/flows` | – | `FlowSummary[]` | every known flow, running or not |
 | `POST /api/flows` | `FlowCreateRequest {id?, name, description?, area?}` | `201 Flow` | `id` is optional; it must be a safe file name. `area` puts the flow into an [area](#areas) |
-| `POST /api/flows/import` | `Flow` (a Go-RED export) **or** a Node-RED `flows.json` array **or** `{flows: <flows.json array>, credentials?: <flows_cred.json>, credentialSecret?: string}` | `201 {status: "imported", format, flowId?, originalId?, name?, flows: [{flowId, originalId, name}], subflows: [{subflowId, originalId, name}], points?: {created, kept}, warnings: string[], message}` | `format` is `go-red` or `node-red`; every imported flow gets a fresh id, `originalId` echoes the file's; a Node-RED array yields one flow per tab (`flows`, first one in `flowId`) and `warnings` lists what could not be mapped (see *Node-RED import and export*). Data points in a Go-RED export are defined if they are missing (`points.created`); one that exists with another definition stays as it is (`points.kept`). Rate limited (`429`, see *Authentication and origins*) |
+| `POST /api/flows/import` | `Flow` (a Go-RED export) **or** a Node-RED `flows.json` array **or** `{flows: <flows.json array>, credentials?: <flows_cred.json>, credentialSecret?: string}` **or** an OpenAPI 3 document (JSON, YAML, or a JSON string with either) | `201 {status: "imported", format, flowId?, originalId?, name?, flows: [{flowId, originalId, name}], subflows: [{subflowId, originalId, name}], points?: {created, kept}, warnings: string[], message}` | `format` is `go-red`, `node-red` or `openapi` (see [OpenAPI](#openapi)); every imported flow gets a fresh id, `originalId` echoes the file's; a Node-RED array yields one flow per tab (`flows`, first one in `flowId`) and `warnings` lists what could not be mapped (see *Node-RED import and export*). Data points in a Go-RED export are defined if they are missing (`points.created`); one that exists with another definition stays as it is (`points.kept`). Rate limited (`429`, see *Authentication and origins*) |
 | `GET /api/flows/{id}` | – | `Flow` | the **draft definition**, including `deployedAt` |
 | `PUT /api/flows/{id}` | `FlowUpdateRequest {name?, description?, nodes?, connections?, groups?, config?, order?, baseRevision?}` | `Flow` | saves the draft only; a running instance is untouched until the next deploy. A body with only `order` moves the tab and does not count as an edit (`updatedAt` and `revision` stay). With `baseRevision` (the `revision` of the `Flow` the change was made on) an update of a flow changed since is refused with `409`; without it there is no check |
 | `POST /api/flows/{id}/merge` | `FlowMergeRequest {base, ours, resolutions?}` | `FlowMergeResult {merged, current, conflicts}` | merges an overtaken draft with the current one and saves nothing, see *Deploy modes and revisions*; `422` when the versions or resolutions do not fit |
@@ -1526,6 +1526,27 @@ out of `msg.req.headers`.
   are checked every minute and when they expire, as for WebSockets.
 - A client gets 30 s for every 64 KB. With `events`, one that is more than 1 MiB
   behind is disconnected.
+
+### OpenAPI
+
+An `openapi` node puts an OpenAPI 3.1 document in `msg.payload` that describes the
+`http in` nodes running on its `listener` (empty: the default port), with `thisFlow`
+only those of its flow, with `prefix` only those at or below that path. Closed and
+`hidden` endpoints and WebSockets are left out. `summary`, `details`, `schema` and
+`answerSchema` of `http in` describe the operation; the access profile gives
+`securitySchemes` and `security` (with `roles`), never a secret. `:id` is written as
+`{id}`, a `*` at the end as `{path}`. `title`, `version`, `description` and `server` fill
+`info` and `servers`.
+
+Importing a document makes a flow with `http in`, `change` and `http response` for each
+operation (at most 500). The path of the first server goes in front. JSON bodies are
+checked with a schema of their own, made from the document: `nullable` and boolean
+`exclusiveMinimum` of 3.0 are converted, `readOnly` properties are not required, and a
+`pattern` that Go cannot read is dropped with a warning. The endpoint answers with the
+example of the first `2XX` response, or else with 501. Parameters outside of the path
+are listed in `details` but not checked. Credentials are not set up: a warning counts
+the endpoints that need an access profile. Swagger 2.0, references to other files,
+`TRACE` and parameters that are only a part of a path segment are not possible.
 
 ### WebSocket endpoints
 

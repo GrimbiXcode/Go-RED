@@ -13,13 +13,15 @@ interface ImportModalProps {
 }
 
 interface Preview {
-  format: 'go-red' | 'node-red';
+  format: 'go-red' | 'node-red' | 'openapi';
   name: string;
   description: string;
   flows: number;
   nodes: number;
   connections: number;
   unsupported: string[];
+  /** How many endpoints an OpenAPI file has. */
+  endpoints?: number;
 }
 
 /** Summarizes a Node-RED export (array of nodes with wires) for the preview. */
@@ -42,6 +44,29 @@ export function previewNodeRed(data: unknown[], knownTypes: Set<string>): Previe
   };
 }
 
+const FORMATS = { 'go-red': 'import.formatGoRed', 'node-red': 'import.formatNodeRed', openapi: 'import.formatOpenApi' } as const;
+
+const METHODS = ['get', 'put', 'post', 'patch', 'delete', 'head', 'options'];
+
+function openApiPreview(name: string, description: string, endpoints: number): Preview {
+  return { format: 'openapi', name: name || 'OpenAPI', description, flows: 1, nodes: 0, connections: 0, unsupported: [], endpoints };
+}
+
+/** Summarizes an OpenAPI document. */
+export function previewOpenApi(data: { info?: { title?: string; description?: string }; paths?: Record<string, object> }): Preview {
+  const endpoints = Object.values(data.paths ?? {}).reduce((sum, item) => sum + METHODS.filter((method) => item && method in item).length, 0);
+  return openApiPreview(data.info?.title ?? '', data.info?.description ?? '', endpoints);
+}
+
+/** The same for YAML, which only the server really reads: what the usual layout shows. */
+export function previewOpenApiYaml(text: string): Preview | null {
+  if (!/^["']?(openapi|swagger)["']?\s*:/m.test(text)) return null;
+  const title = /^\s+title:\s*(.+?)\s*$/m.exec(text)?.[1].replace(/^(["'])(.*)\1$/, '$2') ?? '';
+  const paths = /^paths:\s*$([\s\S]*?)(?=^\S|(?![\s\S]))/m.exec(text)?.[1] ?? '';
+  const endpoints = paths.match(new RegExp(`^\\s+(${METHODS.join('|')}):\\s*$`, 'gm'))?.length ?? 0;
+  return openApiPreview(title, '', endpoints);
+}
+
 /** A file input with a button of our own: the browser's speaks the language of the browser. */
 function FilePicker({ label, file, onPick, disabled }: { label: string; file: File | null; onPick: (file: File) => void; disabled: boolean }) {
   const { t } = useTranslation();
@@ -53,7 +78,7 @@ function FilePicker({ label, file, onPick, disabled }: { label: string; file: Fi
           {t('import.choose')}
           <input
             type="file"
-            accept=".json"
+            accept=".json,.yaml,.yml"
             className="sr-only"
             aria-label={label}
             disabled={disabled}
@@ -88,7 +113,7 @@ function ImportDialog({ onClose, onFlowImported }: ImportModalProps) {
       setPreview(null);
       setCredentialsFile(null);
       setCredentialSecret('');
-      if (!file.name.endsWith('.json')) {
+      if (!/\.(json|ya?ml)$/i.test(file.name)) {
         setError(t('import.notJson'));
         return;
       }
@@ -96,10 +121,15 @@ function ImportDialog({ onClose, onFlowImported }: ImportModalProps) {
 
       const reader = new FileReader();
       reader.onload = (loadEvent) => {
+        const text = String(loadEvent.target?.result ?? '');
         try {
-          const data = JSON.parse(String(loadEvent.target?.result ?? ''));
+          const data = JSON.parse(text);
           if (Array.isArray(data)) {
             setPreview(previewNodeRed(data, new Set(useNodeTypesStore.getState().nodeTypes.map((nt) => nt.type))));
+            return;
+          }
+          if (data && (data.openapi || data.swagger)) {
+            setPreview(previewOpenApi(data));
             return;
           }
           if (!data || typeof data.name !== 'string' || !data.name) {
@@ -116,7 +146,9 @@ function ImportDialog({ onClose, onFlowImported }: ImportModalProps) {
             unsupported: [],
           });
         } catch {
-          setError(t('import.invalidJson'));
+          const yaml = previewOpenApiYaml(text);
+          if (yaml) setPreview(yaml);
+          else setError(t('import.invalidJson'));
         }
       };
       reader.readAsText(file);
@@ -207,7 +239,7 @@ function ImportDialog({ onClose, onFlowImported }: ImportModalProps) {
             <h4 className="font-medium text-accent-text mb-2 text-xs">{t('import.preview')}</h4>
             <div className="text-xs text-fg space-y-1" data-testid="import-preview" data-format={preview.format}>
               <div>
-                <strong>{t('import.format')}:</strong> {preview.format === 'node-red' ? t('import.formatNodeRed') : t('import.formatGoRed')}
+                <strong>{t('import.format')}:</strong> {t(FORMATS[preview.format])}
               </div>
               {preview.format === 'node-red' && (
                 <div>
@@ -222,12 +254,20 @@ function ImportDialog({ onClose, onFlowImported }: ImportModalProps) {
                   <strong>{t('import.description')}:</strong> {preview.description}
                 </div>
               )}
-              <div>
-                <strong>{t('import.nodes')}:</strong> {preview.nodes}
-              </div>
-              <div>
-                <strong>{t('import.connections')}:</strong> {preview.connections}
-              </div>
+              {preview.endpoints !== undefined ? (
+                <div>
+                  <strong>{t('import.endpoints')}:</strong> {preview.endpoints}
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <strong>{t('import.nodes')}:</strong> {preview.nodes}
+                  </div>
+                  <div>
+                    <strong>{t('import.connections')}:</strong> {preview.connections}
+                  </div>
+                </>
+              )}
               {preview.unsupported.length > 0 && (
                 <div className="text-warn-text" data-testid="import-unsupported">
                   <strong>{t('import.unsupported')}:</strong> {preview.unsupported.join(', ')}

@@ -54,7 +54,7 @@ type caller struct {
 // fixed after SetConfig.
 type Node struct {
 	method    string
-	header    string // API key or signature
+	header    string // API key
 	callers   []caller
 	roles     map[string][]string
 	names     []string // certificates; empty: every one of the CA
@@ -370,4 +370,12 @@ func parseCallers(text, what string, minLength int) ([]caller, error) {
 		return nil, fmt.Errorf("no %ss are set", what)
 	}
 	return out, nil
+}
+
+// KeyHeader is the header with the key or the signature.
+func (n *Node) KeyHeader() string {
+	if n.method == MethodHMAC {
+		return n.signature.header
+	}
+	return n.header
 }

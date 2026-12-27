@@ -16,7 +16,7 @@ cmd/go-red/            server: main.go (wiring), config.go (flags/env/YAML),
 cmd/gentypes/          go generate: Go DTOs -> web/src/types/generated.ts
 internal/engine/       flows, per-flow dispatch, runtime events, benchmarks
 internal/registry/     node types, schema v2, NodeRuntime, context stores
-internal/nodes/*/      112 built-in nodes, one package each; base/ = shared helpers,
+internal/nodes/*/      113 built-in nodes, one package each; base/ = shared helpers,
                        remotelink/ = links between servers over MQTT,
                        httpserver/ = ports and access of HTTP endpoints
 internal/packs/        which nodes are in the build: everything, or with the build tag `core` without SQL, InfluxDB, Modbus, OPC UA, S7, serial
@@ -36,6 +36,7 @@ internal/logtail/      last lines of the server's log in memory
 internal/parameters/   values of this server that settings refer to as ${NAME}
 internal/queue/        messages of queue nodes and failed messages on disk (SQLite)
 internal/msgcodec/     messages as JSON and back, with buffers, times and large integers
+internal/openapi/      OpenAPI documents: describing endpoints, reading operations
 internal/msgschema/    checking messages and JSON bodies against a JSON schema
 internal/frame/        named values from the bytes of a telegram and back, checksums; numbers of Modbus
 internal/modbus/       Modbus client (TCP, RTU) and the types of values; modbustest/ = a device for tests

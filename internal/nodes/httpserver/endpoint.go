@@ -136,8 +136,58 @@ type Endpoint struct {
 	// sites are always refused unless the listener allows them. Browsers do
 	// not apply CORS to them.
 	Upgrade bool
+	// Doc describes the endpoint for people and programs that use it.
+	Doc Doc
 	// Handler gets the requests that passed.
 	Handler func(w http.ResponseWriter, r *Request)
+}
+
+// Doc is what the flow says about an endpoint. Body and Answer are JSON
+// schemas.
+type Doc struct {
+	Hidden           bool
+	Summary, Details string
+	Body, Answer     string
+	Upload           bool
+}
+
+// Described is an endpoint as callers see it.
+type Described struct {
+	Doc
+	FlowID, Method, Path string
+	Profile              Profile // nil: open to all
+	Roles                []string
+}
+
+// Endpoints returns the endpoints on the port of l (nil: the default one)
+// that can be called and are not hidden.
+func Endpoints(l *Listener) ([]Described, error) {
+	if l == nil {
+		var err error
+		if l, err = defaultListener(); err != nil {
+			return nil, err
+		}
+	}
+	serversMu.Lock()
+	s := servers[l.key()]
+	serversMu.Unlock()
+	if s == nil {
+		return nil, nil
+	}
+	s.routes.mu.RLock()
+	defer s.routes.mu.RUnlock()
+	var out []Described
+	for _, m := range s.routes.list {
+		if m.closed || m.ep.Upgrade || m.ep.Doc.Hidden {
+			continue
+		}
+		d := Described{Doc: m.ep.Doc, FlowID: m.ep.FlowID, Method: m.ep.Method, Path: m.fullPath, Roles: m.ep.Roles}
+		if p := m.ep.Profile; p != nil && !p.Anonymous() {
+			d.Profile = p
+		}
+		out = append(out, d)
+	}
+	return out, nil
 }
 
 // Mounted is an endpoint that is being served.

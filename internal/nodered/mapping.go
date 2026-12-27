@@ -315,6 +315,8 @@ func convertConfig(typ string, raw Raw, w *warnings) (map[string]interface{}, bo
 		}
 		c["mode"] = mode
 		c["count"] = num(raw["count"])
+		c["overlap"] = num(raw["overlap"])
+		copyProperties([]string{"windowMs"}, raw, c)
 		c["intervalMs"] = num(raw["timeout"]) * 1000
 	case "split":
 		c["property"] = ref("msg", firstNonEmpty(str(raw["property"]), "payload"))
@@ -749,6 +751,8 @@ func exportConfig(typ string, c map[string]interface{}) Raw {
 	case "batch":
 		out["mode"] = str(c["mode"])
 		out["count"] = str(num(c["count"]))
+		out["overlap"] = str(num(c["overlap"]))
+		copyProperties([]string{"windowMs"}, c, out)
 		out["timeout"] = str(num(c["intervalMs"]) / 1000)
 	case "split":
 		out["splt"] = strings.NewReplacer("\n", `\n`, "\t", `\t`).Replace(str(c["separator"]))

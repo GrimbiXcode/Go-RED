@@ -62,8 +62,22 @@ describe('ImportModal credentials', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
     fireEvent.change(screen.getByLabelText('Flow file'), { target: { files: [new File(['x'], 'photo.png')] } });
-    expect(screen.getByText(/Please select a JSON file/)).toBeInTheDocument();
+    expect(screen.getByText(/Please select a JSON or YAML file/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled();
+  });
+
+  it('shows what an OpenAPI file has', async () => {
+    render(<ImportModal isOpen onClose={() => {}} onFlowImported={() => {}} />);
+    const choose = (text: string, name: string) => fireEvent.change(screen.getByLabelText('Flow file'), { target: { files: [new File([text], name)] } });
+    choose('openapi: 3.0.3\ninfo:\n  title: "Orders"\npaths:\n  /a:\n    get:\n      x: 1\n    post:\n  /b:\n    put:\ncomponents:\n  get:\n', 'api.yaml');
+    const yaml = await screen.findByTestId('import-preview');
+    expect(yaml).toHaveTextContent('Name: Orders');
+    expect(yaml).toHaveTextContent('Endpoints: 3');
+    choose(JSON.stringify({ openapi: '3.1.0', info: { title: 'Stock' }, paths: { '/a': { get: {}, parameters: [] } } }), 'api.json');
+    await waitFor(() => expect(screen.getByTestId('import-preview')).toHaveTextContent('Endpoints: 1'));
+    expect(screen.getByTestId('import-preview')).toHaveAttribute('data-format', 'openapi');
+    choose('a: b', 'other.yml');
+    expect(await screen.findByText(/nor an OpenAPI description/)).toBeInTheDocument();
   });
 
   it('imports without credentials when none are chosen', async () => {
@@ -85,6 +99,19 @@ describe('ImportModal credentials', () => {
 });
 
 describe('api.importFlow', () => {
+  it('sends YAML as a text and says what was added for all flows', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ format: 'openapi', flowId: 'f', name: 'x', shared: { created: ['c'], kept: [] } }), { status: 201 }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const result = await apiImportFlow({ text: async () => 'openapi: 3.0.0' } as unknown as File);
+      const [, options] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+      expect(JSON.parse(String(options.body))).toBe('openapi: 3.0.0');
+      expect(result.shared?.created).toEqual(['c']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('wraps a Node-RED export and its credentials in one body', async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ format: 'node-red', flows: [], warnings: [] }), { status: 201 }));
     vi.stubGlobal('fetch', fetchMock);
