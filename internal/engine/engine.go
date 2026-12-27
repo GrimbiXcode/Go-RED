@@ -183,6 +183,10 @@ type FlowEngine struct {
 	// ctx is the parent of every flow context; cancelled by Stop.
 	ctx    context.Context
 	cancel context.CancelFunc
+	// running is the context of the flows; passive keeps them from running
+	// and is guarded by mu (passive.go).
+	running running
+	passive bool
 
 	// wg tracks the engine-wide goroutines (event dispatcher, metrics loop).
 	wg sync.WaitGroup
@@ -238,6 +242,7 @@ func NewFlowEngine(config EngineConfig, nodeRegistry *registry.NodeRegistry) *Fl
 		debugLogs:  make(map[string][]DebugEvent),
 		nodeStatus: make(map[string]map[string]NodeStatus),
 	}
+	e.running.renew(ctx)
 	e.initContexts()
 	e.initShared()
 	return e
@@ -518,6 +523,7 @@ func (e *FlowEngine) IsDeployed(flowID string) bool {
 func (e *FlowEngine) InjectMessage(flowID, nodeID string, msg map[string]any) error {
 	e.mu.RLock()
 	fr, exists := e.active[flowID]
+	passive := e.passive
 	var node *Node
 	if exists {
 		node = fr.def.Nodes[nodeID] // fr.def is read under e.mu (partial.go)
@@ -534,6 +540,9 @@ func (e *FlowEngine) InjectMessage(flowID, nodeID string, msg map[string]any) er
 	}
 	if inst := fr.nodes()[nodeID]; inst == nil || inst.input == nil {
 		return fmt.Errorf("node %s has no input", nodeID)
+	}
+	if passive {
+		return ErrPassive
 	}
 	if msg == nil {
 		msg = map[string]any{}

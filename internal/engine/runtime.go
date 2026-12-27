@@ -71,6 +71,9 @@ type flowRuntime struct {
 	// statuses holds a *sharedStatus for every node with a buffer.
 	statuses sync.Map
 
+	// print is the last fingerprint of what it runs.
+	print atomic.Pointer[fingerprint]
+
 	// lastMetrics is the last published counter snapshot; only the metrics
 	// loop touches it.
 	lastMetrics map[string]NodeMetrics
@@ -206,7 +209,7 @@ func (e *FlowEngine) newFlowRuntime(def *Flow, subflows map[string]*Subflow) (*f
 		keep:     def.Config.KeepFailed,
 	}
 	fr.sched = newScheduler(e.config.MessageBufferSize, e.inflightLimit(def), def.Config.Overflow == OverflowDrop, e.config.DefaultTimeout, fr.execute)
-	fr.ctx, fr.cancel = context.WithCancel(e.ctx)
+	fr.ctx, fr.cancel = context.WithCancel(e.running.context())
 	nodes := make(map[string]*nodeInstance, len(g.nodes))
 	fr.nodeSet.Store(&nodes)
 	fr.scopes = make(map[string]*scope, len(g.scopes))
@@ -596,8 +599,12 @@ func (fr *flowRuntime) start() {
 
 // startNodes calls Start of every Starter in insts, each in a goroutine of
 // its own with the instance's context, and waits until every
-// EagerlyReadyNode signalled ready (bounded by eagerReadyTimeout).
+// EagerlyReadyNode signalled ready (bounded by eagerReadyTimeout). In a passive
+// engine they wait (passive.go). Must be called with e.mu held.
 func (fr *flowRuntime) startNodes(insts map[string]*nodeInstance) {
+	if fr.engine.passive {
+		return
+	}
 	for _, inst := range insts {
 		if opener, ok := inst.node.(registry.Opener); ok {
 			if err := opener.Open(inst.rt); err != nil {

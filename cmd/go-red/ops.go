@@ -122,6 +122,21 @@ func (s *server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if s.standbys != nil {
+		if groups := s.standbys.List(); len(groups) > 0 {
+			header("gored_standby_active", "Which server of a standby group runs the flows; 0 for all of them if none does.", "gauge")
+			for _, g := range groups {
+				for _, id := range g.Members {
+					active := 0
+					if g.Holder == id && !g.Lost {
+						active = 1
+					}
+					fmt.Fprintf(&b, "gored_standby_active{group=%s,server=%s} %d\n", quoteLabel(g.Name), quoteLabel(id), active)
+				}
+			}
+		}
+	}
+
 	header("gored_uptime_seconds", "Seconds since the server started.", "gauge")
 	fmt.Fprintf(&b, "gored_uptime_seconds %d\n", int(time.Since(s.startedAt).Seconds()))
 
@@ -140,6 +155,8 @@ func (s *server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	reports := health.Reports()
 	header("gored_ready", "What /api/ready answers: 1 if every flow that should run does and no critical health node has a fault.", "gauge")
 	fmt.Fprintf(&b, "gored_ready %d\n", bit(s.ready(reports)))
+	header("gored_active", "What /api/active answers: 0 on the reserve of a standby group, where no flows run.", "gauge")
+	fmt.Fprintf(&b, "gored_active %d\n", bit(s.active()))
 	header("gored_health_status", "What every running health node says, 1 or 0 with a fault.", "gauge")
 	for _, h := range reports {
 		fmt.Fprintf(&b, "gored_health_status{flow=%s,node=%s,name=%s,critical=%s} %d\n", quoteLabel(h.FlowID), quoteLabel(h.NodeID), quoteLabel(h.Name), quoteLabel(strconv.FormatBool(h.Critical)), bit(len(h.Faults) == 0))

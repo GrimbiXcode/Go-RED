@@ -32,6 +32,9 @@ const (
 	// to every client after any change, payload {"subflows": [dto.Subflow]}.
 	MessageTypeSubflowList MessageType = "subflow:list"
 
+	// Whether this server runs its flows, dto.Standby, to every client.
+	MessageTypeStandby MessageType = "standby"
+
 	// Per-flow subscription (client -> server). A client only receives the
 	// runtime events below for flows it subscribed to; subscribing answers
 	// with flow:snapshot.
@@ -67,6 +70,7 @@ var AllMessageTypes = []MessageType{
 	MessageTypeFlowDelete,
 	MessageTypeFlowStatus,
 	MessageTypeSubflowList,
+	MessageTypeStandby,
 	MessageTypeSubscribe,
 	MessageTypeUnsubscribe,
 	MessageTypeFlowSnapshot,

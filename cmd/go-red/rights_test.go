@@ -62,7 +62,7 @@ func TestEveryRouteHasARule(t *testing.T) {
 		"POST /api/users": nobody, "PUT /api/users/{name}": nobody, "DELETE /api/users/{name}": nobody, "PUT /api/areas/{id}": nobody,
 		"POST /api/me/password": all, "POST /auth/device": all, "POST /auth/device/token": all, "POST /auth/setup": all, "POST /auth/token": all, "POST /auth/revoke": all,
 		"POST " + oidcTokenPath: all, "POST " + fleet.JoinPath: all,
-		"POST /api/fleet/invitations": nobody, "POST /api/fleet/rollouts": nobody, "POST /api/fleet/rollouts/{id}/{action}": nobody, "DELETE /api/fleet/servers/{id}": nobody, "PUT /api/hub": nobody, "DELETE /api/hub": nobody, "PUT /api/hub/access": nobody,
+		"POST /api/fleet/invitations": nobody, "POST /api/fleet/rollouts": nobody, "POST /api/fleet/rollouts/{id}/{action}": nobody, "DELETE /api/fleet/servers/{id}": nobody, "POST /api/fleet/standby": nobody, "POST /api/fleet/standby/{id}/active": nobody, "DELETE /api/fleet/standby/{id}": nobody, "PUT /api/hub": nobody, "DELETE /api/hub": nobody, "PUT /api/hub/access": nobody,
 	}
 
 	_, patterns, _, _ := accessServer(t)

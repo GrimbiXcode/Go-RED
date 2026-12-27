@@ -40,6 +40,10 @@ const (
 	// The hub sends rollout and undo; the server reports how it goes.
 	typeRollout = "rollout"
 	typeUndo    = "undo"
+	// A server of a standby group asks whether its flows may run; the hub
+	// answers.
+	typeDuty  = "duty"
+	typeLease = "lease"
 
 	// closeReplaced tells a server that another connection has its secret.
 	closeReplaced = 4001
@@ -73,6 +77,9 @@ type message struct {
 	Entries []json.RawMessage `json:"entries,omitempty"`
 	Missed  int               `json:"missed,omitempty"`
 	Reason  string            `json:"reason,omitempty"`
+
+	Duty  *dutyAsk `json:"duty,omitempty"`
+	Lease *lease   `json:"lease,omitempty"`
 }
 
 // joinRequest is the body of a POST to JoinPath. The server chose Secret, so
@@ -111,6 +118,9 @@ type Flow struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Status string `json:"status"` // running, draft or error
+	// Hash identifies what it runs, for servers that may be in a standby
+	// group: they have to run the same.
+	Hash string `json:"hash,omitempty"`
 }
 
 // Fault is what a health node says.

@@ -5,10 +5,13 @@ import { ApiError, changeHubAccess, fetchFleet, fetchHub, inviteServer, joinHub,
 import { errorMessage } from '../utils/errors';
 import { isAdministrator, useAccessStore } from '../lib/access';
 import { matchesServer } from '../lib/fleet';
+import { useStandbyStore } from '../store/standbyStore';
 import type { Fleet, FleetInvitation, FleetServer, HubAccess, HubLink } from '../types/generated';
 import { inputClass } from './config/types';
 import { Dialog } from './Dialog';
 import { FleetRollouts } from './FleetRollouts';
+import { FleetStandby } from './FleetStandby';
+import { standbyReason } from './StandbyHint';
 import { ServerWatch } from './ServerWatch';
 
 const primary = 'px-3 py-1.5 bg-accent text-accent-fg rounded hover:bg-accent-strong text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed';
@@ -18,7 +21,7 @@ const tabClass = (active: boolean) => `px-3 py-2 text-sm border-b-2 -mb-px ${act
 /** How often the open dialog reads the state again. */
 const REFRESH_MS = 5000;
 
-const ERRORS = ['code', 'known', 'self', 'request', 'full', 'logins', 'url', 'insecure', 'certificate', 'joined', 'notjoined', 'unreachable', 'untrusted', 'nohub'];
+const ERRORS = ['code', 'known', 'self', 'request', 'full', 'logins', 'url', 'insecure', 'certificate', 'joined', 'notjoined', 'unreachable', 'untrusted', 'nohub', 'held', 'member'];
 const PROBLEMS = ['unreachable', 'untrusted', 'nohub', 'rejected', 'replaced'];
 
 function useFleetError() {
@@ -64,7 +67,7 @@ function Invitation({ invitation }: { invitation: FleetInvitation }) {
   );
 }
 
-const NOTHING: HubAccess = { log: false, debug: false, rollout: false };
+const NOTHING: HubAccess = { log: false, debug: false, rollout: false, standby: false };
 
 function Details({ server }: { server: FleetServer }) {
   const { t } = useTranslation();
@@ -256,6 +259,10 @@ function Hub({ hub, onChange, onDirty }: { hub: HubLink; onChange: (hub: HubLink
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [untold, setUntold] = useState(false);
+  const [alone, setAlone] = useState(false);
+  const standby = useStandbyStore((state) => state.standby);
+  const loadStandby = useStandbyStore((state) => state.load);
+  const held = !!standby?.held;
 
   const dirty = !hub.url && !!(url || code || ca);
   useEffect(() => {
@@ -287,31 +294,64 @@ function Hub({ hub, onChange, onDirty }: { hub: HubLink; onChange: (hub: HubLink
     if (!asked) return setAsked(true);
     setAsked(false);
     void act(async () => {
-      const { told } = await leaveHub();
+      const { told } = await leaveHub(held);
       setUntold(!told && hub.problem !== 'rejected');
       onChange({ url: '', connected: false, allow: NOTHING });
+      if (held) await loadStandby();
+    });
+  };
+
+  const runAlone = () => {
+    setAlone(false);
+    void act(async () => {
+      onChange(await changeHubAccess({ ...(hub.allow ?? NOTHING), standby: false }, true));
+      await loadStandby();
     });
   };
 
   if (hub.url) {
     const allow = hub.allow ?? NOTHING;
-    const problem = hub.problem && PROBLEMS.includes(hub.problem) ? t(`fleet.problem.${hub.problem}`) : hub.connected ? '' : t('fleet.connecting');
+    const problem = hub.problem && PROBLEMS.includes(hub.problem) ? t(held && hub.problem === 'unreachable' ? 'fleet.standby.unreachable' : `fleet.problem.${hub.problem}`) : hub.connected ? '' : t('fleet.connecting');
     return (
       <div className="p-4 space-y-4 text-sm text-fg" data-testid="hub-link" data-connected={hub.connected}>
         <div>
           <div className="font-mono break-all">{hub.url}</div>
           <div className={hub.connected ? 'text-ok' : 'text-warn'}>{hub.connected ? t('fleet.connected', { time: hub.since ? moment(hub.since) : '' }) : problem}</div>
         </div>
+        {held && standby && (
+          <div className="border border-line rounded p-3 space-y-2" data-testid="own-standby">
+            <p className={standby.active ? '' : 'text-warn'}>{standby.active ? t('fleet.standby.activeHint', { group: standby.group }) : standbyReason(t, standby)}</p>
+            {administrator && !standby.active && !alone && (
+              <button className={quiet} onClick={() => setAlone(true)} disabled={busy}>
+                {t('fleet.standby.runHere')}
+              </button>
+            )}
+          </div>
+        )}
+        {alone && (
+          <div className="border border-danger rounded p-3 space-y-2" role="alert">
+            <p>{t('fleet.standby.aloneWarning')}</p>
+            <div className="flex gap-2">
+              <button className={`${quiet} border-danger text-danger`} onClick={runAlone} disabled={busy}>
+                {t('fleet.standby.aloneSure')}
+              </button>
+              <button className={quiet} onClick={() => setAlone(false)}>
+                {t('fleet.rollout.cancel')}
+              </button>
+            </div>
+          </div>
+        )}
         <p className="text-muted">{t('fleet.whatHubSees')}</p>
         <fieldset className="space-y-2" disabled={busy || !administrator}>
           <legend className="mb-1">{t('fleet.access.title')}</legend>
-          {(['log', 'debug', 'rollout'] as const).map((what) => (
+          {(['log', 'debug', 'rollout', 'standby'] as const).map((what) => (
             <label key={what} className="flex items-start gap-2">
               <input
                 type="checkbox"
                 className="mt-1"
                 checked={allow[what]}
                 onChange={(event) => {
+                  if (what === 'standby' && !event.target.checked && held) return setAlone(true);
                   const access = { ...allow, [what]: event.target.checked };
                   void act(async () => onChange(await changeHubAccess(access)));
                 }}
@@ -324,6 +364,7 @@ function Hub({ hub, onChange, onDirty }: { hub: HubLink; onChange: (hub: HubLink
           ))}
         </fieldset>
         {error && <Alert>{error}</Alert>}
+        {asked && held && <p className="text-xs text-warn">{t('fleet.standby.aloneWarning')}</p>}
         {administrator && (
           <button className={`${quiet} ${asked ? 'border-danger text-danger' : ''}`} onClick={leave} onBlur={() => setAsked(false)} disabled={busy}>
             {asked ? t('fleet.leaveSure') : t('fleet.leave')}
@@ -365,7 +406,7 @@ export function FleetDialog({ onClose }: { onClose: () => void }) {
   const describe = useFleetError();
   const [fleet, setFleet] = useState<Fleet | null>(null);
   const [hub, setHub] = useState<HubLink | null>(null);
-  const [tab, setTab] = useState<'servers' | 'rollouts' | 'hub' | null>(null);
+  const [tab, setTab] = useState<'servers' | 'rollouts' | 'standby' | 'hub' | null>(null);
   const [error, setError] = useState('');
   const [dirty, setDirty] = useState(false);
 
@@ -390,7 +431,7 @@ export function FleetDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog title={t('fleet.title')} onClose={onClose} testId="fleet-dialog" size="wide" dirty={dirty}>
       <div role="tablist" className="flex gap-2 px-4 border-b border-line">
-        {(['servers', 'rollouts', 'hub'] as const).map((id) => (
+        {(['servers', 'rollouts', 'standby', 'hub'] as const).map((id) => (
           <button key={id} type="button" role="tab" aria-selected={open === id} className={tabClass(open === id)} onClick={() => setTab(id)}>
             {t(`fleet.tab.${id}`)}
           </button>
@@ -407,6 +448,8 @@ export function FleetDialog({ onClose }: { onClose: () => void }) {
         <Servers fleet={fleet} onChanged={() => void load()} />
       ) : open === 'rollouts' ? (
         fleet.logins ? <FleetRollouts servers={fleet.servers} onDirty={setDirty} /> : <p className="p-4 text-sm text-muted">{t('fleet.noLogins')}</p>
+      ) : open === 'standby' ? (
+        fleet.logins ? <FleetStandby servers={fleet.servers} onDirty={setDirty} /> : <p className="p-4 text-sm text-muted">{t('fleet.noLogins')}</p>
       ) : (
         <Hub hub={hub} onChange={setHub} onDirty={setDirty} />
       )}

@@ -72,12 +72,12 @@ func tokenFromRequest(r *http.Request) string {
 	return r.URL.Query().Get("access_token")
 }
 
-// isPublicPath lists the endpoints anyone may call: health, ready and version
+// isPublicPath lists the endpoints anyone may call: health, ready, active and version
 // for probes, the endpoints to log in or pair a device, and those for servers
 // of the fleet.
 func isPublicPath(p string) bool {
 	switch p {
-	case "/api/health", "/api/ready", "/api/version", "/auth/login", "/auth/setup", "/auth/token", "/auth/revoke", "/auth/device", "/auth/device/token",
+	case "/api/health", "/api/ready", "/api/active", "/api/version", "/auth/login", "/auth/setup", "/auth/token", "/auth/revoke", "/auth/device", "/auth/device/token",
 		oidcLoginPath, oidcCallbackPath, oidcTokenPath,
 		fleet.JoinPath, fleet.ConnectPath, fleet.ContentPath: // with a code or the secret of a server
 		return true

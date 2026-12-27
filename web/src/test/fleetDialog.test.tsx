@@ -23,7 +23,7 @@ const status = (patch: Partial<FleetStatus> = {}): FleetStatus => ({
   faults: [],
   queued: 0,
   failed: 0,
-  allow: { log: false, debug: false, rollout: false },
+  allow: { log: false, debug: false, rollout: false, standby: false },
   ...patch,
 });
 const server = (patch: Partial<FleetServer> = {}): FleetServer => ({
@@ -44,7 +44,7 @@ const rows = () => screen.findAllByTestId('fleet-server');
 
 beforeEach(() => {
   api.fetchFleet.mockReset().mockResolvedValue({ logins: true, servers: [] });
-  api.fetchHub.mockReset().mockResolvedValue({ url: '', connected: false, allow: { log: false, debug: false, rollout: false } });
+  api.fetchHub.mockReset().mockResolvedValue({ url: '', connected: false, allow: { log: false, debug: false, rollout: false, standby: false } });
   for (const mock of [api.inviteServer, api.removeServer, api.joinHub, api.leaveHub, api.changeHubAccess]) mock.mockReset();
 });
 afterEach(() => useAccessStore.setState({ access: null }));
@@ -104,7 +104,7 @@ describe('FleetDialog', () => {
   it('offers what the servers allow, to administrators', async () => {
     api.fetchFleet.mockResolvedValue({
       logins: true,
-      servers: [server({ status: status({ allow: { log: true, debug: false, rollout: false } }) }), server({ id: 'id-2', name: 'Line 2' }), server({ id: 'id-3', name: 'Line 3', online: false })],
+      servers: [server({ status: status({ allow: { log: true, debug: false, rollout: false, standby: false } }) }), server({ id: 'id-2', name: 'Line 2' }), server({ id: 'id-3', name: 'Line 3', online: false })],
     });
     open();
     const all = await rows();
@@ -120,7 +120,7 @@ describe('FleetDialog', () => {
   });
 
   it('decides what the hub may see', async () => {
-    const link = { url: 'https://hub', connected: true, allow: { log: false, debug: false, rollout: false } };
+    const link = { url: 'https://hub', connected: true, allow: { log: false, debug: false, rollout: false, standby: false } };
     api.fetchHub.mockResolvedValue(link);
     api.changeHubAccess.mockImplementation(async (allow) => ({ ...link, allow }));
     open();
@@ -128,7 +128,7 @@ describe('FleetDialog', () => {
     expect(log).not.toBeChecked();
     fireEvent.click(log);
     await waitFor(() => expect(screen.getByLabelText(/See the log of this server/)).toBeChecked());
-    expect(api.changeHubAccess).toHaveBeenCalledWith({ log: true, debug: false, rollout: false });
+    expect(api.changeHubAccess).toHaveBeenCalledWith({ log: true, debug: false, rollout: false, standby: false });
   });
 
   it('explains a server without logins and hides what is not allowed', async () => {

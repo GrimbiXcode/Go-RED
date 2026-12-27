@@ -1,4 +1,4 @@
-import type { FleetServer, RolloutStage } from '../types/generated';
+import type { FleetServer, RolloutStage, StandbyGroup } from '../types/generated';
 
 /** Whether every word is in the name, the ID or a label (key=value) of the server. */
 export function matchesServer(server: FleetServer, query: string): boolean {
@@ -24,4 +24,19 @@ export function parseStages(text: string): RolloutStage[] | null {
     }
   }
   return stages.length > 10 ? null : stages;
+}
+
+/** Names of flows the servers of a standby group do not all run alike. Servers that said nothing yet do not count. */
+export function standbyDifferences(group: StandbyGroup, servers: FleetServer[]): string[] {
+  const runs = group.servers
+    .map((id) => servers.find((server) => server.id === id)?.status)
+    .filter((status) => status?.allow.standby)
+    .map((status) => new Map(status!.flows.filter((flow) => flow.hash).map((flow) => [flow.id, flow])));
+  const names = new Map<string, string>();
+  for (const flows of runs) {
+    for (const [id, flow] of flows) {
+      if (runs.some((other) => other.get(id)?.hash !== flow.hash)) names.set(id, flow.name || id);
+    }
+  }
+  return [...names.values()].sort((a, b) => a.localeCompare(b));
 }

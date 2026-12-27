@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -81,7 +82,7 @@ func Code(err error) string {
 		}
 	}
 	for code, e := range map[string]error{"url": ErrURL, "insecure": ErrInsecure, "certificate": ErrCertificate, "joined": ErrJoined, "notjoined": ErrNotJoined,
-		"unreachable": ErrUnreachable, "untrusted": ErrUntrusted, "nohub": ErrNotAHub} {
+		"unreachable": ErrUnreachable, "untrusted": ErrUntrusted, "nohub": ErrNotAHub, "held": ErrHeld, "member": ErrMember} {
 		if errors.Is(err, e) {
 			return code
 		}
@@ -123,6 +124,7 @@ type Agent struct {
 	status  func() Status
 	source  Source
 	trials  *trials
+	duty    *duty
 	// news gets a value when Allow changed or a rollout went on.
 	news    chan struct{}
 	writing sync.Mutex
@@ -141,9 +143,10 @@ type Agent struct {
 
 // AgentOptions are what an Agent does its work with.
 type AgentOptions struct {
-	// Path has its settings, TrialPath the last rollout; empty: in memory.
-	Path, TrialPath string
-	Secrets         Secrets
+	// Path has its settings, TrialPath the last rollout, DutyPath the standby
+	// group; empty: in memory.
+	Path, TrialPath, DutyPath string
+	Secrets                   Secrets
 	// Status says how this server is.
 	Status func() Status
 	// Source begins what the hub may watch, Installer what it rolls out. The
@@ -152,6 +155,11 @@ type AgentOptions struct {
 	Installer Installer
 	// OnRollout, if set, hears how a rollout goes.
 	OnRollout func(Offer, RolloutState)
+	// Switch runs and stops the flows; without it this server cannot be in a
+	// standby group. If Held(DutyPath) they must not run yet. OnDuty, if set,
+	// hears of changes; it must not block.
+	Switch Switch
+	OnDuty func(Duty)
 }
 
 // OpenAgent loads the settings and connects if there is a hub.
@@ -176,6 +184,7 @@ func OpenAgent(o AgentOptions) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
+	a.duty = openDuty(o.DutyPath, o.Switch, func() bool { return a.Link().Allow.Standby }, o.OnDuty)
 	if a.file.URL != "" {
 		a.start()
 	}
@@ -191,6 +200,9 @@ func (a *Agent) Link() Link {
 
 // Rollout is how the last rollout of the hub went, nil if there was none.
 func (a *Agent) Rollout() *RolloutState { return a.trials.state() }
+
+// Duty says whether this server runs its flows.
+func (a *Agent) Duty() Duty { return a.duty.state() }
 
 func isLoopback(host string) bool {
 	ip := net.ParseIP(host)
@@ -309,11 +321,19 @@ func (a *Agent) write(file hubFile) error {
 	return state.WriteFileAtomic(a.path, data, 0o600)
 }
 
-// Allow decides what the hub may look at. What it watches and may not any
-// more ends at once.
-func (a *Agent) Allow(access Access) error {
+// Allow decides what the hub may do. What it watches and may not any more ends
+// at once. Taking a server out of its standby group needs alone, since its
+// flows run from then on, whatever the others do.
+func (a *Agent) Allow(access Access, alone bool) error {
 	a.joining.Lock()
 	defer a.joining.Unlock()
+	leaves := !access.Standby && a.Duty().Held
+	if leaves && !alone {
+		return ErrHeld
+	}
+	if a.Link().URL == "" && leaves {
+		return a.duty.alone()
+	}
 	if a.Link().URL == "" {
 		return ErrNotJoined
 	}
@@ -327,6 +347,9 @@ func (a *Agent) Allow(access Access) error {
 	a.link.Allow = access
 	a.mu.Unlock()
 	a.tell()
+	if leaves {
+		return a.duty.alone()
+	}
 	return nil
 }
 
@@ -380,12 +403,16 @@ func hubClient(config *tls.Config) *http.Client {
 }
 
 // Leave ends the connection to the hub for good. told is false if the hub
-// could not be told and still lists this server.
-func (a *Agent) Leave() (told bool, err error) {
+// could not be told and still lists this server. For alone see Allow.
+func (a *Agent) Leave(alone bool) (told bool, err error) {
 	a.joining.Lock()
 	defer a.joining.Unlock()
 	if a.Link().URL == "" {
 		return false, ErrNotJoined
+	}
+	held := a.Duty().Held
+	if held && !alone {
+		return false, ErrHeld
 	}
 	a.mu.Lock()
 	ws, done := a.ws, a.done
@@ -407,13 +434,19 @@ func (a *Agent) Leave() (told bool, err error) {
 	a.file, a.link = hubFile{}, Link{}
 	a.mu.Unlock()
 	slog.Info("this server left its hub", "told", told)
-	return told, a.secrets.Store("")
+	if held {
+		err = a.duty.alone()
+	}
+	return told, errors.Join(err, a.secrets.Store(""))
 }
 
-// Close ends the connection; the hub shows this server as stopped.
+// Close ends the connection; the hub shows this server as stopped. If it is
+// the active one of a standby group its flows stop, so that another one can
+// take over at once.
 func (a *Agent) Close() {
 	a.joining.Lock()
 	defer a.joining.Unlock()
+	a.duty.close()
 	if a.stop != nil {
 		a.stop()
 		<-a.done
@@ -421,8 +454,7 @@ func (a *Agent) Close() {
 	a.trials.close()
 }
 
-// send writes a message. All of them come from the goroutine of run, but for
-// the one of Leave.
+// send writes a message.
 func (a *Agent) send(ws *websocket.Conn, m message) error {
 	a.writing.Lock()
 	defer a.writing.Unlock()
@@ -471,6 +503,9 @@ func (a *Agent) run(ctx context.Context, file hubFile) {
 		default:
 			wait = min(2*wait, maxWait)
 		}
+		if _, hurry := a.duty.patience(); hurry > 0 {
+			pause = min(pause, hurry)
+		}
 		// Not all servers at once when the hub is back.
 		timer := time.NewTimer(pause/2 + rand.N(pause))
 		select {
@@ -489,6 +524,9 @@ func (a *Agent) connect(ctx context.Context, file hubFile) (connected bool, prob
 		return false, Untrusted, err
 	}
 	dialer := websocket.Dialer{Proxy: http.ProxyFromEnvironment, TLSClientConfig: tlsConfig, HandshakeTimeout: joinTimeout}
+	if patience, _ := a.duty.patience(); patience > 0 {
+		dialer.HandshakeTimeout = min(patience, joinTimeout)
+	}
 	header := http.Header{"Authorization": {"Bearer " + a.secrets.Load()}}
 	ws, answer, err := dialer.DialContext(ctx, "ws"+strings.TrimPrefix(file.URL, "http")+ConnectPath, header)
 	if err != nil {
@@ -511,6 +549,9 @@ func (a *Agent) connect(ctx context.Context, file hubFile) (connected bool, prob
 
 	ended, requests, left := make(chan error, 1), make(chan message), make(chan struct{})
 	defer close(left)
+	// Its own way in both directions: a report can wait for a deploy.
+	a.duty.connected(func(m message) error { return a.send(ws, m) }, func() { _ = ws.Close() })
+	defer a.duty.connected(nil, nil)
 	go func() {
 		ws.SetReadLimit(maxRequest)
 		alive := func() { _ = ws.SetReadDeadline(time.Now().Add(silence)) }
@@ -530,6 +571,10 @@ func (a *Agent) connect(ctx context.Context, file hubFile) (connected bool, prob
 				ended <- err
 				return
 			}
+			if m.Type == typeLease && m.Lease != nil {
+				a.duty.heard(*m.Lease)
+				continue
+			}
 			select {
 			case requests <- m:
 			case <-left:
@@ -542,6 +587,12 @@ func (a *Agent) connect(ctx context.Context, file hubFile) (connected bool, prob
 	report := func() error {
 		here, status := instance.Current(), a.status()
 		status.Allow, status.Rollout = a.Link().Allow, a.trials.state()
+		if !status.Allow.Standby {
+			status.Flows = slices.Clone(status.Flows)
+			for i := range status.Flows {
+				status.Flows[i].Hash = ""
+			}
+		}
 		status.Flows, status.Faults = status.Flows[:min(len(status.Flows), maxFlows)], status.Faults[:min(len(status.Faults), maxFaults)]
 		m := message{Type: typeReport, Protocol: protocol, Instance: &here, Status: &status}
 		// Only news: the pings show that this server is there.

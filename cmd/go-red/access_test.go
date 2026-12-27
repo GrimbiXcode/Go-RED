@@ -66,7 +66,7 @@ func TestEveryRouteIsClosedToDashboardUsers(t *testing.T) {
 	require.Greater(t, len(patterns), 80)
 
 	public := map[string]bool{
-		"GET /api/health": true, "GET /api/ready": true, "GET /api/version": true, "GET /auth/login": true, "GET /auth/setup": true, "POST /auth/setup": true, "POST /auth/token": true,
+		"GET /api/health": true, "GET /api/ready": true, "GET /api/active": true, "GET /api/version": true, "GET /auth/login": true, "GET /auth/setup": true, "POST /auth/setup": true, "POST /auth/token": true,
 		"POST /auth/revoke": true, "POST /auth/device": true, "POST /auth/device/token": true,
 		"GET " + oidcLoginPath: true, "GET " + oidcCallbackPath: true, "POST " + oidcTokenPath: true,
 		"POST " + fleet.JoinPath: true, "GET " + fleet.ConnectPath: true, "GET " + fleet.ContentPath: true, // TestFleet

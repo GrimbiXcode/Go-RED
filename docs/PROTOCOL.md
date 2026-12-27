@@ -30,6 +30,7 @@ the server log).
 |---|---|---|---|
 | `GET /api/health` | – | `{status, version, flows, deployed, uptimeSeconds}` | liveness; always public |
 | `GET /api/ready` | – | `{status, failedFlows?, health?}` | readiness; always public. `200` `ready`, or `503` `not ready` while a flow whose deploy failed is not running or a critical `health` node has a fault. `failedFlows` (IDs) and `health` (`flow`, `node`, `name`, `healthy`, `critical`, `faults` with `topic`, `text`, `since`) only for logins that may read flows. A single node that could not start does not count |
+| `GET /api/active` | – | `{active}` | for load balancers; always public. `200` where the flows run, `503` on the reserve of a standby group (see *Standby groups*) |
 | `GET /api/version` | – | `{version, goVersion, os, arch, variant, packs}` | always public. `variant` is `industrial` (every node), `core` or `custom`, `packs` what was built in of `influx`, `modbus`, `opcua`, `s7`, `serial`, `sql` (`docs/CONFIGURATION.md`) |
 | `GET /metrics` | – | Prometheus text format | see *Operations*; guarded by the token like the API |
 | `GET /api/flows` | – | `FlowSummary[]` | every known flow, running or not |
@@ -628,7 +629,7 @@ clients send no `Origin` and are never affected.
 
 `-auth-token` (or `GORED_AUTH_TOKEN`; at least 16 characters of
 `A-Z a-z 0-9 . _ ~ -`) turns authentication on for everything under
-`/api/`, for `/ws` and for `/metrics`; `/api/health`, `/api/ready`, `/api/version` and
+`/api/`, for `/ws` and for `/metrics`; `/api/health`, `/api/ready`, `/api/active`, `/api/version` and
 the editor's static files stay public. Clients present the token as
 
 | Where | How |
@@ -880,6 +881,7 @@ On the hub:
 | `GET /api/fleet/rollouts` | – | `Rollouts`, the newest first; `approval` says that each needs a second person |
 | `POST /api/fleet/rollouts` | `RolloutRequest` | `201 Rollout`. Needs `*` |
 | `POST /api/fleet/rollouts/{id}/{action}` | – | `Rollout`: does one of its `actions`. Needs `*` |
+| `GET /api/fleet/standby`, `POST …`, `POST …/{id}/active`, `DELETE …/{id}` | see *Standby groups* | changing needs `*` |
 | `POST /api/fleet/join` | `protocol`, `code`, `secret`, `instance` | `204`. Public; for servers, with a code from the hub. At most 60 a minute and address |
 | `GET /api/fleet/connect` | – | the WebSocket of a server, which shows its secret as bearer token; `401` for an unknown one. No other login opens it, and the secret opens nothing else but the next |
 | `GET /api/fleet/content` | `rollout` | what a server was offered, for the same secret; `404` for everything else |
@@ -890,8 +892,8 @@ On the server that has a hub:
 |---|---|---|
 | `GET /api/hub` | – | `HubLink`; `url` is empty without a hub |
 | `PUT /api/hub` | `HubRequest` | `HubLink`: joins with the code. Needs `*` |
-| `PUT /api/hub/access` | `HubAccess` | `HubLink`: whether the hub may look at the `log` and at `debug` output, and bring flows (`rollout`). Nothing at first. Needs `*` |
-| `DELETE /api/hub` | – | `HubLeft`: leaves. `told` is `false` if the hub could not be told and still lists the server. Needs `*` |
+| `PUT /api/hub/access` | `HubAccess` | `HubLink`: whether the hub may look at the `log` and at `debug` output, bring flows (`rollout`) and decide whether they run here (`standby`). Nothing at first. A server in a standby group only takes back `standby` with `?alone=true`. Needs `*` |
+| `DELETE /api/hub` | – | `HubLeft`: leaves. `told` is `false` if the hub could not be told and still lists the server. In a standby group only with `?alone=true`. Needs `*` |
 
 - `url` has to be https; http only works for a hub on the same computer. `ca`
   are certificates (PEM) to trust beside those of the system. Redirects are
@@ -900,7 +902,8 @@ On the server that has a hub:
 - Errors have a `code`: `code` (wrong, used or expired), `known` (the ID is in
   the fleet: remove it first), `self`, `request`, `full` (2000 servers or 500
   open codes), `logins`, `url`, `insecure`, `certificate`, `joined`, `notjoined`,
-  `unreachable`, `untrusted`, `nohub`.
+  `unreachable`, `untrusted`, `nohub`, `held` (the server is in a standby group),
+  `member` (likewise, on the hub).
 - The server makes its secret itself. The hub keeps a SHA-256 hash of it, and of the open
   codes, in `<dataDir>/.fleet.json`; the server has the address in
   `<dataDir>/.hub.json` and the secret with its credentials (both files mode
@@ -988,6 +991,59 @@ states themselves are among the deploys of the flow (`kind` `rollout`).
 Both audit logs have it: `fleet.rollout`, `fleet.rolloutAction` and `fleet.rolloutState` on the
 hub, `fleet.receive` on the server.
 
+### Standby groups
+
+Two to five servers of a fleet can have the same flows, of which only one runs
+them. Which one, the hub decides. If it is gone, another takes over. Every server has to
+allow that (`HubAccess.standby`).
+
+| Endpoint | Request | Response |
+|---|---|---|
+| `GET /api/fleet/standby` | – | `StandbyGroups`: `holder` is the active server, or the last one if `lost` |
+| `POST /api/fleet/standby` | `StandbyRequest` | `201 StandbyGroup`. All servers have to be connected and allow it. Needs `*` |
+| `POST /api/fleet/standby/{id}/active` | `StandbySwitch` | `StandbyGroup`: this server takes over (`wanted`) as soon as the other one has stopped its flows. Needs `*` |
+| `DELETE /api/fleet/standby/{id}` | – | `204`. The active server goes on by itself, the others stay as they are. Needs `*` |
+| `GET /api/standby` | – | on every server: `Standby`, whether its flows run and why not |
+
+Errors have a `code`: `name`, `size`, `seconds` (10 to 3600), `taken` (in a group
+already), `notallowed` (not connected, or does not allow it), `notready`, `groups` (500).
+
+- The active server has a lease of `seconds`. It asks for the next one every fifth
+  of that time, at most every 10 s. The lease counts from when it was asked for, on a clock that
+  runs on while the computer sleeps too. Without an answer in time the server stops its flows.
+- The hub gives the lease to another server 15 s after it ran out (`takeover`), so the
+  first one has had time to stop. A server that shuts down gives it back, and the next one
+  starts at once. One that comes back is a reserve; nothing switches back by itself.
+- **Without the hub no server is active after `seconds`.** The server cannot know
+  whether only its own line is down, and two active ones are worse than none.
+  The hub starting again within that time changes nothing. If it was away longer, the server
+  that was active goes on.
+- A reserve does everything but run flows: they can be edited, deployed and
+  rolled out, and wait with their status `running`. Nodes do not start, so there are no
+  connections, timers and HTTP endpoints. Sending a message there is a `409`.
+- Not shared are context, queues, failed messages and data points: a reserve starts
+  with its own. To see whether the servers run the same, `FleetFlow.hash` identifies a flow
+  with the subflows and shared config nodes it uses, without secrets.
+- `Standby.reason` is `reserve`, `hub` (no answer) or `orphan` (the group is
+  gone; the flows wait until somebody starts them). `alone=true` makes a server leave and
+  run its flows whatever the others do. In its group nobody takes over then (`alone`) until
+  somebody chooses a server.
+- What a flow already sent cannot be taken back, and a server that hung as a
+  whole (a paused virtual machine) notices only up to a quarter of a second after it goes on that
+  its time is over.
+
+The server keeps its group in `<dataDir>/.standby.json`: with it, or if it is
+damaged, flows wait for the hub after a start. The hub has them in
+`<dataDir>/.standby-groups.json`; if it is damaged, all groups are gone as
+after deleting them. On the socket the server sends
+`{"type":"duty","duty":{"ref":7,"run":"…","active":true}}`, with `released` to give the lease back,
+and the hub answers `{"type":"lease","lease":{"ref":7,"group":"…","name":"…","seconds":30,"active":true,"holder":"…"}}`.
+`run` is another one after each start, so a copy of a server never shares its lease. A `lease`
+without `ref` asks the server to ask now.
+
+Both audit logs have it: `fleet.createStandby`, `fleet.switchStandby`, `fleet.deleteStandby`
+and `fleet.standbyState` on the hub, `fleet.duty` on the server.
+
 ### Audit log
 
 `<dataDir>/audit.db` (SQLite, mode 0600) keeps who did what. Entries are only
@@ -1057,6 +1113,8 @@ over the limit the answer is `429` with `Retry-After: 1`.
 | `gored_health_status` | `flow`, `node`, `name`, `critical` | what every running `health` node says, 1 or 0 with a fault |
 | `gored_events_dropped_total` | – | runtime events dropped because the event queue was full |
 | `gored_fleet_server_online` | `id`, `name` | on a hub: whether a server that joined it is connected, 1 or 0 |
+| `gored_active` | – | what `/api/active` answers, 0 on the reserve of a standby group |
+| `gored_standby_active` | `group`, `server` | on a hub: 1 for the active server of a standby group, 0 for the others |
 | `gored_hub_connected` | – | on a server with a hub: whether it is connected to it, 1 or 0 |
 | `gored_websocket_clients` | – | connected editor clients |
 | `go_goroutines`, `process_start_time_seconds` | – | process health |
@@ -1297,6 +1355,7 @@ was away.
 | `flow:list` | `{flows: FlowSummary[]}` | together with every `flow:status`, after create, import and delete |
 | `flow:delete` | `{flowId}` | after `DELETE /api/flows/{id}` |
 | `subflow:list` | `{subflows: Subflow[]}` | after every create, update and delete of a subflow, followed by `flow:list` |
+| `standby` | `Standby` | when the flows of this server start or stop for its standby group, or another server becomes active |
 
 ### Server to subscribed clients
 

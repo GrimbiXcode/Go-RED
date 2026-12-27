@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import type { Flow } from '../types/flow';
 import { useEditable, type SaveState } from '../store/flowStore';
 import { OpenServerHint } from './OpenServerHint';
+import { StandbyHint } from './StandbyHint';
 import { WebSocketStatus } from './WebSocketStatus';
 import { ProjectStatusButton } from './project/ProjectStatusButton';
 
@@ -13,7 +14,7 @@ export interface StatusBarProps {
 
 /**
  * Slim bottom status bar: connection status, the project's branch, a hint while the
- * server has no access protection, autosave state and the active flow's node/connection counts.
+ * server has no access protection or is a reserve, autosave state and the active flow's node/connection counts.
  */
 export function StatusBar({ flow, saveState, saveError }: StatusBarProps) {
   const { t } = useTranslation();
@@ -46,6 +47,7 @@ export function StatusBar({ flow, saveState, saveError }: StatusBarProps) {
         <WebSocketStatus variant="dot-light" />
         <ProjectStatusButton />
         <OpenServerHint />
+        <StandbyHint />
         {flow && !editable && (
           <span className="text-warn-text" title={t('access.readOnlyHint')} data-testid="read-only">
             {t('access.readOnly')}

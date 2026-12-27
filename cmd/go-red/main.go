@@ -239,6 +239,10 @@ func main() {
 		slog.Error("failed to start flow engine", "err", err)
 		os.Exit(1)
 	}
+	if fleet.Held(filepath.Join(config.DataDir, dutyFile)) {
+		slog.Info("this server is in a standby group; its flows wait for the hub")
+		flowEngine.SetPassive(true, nil)
+	}
 	// Subflows first: deploying a loaded flow needs the subflows it uses.
 	if err := flowEngine.LoadAllSubflows(); err != nil {
 		slog.Warn("failed to load existing subflows", "err", err)
@@ -271,6 +275,7 @@ func main() {
 	}
 	hub := openHub(config.DataDir, auditLog)
 	rollouts := openRollouts(config.DataDir, hub, auditLog)
+	standbys := openStandbys(config.DataDir, hub, auditLog)
 	var agent *fleet.Agent
 	server := &http.Server{
 		TLSConfig: tlsConfig,
@@ -302,6 +307,7 @@ func main() {
 			Log:                 logTail,
 			Rollouts:            rollouts,
 			RolloutApproval:     config.Fleet.Approval,
+			Standbys:            standbys,
 			OpenAgent: func(o fleet.AgentOptions) *fleet.Agent {
 				agent = openAgent(config.DataDir, flowStore.Credentials(), o)
 				return agent
@@ -484,6 +490,7 @@ type Notifier interface {
 	FlowChanged(flowID string)
 	FlowDeleted(flowID string)
 	SubflowsChanged()
+	StandbyChanged(dto.Standby)
 }
 
 type noopNotifier struct{}
@@ -491,6 +498,8 @@ type noopNotifier struct{}
 func (noopNotifier) FlowChanged(string) {}
 func (noopNotifier) FlowDeleted(string) {}
 func (noopNotifier) SubflowsChanged()   {}
+
+func (noopNotifier) StandbyChanged(dto.Standby) {}
 
 // server bundles the dependencies the REST handlers need.
 type server struct {
@@ -531,6 +540,10 @@ type server struct {
 	// rolloutApproval says that a second person has to approve rollouts.
 	rolloutApproval bool
 	agent           *fleet.Agent // nil: cannot have one
+	standbys        *fleet.Standbys
+	// duty is the last state of dutyChanged; dutyMu orders what is told.
+	duty   atomic.Pointer[fleet.Duty]
+	dutyMu sync.Mutex
 	// logTail has the last lines of the log; nil without.
 	logTail *logtail.Tail
 	// watched is when the hub last began to look at what (auditWatched).
@@ -584,6 +597,8 @@ type routerOptions struct {
 	// Rollouts are those of the hub; nil if there is none.
 	Rollouts        *fleet.Rollouts
 	RolloutApproval bool
+	// Standbys are the standby groups of the hub; nil likewise.
+	Standbys *fleet.Standbys
 	// Log has the last lines of the log; nil without.
 	Log *logtail.Tail
 }
@@ -603,7 +618,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	if ws != nil {
 		notify = ws
 	}
-	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, credentials: opts.Credentials, points: opts.Points, notices: opts.Notices, history: opts.History, dashboards: opts.Dashboards, audit: opts.Audit, deploys: opts.Deploys, parameters: opts.Parameters, fleet: opts.Fleet, rollouts: opts.Rollouts, rolloutApproval: opts.RolloutApproval, logTail: opts.Log, areas: opts.Areas, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
+	s := &server{engine: e, registry: reg, notify: notify, webDir: opts.WebDir, startedAt: time.Now(), library: opts.Library, project: opts.Project, credentials: opts.Credentials, points: opts.Points, notices: opts.Notices, history: opts.History, dashboards: opts.Dashboards, audit: opts.Audit, deploys: opts.Deploys, parameters: opts.Parameters, fleet: opts.Fleet, rollouts: opts.Rollouts, rolloutApproval: opts.RolloutApproval, standbys: opts.Standbys, logTail: opts.Log, areas: opts.Areas, allowedOrigins: opts.AllowedOrigins, web: webHandler(opts.WebDir)}
 	s.checkLogins = func() {}
 	if s.areas == nil {
 		s.areas, _ = adminauth.OpenAreas("")
@@ -624,6 +639,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	}
 	handle("GET /api/health", s.handleHealth)
 	handle("GET /api/ready", s.handleReady)
+	handle("GET /api/active", s.handleActive)
 	handle("GET /api/version", s.handleVersion)
 	handle("GET /metrics", s.handleMetrics)
 	handle("GET /api/flows", s.handleGetFlows)
@@ -746,6 +762,11 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 	handle("GET /api/fleet/rollouts", s.handleListRollouts)
 	handle("POST /api/fleet/rollouts", s.handleCreateRollout)
 	handle("POST /api/fleet/rollouts/{id}/{action}", s.handleRolloutAction)
+	handle("GET /api/fleet/standby", s.handleListStandbys)
+	handle("POST /api/fleet/standby", s.handleCreateStandby)
+	handle("POST /api/fleet/standby/{id}/active", s.handleSwitchStandby)
+	handle("DELETE /api/fleet/standby/{id}", s.handleDeleteStandby)
+	handle("GET /api/standby", s.handleGetStandby)
 	handle("GET /api/hub", s.handleGetHub)
 	handle("PUT /api/hub", limiter.limit(s.handlePutHub))
 	handle("DELETE /api/hub", s.handleDeleteHub)
@@ -772,7 +793,7 @@ func buildRouter(e *engine.FlowEngine, reg *registry.NodeRegistry, ws *websocket
 		handle("GET /ws", ws.ServeWebSocket)
 	}
 	if opts.OpenAgent != nil {
-		s.agent = opts.OpenAgent(fleet.AgentOptions{Status: s.fleetStatus, Source: s.fleetSource, Installer: installer{s}, OnRollout: s.auditRollout})
+		s.agent = opts.OpenAgent(fleet.AgentOptions{Status: s.fleetStatus, Source: s.fleetSource, Installer: installer{s}, OnRollout: s.auditRollout, Switch: dutySwitch{e}, OnDuty: s.dutyChanged})
 	}
 	// Not the page of the editor: a client would take it for success.
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { writeError(w, http.StatusNotFound, "not found") })
@@ -909,7 +930,7 @@ func statusForError(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, engine.ErrFlowNotDeployed), errors.Is(err, engine.ErrConflict),
 		errors.Is(err, engine.ErrNodeInUse), errors.Is(err, engine.ErrNodeExists),
-		errors.Is(err, engine.ErrFailedUnderWay):
+		errors.Is(err, engine.ErrFailedUnderWay), errors.Is(err, engine.ErrPassive):
 		return http.StatusConflict
 	case errors.Is(err, engine.ErrInvalidFlowID), errors.Is(err, engine.ErrUnknownContextStore):
 		return http.StatusBadRequest

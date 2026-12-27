@@ -5,6 +5,7 @@ import { useFlowStore } from './flowStore';
 import { useRuntimeStore } from './runtimeStore';
 import { SHARED_FLOW_ID, useSharedStore } from './sharedStore';
 import { notify } from './notificationStore';
+import { useStandbyStore } from './standbyStore';
 import { useSubflowStore } from './subflowStore';
 import { deployLink } from './editorActions';
 import { selectTrayOpen, useEditorStore } from './editorStore';
@@ -49,6 +50,9 @@ export function bindServerEvents(): () => void {
         const current = subflow && (data.subflows as Subflow[]).find(({ id }) => id === subflow.id);
         if (current?.revision) void syncDocument(current.revision);
       }
+    }),
+    wsClient.subscribe('standby', (data) => {
+      if (data && typeof data.active === 'boolean') useStandbyStore.getState().apply(data);
     }),
     wsClient.subscribe('flow:delete', (data) => {
       if (data && typeof data.flowId === 'string') {
@@ -129,6 +133,7 @@ export function bindServerEvents(): () => void {
     if (state.connected && !wasConnected) {
       subscribeToShared();
       void useSharedStore.getState().load();
+      void useStandbyStore.getState().load();
       if (useAccessStore.getState().access) void loadAreas();
       // A save that failed while the server was away is made up for.
       const { saveState, flushSave, syncDocument } = useFlowStore.getState();
@@ -142,7 +147,10 @@ export function bindServerEvents(): () => void {
   });
 
   wsClient.connect();
-  if (wasConnected) subscribeToShared();
+  if (wasConnected) {
+    subscribeToShared();
+    void useStandbyStore.getState().load();
+  }
   subscribeTo(useFlowStore.getState().selectedFlowId);
 
   return () => {

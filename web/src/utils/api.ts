@@ -38,6 +38,11 @@ import type {
   HubAccess,
   HubLeft,
   HubLink,
+  Standby,
+  StandbyGroup,
+  StandbyGroups,
+  StandbyRequest,
+  StandbySwitch,
   HubRequest,
   MoveConfigNodeResponse,
   PointDefinition,
@@ -490,9 +495,17 @@ export const rolloutAction = (id: string, action: string): Promise<Rollout> => a
 /** The hub of this server. */
 export const fetchHub = (): Promise<HubLink> => apiRequest<HubLink>('GET', '/hub');
 export const joinHub = (request: HubRequest): Promise<HubLink> => apiRequest<HubLink, HubRequest>('PUT', '/hub', request);
-/** Decides what the hub of this server may do here. */
-export const changeHubAccess = (access: HubAccess): Promise<HubLink> => apiRequest<HubLink, HubAccess>('PUT', '/hub/access', access);
-export const leaveHub = (): Promise<HubLeft> => apiRequest<HubLeft>('DELETE', '/hub');
+/** Decides what the hub of this server may do here. A server only leaves its standby group `alone`: it runs its flows from then on, whatever the others do. */
+export const changeHubAccess = (access: HubAccess, alone = false): Promise<HubLink> => apiRequest<HubLink, HubAccess>('PUT', `/hub/access${alone ? '?alone=true' : ''}`, access);
+export const leaveHub = (alone = false): Promise<HubLeft> => apiRequest<HubLeft>('DELETE', `/hub${alone ? '?alone=true' : ''}`);
+/** Whether this server runs its flows. */
+export const fetchStandby = (): Promise<Standby> => apiRequest<Standby>('GET', '/standby');
+/** Servers of the fleet of which one runs its flows. */
+export const fetchStandbyGroups = (): Promise<StandbyGroups> => apiRequest<StandbyGroups>('GET', '/fleet/standby');
+export const createStandbyGroup = (request: StandbyRequest): Promise<StandbyGroup> => apiRequest<StandbyGroup, StandbyRequest>('POST', '/fleet/standby', request);
+/** Lets another server of the group run the flows. */
+export const switchStandby = (id: string, server: string): Promise<StandbyGroup> => apiRequest<StandbyGroup, StandbySwitch>('POST', `/fleet/standby/${encodeURIComponent(id)}/active`, { server });
+export const deleteStandbyGroup = (id: string): Promise<void> => apiRequest<void>('DELETE', `/fleet/standby/${encodeURIComponent(id)}`);
 
 export const fetchUsers = (): Promise<Users> => apiRequest<Users>('GET', '/users');
 export const createUser = (request: UserRequest): Promise<User> => apiRequest<User, UserRequest>('POST', '/users', request);
